@@ -116,7 +116,7 @@ export interface ChatHistoryBackend {
   read(id: string, opts?: { limit?: number; before?: number }): Promise<ChatHistoryPage | null>;
   write(
     record: StoredConversation,
-    opts?: { keepPrefix?: number; verify?: boolean; onlyIfLonger?: boolean },
+    opts?: { keepPrefix?: number; baseFirstTurnId?: string; verify?: boolean; onlyIfLonger?: boolean },
   ): Promise<ChatHistoryIndexEntry>;
   patchMeta(id: string, patch: MetaPatch): Promise<ChatHistoryIndexEntry | null>;
   copy(fromId: string, toId: string, toKind: StoredKind, patch?: MetaPatch): Promise<ChatHistoryIndexEntry | null>;
@@ -360,6 +360,7 @@ export class ChatHistoryWriter {
       .then(async () => {
         const entry = await this.backend.write(record, {
           keepPrefix: opts?.keepPrefix,
+          baseFirstTurnId: opts?.baseFirstTurnId ?? record.turns[0]?.id,
           verify: opts?.verify,
           onlyIfLonger: opts?.onlyIfLonger,
         });
@@ -403,6 +404,7 @@ export class ChatHistoryWriter {
         try {
           const entry = await this.backend.write(produced.record, {
             keepPrefix: produced.keepPrefix,
+            baseFirstTurnId: produced.baseFirstTurnId ?? produced.record.turns[0]?.id,
           });
           this.failures.delete(id);
           item.onSaved?.(entry);

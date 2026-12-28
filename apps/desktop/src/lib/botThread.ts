@@ -311,10 +311,25 @@ export function openBotThread(
   return true;
 }
 
+function mergeLegacyBotTurns(botId: string, liveTurns: Turn[]): Turn[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as { turns?: unknown } | null;
+    if (!raw || !Array.isArray(raw.turns) || !raw.turns.length) return liveTurns;
+    const legacy = keptTurns(raw.turns as Turn[]);
+    const liveIds = new Set(liveTurns.map((t) => t.id).filter(Boolean));
+    const missing = legacy.filter((t) => !t.id || !liveIds.has(t.id));
+    return missing.length ? [...missing, ...liveTurns] : liveTurns;
+  } catch {
+    return liveTurns;
+  }
+}
+
 function buildBotRecord(store: ChatStore, meta: ThreadMeta, turns: Turn[], sessionId: string | null): StoredConversation {
   const carryOver = store.needsCarryOver(meta.id);
   const pendingMove = store.pendingMove(meta.id);
   const owner = store.sessionOwner(meta.id);
+  const botId = meta.id.startsWith("bot:") ? meta.id.slice(4) : "";
+  const merged = botId ? mergeLegacyBotTurns(botId, keptTurns(turns)) : keptTurns(turns);
   return {
     version: 1,
     id: meta.id,
@@ -322,7 +337,7 @@ function buildBotRecord(store: ChatStore, meta: ThreadMeta, turns: Turn[], sessi
     meta: { title: meta.title, createdAt: meta.createdAt, cwd: meta.cwd },
     sessionId,
     usage: null,
-    turns: keptTurns(turns),
+    turns: merged,
     ...(owner && { owner }),
     ...(carryOver && { carryOver: true }),
     ...(pendingMove && { moveFrom: pendingMove }),
@@ -398,7 +413,8 @@ export function keepBotThreads(
             writer!.schedule(id, () => {
               const cur = store.get(id);
               if (!cur || !cur.chat.turns.length) return null;
-              return { record: buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId), keepPrefix: getHistoryWindow(id).diskPrefix };
+              const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+              return { record: rec, keepPrefix: getHistoryWindow(id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
             });
           });
           continue;
@@ -408,10 +424,14 @@ export function keepBotThreads(
           () => {
             const cur = store.get(id);
             if (!cur || (!cur.chat.turns.length && !cur.chat.sessionId)) return null;
-            return { record: buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId), keepPrefix: getHistoryWindow(id).diskPrefix };
+            const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+            return { record: rec, keepPrefix: getHistoryWindow(id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
           },
           (entry) => {
-            try { upsertLocalIndex(localStorage, entry); } catch { /* ignore */ }
+            try {
+              upsertLocalIndex(localStorage, entry);
+              localStorage.removeItem(storageKey(id.slice(4)));
+            } catch { /* ignore */ }
           },
         );
         continue;
@@ -437,7 +457,8 @@ export function keepBotThreads(
           writer.schedule(meta.id, () => {
             const cur = store.get(meta.id);
             if (!cur || !cur.chat.turns.length) return null;
-            return { record: buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId), keepPrefix: getHistoryWindow(meta.id).diskPrefix };
+            const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+            return { record: rec, keepPrefix: getHistoryWindow(meta.id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
           });
         }
         await writer.flush();

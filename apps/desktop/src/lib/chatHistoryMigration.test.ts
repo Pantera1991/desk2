@@ -208,4 +208,88 @@ describe("migrateLegacyChatStorage", () => {
     expect(storage.getItem("desk2.loose.c1")).toBeNull();
     expect(storage.getItem("desk2.loose.c2")).toBeNull();
   });
+
+  it("preserves all 13 turns in order when a 12-turn legacy chat receives a new turn mid-migration", async () => {
+    const storage = makeStorage();
+    // 12 legacy turns sitting in localStorage before migration starts.
+    storage.setItem("desk2.loose.c-active", legacyLoose("Wznawiana", "0f096eef-0a11-4750-93d4-7f09562dc824", 12));
+    storage.setItem("desk2.loose.c-other", legacyLoose("Inna", null, 2));
+
+    const fake = makeFakeHistoryBackend();
+    const origWrite = fake.backend.write.bind(fake.backend);
+    let releaseOther!: () => void;
+    const otherStarted = new Promise<void>((r) => {
+      const pause = new Promise<void>((done) => { releaseOther = done; });
+      vi.spyOn(fake.backend, "write").mockImplementation(async (rec, opts) => {
+        if (rec.id === "c-other") {
+          r();
+          await pause;
+        }
+        return origWrite(rec, opts);
+      });
+    });
+
+    // Migration starts (stalls on c-other while c-active is still in localStorage).
+    const migrationPromise = migrateLegacyChatStorage({ storage, backend: fake.backend, yieldEvery: 1 });
+    await otherStarted;
+
+    // Meanwhile, a live resumed conversation gets turn #13 and writes directly to disk
+    // (simulating both a detached window writing only the new turn AND KeptChats writing live).
+    const store = new ChatStore({ start: vi.fn(), send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), close: vi.fn() }, () => 5000);
+    const kept = new KeptChats(store, storage, fake.backend);
+    const stop = kept.connect();
+    // Simulate a live write that arrives BEFORE migration writes c-active:
+    await fake.backend.write({
+      version: 2,
+      id: "c-active",
+      kind: "loose",
+      meta: { title: "Wznawiana", createdAt: 1000, tile: null },
+      sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824",
+      usage: null,
+      turns: [{ id: "u12", role: "user", text: "Nowa tura #13", attachments: [], at: 5000 }],
+      updatedAt: 5000,
+    });
+
+    // Let migration finish.
+    releaseOther();
+    const report = await migrationPromise;
+    expect(report.failed).toBe(0);
+    expect(report.remaining).toBe(0);
+
+    // Final file must have all 13 turns (u0..u11 followed by u12) in exact chronological order!
+    const saved = fake.files.get("c-active")!;
+    expect(saved.turns).toHaveLength(13);
+    expect(saved.turns.map((t) => t.id)).toEqual([
+      "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9", "u10", "u11", "u12",
+    ]);
+    expect(storage.getItem("desk2.loose.c-active")).toBeNull();
+    stop();
+  });
+
+  it("merges unmigrated legacy turns ahead of live KeptChats writes when the chat is active before migration reaches it", async () => {
+    const storage = makeStorage();
+    storage.setItem("desk2.loose.c-live", legacyLoose("Aktywna", "0f096eef-0a11-4750-93d4-7f09562dc824", 12));
+
+    const fake = makeFakeHistoryBackend();
+    const store = new ChatStore({ start: vi.fn(), send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), close: vi.fn() }, () => 6000);
+    const kept = new KeptChats(store, storage, fake.backend);
+    const stop = kept.connect();
+
+    // Seed thread with only the brand-new turn #13 (e.g. before legacy key was migrated) and flush.
+    store.seed(
+      { id: "c-live", title: "Aktywna", modelIdx: 0, effort: 1, perm: "ask", cwd: "/p", projectPath: null, projectName: "", createdAt: 1000, started: false, tile: null, mirror: false, disabledMcp: [] },
+      { turns: [{ id: "u12", role: "user", text: "Nowa tura #13", attachments: [], at: 6000 }], busy: false, sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824", usage: null, pending: null, question: null },
+    );
+    await kept.flush();
+
+    // Migration then runs after live flush — must keep all 13 turns in exact order!
+    const report = await migrateLegacyChatStorage({ storage, backend: fake.backend });
+    expect(report.failed).toBe(0);
+    const saved = fake.files.get("c-live")!;
+    expect(saved.turns).toHaveLength(13);
+    expect(saved.turns.map((t) => t.id)).toEqual([
+      "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9", "u10", "u11", "u12",
+    ]);
+    stop();
+  });
 });

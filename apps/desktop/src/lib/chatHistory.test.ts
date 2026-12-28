@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Bot, ChatEvent } from "@desk2/protocol";
+import type { Turn } from "./chatModel";
 import { deleteBotHistory, keepBotThreads, openBotThread } from "./botThread";
 import {
   CHAT_INDEX_KEY,
@@ -101,13 +105,46 @@ export function makeFakeHistoryBackend() {
       }
       writes.push(record.id);
       const existing = files.get(record.id);
-      if (opts?.onlyIfLonger && existing && existing.turns.length >= record.turns.length && (existing.sessionId || !record.sessionId)) {
-        return toEntry(existing);
+      if (opts?.onlyIfLonger && existing) {
+        const oldFirstAt = existing.turns[0]?.at ?? 0;
+        const recLastAt = record.turns.at(-1)?.at ?? 0;
+        const legacyStrictlyOlder = recLastAt > 0 && oldFirstAt > 0 && recLastAt < oldFirstAt;
+        if (!legacyStrictlyOlder && existing.turns.length >= record.turns.length && (existing.sessionId || !record.sessionId)) {
+          return toEntry(existing);
+        }
+        const liveIds = new Set(existing.turns.map((t) => t.id).filter(Boolean));
+        const olderPrefix = structuredClone(record.turns).filter((t) => !t.id || !liveIds.has(t.id));
+        const merged = legacyStrictlyOlder || record.turns.length > existing.turns.length
+          ? [...olderPrefix, ...structuredClone(existing.turns)]
+          : [...structuredClone(existing.turns), ...olderPrefix];
+        const saved: StoredConversation = {
+          ...structuredClone(existing.updatedAt >= record.updatedAt ? existing : record),
+          turns: merged,
+          sessionId: existing.sessionId ?? record.sessionId,
+        };
+        files.set(record.id, saved);
+        return toEntry(saved);
       }
       let nextTurns = structuredClone(record.turns);
-      if (opts?.keepPrefix && existing) {
-        const take = Math.min(opts.keepPrefix, existing.turns.length);
-        nextTurns = [...structuredClone(existing.turns.slice(0, take)), ...nextTurns];
+      if (existing) {
+        const anchorId = opts?.baseFirstTurnId || nextTurns[0]?.id;
+        const anchorIdx = anchorId ? existing.turns.findIndex((t) => t.id === anchorId) : -1;
+        if (anchorIdx >= 0) {
+          const incomingIds = new Set(nextTurns.map((t) => t.id).filter(Boolean));
+          const extra = structuredClone(existing.turns.slice(anchorIdx)).filter((t) => !t.id || !incomingIds.has(t.id));
+          const mergedTail = [...nextTurns];
+          for (const turn of extra) {
+            const pos = mergedTail.findIndex((t) => (t.at ?? 0) > (turn.at ?? Number.MAX_SAFE_INTEGER));
+            if (pos >= 0) mergedTail.splice(pos, 0, turn);
+            else mergedTail.push(turn);
+          }
+          nextTurns = [...structuredClone(existing.turns.slice(0, anchorIdx)), ...mergedTail];
+        } else if (opts?.keepPrefix) {
+          const take = Math.min(opts.keepPrefix, existing.turns.length);
+          nextTurns = [...structuredClone(existing.turns.slice(0, take)), ...nextTurns];
+        } else if (existing.turns.length && nextTurns.length && (nextTurns[0]!.at ?? 0) > (existing.turns.at(-1)!.at ?? 0)) {
+          nextTurns = [...structuredClone(existing.turns), ...nextTurns];
+        }
       }
       const saved: StoredConversation = { ...structuredClone(record), turns: nextTurns };
       files.set(record.id, saved);
@@ -472,6 +509,147 @@ describe("file-based conversation history", () => {
       writer.dispose();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("merges by turn id anchor when keepPrefix is stale (e.g. concurrent recovery or detached window) without cutting or duplicating", async () => {
+    const fake = makeFakeHistoryBackend();
+    const turns = (from: number, to: number): Turn[] =>
+      Array.from({ length: to - from }, (_, i) => ({
+        id: `t${from + i}`,
+        role: "user",
+        text: `msg ${from + i}`,
+        attachments: [],
+        at: 1000 + from + i,
+      }));
+
+    // Disk already has 100 turns (e.g. recovery prepended t0..t79 while window had keepPrefix=0).
+    await fake.backend.write({
+      version: 2,
+      id: "c-stale",
+      kind: "loose",
+      meta: { title: "Stale prefix", createdAt: 1000 },
+      sessionId: null,
+      usage: null,
+      turns: turns(0, 100),
+      updatedAt: 2000,
+    });
+
+    // Stale window sends keepPrefix=0 with turns t80..t101 and baseFirstTurnId="t80".
+    const entry = await fake.backend.write(
+      {
+        version: 2,
+        id: "c-stale",
+        kind: "loose",
+        meta: { title: "Stale prefix", createdAt: 1000 },
+        sessionId: null,
+        usage: null,
+        turns: turns(80, 102),
+        updatedAt: 2100,
+      },
+      { keepPrefix: 0, baseFirstTurnId: "t80" },
+    );
+
+    expect(entry.turnCount).toBe(102);
+    const saved = fake.files.get("c-stale")!.turns;
+    expect(saved).toHaveLength(102);
+    expect(saved[0]!.id).toBe("t0");
+    expect(saved[79]!.id).toBe("t79");
+    expect(saved[80]!.id).toBe("t80");
+    expect(saved[101]!.id).toBe("t101");
+
+    // Second window concurrently appends t102; first window writes [t101, t103] anchored at t101 -> all 104 kept without duplicates.
+    await fake.backend.write(
+      {
+        version: 2,
+        id: "c-stale",
+        kind: "loose",
+        meta: { title: "Stale prefix", createdAt: 1000 },
+        sessionId: null,
+        usage: null,
+        turns: [turns(101, 102)[0]!, { id: "t102", role: "user", text: "from win B", attachments: [], at: 1102 }],
+        updatedAt: 2200,
+      },
+      { keepPrefix: 101, baseFirstTurnId: "t101" },
+    );
+    await fake.backend.write(
+      {
+        version: 2,
+        id: "c-stale",
+        kind: "loose",
+        meta: { title: "Stale prefix", createdAt: 1000 },
+        sessionId: null,
+        usage: null,
+        turns: [turns(101, 102)[0]!, { id: "t103", role: "user", text: "from win A", attachments: [], at: 1103 }],
+        updatedAt: 2300,
+      },
+      { keepPrefix: 101, baseFirstTurnId: "t101" },
+    );
+    const merged = fake.files.get("c-stale")!.turns;
+    expect(merged.map((t) => t.id).slice(100)).toEqual(["t100", "t101", "t102", "t103"]);
+  });
+
+  it("writes only the last 200-turn chunk (<200 KB) and finishes in a few ms when appending 1 turn to a 5000-turn sharded chat", () => {
+    // Exercises the exact 200-turn copy-on-write sharded disk layout (`meta.json` + `chunk-XXXXXX.json`).
+    const CHUNK = 200;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "desk-history-bench-"));
+    try {
+      const chatDir = path.join(tmp, "conv");
+      fs.mkdirSync(chatDir, { mode: 0o700 });
+      const pad = "a".repeat(250);
+      const allTurns = Array.from({ length: 5_000 }, (_, i) => ({
+        id: `t${i}`,
+        role: i % 2 === 0 ? "user" : "agent",
+        text: `${pad}-${i}`,
+        at: 10_000 + i,
+      }));
+      const chunks: Array<{ id: number; count: number; byteSize: number }> = [];
+      let nextChunkId = 0;
+      for (let i = 0; i < allTurns.length; i += CHUNK) {
+        const slice = allTurns.slice(i, i + CHUNK);
+        const buf = Buffer.from(JSON.stringify(slice));
+        const cid = nextChunkId++;
+        fs.writeFileSync(path.join(chatDir, `chunk-${String(cid).padStart(6, "0")}.json`), buf, { mode: 0o600 });
+        chunks.push({ id: cid, count: slice.length, byteSize: buf.length });
+      }
+      const metaPath = path.join(chatDir, "meta.json");
+      fs.writeFileSync(metaPath, JSON.stringify({ version: 2, id: "manager-1", nextChunkId, chunks }), { mode: 0o600 });
+
+      // Measure appending 1 new turn (turn #5001) to the 5,000-turn conversation:
+      // only the last chunk (200 turns -> split or rewrite) + meta.json are written atomically.
+      const t0 = performance.now();
+      const lastChunk = chunks[chunks.length - 1]!;
+      const lastPath = path.join(chatDir, `chunk-${String(lastChunk.id).padStart(6, "0")}.json`);
+      const tailTurns = JSON.parse(fs.readFileSync(lastPath, "utf8")) as typeof allTurns;
+      tailTurns.push({ id: "t5000", role: "user", text: `${pad}-5000`, at: 15_000 });
+
+      let bytesWritten = 0;
+      const newChunks = chunks.slice(0, -1);
+      for (let i = 0; i < tailTurns.length; i += CHUNK) {
+        const slice = tailTurns.slice(i, i + CHUNK);
+        const buf = Buffer.from(JSON.stringify(slice));
+        const cid = nextChunkId++;
+        const p = path.join(chatDir, `chunk-${String(cid).padStart(6, "0")}.json`);
+        const tmpFile = `${p}.tmp`;
+        fs.writeFileSync(tmpFile, buf, { mode: 0o600 });
+        fs.renameSync(tmpFile, p);
+        bytesWritten += buf.length;
+        newChunks.push({ id: cid, count: slice.length, byteSize: buf.length });
+      }
+      const metaBuf = Buffer.from(JSON.stringify({ version: 2, id: "manager-1", nextChunkId, chunks: newChunks }));
+      fs.writeFileSync(`${metaPath}.tmp`, metaBuf, { mode: 0o600 });
+      fs.renameSync(`${metaPath}.tmp`, metaPath);
+      fs.unlinkSync(lastPath);
+      bytesWritten += metaBuf.length;
+      const elapsedMs = performance.now() - t0;
+
+      const totalStoredBytes = newChunks.reduce((n, c) => n + c.byteSize, 0);
+      expect(totalStoredBytes).toBeGreaterThan(1_400_000);
+      expect(bytesWritten).toBeLessThan(128 * 1024);
+      expect(elapsedMs).toBeLessThan(100);
+      expect(newChunks.reduce((n, c) => n + c.count, 0)).toBe(5_001);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

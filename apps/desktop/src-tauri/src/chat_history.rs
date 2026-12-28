@@ -1,7 +1,12 @@
-//! Per-conversation persistent history stored as owner-only atomic JSON files in
-//! `<support_dir>/chat-history/`. Replaces `localStorage` turn storage so chats
-//! (Sesje tiles, Rozmowy, bots, and undo snapshots for closed sessions) keep
-//! their full history without the 5 MB WebView quota or 60-turn cap.
+//! Per-conversation persistent history stored as owner-only atomic sharded JSON
+//! files in `<support_dir>/chat-history/<sha256(id)>/` (with transparent read
+//! and upgrade of v1 single-file `<sha256(id)>.json` records).
+//!
+//! Layout per conversation:
+//! - `<hash>/meta.json` (`0600`): lightweight metadata, recovery cursor, and ordered chunk descriptors.
+//! - `<hash>/chunk-<id:06>.json` (`0600`): up to 200 turns per chunk.
+//!   Adding a turn to a 5,000-turn conversation only reads/writes the last chunk + `meta.json`,
+//!   and prepending recovered turns writes new chunks without rewriting existing ones.
 //!
 //! Security boundary:
 //! - Only invoked from Desk's own windows (`main` and `session-*`).
@@ -11,7 +16,7 @@
 //! - Allows `chat_history_write` and `chat_history_patch_meta` from Desk's own windows even while
 //!   Desk is locked, because agents keep answering while the owner is away and must never lose turns.
 //! - Temporary conversations (`meta.temporary == true`) are never persisted.
-//! - Directory is `0700` and every file is written atomically with `0600` on Unix.
+//! - Directories are `0700` and every file is written atomically with `0600` on Unix.
 
 mod recovery;
 
@@ -21,7 +26,7 @@ use crate::{env, lock};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,7 +35,9 @@ use tauri::State;
 
 const FOLDER: &str = "chat-history";
 const INDEX_FILE: &str = "index.json";
-const SCHEMA_VERSION: u32 = 1;
+const META_FILE: &str = "meta.json";
+const SCHEMA_VERSION: u32 = 2;
+const CHUNK_SIZE: usize = 200;
 const MAX_ID_BYTES: usize = 256;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -84,6 +91,31 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn set_file_private(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn turn_id(turn: &Value) -> Option<&str> {
+    turn.get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn turn_time(turn: &Value) -> Option<i64> {
+    turn.get("at").and_then(Value::as_i64)
+}
+
+fn is_corrupt_backup_name(name: &str) -> bool {
+    name.contains(".corrupt-")
+}
+
 /// Progress of read-only recovery from an agent's own transcript file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,7 +131,7 @@ pub struct RecoveredState {
     pub agent: Option<String>,
 }
 
-/// Full conversation record stored as one JSON file on disk.
+/// Full conversation payload exchanged over IPC (and legacy v1 on-disk format).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredConversation {
@@ -128,6 +160,100 @@ pub struct StoredConversation {
     pub recovered: Option<RecoveredState>,
     #[serde(default)]
     pub updated_at: i64,
+}
+
+/// Descriptor for one chunk file (`chunk-<id:06>.json`) stored inside `<hash>/meta.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChunkMeta {
+    id: u64,
+    count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_at: Option<i64>,
+    #[serde(default)]
+    byte_size: u64,
+}
+
+/// Lightweight per-conversation metadata stored in `<hash>/meta.json` (never holds turn bodies).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationMeta {
+    #[serde(default = "default_version")]
+    version: u32,
+    id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    meta: Value,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carry_over: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    move_from: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovered: Option<RecoveredState>,
+    #[serde(default)]
+    updated_at: i64,
+    #[serde(default)]
+    next_chunk_id: u64,
+    #[serde(default)]
+    chunks: Vec<ChunkMeta>,
+}
+
+impl ConversationMeta {
+    fn from_record(record: &StoredConversation) -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            id: record.id.clone(),
+            kind: record.kind.clone(),
+            meta: record.meta.clone(),
+            session_id: record.session_id.clone(),
+            usage: record.usage.clone(),
+            owner: record.owner.clone(),
+            carry_over: record.carry_over,
+            move_from: record.move_from.clone(),
+            cwd: record.cwd.clone(),
+            recovered: record.recovered.clone(),
+            updated_at: if record.updated_at == 0 {
+                now_ms()
+            } else {
+                record.updated_at
+            },
+            next_chunk_id: 0,
+            chunks: Vec::new(),
+        }
+    }
+
+    fn total_turns(&self) -> usize {
+        self.chunks.iter().map(|c| c.count).sum()
+    }
+
+    fn total_chunk_bytes(&self) -> u64 {
+        self.chunks
+            .iter()
+            .fold(0u64, |acc, c| acc.saturating_add(c.byte_size))
+    }
+
+    fn first_turn_at(&self) -> Option<i64> {
+        self.chunks.iter().find_map(|c| c.first_at)
+    }
+
+    fn last_turn_at(&self) -> Option<i64> {
+        self.chunks.iter().rev().find_map(|c| c.last_at)
+    }
 }
 
 /// Lightweight metadata entry stored in `index.json` (never holds turn bodies).
@@ -252,6 +378,16 @@ pub struct ChatHistoryStats {
     pub older_than_180d_bytes: u64,
 }
 
+/// Diagnostic metrics for one write operation (used by tests to verify sharded write costs and quarantine).
+#[derive(Debug, Clone, Default)]
+pub struct WriteMetrics {
+    pub bytes_written: u64,
+    pub chunks_written: usize,
+    pub chunks_read: usize,
+    pub quarantined: Option<PathBuf>,
+    pub recovered_turns: usize,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct DiskIndex {
     #[serde(default = "default_version")]
@@ -260,11 +396,40 @@ struct DiskIndex {
     entries: BTreeMap<String, ChatHistoryIndexEntry>,
 }
 
-fn turn_time(turn: &Value) -> Option<i64> {
-    turn.get("at").and_then(Value::as_i64)
+fn index_entry_of_meta(meta: &ConversationMeta, meta_bytes: u64) -> ChatHistoryIndexEntry {
+    let created_at = meta
+        .meta
+        .get("createdAt")
+        .and_then(Value::as_i64)
+        .unwrap_or(meta.updated_at);
+    let first_turn_at = meta.first_turn_at();
+    let at = meta.last_turn_at().unwrap_or(created_at);
+    let recovered_complete = meta.recovered.as_ref().is_some_and(|r| r.complete);
+    let has_more_in_transcript = meta
+        .recovered
+        .as_ref()
+        .is_some_and(|r| !r.complete && r.byte_offset > 0);
+    ChatHistoryIndexEntry {
+        id: meta.id.clone(),
+        kind: meta.kind.clone(),
+        meta: meta.meta.clone(),
+        session_id: meta.session_id.clone(),
+        usage: meta.usage.clone(),
+        at,
+        turn_count: meta.total_turns(),
+        first_turn_at,
+        owner: meta.owner.clone(),
+        carry_over: meta.carry_over,
+        move_from: meta.move_from.clone(),
+        cwd: meta.cwd.clone(),
+        recovered_complete,
+        has_more_in_transcript,
+        byte_size: meta.total_chunk_bytes().saturating_add(meta_bytes),
+        updated_at: meta.updated_at,
+    }
 }
 
-fn index_entry_of(record: &StoredConversation, byte_size: u64) -> ChatHistoryIndexEntry {
+fn index_entry_of_legacy(record: &StoredConversation, byte_size: u64) -> ChatHistoryIndexEntry {
     let created_at = record
         .meta
         .get("createdAt")
@@ -301,53 +466,206 @@ fn index_entry_of(record: &StoredConversation, byte_size: u64) -> ChatHistoryInd
     }
 }
 
-fn apply_patch(record: &mut StoredConversation, patch: MetaPatch) -> Result<(), String> {
-    if let Some(meta) = patch.meta {
-        if is_temporary_meta(&meta) {
+fn structural_meta_changed(prev: Option<&ChatHistoryIndexEntry>, next: &ChatHistoryIndexEntry) -> bool {
+    let Some(prev) = prev else {
+        return true;
+    };
+    prev.kind != next.kind
+        || prev.meta != next.meta
+        || prev.session_id != next.session_id
+        || prev.owner != next.owner
+        || prev.carry_over != next.carry_over
+        || prev.move_from != next.move_from
+        || prev.cwd != next.cwd
+        || prev.recovered_complete != next.recovered_complete
+        || prev.has_more_in_transcript != next.has_more_in_transcript
+}
+
+fn apply_patch_meta(meta: &mut ConversationMeta, patch: MetaPatch) -> Result<(), String> {
+    if let Some(m) = patch.meta {
+        if is_temporary_meta(&m) {
             return Err("temporary conversations are not stored".into());
         }
-        record.meta = meta;
+        meta.meta = m;
     }
     if let Some(kind) = patch.kind {
-        record.kind = kind;
+        meta.kind = kind;
     }
     if let Some(session_id) = patch.session_id {
-        if record.session_id != session_id {
+        if meta.session_id != session_id {
             // Session changed: any prior transcript cursor belongs to the old session.
-            record.recovered = None;
+            meta.recovered = None;
         }
-        record.session_id = session_id;
+        meta.session_id = session_id;
     }
     if let Some(usage) = patch.usage {
-        record.usage = Some(usage);
+        meta.usage = Some(usage);
     }
     if let Some(owner) = patch.owner {
-        record.owner = owner;
+        meta.owner = owner;
     }
     if let Some(carry_over) = patch.carry_over {
-        record.carry_over = if carry_over { Some(true) } else { None };
+        meta.carry_over = if carry_over { Some(true) } else { None };
     }
     if let Some(move_from) = patch.move_from {
-        record.move_from = move_from;
+        meta.move_from = move_from;
     }
     if let Some(cwd) = patch.cwd {
-        record.cwd = Some(cwd);
+        meta.cwd = Some(cwd);
     }
-    record.updated_at = now_ms();
+    meta.updated_at = now_ms();
     Ok(())
 }
 
-/// Thread-safe file store for Desk's conversation history.
+/// Merges `existing_tail` (turns on disk starting at the anchor) with `incoming` (the active window's
+/// turns). Matching turn IDs take `incoming` (the newest streamed version); any turn present only in
+/// `existing_tail` (e.g. written concurrently by another window) is preserved chronologically without
+/// duplicating IDs.
+fn merge_tail_by_id(existing_tail: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
+    if existing_tail.is_empty() {
+        return incoming;
+    }
+    if incoming.is_empty() {
+        return existing_tail;
+    }
+    let incoming_ids: HashSet<String> = incoming
+        .iter()
+        .filter_map(|t| turn_id(t).map(str::to_string))
+        .collect();
+    let extra: Vec<Value> = existing_tail
+        .into_iter()
+        .filter(|t| turn_id(t).is_none_or(|id| !incoming_ids.contains(id)))
+        .collect();
+    if extra.is_empty() {
+        return incoming;
+    }
+    let mut merged = incoming;
+    for turn in extra {
+        let at = turn_time(&turn).unwrap_or(i64::MAX);
+        let pos = merged
+            .iter()
+            .position(|t| turn_time(t).unwrap_or(0) > at)
+            .unwrap_or(merged.len());
+        merged.insert(pos, turn);
+    }
+    merged
+}
+
+/// Merges two full turn lists (`older_pref` and `newer_pref`) preserving all unique turn IDs in order.
+/// When an ID exists in both lists, `newer_pref`'s copy wins.
+fn merge_disjoint_or_overlapping(older_pref: Vec<Value>, newer_pref: Vec<Value>) -> Vec<Value> {
+    if older_pref.is_empty() {
+        return newer_pref;
+    }
+    if newer_pref.is_empty() {
+        return older_pref;
+    }
+    let newer_ids: HashSet<String> = newer_pref
+        .iter()
+        .filter_map(|t| turn_id(t).map(str::to_string))
+        .collect();
+    let first_newer_at = newer_pref.iter().find_map(turn_time);
+    let mut prefix = Vec::new();
+    let mut after = Vec::new();
+    for turn in older_pref {
+        if turn_id(&turn).is_some_and(|id| newer_ids.contains(id)) {
+            continue;
+        }
+        let at = turn_time(&turn);
+        match (at, first_newer_at) {
+            (Some(a), Some(b)) if a > b => after.push(turn),
+            _ => prefix.push(turn),
+        }
+    }
+    let mut out = Vec::with_capacity(prefix.len() + newer_pref.len() + after.len());
+    out.extend(prefix);
+    out.extend(newer_pref);
+    for turn in after {
+        let at = turn_time(&turn).unwrap_or(i64::MAX);
+        let pos = out
+            .iter()
+            .position(|t| turn_time(t).unwrap_or(0) > at)
+            .unwrap_or(out.len());
+        out.insert(pos, turn);
+    }
+    out
+}
+
+fn infer_recovery_hints(record: &StoredConversation) -> (String, Option<String>, Option<String>) {
+    let owner_program = record
+        .owner
+        .as_ref()
+        .and_then(|o| o.get("program"))
+        .and_then(Value::as_str);
+    let owner_agent = record
+        .owner
+        .as_ref()
+        .and_then(|o| o.get("agent"))
+        .and_then(Value::as_str);
+    let owner_account = record
+        .owner
+        .as_ref()
+        .and_then(|o| o.get("account"))
+        .and_then(Value::as_str);
+    let meta_program = record
+        .meta
+        .get("selectedModel")
+        .and_then(|m| m.get("program"))
+        .and_then(Value::as_str);
+    let meta_agent = record
+        .meta
+        .get("tileAgent")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            record
+                .meta
+                .get("selectedModel")
+                .and_then(|m| m.get("agent"))
+                .and_then(Value::as_str)
+        });
+    let agent = if owner_program == Some("agy") || meta_program == Some("agy") {
+        "agy".to_string()
+    } else if let Some(a) = owner_agent.or(meta_agent) {
+        a.to_string()
+    } else {
+        "auto".to_string()
+    };
+    let account = owner_account
+        .or_else(|| record.meta.get("account").and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let cwd = record
+        .cwd
+        .as_deref()
+        .or_else(|| record.meta.get("cwd").and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    (agent, account, cwd)
+}
+
+#[derive(Default)]
+struct StoreState {
+    index: Option<DiskIndex>,
+    index_dirty: bool,
+}
+
+enum ExistingLoad {
+    Missing,
+    Sharded(ConversationMeta, u64),
+    Legacy(StoredConversation, u64),
+}
+
+/// Thread-safe sharded file store for Desk's conversation history.
 pub struct ChatHistory {
     dir: PathBuf,
-    lock: Mutex<()>,
+    state: Mutex<StoreState>,
 }
 
 impl ChatHistory {
     pub fn new(support_dir: &Path) -> Self {
         Self {
             dir: support_dir.join(FOLDER),
-            lock: Mutex::new(()),
+            state: Mutex::new(StoreState::default()),
         }
     }
 
@@ -355,7 +673,20 @@ impl ChatHistory {
         &self.dir
     }
 
-    fn file_path(&self, id: &str) -> PathBuf {
+    fn chat_dir(&self, id: &str) -> PathBuf {
+        self.dir.join(sha256_hex(id))
+    }
+
+    fn meta_path(&self, id: &str) -> PathBuf {
+        self.chat_dir(id).join(META_FILE)
+    }
+
+    fn chunk_path_in(chat_dir: &Path, chunk_id: u64) -> PathBuf {
+        chat_dir.join(format!("chunk-{chunk_id:06}.json"))
+    }
+
+    /// Legacy v1 single-file path (`<hash>.json`), kept for transparent read/upgrade.
+    fn legacy_file_path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{}.json", sha256_hex(id)))
     }
 
@@ -363,7 +694,19 @@ impl ChatHistory {
         self.dir.join(INDEX_FILE)
     }
 
-    fn read_file_raw(&self, path: &Path) -> Result<Option<(StoredConversation, u64)>, String> {
+    fn read_meta_raw(path: &Path) -> Result<Option<(ConversationMeta, u64)>, String> {
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let len = bytes.len() as u64;
+        let meta: ConversationMeta =
+            serde_json::from_slice(&bytes).map_err(|e| format!("corrupt history meta: {e}"))?;
+        Ok(Some((meta, len)))
+    }
+
+    fn read_legacy_raw(path: &Path) -> Result<Option<(StoredConversation, u64)>, String> {
         let bytes = match fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -375,7 +718,135 @@ impl ChatHistory {
         Ok(Some((record, len)))
     }
 
-    fn load_or_rebuild_index(&self) -> Result<DiskIndex, String> {
+    fn read_chunk_raw(chat_dir: &Path, chunk_id: u64) -> Result<Vec<Value>, String> {
+        let path = Self::chunk_path_in(chat_dir, chunk_id);
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("corrupt history chunk {}: {e}", path.display()))?;
+        serde_json::from_slice::<Vec<Value>>(&bytes)
+            .map_err(|e| format!("corrupt history chunk {}: {e}", path.display()))
+    }
+
+    fn write_chunk_atomic(chat_dir: &Path, chunk_id: u64, turns: &[Value]) -> Result<ChunkMeta, String> {
+        let bytes = serde_json::to_vec(turns).map_err(|e| e.to_string())?;
+        let path = Self::chunk_path_in(chat_dir, chunk_id);
+        write_atomic(&path, &bytes)?;
+        Ok(ChunkMeta {
+            id: chunk_id,
+            count: turns.len(),
+            first_id: turns.first().and_then(turn_id).map(str::to_string),
+            last_id: turns.last().and_then(turn_id).map(str::to_string),
+            first_at: turns.iter().find_map(turn_time),
+            last_at: turns.iter().rev().find_map(turn_time),
+            byte_size: bytes.len() as u64,
+        })
+    }
+
+    fn write_meta_atomic(chat_dir: &Path, meta: &ConversationMeta) -> Result<u64, String> {
+        let bytes = serde_json::to_vec(meta).map_err(|e| e.to_string())?;
+        write_atomic(&chat_dir.join(META_FILE), &bytes)?;
+        Ok(bytes.len() as u64)
+    }
+
+    /// Moves a corrupt conversation directory or legacy file aside under `<hash>.corrupt-<ts>`
+    /// so damaged data is NEVER deleted.
+    fn quarantine_corrupt(&self, id: &str) -> Option<PathBuf> {
+        let hash = sha256_hex(id);
+        let ts = now_ms();
+        let dir_path = self.chat_dir(id);
+        if dir_path.exists() {
+            for attempt in 0u32..100 {
+                let suffix = if attempt == 0 {
+                    format!("{hash}.corrupt-{ts}")
+                } else {
+                    format!("{hash}.corrupt-{ts}-{attempt}")
+                };
+                let dest = self.dir.join(suffix);
+                if !dest.exists() && fs::rename(&dir_path, &dest).is_ok() {
+                    return Some(dest);
+                }
+            }
+        }
+        let legacy_path = self.legacy_file_path(id);
+        if legacy_path.exists() {
+            for attempt in 0u32..100 {
+                let suffix = if attempt == 0 {
+                    format!("{hash}.corrupt-{ts}.json")
+                } else {
+                    format!("{hash}.corrupt-{ts}-{attempt}.json")
+                };
+                let dest = self.dir.join(suffix);
+                if !dest.exists() && fs::rename(&legacy_path, &dest).is_ok() {
+                    return Some(dest);
+                }
+            }
+        }
+        None
+    }
+
+    fn load_existing(&self, id: &str) -> Result<ExistingLoad, String> {
+        let meta_path = self.meta_path(id);
+        if meta_path.exists() {
+            let (meta, len) = Self::read_meta_raw(&meta_path)?
+                .ok_or_else(|| "corrupt history meta: disappeared".to_string())?;
+            return Ok(ExistingLoad::Sharded(meta, len));
+        }
+        // A conversation directory exists without a valid `meta.json` (e.g. corrupted/truncated dir).
+        let chat_dir = self.chat_dir(id);
+        if chat_dir.exists() {
+            return Err("corrupt history directory: missing meta.json".into());
+        }
+        let legacy_path = self.legacy_file_path(id);
+        if let Some((rec, len)) = Self::read_legacy_raw(&legacy_path)? {
+            return Ok(ExistingLoad::Legacy(rec, len));
+        }
+        Ok(ExistingLoad::Missing)
+    }
+
+    fn write_all_chunks(
+        &self,
+        id: &str,
+        meta: &mut ConversationMeta,
+        turns: &[Value],
+        metrics: &mut WriteMetrics,
+    ) -> Result<u64, String> {
+        let chat_dir = self.chat_dir(id);
+        ensure_dir(&chat_dir)?;
+        let old_chunk_ids: Vec<u64> = meta.chunks.iter().map(|c| c.id).collect();
+        meta.chunks.clear();
+        for slice in turns.chunks(CHUNK_SIZE) {
+            let cid = meta.next_chunk_id;
+            meta.next_chunk_id += 1;
+            let cm = Self::write_chunk_atomic(&chat_dir, cid, slice)?;
+            metrics.bytes_written = metrics.bytes_written.saturating_add(cm.byte_size);
+            metrics.chunks_written += 1;
+            meta.chunks.push(cm);
+        }
+        let meta_bytes = Self::write_meta_atomic(&chat_dir, meta)?;
+        metrics.bytes_written = metrics.bytes_written.saturating_add(meta_bytes);
+        // Clean up superseded chunk files only after `meta.json` atomically points to the new chunks.
+        let active: HashSet<u64> = meta.chunks.iter().map(|c| c.id).collect();
+        for old_id in old_chunk_ids {
+            if !active.contains(&old_id) {
+                let _ = fs::remove_file(Self::chunk_path_in(&chat_dir, old_id));
+            }
+        }
+        // Remove upgraded legacy v1 single file only after sharded commit succeeded.
+        let legacy = self.legacy_file_path(id);
+        if legacy.exists() {
+            let _ = fs::remove_file(&legacy);
+        }
+        Ok(meta_bytes)
+    }
+
+    fn ensure_index_loaded<'a>(&self, state: &'a mut StoreState) -> Result<&'a mut DiskIndex, String> {
+        if state.index.is_none() {
+            state.index = Some(self.load_or_rebuild_index_from_disk()?);
+            state.index_dirty = false;
+        }
+        Ok(state.index.as_mut().unwrap())
+    }
+
+    fn load_or_rebuild_index_from_disk(&self) -> Result<DiskIndex, String> {
         let path = self.index_path();
         if let Ok(bytes) = fs::read(&path)
             && let Ok(index) = serde_json::from_slice::<DiskIndex>(&bytes)
@@ -389,37 +860,67 @@ impl ChatHistory {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return Ok(index);
         };
+        let mut legacy_files = Vec::new();
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.file_name().and_then(|n| n.to_str()) == Some(INDEX_FILE) {
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name == INDEX_FILE || is_corrupt_backup_name(name) {
                 continue;
             }
-            if p.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
+            if p.is_dir() {
+                if let Ok(Some((meta, meta_len))) = Self::read_meta_raw(&p.join(META_FILE))
+                    && !meta.id.is_empty()
+                    && !is_temporary_meta(&meta.meta)
+                {
+                    index
+                        .entries
+                        .insert(meta.id.clone(), index_entry_of_meta(&meta, meta_len));
+                }
+            } else if p.extension().and_then(|e| e.to_str()) == Some("json") {
+                legacy_files.push(p);
             }
-            if let Ok(Some((rec, len))) = self.read_file_raw(&p)
+        }
+        for p in legacy_files {
+            if let Ok(Some((rec, len))) = Self::read_legacy_raw(&p)
                 && !rec.id.is_empty()
                 && !is_temporary_meta(&rec.meta)
+                && !index.entries.contains_key(&rec.id)
             {
-                index.entries.insert(rec.id.clone(), index_entry_of(&rec, len));
+                index
+                    .entries
+                    .insert(rec.id.clone(), index_entry_of_legacy(&rec, len));
             }
         }
         if !index.entries.is_empty() {
-            let _ = self.save_index(&index);
+            let _ = self.save_index_file(&index);
         }
         Ok(index)
     }
 
-    fn save_index(&self, index: &DiskIndex) -> Result<(), String> {
+    fn save_index_file(&self, index: &DiskIndex) -> Result<(), String> {
         ensure_dir(&self.dir)?;
         let bytes = serde_json::to_vec(index).map_err(|e| e.to_string())?;
         write_atomic(&self.index_path(), &bytes)
     }
 
+    /// Flushes any dirty in-memory index entries to `index.json` (called on quit/update).
+    pub fn flush_index(&self) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.index_dirty
+            && let Some(index) = state.index.as_ref()
+        {
+            self.save_index_file(index)?;
+            state.index_dirty = false;
+        }
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Vec<ChatHistoryIndexEntry>, String> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let index = self.load_or_rebuild_index()?;
-        let mut out: Vec<ChatHistoryIndexEntry> = index.entries.into_values().collect();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let index = self.ensure_index_loaded(&mut state)?;
+        let mut out: Vec<ChatHistoryIndexEntry> = index.entries.values().cloned().collect();
         out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
         Ok(out)
     }
@@ -431,110 +932,598 @@ impl ChatHistory {
         before: Option<usize>,
     ) -> Result<Option<ChatHistoryPage>, String> {
         validate_id(id)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((record, _)) = self.read_file_raw(&self.file_path(id))? else {
-            return Ok(None);
-        };
-        let total = record.turns.len();
-        let end = before.map_or(total, |b| b.min(total));
-        let start = match limit {
-            Some(n) => end.saturating_sub(n),
-            None => 0,
-        };
-        let turns = record.turns[start..end].to_vec();
-        let recovered_complete = record.recovered.as_ref().is_some_and(|r| r.complete);
-        let has_more_in_transcript = record
-            .recovered
-            .as_ref()
-            .is_some_and(|r| !r.complete && r.byte_offset > 0);
-        Ok(Some(ChatHistoryPage {
-            id: record.id,
-            kind: record.kind,
-            meta: record.meta,
-            session_id: record.session_id,
-            usage: record.usage,
-            turns,
-            owner: record.owner,
-            carry_over: record.carry_over,
-            move_from: record.move_from,
-            cwd: record.cwd,
-            start_offset: start,
-            total_turns: total,
-            has_more: start > 0,
-            has_more_in_transcript,
-            recovered_complete,
-            updated_at: record.updated_at,
-        }))
+        let _state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match self.load_existing(id)? {
+            ExistingLoad::Missing => Ok(None),
+            ExistingLoad::Legacy(record, _) => {
+                let total = record.turns.len();
+                let end = before.map_or(total, |b| b.min(total));
+                let start = match limit {
+                    Some(n) => end.saturating_sub(n),
+                    None => 0,
+                };
+                let turns = record.turns[start..end].to_vec();
+                let recovered_complete = record.recovered.as_ref().is_some_and(|r| r.complete);
+                let has_more_in_transcript = record
+                    .recovered
+                    .as_ref()
+                    .is_some_and(|r| !r.complete && r.byte_offset > 0);
+                Ok(Some(ChatHistoryPage {
+                    id: record.id,
+                    kind: record.kind,
+                    meta: record.meta,
+                    session_id: record.session_id,
+                    usage: record.usage,
+                    turns,
+                    owner: record.owner,
+                    carry_over: record.carry_over,
+                    move_from: record.move_from,
+                    cwd: record.cwd,
+                    start_offset: start,
+                    total_turns: total,
+                    has_more: start > 0,
+                    has_more_in_transcript,
+                    recovered_complete,
+                    updated_at: record.updated_at,
+                }))
+            }
+            ExistingLoad::Sharded(meta, _) => {
+                let total = meta.total_turns();
+                let end = before.map_or(total, |b| b.min(total));
+                let start = match limit {
+                    Some(n) => end.saturating_sub(n),
+                    None => 0,
+                };
+                let chat_dir = self.chat_dir(id);
+                let mut turns = Vec::with_capacity(end.saturating_sub(start));
+                let mut offset = 0usize;
+                for chunk in &meta.chunks {
+                    let chunk_start = offset;
+                    let chunk_end = offset + chunk.count;
+                    offset = chunk_end;
+                    if chunk_end <= start || chunk_start >= end {
+                        continue;
+                    }
+                    let data = Self::read_chunk_raw(&chat_dir, chunk.id)?;
+                    let local_start = start.saturating_sub(chunk_start).min(data.len());
+                    let local_end = end.saturating_sub(chunk_start).min(data.len());
+                    if local_start < local_end {
+                        turns.extend_from_slice(&data[local_start..local_end]);
+                    }
+                }
+                let recovered_complete = meta.recovered.as_ref().is_some_and(|r| r.complete);
+                let has_more_in_transcript = meta
+                    .recovered
+                    .as_ref()
+                    .is_some_and(|r| !r.complete && r.byte_offset > 0);
+                Ok(Some(ChatHistoryPage {
+                    id: meta.id,
+                    kind: meta.kind,
+                    meta: meta.meta,
+                    session_id: meta.session_id,
+                    usage: meta.usage,
+                    turns,
+                    owner: meta.owner,
+                    carry_over: meta.carry_over,
+                    move_from: meta.move_from,
+                    cwd: meta.cwd,
+                    start_offset: start,
+                    total_turns: total,
+                    has_more: start > 0,
+                    has_more_in_transcript,
+                    recovered_complete,
+                    updated_at: meta.updated_at,
+                }))
+            }
+        }
     }
 
     pub fn write(
         &self,
-        mut record: StoredConversation,
+        record: StoredConversation,
         keep_prefix: usize,
         verify: bool,
         only_if_longer: bool,
     ) -> Result<ChatHistoryIndexEntry, String> {
+        self.write_with_anchor(record, keep_prefix, None, verify, only_if_longer, None)
+            .map(|(entry, _)| entry)
+    }
+
+    /// Full sharded write with anchor-based turn-ID merge, corrupt-file quarantine + optional
+    /// transcript recovery, and O(1) tail-chunk writes.
+    pub fn write_with_anchor(
+        &self,
+        record: StoredConversation,
+        keep_prefix: usize,
+        base_first_turn_id: Option<&str>,
+        verify: bool,
+        only_if_longer: bool,
+        recovery_env: Option<(&[Account], &Path)>,
+    ) -> Result<(ChatHistoryIndexEntry, WriteMetrics), String> {
+        self.write_internal(
+            record,
+            keep_prefix,
+            base_first_turn_id,
+            verify,
+            only_if_longer,
+            || recovery_env.map(|(a, h)| (a.to_vec(), h.to_path_buf())),
+        )
+    }
+
+    fn write_internal<F>(
+        &self,
+        mut record: StoredConversation,
+        keep_prefix: usize,
+        base_first_turn_id: Option<&str>,
+        verify: bool,
+        only_if_longer: bool,
+        load_recovery_env: F,
+    ) -> Result<(ChatHistoryIndexEntry, WriteMetrics), String>
+    where
+        F: FnOnce() -> Option<(Vec<Account>, PathBuf)>,
+    {
         validate_id(&record.id)?;
         if is_temporary_meta(&record.meta) {
             return Err("temporary conversations are not stored".into());
         }
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         ensure_dir(&self.dir)?;
-        let path = self.file_path(&record.id);
 
-        if let Ok(Some((existing, existing_len))) = self.read_file_raw(&path) {
-            if only_if_longer
-                && existing.turns.len() >= record.turns.len()
-                && (!existing.turns.is_empty() || record.turns.is_empty())
-                && (existing.session_id.is_some() || record.session_id.is_none())
-            {
-                let entry = index_entry_of(&existing, existing_len);
-                let mut index = self.load_or_rebuild_index()?;
-                if index.entries.get(&existing.id) != Some(&entry) {
-                    index.entries.insert(existing.id.clone(), entry.clone());
-                    self.save_index(&index)?;
+        let mut metrics = WriteMetrics::default();
+        let existing = match self.load_existing(&record.id) {
+            Ok(load) => load,
+            Err(_) => {
+                // Corrupt file or directory: quarantine aside (never delete!) and try transcript recovery.
+                metrics.quarantined = self.quarantine_corrupt(&record.id);
+                if let Some(session_id) = record.session_id.clone()
+                    && crate::conversations::is_session_id(&session_id)
+                    && let Some((accounts_list, home)) = load_recovery_env()
+                {
+                    let (agent, account, cwd) = infer_recovery_hints(&record);
+                    if let Some(source) = recovery::find_transcript(
+                        &accounts_list,
+                        &home,
+                        &agent,
+                        account.as_deref(),
+                        cwd.as_deref(),
+                        &session_id,
+                    ) && let Ok((past, next_byte, _)) = recovery::read_chunk(
+                        &source,
+                        &session_id,
+                        None,
+                        recovery::DEFAULT_CHUNK_BYTES,
+                    ) {
+                        let id_prefix = format!("rec-{:x}-", next_byte);
+                        let recovered_turns =
+                            recovery::past_to_turns(past, &source.agent, &source.account, &id_prefix);
+                        let (merged, added) =
+                            recovery::merge_recovered_turns(recovered_turns, record.turns);
+                        record.turns = merged;
+                        metrics.recovered_turns = added;
+                        record.recovered = Some(RecoveredState {
+                            session_id,
+                            byte_offset: next_byte,
+                            complete: next_byte == 0,
+                            transcript_path: Some(source.path.display().to_string()),
+                            agent: Some(source.agent),
+                        });
+                    }
                 }
-                return Ok(entry);
+                ExistingLoad::Missing
             }
-            if keep_prefix > 0 {
-                let take = keep_prefix.min(existing.turns.len());
-                let mut merged = Vec::with_capacity(take + record.turns.len());
-                merged.extend_from_slice(&existing.turns[..take]);
-                merged.extend(record.turns);
-                record.turns = merged;
-            }
-            if record.recovered.is_none()
-                && existing.session_id == record.session_id
-                && existing.session_id.is_some()
-            {
-                record.recovered = existing.recovered;
-            }
-        }
+        };
 
-        record.version = SCHEMA_VERSION;
         if record.updated_at == 0 {
             record.updated_at = now_ms();
         }
-        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-        write_atomic(&path, &bytes)?;
+
+        let (entry, final_meta) = match existing {
+            ExistingLoad::Missing => {
+                let mut meta = ConversationMeta::from_record(&record);
+                let meta_bytes = self.write_all_chunks(&record.id, &mut meta, &record.turns, &mut metrics)?;
+                (index_entry_of_meta(&meta, meta_bytes), meta)
+            }
+            ExistingLoad::Legacy(old, old_len) => {
+                // Upgrade legacy v1 single file cleanly while applying only_if_longer / anchor merge.
+                if only_if_longer {
+                    let old_first_at = old.turns.first().and_then(turn_time);
+                    let rec_last_at = record.turns.last().and_then(turn_time);
+                    let legacy_strictly_older = matches!((rec_last_at, old_first_at), (Some(rl), Some(of)) if rl < of);
+                    if !legacy_strictly_older
+                        && old.turns.len() >= record.turns.len()
+                        && (!old.turns.is_empty() || record.turns.is_empty())
+                        && (old.session_id.is_some() || record.session_id.is_none())
+                    {
+                        let entry = index_entry_of_legacy(&old, old_len);
+                        let index = self.ensure_index_loaded(&mut state)?;
+                        if index.entries.get(&old.id) != Some(&entry) {
+                            index.entries.insert(old.id.clone(), entry.clone());
+                            self.save_index_file(index)?;
+                            state.index_dirty = false;
+                        }
+                        return Ok((entry, metrics));
+                    }
+                    let merged = if legacy_strictly_older || record.turns.len() > old.turns.len() {
+                        merge_disjoint_or_overlapping(record.turns, old.turns)
+                    } else {
+                        merge_disjoint_or_overlapping(old.turns, record.turns)
+                    };
+                    if old.updated_at >= record.updated_at {
+                        if old.session_id.is_some() {
+                            record.session_id = old.session_id;
+                        }
+                        if old.usage.is_some() {
+                            record.usage = old.usage;
+                        }
+                        record.updated_at = old.updated_at;
+                    }
+                    if record.recovered.is_none()
+                        && old.session_id == record.session_id
+                        && old.session_id.is_some()
+                    {
+                        record.recovered = old.recovered;
+                    }
+                    record.turns = merged;
+                } else {
+                    let merged = merge_with_existing_vec(
+                        old.turns,
+                        record.turns,
+                        keep_prefix,
+                        base_first_turn_id,
+                    );
+                    if record.recovered.is_none()
+                        && old.session_id == record.session_id
+                        && old.session_id.is_some()
+                    {
+                        record.recovered = old.recovered;
+                    }
+                    record.turns = merged;
+                }
+                let mut meta = ConversationMeta::from_record(&record);
+                let meta_bytes = self.write_all_chunks(&record.id, &mut meta, &record.turns, &mut metrics)?;
+                (index_entry_of_meta(&meta, meta_bytes), meta)
+            }
+            ExistingLoad::Sharded(mut meta, meta_len) => {
+                let chat_dir = self.chat_dir(&record.id);
+                let existing_total = meta.total_turns();
+
+                if only_if_longer {
+                    let old_first_at = meta.first_turn_at();
+                    let rec_last_at = record.turns.last().and_then(turn_time);
+                    let legacy_strictly_older = matches!((rec_last_at, old_first_at), (Some(rl), Some(of)) if rl < of);
+
+                    if !legacy_strictly_older
+                        && existing_total >= record.turns.len()
+                        && (existing_total > 0 || record.turns.is_empty())
+                        && (meta.session_id.is_some() || record.session_id.is_none())
+                    {
+                        let entry = index_entry_of_meta(&meta, meta_len);
+                        let index = self.ensure_index_loaded(&mut state)?;
+                        if index.entries.get(&meta.id) != Some(&entry) {
+                            index.entries.insert(meta.id.clone(), entry.clone());
+                            self.save_index_file(index)?;
+                            state.index_dirty = false;
+                        }
+                        return Ok((entry, metrics));
+                    }
+
+                    // Merge race: live conversation wrote newer turn(s) before migration ran.
+                    let existing_turns = self.read_all_chunks_or_quarantine(&chat_dir, &meta, &mut metrics);
+                    let merged = match existing_turns {
+                        Ok(old_turns) => {
+                            if legacy_strictly_older || record.turns.len() > old_turns.len() {
+                                merge_disjoint_or_overlapping(record.turns, old_turns)
+                            } else {
+                                merge_disjoint_or_overlapping(old_turns, record.turns)
+                            }
+                        }
+                        Err(_) => {
+                            metrics.quarantined = self.quarantine_corrupt(&record.id);
+                            record.turns
+                        }
+                    };
+                    let keep_live_meta = meta.updated_at >= record.updated_at;
+                    let mut next_meta = if keep_live_meta {
+                        let mut m = meta.clone();
+                        if m.session_id.is_none() {
+                            m.session_id = record.session_id.clone();
+                        }
+                        m
+                    } else {
+                        let mut m = ConversationMeta::from_record(&record);
+                        m.next_chunk_id = meta.next_chunk_id;
+                        m.chunks = meta.chunks;
+                        if m.recovered.is_none()
+                            && meta.session_id == m.session_id
+                            && meta.session_id.is_some()
+                        {
+                            m.recovered = meta.recovered;
+                        }
+                        m
+                    };
+                    let meta_bytes = self.write_all_chunks(&record.id, &mut next_meta, &merged, &mut metrics)?;
+                    (index_entry_of_meta(&next_meta, meta_bytes), next_meta)
+                } else {
+                    // Normal sharded write: locate anchor in tail chunks so chunks 0..anchor are NEVER touched!
+                    match self.write_sharded_tail(
+                        &chat_dir,
+                        &mut meta,
+                        record,
+                        keep_prefix,
+                        base_first_turn_id,
+                        &mut metrics,
+                    ) {
+                        Ok((entry, updated_meta)) => (entry, updated_meta),
+                        Err((err, fallback_record)) => {
+                            if err.starts_with("corrupt history") {
+                                // A referenced chunk file was corrupt: quarantine the whole dir and recover!
+                                metrics.quarantined = self.quarantine_corrupt(&fallback_record.id);
+                                let mut rec = fallback_record;
+                                if let Some(session_id) = rec.session_id.clone()
+                                    && crate::conversations::is_session_id(&session_id)
+                                    && let Some((accounts_list, home)) = load_recovery_env()
+                                {
+                                    let (agent, account, cwd) = infer_recovery_hints(&rec);
+                                    if let Some(source) = recovery::find_transcript(
+                                        &accounts_list,
+                                        &home,
+                                        &agent,
+                                        account.as_deref(),
+                                        cwd.as_deref(),
+                                        &session_id,
+                                    ) && let Ok((past, next_byte, _)) = recovery::read_chunk(
+                                        &source,
+                                        &session_id,
+                                        None,
+                                        recovery::DEFAULT_CHUNK_BYTES,
+                                    ) {
+                                        let id_prefix = format!("rec-{:x}-", next_byte);
+                                        let recovered_turns = recovery::past_to_turns(
+                                            past,
+                                            &source.agent,
+                                            &source.account,
+                                            &id_prefix,
+                                        );
+                                        let (merged, added) = recovery::merge_recovered_turns(
+                                            recovered_turns,
+                                            rec.turns,
+                                        );
+                                        rec.turns = merged;
+                                        metrics.recovered_turns = added;
+                                        rec.recovered = Some(RecoveredState {
+                                            session_id,
+                                            byte_offset: next_byte,
+                                            complete: next_byte == 0,
+                                            transcript_path: Some(source.path.display().to_string()),
+                                            agent: Some(source.agent),
+                                        });
+                                    }
+                                }
+                                let mut fresh = ConversationMeta::from_record(&rec);
+                                let meta_bytes = self.write_all_chunks(
+                                    &rec.id,
+                                    &mut fresh,
+                                    &rec.turns,
+                                    &mut metrics,
+                                )?;
+                                (index_entry_of_meta(&fresh, meta_bytes), fresh)
+                            } else {
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+            }
+        };
 
         if verify {
-            let Some((back, _)) = self.read_file_raw(&path)? else {
-                return Err("verification failed: written history file missing".into());
+            let Some((back_meta, _)) = Self::read_meta_raw(&self.meta_path(&final_meta.id))? else {
+                return Err("verification failed: written history meta missing".into());
             };
-            if back.id != record.id
-                || back.turns.len() != record.turns.len()
-                || back.session_id != record.session_id
+            if back_meta.id != final_meta.id
+                || back_meta.total_turns() != final_meta.total_turns()
+                || back_meta.session_id != final_meta.session_id
             {
-                return Err("verification failed: written history file content mismatch".into());
+                return Err("verification failed: written history meta mismatch".into());
+            }
+            let chat_dir = self.chat_dir(&final_meta.id);
+            for chunk in &back_meta.chunks {
+                let turns = Self::read_chunk_raw(&chat_dir, chunk.id)?;
+                if turns.len() != chunk.count {
+                    return Err("verification failed: written history chunk count mismatch".into());
+                }
             }
         }
 
-        let entry = index_entry_of(&record, bytes.len() as u64);
-        let mut index = self.load_or_rebuild_index()?;
-        index.entries.insert(record.id.clone(), entry.clone());
-        self.save_index(&index)?;
-        Ok(entry)
+        let index_exists = self.index_path().exists();
+        let index = self.ensure_index_loaded(&mut state)?;
+        let need_index_write = verify
+            || !index_exists
+            || structural_meta_changed(index.entries.get(&entry.id), &entry);
+        index.entries.insert(entry.id.clone(), entry.clone());
+        if need_index_write {
+            self.save_index_file(index)?;
+            state.index_dirty = false;
+        } else {
+            state.index_dirty = true;
+        }
+        Ok((entry, metrics))
+    }
+
+    fn read_all_chunks_or_quarantine(
+        &self,
+        chat_dir: &Path,
+        meta: &ConversationMeta,
+        metrics: &mut WriteMetrics,
+    ) -> Result<Vec<Value>, String> {
+        let mut all = Vec::with_capacity(meta.total_turns());
+        for chunk in &meta.chunks {
+            metrics.chunks_read += 1;
+            let turns = Self::read_chunk_raw(chat_dir, chunk.id)?;
+            all.extend(turns);
+        }
+        Ok(all)
+    }
+
+    /// Updates an existing sharded conversation touching ONLY the tail chunk(s) at or after the anchor.
+    /// Chunks strictly before the anchor are never read or rewritten.
+    fn write_sharded_tail(
+        &self,
+        chat_dir: &Path,
+        meta: &mut ConversationMeta,
+        record: StoredConversation,
+        keep_prefix: usize,
+        base_first_turn_id: Option<&str>,
+        metrics: &mut WriteMetrics,
+    ) -> Result<(ChatHistoryIndexEntry, ConversationMeta), (String, StoredConversation)> {
+        let anchor_id: Option<String> = base_first_turn_id
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| record.turns.first().and_then(turn_id).map(str::to_string));
+
+        // 1. Scan chunks from the END backwards looking for `anchor_id`.
+        // In normal live chat, `anchor_id` is in the last 1-2 chunks, so earlier chunks are never read!
+        let mut found_anchor: Option<(usize, usize, Vec<Vec<Value>>)> = None;
+        let mut scanned_tail_chunks: Vec<(usize, Vec<Value>)> = Vec::new();
+        if let Some(aid) = anchor_id.as_deref() {
+            for c_idx in (0..meta.chunks.len()).rev() {
+                metrics.chunks_read += 1;
+                let turns = match Self::read_chunk_raw(chat_dir, meta.chunks[c_idx].id) {
+                    Ok(t) => t,
+                    Err(e) => return Err((e, record)),
+                };
+                if let Some(local_idx) = turns.iter().position(|t| turn_id(t) == Some(aid)) {
+                    let mut tail = Vec::with_capacity(scanned_tail_chunks.len() + 1);
+                    tail.push(turns);
+                    for (_, t) in scanned_tail_chunks.into_iter().rev() {
+                        tail.push(t);
+                    }
+                    found_anchor = Some((c_idx, local_idx, tail));
+                    break;
+                }
+                scanned_tail_chunks.push((c_idx, turns));
+            }
+        }
+
+        // Update metadata fields while preserving existing recovery cursor when session_id didn't change.
+        let keep_recovered = record.recovered.is_none()
+            && meta.session_id == record.session_id
+            && meta.session_id.is_some();
+        meta.version = SCHEMA_VERSION;
+        meta.kind = record.kind.clone();
+        meta.meta = record.meta.clone();
+        meta.session_id = record.session_id.clone();
+        meta.usage = record.usage.clone();
+        meta.owner = record.owner.clone();
+        meta.carry_over = record.carry_over;
+        meta.move_from = record.move_from.clone();
+        meta.cwd = record.cwd.clone();
+        if !keep_recovered {
+            meta.recovered = record.recovered.clone();
+        }
+        meta.updated_at = record.updated_at;
+
+        if let Some((anchor_chunk_idx, local_idx, mut loaded_tail)) = found_anchor {
+            // Chunks `0..anchor_chunk_idx` are untouched!
+            let anchor_chunk = loaded_tail.remove(0);
+            let mut prefix_in_anchor = anchor_chunk[..local_idx].to_vec();
+            let mut existing_tail = anchor_chunk[local_idx..].to_vec();
+            for extra_chunk in loaded_tail {
+                existing_tail.extend(extra_chunk);
+            }
+            let merged_tail = merge_tail_by_id(existing_tail, record.turns);
+            prefix_in_anchor.extend(merged_tail);
+
+            let old_tail_ids: Vec<u64> = meta.chunks[anchor_chunk_idx..].iter().map(|c| c.id).collect();
+            meta.chunks.truncate(anchor_chunk_idx);
+
+            // Copy-on-write: allocate fresh chunk IDs, commit `meta.json` atomically, then remove old tail chunks.
+            for slice in prefix_in_anchor.chunks(CHUNK_SIZE) {
+                let cid = meta.next_chunk_id;
+                meta.next_chunk_id += 1;
+                let cm = match Self::write_chunk_atomic(chat_dir, cid, slice) {
+                    Ok(cm) => cm,
+                    Err(e) => return Err((e, record_from_meta(meta))),
+                };
+                metrics.bytes_written = metrics.bytes_written.saturating_add(cm.byte_size);
+                metrics.chunks_written += 1;
+                meta.chunks.push(cm);
+            }
+            let meta_bytes = match Self::write_meta_atomic(chat_dir, meta) {
+                Ok(b) => b,
+                Err(e) => return Err((e, record_from_meta(meta))),
+            };
+            metrics.bytes_written = metrics.bytes_written.saturating_add(meta_bytes);
+            for old_id in old_tail_ids {
+                let _ = fs::remove_file(Self::chunk_path_in(chat_dir, old_id));
+            }
+            return Ok((index_entry_of_meta(meta, meta_bytes), meta.clone()));
+        }
+
+        // 2. Anchor not found: fast append if all incoming turns are strictly newer than disk's last turn!
+        let incoming_first_at = record.turns.first().and_then(turn_time);
+        let existing_last_at = meta.last_turn_at();
+        if !meta.chunks.is_empty()
+            && !record.turns.is_empty()
+            && matches!((incoming_first_at, existing_last_at), (Some(ifirst), Some(elast)) if ifirst > elast)
+        {
+            let last_idx = meta.chunks.len() - 1;
+            let last_id = meta.chunks[last_idx].id;
+            let mut combined = if let Some((_, cached)) = scanned_tail_chunks.into_iter().find(|(i, _)| *i == last_idx) {
+                cached
+            } else {
+                metrics.chunks_read += 1;
+                match Self::read_chunk_raw(chat_dir, last_id) {
+                    Ok(t) => t,
+                    Err(e) => return Err((e, record)),
+                }
+            };
+            combined.extend(record.turns);
+            meta.chunks.pop();
+            // Copy-on-write: write fresh chunk IDs before updating `meta.json`, then delete `last_id`.
+            for slice in combined.chunks(CHUNK_SIZE) {
+                let cid = meta.next_chunk_id;
+                meta.next_chunk_id += 1;
+                let cm = match Self::write_chunk_atomic(chat_dir, cid, slice) {
+                    Ok(cm) => cm,
+                    Err(e) => return Err((e, record_from_meta(meta))),
+                };
+                metrics.bytes_written = metrics.bytes_written.saturating_add(cm.byte_size);
+                metrics.chunks_written += 1;
+                meta.chunks.push(cm);
+            }
+            let meta_bytes = match Self::write_meta_atomic(chat_dir, meta) {
+                Ok(b) => b,
+                Err(e) => return Err((e, record_from_meta(meta))),
+            };
+            metrics.bytes_written = metrics.bytes_written.saturating_add(meta_bytes);
+            let _ = fs::remove_file(Self::chunk_path_in(chat_dir, last_id));
+            return Ok((index_entry_of_meta(meta, meta_bytes), meta.clone()));
+        }
+
+        // 3. Fallback: reconstruct full existing turns (reusing already-read chunks) and merge safely by ID.
+        let mut by_idx: BTreeMap<usize, Vec<Value>> = scanned_tail_chunks.into_iter().collect();
+        let mut all_existing = Vec::with_capacity(meta.total_turns());
+        for c_idx in 0..meta.chunks.len() {
+            let chunk_turns = match by_idx.remove(&c_idx) {
+                Some(t) => t,
+                None => {
+                    metrics.chunks_read += 1;
+                    match Self::read_chunk_raw(chat_dir, meta.chunks[c_idx].id) {
+                        Ok(t) => t,
+                        Err(e) => return Err((e, record)),
+                    }
+                }
+            };
+            all_existing.extend(chunk_turns);
+        }
+        let merged = merge_with_existing_vec(all_existing, record.turns, keep_prefix, base_first_turn_id);
+        let chat_id = meta.id.clone();
+        let meta_bytes = match self.write_all_chunks(&chat_id, meta, &merged, metrics) {
+            Ok(b) => b,
+            Err(e) => return Err((e, record_from_meta(meta))),
+        };
+        Ok((index_entry_of_meta(meta, meta_bytes), meta.clone()))
     }
 
     pub fn patch_meta(
@@ -543,18 +1532,26 @@ impl ChatHistory {
         patch: MetaPatch,
     ) -> Result<Option<ChatHistoryIndexEntry>, String> {
         validate_id(id)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let path = self.file_path(id);
-        let Some((mut record, _)) = self.read_file_raw(&path)? else {
-            return Ok(None);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = match self.load_existing(id)? {
+            ExistingLoad::Missing => return Ok(None),
+            ExistingLoad::Sharded(mut meta, _) => {
+                apply_patch_meta(&mut meta, patch)?;
+                let meta_bytes = Self::write_meta_atomic(&self.chat_dir(id), &meta)?;
+                index_entry_of_meta(&meta, meta_bytes)
+            }
+            ExistingLoad::Legacy(record, _) => {
+                let mut meta = ConversationMeta::from_record(&record);
+                apply_patch_meta(&mut meta, patch)?;
+                let mut metrics = WriteMetrics::default();
+                let meta_bytes = self.write_all_chunks(id, &mut meta, &record.turns, &mut metrics)?;
+                index_entry_of_meta(&meta, meta_bytes)
+            }
         };
-        apply_patch(&mut record, patch)?;
-        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-        write_atomic(&path, &bytes)?;
-        let entry = index_entry_of(&record, bytes.len() as u64);
-        let mut index = self.load_or_rebuild_index()?;
-        index.entries.insert(record.id.clone(), entry.clone());
-        self.save_index(&index)?;
+        let index = self.ensure_index_loaded(&mut state)?;
+        index.entries.insert(entry.id.clone(), entry.clone());
+        self.save_index_file(index)?;
+        state.index_dirty = false;
         Ok(Some(entry))
     }
 
@@ -567,52 +1564,90 @@ impl ChatHistory {
     ) -> Result<Option<ChatHistoryIndexEntry>, String> {
         validate_id(from_id)?;
         validate_id(to_id)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((mut record, _)) = self.read_file_raw(&self.file_path(from_id))? else {
-            return Ok(None);
-        };
-        record.id = to_id.to_string();
-        if !to_kind.is_empty() {
-            record.kind = to_kind.to_string();
-        }
-        if let Some(p) = patch {
-            apply_patch(&mut record, p)?;
-        } else {
-            record.updated_at = now_ms();
-        }
-        if is_temporary_meta(&record.meta) {
-            return Err("temporary conversations are not stored".into());
-        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         ensure_dir(&self.dir)?;
-        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-        write_atomic(&self.file_path(to_id), &bytes)?;
-        let entry = index_entry_of(&record, bytes.len() as u64);
-        let mut index = self.load_or_rebuild_index()?;
-        index.entries.insert(record.id.clone(), entry.clone());
-        self.save_index(&index)?;
+
+        let entry = match self.load_existing(from_id)? {
+            ExistingLoad::Missing => return Ok(None),
+            ExistingLoad::Sharded(mut meta, _) => {
+                meta.id = to_id.to_string();
+                if !to_kind.is_empty() {
+                    meta.kind = to_kind.to_string();
+                }
+                if let Some(p) = patch {
+                    apply_patch_meta(&mut meta, p)?;
+                } else {
+                    meta.updated_at = now_ms();
+                }
+                if is_temporary_meta(&meta.meta) {
+                    return Err("temporary conversations are not stored".into());
+                }
+                let src_dir = self.chat_dir(from_id);
+                let dst_dir = self.chat_dir(to_id);
+                ensure_dir(&dst_dir)?;
+                for chunk in &meta.chunks {
+                    let src_chunk = Self::chunk_path_in(&src_dir, chunk.id);
+                    let dst_chunk = Self::chunk_path_in(&dst_dir, chunk.id);
+                    fs::copy(&src_chunk, &dst_chunk).map_err(|e| e.to_string())?;
+                    set_file_private(&dst_chunk)?;
+                }
+                let meta_bytes = Self::write_meta_atomic(&dst_dir, &meta)?;
+                index_entry_of_meta(&meta, meta_bytes)
+            }
+            ExistingLoad::Legacy(mut record, _) => {
+                record.id = to_id.to_string();
+                if !to_kind.is_empty() {
+                    record.kind = to_kind.to_string();
+                }
+                let mut meta = ConversationMeta::from_record(&record);
+                if let Some(p) = patch {
+                    apply_patch_meta(&mut meta, p)?;
+                } else {
+                    meta.updated_at = now_ms();
+                }
+                if is_temporary_meta(&meta.meta) {
+                    return Err("temporary conversations are not stored".into());
+                }
+                let mut metrics = WriteMetrics::default();
+                let meta_bytes = self.write_all_chunks(to_id, &mut meta, &record.turns, &mut metrics)?;
+                index_entry_of_meta(&meta, meta_bytes)
+            }
+        };
+
+        let index = self.ensure_index_loaded(&mut state)?;
+        index.entries.insert(entry.id.clone(), entry.clone());
+        self.save_index_file(index)?;
+        state.index_dirty = false;
         Ok(Some(entry))
     }
 
     pub fn delete(&self, id: &str) -> Result<bool, String> {
         validate_id(id)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let path = self.file_path(id);
-        let removed_file = match fs::remove_file(&path) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let chat_dir = self.chat_dir(id);
+        let removed_dir = match fs::remove_dir_all(&chat_dir) {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
             Err(e) => return Err(e.to_string()),
         };
-        let mut index = self.load_or_rebuild_index()?;
+        let legacy = self.legacy_file_path(id);
+        let removed_legacy = match fs::remove_file(&legacy) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.to_string()),
+        };
+        let index = self.ensure_index_loaded(&mut state)?;
         let removed_idx = index.entries.remove(id).is_some();
-        if removed_idx {
-            self.save_index(&index)?;
+        if removed_idx || state.index_dirty {
+            self.save_index_file(index)?;
+            state.index_dirty = false;
         }
-        Ok(removed_file || removed_idx)
+        Ok(removed_dir || removed_legacy || removed_idx)
     }
 
     pub fn stats(&self, now: i64) -> Result<ChatHistoryStats, String> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let index = self.load_or_rebuild_index()?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let index = self.ensure_index_loaded(&mut state)?;
         let mut out = ChatHistoryStats::default();
         for entry in index.entries.values() {
             out.total_conversations += 1;
@@ -659,10 +1694,13 @@ impl ChatHistory {
         }
 
         let (existing_len, end_byte) = {
-            let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            let existing = self.read_file_raw(&self.file_path(&req.id))?.map(|(r, _)| r);
-            let len = existing.as_ref().map_or(0, |r| r.turns.len());
-            if let Some(rec) = existing.as_ref().and_then(|r| r.recovered.as_ref())
+            let _state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let (len, recovered) = match self.load_existing(&req.id)? {
+                ExistingLoad::Missing => (0, None),
+                ExistingLoad::Sharded(m, _) => (m.total_turns(), m.recovered),
+                ExistingLoad::Legacy(r, _) => (r.turns.len(), r.recovered),
+            };
+            if let Some(rec) = recovered
                 && rec.session_id == req.session_id
             {
                 if rec.complete {
@@ -692,7 +1730,6 @@ impl ChatHistory {
                     }
                     (len, Some(rec.byte_offset))
                 } else {
-                    // Initial recovery already ran once for this session_id; older chunks wait for scroll-up.
                     return Ok(RecoverResult {
                         prepended_turns: Vec::new(),
                         added_total: 0,
@@ -745,73 +1782,112 @@ impl ChatHistory {
         let id_prefix = format!("rec-{:x}-", next_byte);
         let chunk_turns = recovery::past_to_turns(past, &source.agent, &source.account, &id_prefix);
 
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         ensure_dir(&self.dir)?;
-        let path = self.file_path(&req.id);
-        let mut record = match self.read_file_raw(&path)? {
-            Some((r, _)) => r,
-            None => StoredConversation {
-                version: SCHEMA_VERSION,
-                id: req.id.clone(),
-                kind: if req.id.starts_with("bot:") {
-                    "bot".into()
-                } else if req.id.starts_with("seschat:") {
-                    "tile".into()
+        let chat_dir = self.chat_dir(&req.id);
+        ensure_dir(&chat_dir)?;
+
+        let (mut meta, prepended_all) = match self.load_existing(&req.id)? {
+            ExistingLoad::Missing => {
+                let mut m = ConversationMeta {
+                    version: SCHEMA_VERSION,
+                    id: req.id.clone(),
+                    kind: if req.id.starts_with("bot:") {
+                        "bot".into()
+                    } else if req.id.starts_with("seschat:") {
+                        "tile".into()
+                    } else {
+                        "loose".into()
+                    },
+                    meta: Value::Object(Default::default()),
+                    session_id: Some(req.session_id.clone()),
+                    usage: None,
+                    owner: None,
+                    carry_over: None,
+                    move_from: None,
+                    cwd: req.cwd.clone(),
+                    recovered: None,
+                    updated_at: now_ms(),
+                    next_chunk_id: 0,
+                    chunks: Vec::new(),
+                };
+                let mut new_chunks = Vec::new();
+                for slice in chunk_turns.chunks(CHUNK_SIZE) {
+                    let cid = m.next_chunk_id;
+                    m.next_chunk_id += 1;
+                    new_chunks.push(Self::write_chunk_atomic(&chat_dir, cid, slice)?);
+                }
+                m.chunks = new_chunks;
+                (m, chunk_turns)
+            }
+            ExistingLoad::Legacy(record, _) => {
+                if is_temporary_meta(&record.meta) {
+                    return Err("temporary conversations are not stored".into());
+                }
+                let (merged, added) = if req.older_chunk {
+                    let n = chunk_turns.len();
+                    let mut out = Vec::with_capacity(n + record.turns.len());
+                    out.extend(chunk_turns);
+                    out.extend(record.turns);
+                    (out, n)
                 } else {
-                    "loose".into()
-                },
-                meta: Value::Object(Default::default()),
-                session_id: Some(req.session_id.clone()),
-                usage: None,
-                turns: Vec::new(),
-                owner: None,
-                carry_over: None,
-                move_from: None,
-                cwd: req.cwd.clone(),
-                recovered: None,
-                updated_at: now_ms(),
-            },
+                    recovery::merge_recovered_turns(chunk_turns, record.turns)
+                };
+                let prepended = merged[..added].to_vec();
+                let mut m = ConversationMeta::from_record(&record);
+                let mut metrics = WriteMetrics::default();
+                let _ = self.write_all_chunks(&req.id, &mut m, &merged, &mut metrics)?;
+                (m, prepended)
+            }
+            ExistingLoad::Sharded(mut m, _) => {
+                if is_temporary_meta(&m.meta) {
+                    return Err("temporary conversations are not stored".into());
+                }
+                let to_prepend = if req.older_chunk || m.chunks.is_empty() {
+                    chunk_turns
+                } else {
+                    // Only read the very first chunk (<= 200 turns) to anchor deduplication without touching later chunks.
+                    let head_turns = Self::read_chunk_raw(&chat_dir, m.chunks[0].id)?;
+                    let (merged_head, added) = recovery::merge_recovered_turns(chunk_turns, head_turns);
+                    merged_head[..added].to_vec()
+                };
+                if !to_prepend.is_empty() {
+                    let mut new_chunks = Vec::new();
+                    for slice in to_prepend.chunks(CHUNK_SIZE) {
+                        let cid = m.next_chunk_id;
+                        m.next_chunk_id += 1;
+                        new_chunks.push(Self::write_chunk_atomic(&chat_dir, cid, slice)?);
+                    }
+                    new_chunks.extend(m.chunks);
+                    m.chunks = new_chunks;
+                }
+                (m, to_prepend)
+            }
         };
-        if is_temporary_meta(&record.meta) {
-            return Err("temporary conversations are not stored".into());
-        }
 
-        let added = if req.older_chunk {
-            let n = chunk_turns.len();
-            let mut merged = Vec::with_capacity(n + record.turns.len());
-            merged.extend(chunk_turns);
-            merged.extend(record.turns);
-            record.turns = merged;
-            n
-        } else {
-            let (merged, n) = recovery::merge_recovered_turns(chunk_turns, record.turns);
-            record.turns = merged;
-            n
-        };
-
-        record.recovered = Some(RecoveredState {
+        meta.recovered = Some(RecoveredState {
             session_id: req.session_id,
             byte_offset: next_byte,
             complete: next_byte == 0,
             transcript_path: Some(source.path.display().to_string()),
             agent: Some(source.agent),
         });
-        record.updated_at = now_ms();
+        meta.updated_at = now_ms();
+        let meta_bytes = Self::write_meta_atomic(&chat_dir, &meta)?;
+        let entry = index_entry_of_meta(&meta, meta_bytes);
+        let index = self.ensure_index_loaded(&mut state)?;
+        index.entries.insert(meta.id.clone(), entry);
+        self.save_index_file(index)?;
+        state.index_dirty = false;
 
-        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-        write_atomic(&path, &bytes)?;
-        let entry = index_entry_of(&record, bytes.len() as u64);
-        let mut index = self.load_or_rebuild_index()?;
-        index.entries.insert(record.id.clone(), entry);
-        self.save_index(&index)?;
-
+        let added = prepended_all.len();
         let limit = req.limit.unwrap_or(60).max(1);
         let slice_start = added.saturating_sub(limit);
-        let prepended_turns = record.turns[slice_start..added].to_vec();
+        let prepended_turns = prepended_all[slice_start..added].to_vec();
         Ok(RecoverResult {
             prepended_turns,
             added_total: added,
-            total_turns: record.turns.len(),
+            total_turns: meta.total_turns(),
             start_offset: slice_start,
             has_more_on_disk: slice_start > 0,
             has_more_in_transcript: next_byte > 0,
@@ -819,6 +1895,54 @@ impl ChatHistory {
             found_transcript: true,
         })
     }
+}
+
+fn record_from_meta(meta: &ConversationMeta) -> StoredConversation {
+    StoredConversation {
+        version: meta.version,
+        id: meta.id.clone(),
+        kind: meta.kind.clone(),
+        meta: meta.meta.clone(),
+        session_id: meta.session_id.clone(),
+        usage: meta.usage.clone(),
+        turns: Vec::new(),
+        owner: meta.owner.clone(),
+        carry_over: meta.carry_over,
+        move_from: meta.move_from.clone(),
+        cwd: meta.cwd.clone(),
+        recovered: meta.recovered.clone(),
+        updated_at: meta.updated_at,
+    }
+}
+
+fn merge_with_existing_vec(
+    existing: Vec<Value>,
+    incoming: Vec<Value>,
+    keep_prefix: usize,
+    base_first_turn_id: Option<&str>,
+) -> Vec<Value> {
+    if existing.is_empty() {
+        return incoming;
+    }
+    let anchor = base_first_turn_id
+        .filter(|s| !s.is_empty())
+        .or_else(|| incoming.first().and_then(turn_id));
+    if let Some(aid) = anchor
+        && let Some(pos) = existing.iter().position(|t| turn_id(t) == Some(aid))
+    {
+        let mut out = existing[..pos].to_vec();
+        let tail = existing[pos..].to_vec();
+        out.extend(merge_tail_by_id(tail, incoming));
+        return out;
+    }
+    if keep_prefix > 0 {
+        let take = keep_prefix.min(existing.len());
+        let mut out = existing[..take].to_vec();
+        let tail = existing[take..].to_vec();
+        out.extend(merge_tail_by_id(tail, incoming));
+        return out;
+    }
+    merge_disjoint_or_overlapping(existing, incoming)
 }
 
 fn check_write_access(label: &str) -> Result<(), String> {
@@ -872,16 +1996,24 @@ pub fn chat_history_write(
     history: State<ChatHistory>,
     record: StoredConversation,
     keep_prefix: Option<usize>,
+    base_first_turn_id: Option<String>,
     verify: Option<bool>,
     only_if_longer: Option<bool>,
 ) -> Result<ChatHistoryIndexEntry, String> {
     guard_webview(&webview)?;
-    history.write(
-        record,
-        keep_prefix.unwrap_or(0),
-        verify.unwrap_or(false),
-        only_if_longer.unwrap_or(false),
-    )
+    history
+        .write_internal(
+            record,
+            keep_prefix.unwrap_or(0),
+            base_first_turn_id.as_deref(),
+            verify.unwrap_or(false),
+            only_if_longer.unwrap_or(false),
+            || {
+                let home = env::home();
+                Some((accounts::list(&env::support_dir(), &home), home))
+            },
+        )
+        .map(|(entry, _)| entry)
 }
 
 /// Allowed while Desk is locked (only from `main` / `session-*`) so live agent session metadata updates persist.
@@ -974,48 +2106,224 @@ mod tests {
     fn writes_atomically_with_owner_only_permissions_and_paginates_without_turn_limit() {
         let dir = tempfile::tempdir().unwrap();
         let store = ChatHistory::new(dir.path());
-        let entry = store.write(sample("c1", 200), 0, true, false).unwrap();
-        assert_eq!(entry.turn_count, 200);
+        let entry = store.write(sample("c1", 250), 0, true, false).unwrap();
+        assert_eq!(entry.turn_count, 250);
         assert!(entry.byte_size > 0);
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let dmode = fs::metadata(store.dir()).unwrap().permissions().mode() & 0o777;
-            let fmode = fs::metadata(store.file_path("c1")).unwrap().permissions().mode() & 0o777;
+            let cdir_mode = fs::metadata(store.chat_dir("c1")).unwrap().permissions().mode() & 0o777;
+            let mmode = fs::metadata(store.meta_path("c1")).unwrap().permissions().mode() & 0o777;
+            let cmode = fs::metadata(ChatHistory::chunk_path_in(&store.chat_dir("c1"), 0))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(dmode, 0o700);
-            assert_eq!(fmode, 0o600);
+            assert_eq!(cdir_mode, 0o700);
+            assert_eq!(mmode, 0o600);
+            assert_eq!(cmode, 0o600);
         }
 
         let tail = store.read_page("c1", Some(30), None).unwrap().unwrap();
-        assert_eq!((tail.start_offset, tail.turns.len(), tail.total_turns, tail.has_more), (170, 30, 200, true));
-        assert_eq!(tail.turns[0]["id"], "t170");
-        assert_eq!(tail.turns[29]["id"], "t199");
+        assert_eq!(
+            (tail.start_offset, tail.turns.len(), tail.total_turns, tail.has_more),
+            (220, 30, 250, true)
+        );
+        assert_eq!(tail.turns[0]["id"], "t220");
+        assert_eq!(tail.turns[29]["id"], "t249");
 
-        let older = store.read_page("c1", Some(30), Some(tail.start_offset)).unwrap().unwrap();
-        assert_eq!((older.start_offset, older.turns.len(), older.has_more), (140, 30, true));
-        assert_eq!(older.turns[0]["id"], "t140");
-        assert_eq!(older.turns[29]["id"], "t169");
+        let older = store.read_page("c1", Some(40), Some(tail.start_offset)).unwrap().unwrap();
+        assert_eq!((older.start_offset, older.turns.len(), older.has_more), (180, 40, true));
+        assert_eq!(older.turns[0]["id"], "t180");
+        assert_eq!(older.turns[39]["id"], "t219");
     }
 
     #[test]
-    fn keep_prefix_preserves_unloaded_earlier_turns_on_save() {
+    fn keep_prefix_and_stale_prefix_anchor_merge_without_cutting_or_duplicating() {
         let dir = tempfile::tempdir().unwrap();
         let store = ChatHistory::new(dir.path());
         store.write(sample("c1", 100), 0, false, false).unwrap();
 
+        // Suppose another window or transcript recovery prepended turns onto disk so `t80` is now at
+        // index 80, while this window still holds stale `keep_prefix = 0` and `base_first_turn_id = "t80"`.
         let mut tail_only = sample("c1", 0);
         tail_only.turns = (80..102)
             .map(|i| json!({ "id": format!("t{i}"), "role": "user", "text": format!("msg {i}"), "at": 1000 + i as i64 }))
             .collect();
-        let updated = store.write(tail_only, 80, true, false).unwrap();
+        let (updated, _) = store
+            .write_with_anchor(tail_only, 0, Some("t80"), true, false, None)
+            .unwrap();
         assert_eq!(updated.turn_count, 102);
 
         let full = store.read_page("c1", None, None).unwrap().unwrap();
         assert_eq!(full.turns.len(), 102);
         assert_eq!(full.turns[0]["id"], "t0");
         assert_eq!(full.turns[79]["id"], "t79");
+        assert_eq!(full.turns[80]["id"], "t80");
         assert_eq!(full.turns[101]["id"], "t101");
+
+        // Concurrent append from a second window (`t102`) is preserved when first window saves `[t80..t101, t103]`.
+        let mut win_b = sample("c1", 0);
+        win_b.turns = vec![
+            json!({ "id": "t101", "role": "user", "text": "msg 101", "at": 1101 }),
+            json!({ "id": "t102", "role": "agent", "text": "from window B", "at": 1102 }),
+        ];
+        store
+            .write_with_anchor(win_b, 101, Some("t101"), false, false, None)
+            .unwrap();
+
+        let mut win_a = sample("c1", 0);
+        win_a.turns = vec![
+            json!({ "id": "t101", "role": "user", "text": "msg 101", "at": 1101 }),
+            json!({ "id": "t103", "role": "user", "text": "from window A", "at": 1103 }),
+        ];
+        store
+            .write_with_anchor(win_a, 101, Some("t101"), true, false, None)
+            .unwrap();
+
+        let merged = store.read_page("c1", None, None).unwrap().unwrap();
+        assert_eq!(merged.turns.len(), 104);
+        assert_eq!(merged.turns[102]["id"], "t102");
+        assert_eq!(merged.turns[103]["id"], "t103");
+    }
+
+    #[test]
+    fn appending_one_turn_to_5000_turn_chat_rewrites_only_last_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatHistory::new(dir.path());
+        // Seed 5,000 turns (25 chunks of 200 turns, ~250 bytes/turn ≈ 1.25 MB total).
+        let mut big = sample("manager-1", 0);
+        let body = "x".repeat(220);
+        big.turns = (0..5_000)
+            .map(|i| json!({ "id": format!("t{i}"), "role": if i % 2 == 0 { "user" } else { "agent" }, "text": format!("{body}-{i}"), "at": 10_000 + i as i64 }))
+            .collect();
+        let seeded = store.write(big, 0, false, false).unwrap();
+        assert_eq!(seeded.turn_count, 5_000);
+
+        // Append 1 new turn from a 60-turn UI window (t4940..t5000).
+        let mut tail = sample("manager-1", 0);
+        tail.turns = (4_940..=5_000)
+            .map(|i| json!({ "id": format!("t{i}"), "role": if i % 2 == 0 { "user" } else { "agent" }, "text": format!("{body}-{i}"), "at": 10_000 + i as i64 }))
+            .collect();
+        let (entry, metrics) = store
+            .write_with_anchor(tail, 4_940, Some("t4940"), false, false, None)
+            .unwrap();
+
+        assert_eq!(entry.turn_count, 5_001);
+        assert!(metrics.chunks_read <= 2, "expected <=2 chunks read, got {}", metrics.chunks_read);
+        assert!(metrics.chunks_written <= 2, "expected <=2 chunks written, got {}", metrics.chunks_written);
+        assert!(
+            metrics.bytes_written < 256 * 1024,
+            "expected <256 KB written for 1 turn in 5000-turn chat, got {} bytes",
+            metrics.bytes_written
+        );
+        let page = store.read_page("manager-1", Some(3), None).unwrap().unwrap();
+        assert_eq!(page.total_turns, 5_001);
+        assert_eq!(page.turns[2]["id"], "t5000");
+    }
+
+    #[test]
+    fn corrupt_existing_file_is_quarantined_and_recovered_from_transcript_instead_of_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatHistory::new(dir.path());
+        let sid = "0f096eef-0a11-4750-93d4-7f09562dc824";
+
+        // Prepare a mock Claude transcript with 2 earlier turns.
+        let claude_dir = dir.path().join("claude-cfg");
+        let proj = crate::conversations::folder(&claude_dir.join("projects"), Path::new("/proj"));
+        fs::create_dir_all(&proj).unwrap();
+        let transcript = proj.join(format!("{sid}.jsonl"));
+        let line_u = json!({
+            "type": "user",
+            "uuid": "u1",
+            "sessionId": sid,
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": { "role": "user", "content": "Stare pytanie 1" }
+        });
+        let line_a = json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "sessionId": sid,
+            "timestamp": "2026-01-01T00:00:02Z",
+            "message": { "model": "claude-opus-5-6", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Stara odpowiedź 1" }] }
+        });
+        fs::write(&transcript, format!("{line_u}\n{line_a}\n")).unwrap();
+        let acc = Account {
+            id: "claude-default".into(),
+            agent: "claude".into(),
+            name: "Claude".into(),
+            dir: claude_dir.display().to_string(),
+            is_default: true,
+            builtin: true,
+            api_provider: None,
+            api_model: None,
+        };
+
+        // Write a corrupt legacy history file on disk.
+        ensure_dir(store.dir()).unwrap();
+        let corrupt_path = store.legacy_file_path("c-broken");
+        fs::write(&corrupt_path, b"{not valid json!!!").unwrap();
+
+        let mut incoming = sample("c-broken", 0);
+        incoming.session_id = Some(sid.into());
+        incoming.cwd = Some("/proj".into());
+        incoming.owner = Some(json!({ "agent": "claude", "account": "claude-default" }));
+        incoming.turns = vec![json!({ "id": "live-1", "role": "user", "text": "Nowa wiadomość", "at": 1_800_000_000_000i64 })];
+
+        let (entry, metrics) = store
+            .write_with_anchor(
+                incoming,
+                0,
+                Some("live-1"),
+                true,
+                false,
+                Some((&[acc], dir.path())),
+            )
+            .unwrap();
+
+        // Corrupt file must be preserved under a `.corrupt-` quarantine name, never deleted!
+        let quarantined = metrics.quarantined.expect("corrupt file must be quarantined");
+        assert!(quarantined.exists());
+        assert_eq!(fs::read(&quarantined).unwrap(), b"{not valid json!!!");
+        assert!(!corrupt_path.exists());
+
+        // Earlier turns from the agent transcript were recovered before the live turn.
+        assert_eq!(metrics.recovered_turns, 2);
+        assert_eq!(entry.turn_count, 3);
+        let page = store.read_page("c-broken", None, None).unwrap().unwrap();
+        assert_eq!(page.turns[0]["text"], "Stare pytanie 1");
+        assert_eq!(page.turns[2]["text"], "Nowa wiadomość");
+
+        // Quarantine backup must never appear in `list()`.
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "c-broken");
+    }
+
+    #[test]
+    fn migration_race_merges_12_legacy_turns_with_1_live_turn_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatHistory::new(dir.path());
+
+        // Live session wrote turn #13 (newer timestamp) before migration finished copying 12 legacy turns.
+        let mut live = sample("c-race", 0);
+        live.updated_at = 5_000;
+        live.turns = vec![json!({ "id": "t12", "role": "user", "text": "msg 12", "at": 5_000 })];
+        store.write(live, 0, false, false).unwrap();
+
+        let mut legacy = sample("c-race", 12);
+        legacy.updated_at = 1_011;
+        let entry = store.write(legacy, 0, true, true).unwrap();
+        assert_eq!(entry.turn_count, 13);
+
+        let full = store.read_page("c-race", None, None).unwrap().unwrap();
+        assert_eq!(full.turns.len(), 13);
+        assert_eq!(full.turns[0]["id"], "t0");
+        assert_eq!(full.turns[11]["id"], "t11");
+        assert_eq!(full.turns[12]["id"], "t12");
     }
 
     #[test]
@@ -1025,12 +2333,12 @@ mod tests {
         let mut temp = sample("tmp-1", 4);
         temp.meta = json!({ "title": "Temp", "temporary": true });
         assert!(store.write(temp, 0, false, false).is_err());
-        assert!(!store.file_path("tmp-1").exists());
+        assert!(!store.chat_dir("tmp-1").exists());
 
         store.write(sample("c1", 4), 0, false, false).unwrap();
-        assert!(store.file_path("c1").exists());
+        assert!(store.chat_dir("c1").exists());
         assert!(store.delete("c1").unwrap());
-        assert!(!store.file_path("c1").exists());
+        assert!(!store.chat_dir("c1").exists());
         assert!(store.list().unwrap().is_empty());
     }
 
@@ -1038,7 +2346,7 @@ mod tests {
     fn copy_and_patch_meta_preserve_full_turns_without_loading_them_in_js() {
         let dir = tempfile::tempdir().unwrap();
         let store = ChatHistory::new(dir.path());
-        store.write(sample("seschat:a", 120), 0, false, false).unwrap();
+        store.write(sample("seschat:a", 240), 0, false, false).unwrap();
         store
             .patch_meta(
                 "seschat:a",
@@ -1056,7 +2364,7 @@ mod tests {
             .copy("closed:r1:a", "seschat:b", "tile", None)
             .unwrap();
         let restored = store.read_page("seschat:b", None, None).unwrap().unwrap();
-        assert_eq!(restored.turns.len(), 120);
+        assert_eq!(restored.turns.len(), 240);
         assert_eq!(
             restored.session_id.as_deref(),
             Some("18f4a809-bf1a-49c3-b7a3-ccbc13fbcd9f")
@@ -1116,6 +2424,6 @@ mod tests {
         assert_eq!(st.total_conversations, 2);
         assert_eq!(st.older_than_180d_count, 1);
         assert_eq!(st.older_than_30d_count, 1);
-        assert!(store.file_path("old").exists());
+        assert!(store.chat_dir("old").exists());
     }
 }

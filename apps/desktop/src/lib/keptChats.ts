@@ -731,7 +731,7 @@ export class KeptChats {
       const prefix = this.diskPrefix.get(id) ?? 0;
       const stored = buildStoredConversation(id, "tile", p);
       // Persist latest turns to `id` (preserving prefix), then copy full file to `closedId`.
-      void this.writer!.writeNow(id, stored, { keepPrefix: prefix })
+      void this.writer!.writeNow(id, stored, { keepPrefix: prefix, baseFirstTurnId: stored.turns[0]?.id })
         .then(() => this.history!.copy(id, closedId, "closed"))
         .catch(() => {});
       return JSON.stringify({ ...p, turns: [], historyId: closedId });
@@ -882,15 +882,28 @@ export class KeptChats {
       () => {
         const cur = this.store.get(id);
         if (!cur || cur.meta.temporary || !cur.chat.turns.length) return null;
+        const p = packed(cur, this.store);
+        const legacy = this.readLegacy(id);
+        // Race guard: if legacy localStorage still holds unmigrated earlier turns while this chat is
+        // already writing a new turn, merge them ahead of the live turns so nothing is ever lost.
+        const mergedTurns = legacy?.turns.length ? mergeLegacyPrefix(keptTurns(legacy.turns), p.turns) : p.turns;
+        const record = buildStoredConversation(id, kind, { ...p, turns: mergedTurns });
         return {
-          record: buildStoredConversation(id, kind, packed(cur, this.store)),
+          record,
           keepPrefix: this.diskPrefix.get(id) ?? 0,
+          baseFirstTurnId: record.turns[0]?.id,
         };
       },
       (entry) => {
         this.index.set(id, entry);
         this.records.set(id, entryToRecord(entry));
         writeLocalIndex(this.storage, this.index);
+        // Once verified on disk with all turns merged, legacy localStorage copy is safely retired.
+        try {
+          if (this.storage?.getItem(PREFIX + id) !== null && entry.turnCount >= (this.readLegacy(id)?.turns.length ?? 0)) {
+            this.storage?.removeItem(PREFIX + id);
+          }
+        } catch { /* ignore */ }
       },
     );
   }
@@ -1066,6 +1079,15 @@ function shellSignature(turns: readonly Turn[]): string {
     .filter((turn) => turn.role === "shell")
     .map((turn) => (turn.status === "running" ? `${turn.id}:r` : `${turn.id}:${turn.status}:${turn.delivered ? 1 : 0}:${turn.endedAt ?? 0}`))
     .join(",");
+}
+
+function mergeLegacyPrefix(legacyTurns: Turn[], liveTurns: Turn[]): Turn[] {
+  if (!legacyTurns.length) return liveTurns;
+  if (!liveTurns.length) return legacyTurns;
+  const liveIds = new Set(liveTurns.map((t) => t.id).filter(Boolean));
+  const missing = legacyTurns.filter((t) => !t.id || !liveIds.has(t.id));
+  if (!missing.length) return liveTurns;
+  return [...missing, ...liveTurns];
 }
 
 function buildStoredConversation(id: string, kind: "loose" | "tile" | "closed", stored: Stored): StoredConversation {

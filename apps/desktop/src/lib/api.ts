@@ -1875,11 +1875,12 @@ export const api = {
     isTauriRuntime() ? invoke("chat_history_read", { id, limit: opts?.limit ?? null, before: opts?.before ?? null }) : Promise.resolve(null),
   chatHistoryWrite: (
     record: import("./chatHistory").StoredConversation,
-    opts?: { keepPrefix?: number; verify?: boolean; onlyIfLonger?: boolean },
+    opts?: { keepPrefix?: number; baseFirstTurnId?: string; verify?: boolean; onlyIfLonger?: boolean },
   ): Promise<import("./chatHistory").ChatHistoryIndexEntry> =>
     invoke("chat_history_write", {
       record,
       keepPrefix: opts?.keepPrefix ?? null,
+      baseFirstTurnId: opts?.baseFirstTurnId ?? null,
       verify: opts?.verify ?? null,
       onlyIfLonger: opts?.onlyIfLonger ?? null,
     }),
