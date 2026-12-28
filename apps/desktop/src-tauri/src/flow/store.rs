@@ -42,10 +42,10 @@ pub struct FlowView {
     /// The hour it starts at by itself.
     pub plan: Option<PlanView>,
     /// Swarm agents currently ask for file-edit / test permissions; the card offers a one-run opt-in.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_auto_approve: bool,
     /// Project is not yet trusted by at least one swarm agent; the card asks once before starting.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_trust: bool,
 }
 
