@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-hold"
+description = "Enables the peers_hold command without any pre-configured scope."
+commands.allow = ["peers_hold"]
+
+[[permission]]
+identifier = "deny-peers-hold"
+description = "Denies the peers_hold command without any pre-configured scope."
+commands.deny = ["peers_hold"]

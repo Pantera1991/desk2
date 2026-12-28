@@ -16,6 +16,7 @@
 //! `pair`. Nothing is exposed until the user starts remote access.
 
 use crate::evening::Silence;
+use crate::peer::{DeviceKind, link::Links};
 use base64::Engine;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
@@ -40,6 +41,8 @@ const MAX_TEXT: usize = 8 * 1024;
 const ROUTE_POLL: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_STREAMS: usize = 16;
 const MAX_MEMORY_BUDGET: usize = 4 * 1024 * 1024;
+/// How long one `LinkWait` is held; the other side asks again.
+const LINK_WAIT: Duration = Duration::from_secs(20);
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const STREAM_STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -340,6 +343,16 @@ pub enum Request {
     KeepRights { rights: crate::phone::Rights },
     /// Everything beyond the terminals and approvals: see `phone.rs`.
     Do { action: crate::phone::Action },
+    /// Another computer with a code asks to work with this one (`peer/link.rs`). Nothing is paired by it: the person here is
+    /// asked first. `seal`: of the number that `LinkOpen` brings. Answers this side's number. An older Desk does not know it.
+    Link { token: String, name: String, os: DeskOs, seal: String },
+    LinkOpen { number: String },
+    /// Waits for the answer of the person: `{ say }`, see `link::Say`.
+    LinkWait,
+    /// A paired computer takes itself off the list.
+    Leave,
+    /// What a paired computer asks for: see `peer/mod.rs`.
+    Peer { ask: crate::peer::Ask },
     ListSessions,
     DeskInfo,
     ReadLines { slug: String, lines: u32 },
@@ -1156,6 +1169,15 @@ pub trait Bridge: Send + Sync {
     fn silence(&self) -> Silence {
         Silence::default()
     }
+
+    /// A paired computer asks for something that needs this Desk (`peer/host.rs`). `alive`: false once its right was taken
+    /// away meanwhile, so that nothing waits for it any more.
+    fn peer(&self, _node: &str, _ask: crate::peer::Ask, _alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
+        Err("not available".into())
+    }
+
+    /// Another computer asks to be paired, or its question is over.
+    fn link_changed(&self) {}
 }
 
 // ----------------------------------------------------------- device store ----
@@ -1173,16 +1195,19 @@ pub struct Device {
     /// What else it may do. None: paired before these rights existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rights: Option<crate::phone::Rights>,
+    /// A computer has its own, shorter list of requests and never more than its rights (`peer::DeviceKind::within`).
+    #[serde(default, skip_serializing_if = "DeviceKind::is_phone")]
+    pub kind: DeviceKind,
 }
 
 impl Device {
     /// `terminal_access` stays the switch for sessions. It used to cover approvals too,
     /// and for a device paired back then it still does.
     pub fn rights(&self) -> crate::phone::Rights {
-        crate::phone::Rights {
+        self.kind.within(crate::phone::Rights {
             sessions: self.terminal_access,
             ..self.rights.unwrap_or(crate::phone::Rights { approvals: self.terminal_access, ..Default::default() })
-        }
+        })
     }
 }
 
@@ -1252,6 +1277,10 @@ impl DeviceStore {
     }
 
     pub fn add_with(&mut self, name: &str, node_id: &str, now: u64, rights: Option<crate::phone::Rights>) -> Result<(), String> {
+        self.add_device(name, node_id, now, rights, DeviceKind::Phone)
+    }
+
+    pub fn add_device(&mut self, name: &str, node_id: &str, now: u64, rights: Option<crate::phone::Rights>, kind: DeviceKind) -> Result<(), String> {
         let mut next = self.devices.clone();
         next.retain(|d| d.node_id != node_id);
         next.push(Device {
@@ -1261,6 +1290,7 @@ impl DeviceStore {
             last_seen: now,
             terminal_access: rights.is_some_and(|r| r.sessions),
             rights,
+            kind,
         });
         save_devices(&self.path, &next)?;
         self.devices = next;
@@ -1271,11 +1301,16 @@ impl DeviceStore {
         self.devices.iter().find(|d| d.node_id == node_id).map(Device::rights).unwrap_or_default()
     }
 
+    pub fn kind(&self, node_id: &str) -> DeviceKind {
+        self.devices.iter().find(|d| d.node_id == node_id).map(|d| d.kind).unwrap_or_default()
+    }
+
     pub fn set_rights(&mut self, node_id: &str, rights: crate::phone::Rights) -> Result<bool, String> {
         let Some(idx) = self.devices.iter().position(|d| d.node_id == node_id) else {
             return Ok(false);
         };
         let mut next = self.devices.clone();
+        let rights = next[idx].kind.within(rights);
         next[idx].terminal_access = rights.sessions;
         next[idx].rights = Some(rights);
         save_devices(&self.path, &next)?;
@@ -1379,6 +1414,9 @@ pub struct PairingPayload {
     /// Shown on the phone before it connects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Left out for a phone.
+    #[serde(default, rename = "for", skip_serializing_if = "DeviceKind::is_phone")]
+    pub kind: DeviceKind,
 }
 
 const PAYLOAD_PREFIX: &str = "desk://pair/";
@@ -1521,6 +1559,12 @@ pub struct Core {
     store: Mutex<DeviceStore>,
     pub push: crate::remote_delivery::PushStore,
     tokens: Mutex<PairingTokens>,
+    /// The code for another computer. Apart from the one for a phone, which the settings page renews by itself: a code
+    /// that only lets one ask must not pair, and the other way round.
+    computer_tokens: Mutex<PairingTokens>,
+    links: Links,
+    /// The key by which the others know this computer; it is a part of the signs that two computers compare.
+    node: Mutex<String>,
     bridge: Arc<dyn Bridge>,
     routes: Mutex<HashMap<String, RouteInfo>>,
     on_status: StatusSink,
@@ -1560,6 +1604,9 @@ impl Core {
             silence: bridge.silence(),
             store: Mutex::new(store),
             tokens: Mutex::new(PairingTokens::default()),
+            computer_tokens: Mutex::new(PairingTokens::default()),
+            links: Links::default(),
+            node: Mutex::new(String::new()),
             bridge,
             routes: Mutex::new(HashMap::new()),
             on_status,
@@ -1766,7 +1813,7 @@ impl Core {
                 return false;
             }
             let mut queues = self.bot_replies.lock().unwrap();
-            for device in devices {
+            for device in devices.iter().filter(|d| d.kind.is_phone()) {
                 let queue = queues.entry(device.node_id.clone()).or_default();
                 queue.retain(|r| r.id != reply.id && reply.ts.saturating_sub(r.ts) < BOT_REPLY_TTL_SECS);
                 queue.push(reply.clone());
@@ -1805,6 +1852,9 @@ impl Core {
     pub fn shutdown(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         *self.tokens.lock().unwrap() = PairingTokens::default();
+        *self.computer_tokens.lock().unwrap() = PairingTokens::default();
+        self.links.clear();
+        self.bridge.link_changed();
         let ids: Vec<String> = {
             let mut calls = self.calls.lock().unwrap();
             calls.drain().map(|(id, _)| id).collect()
@@ -1879,6 +1929,61 @@ impl Core {
 
     pub fn issue_token(&self, now: u64) -> (String, u64) {
         self.tokens.lock().unwrap().issue(now)
+    }
+
+    /// A code with which another computer may only ask.
+    pub fn issue_computer_token(&self, now: u64) -> (String, u64) {
+        self.computer_tokens.lock().unwrap().issue(now)
+    }
+
+    pub fn link_view(&self, now: u64) -> Option<crate::peer::link::View> {
+        self.links.view(now)
+    }
+
+    /// The person at this computer answered the question `id`. False: it is not there any more.
+    pub fn link_answer(&self, id: &str, rights: Option<crate::phone::Rights>, now: u64) -> Result<bool, String> {
+        let mut paired = None;
+        let done = self.links.answer(id, rights.is_some(), now, |peer, name| {
+            self.store.lock().unwrap().add_device(name, peer, now, rights.map(crate::peer::link::given), DeviceKind::Computer)?;
+            paired = Some(peer.to_string());
+            Ok(())
+        });
+        if let Some(peer) = paired {
+            // What an earlier pairing of the same computer began ends here.
+            self.invalidate(&peer);
+            let _ = self.push.revoke(&peer);
+            self.publish();
+        }
+        self.bridge.link_changed();
+        done
+    }
+
+    /// The requests of a computer that is not paired yet: they can only lead to the question.
+    fn link(&self, peer: &str, req: &Request, now: u64) -> Option<Response> {
+        let done = |data| Response::Done { data };
+        Some(match req {
+            Request::Link { token, name, os, seal } => {
+                if !self.computer_tokens.lock().unwrap().redeem(token, now) {
+                    return Some(error("token", "pairing code is wrong, spent or expired"));
+                }
+                let number = self.links.begin(peer, name, *os, token, seal, now);
+                done(serde_json::json!({ "number": number, "name": self.bridge.desk_info().name, "os": host_os() }))
+            }
+            Request::LinkOpen { number } => {
+                let works = self.node.lock().unwrap().clone();
+                let opened = self.links.open(&works, peer, number, now);
+                self.bridge.link_changed();
+                match opened {
+                    Ok(()) => done(serde_json::json!({})),
+                    Err(e) => error("link", e),
+                }
+            }
+            Request::LinkWait => match self.links.wait(peer, LINK_WAIT, self::now) {
+                Some(say) => done(serde_json::json!({ "say": say })),
+                None => error("link", "the question is not there any more"),
+            },
+            _ => return None,
+        })
     }
 
     pub fn status(&self) -> Vec<DeviceStatus> {
@@ -1978,6 +2083,9 @@ impl Core {
             Request::Connect { token, name, rights } => Some((token, name, Some(*rights))),
             _ => None,
         };
+        if let Some(answer) = self.link(peer, &req, now) {
+            return answer;
+        }
         if let Some((token, name, rights)) = pairing {
             if !self.tokens.lock().unwrap().redeem(token, now) {
                 return error("token", "pairing code is wrong, spent or expired");
@@ -1994,16 +2102,60 @@ impl Core {
         }
         // Taken before the rights are read: a right withdrawn in between voids the result.
         let epoch = self.generation(peer);
-        let rights = {
+        let (rights, kind) = {
             let mut store = self.store.lock().unwrap();
             if !store.touch(peer, now) {
                 return error("unauthorized", "device is not paired");
             }
-            store.rights(peer)
+            (store.rights(peer), store.kind(peer))
         };
+        // Each kind has its own list. A computer gets nothing from the one of the phones but the words about this Desk.
+        let own = match &req {
+            Request::Peer { .. } | Request::Leave => kind == DeviceKind::Computer,
+            Request::Do { action: crate::phone::Action::Computer } => true,
+            _ => kind == DeviceKind::Phone,
+        };
+        if !own {
+            return error("forbidden", "this device cannot ask for that");
+        }
         let terminal_access = rights.sessions;
         match req {
-            Request::Pair { .. } | Request::Connect { .. } => unreachable!(),
+            Request::Pair { .. } | Request::Connect { .. } | Request::Link { .. } | Request::LinkOpen { .. } | Request::LinkWait => unreachable!(),
+            Request::Leave => match self.revoke(peer) {
+                Ok(_) => Response::Done { data: serde_json::json!({}) },
+                Err(e) => error("internal", e),
+            },
+            Request::Peer { ask } => {
+                if !rights.allows(ask.right()) {
+                    return error("forbidden", "this computer does not have the right to do this");
+                }
+                if let Err(e) = ask.check() {
+                    return error("bad_request", e);
+                }
+                if self.bridge.locked() {
+                    return locked_error();
+                }
+                let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
+                let notices = matches!(ask, crate::peer::Ask::Notices { .. });
+                let result = self.bridge.peer(peer, ask, &alive);
+                // The answer may have been held for long: whoever lost the right meanwhile gets nothing.
+                if !alive() {
+                    return error("forbidden", "the right to do this was withdrawn");
+                }
+                if self.bridge.locked() {
+                    return locked_error();
+                }
+                match result {
+                    Ok(mut data) => {
+                        if notices {
+                            crate::phone::Action::keep_within(rights, &mut data);
+                        }
+                        Response::Done { data }
+                    }
+                    Err(e) if e == "stale" => error("stale", "this was already answered"),
+                    Err(e) => error("action", e),
+                }
+            }
             Request::KeepRights { rights: wanted } => {
                 let mut kept = wanted;
                 match self.change_rights(peer, |now| {
@@ -2384,11 +2536,7 @@ impl Handler {
         let core = self.core.clone();
         tokio::spawn(async move {
             loop {
-                let route = conn.paths().iter().find(|p| p.is_selected()).map(|p| RouteInfo {
-                    kind: classify(p.remote_addr()),
-                    latency_ms: p.rtt().as_millis().min(u32::MAX as u128) as u32,
-                });
-                core.set_route(&peer, route);
+                core.set_route(&peer, route_of(&conn));
                 tokio::select! {
                     _ = conn.closed() => break,
                     _ = tokio::time::sleep(ROUTE_POLL) => {}
@@ -2552,6 +2700,14 @@ impl ProtocolHandler for Handler {
     }
 }
 
+/// The path that the connection uses now.
+pub(crate) fn route_of(conn: &Connection) -> Option<RouteInfo> {
+    conn.paths().iter().find(|p| p.is_selected()).map(|p| RouteInfo {
+        kind: classify(p.remote_addr()),
+        latency_ms: p.rtt().as_millis().min(u32::MAX as u128) as u32,
+    })
+}
+
 /// One request on a fresh stream (what the phone does).
 pub async fn call(conn: &Connection, req: &Request) -> Result<Response, String> {
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
@@ -2572,6 +2728,7 @@ impl Remote {
     /// Serves `core` on an already bound endpoint.
     pub fn serve(endpoint: Endpoint, core: Arc<Core>) -> Self {
         core.resume();
+        *core.node.lock().unwrap() = endpoint.id().to_string();
         let handler = Handler {
             core: core.clone(),
             stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_STREAMS)),
@@ -2628,13 +2785,14 @@ impl Remote {
         let _ = tokio::time::timeout(limit, self.endpoint.online()).await;
     }
 
-    pub fn payload(&self, token: String) -> PairingPayload {
+    pub fn payload(&self, token: String, kind: DeviceKind) -> PairingPayload {
         PairingPayload {
             v: 1,
             node: self.node_id(),
             relay: self.relay_url(),
             token,
             name: Some(crate::computer_name()).filter(|n| !n.is_empty()),
+            kind,
         }
     }
 
@@ -3045,14 +3203,17 @@ impl RemoteState {
 
     /// A fresh one-time code. Starts remote access, but not when the owner switched it off:
     /// the settings page asks for a code by itself.
-    pub async fn pairing(&self) -> Result<PairingInfo, String> {
+    pub async fn pairing(&self, kind: DeviceKind) -> Result<PairingInfo, String> {
         let mut running = self.running.lock().await;
         self.start_in(&mut running).await?;
         let remote = running.as_ref().ok_or("remote access is not running")?;
         remote.wait_online(Duration::from_secs(5)).await;
-        let (token, expires_at) = self.core.issue_token(now());
+        let (token, expires_at) = match kind {
+            DeviceKind::Phone => self.core.issue_token(now()),
+            DeviceKind::Computer => self.core.issue_computer_token(now()),
+        };
         Ok(PairingInfo {
-            payload: encode_payload(&remote.payload(token)),
+            payload: encode_payload(&remote.payload(token, kind)),
             expires_at,
         })
     }
@@ -3094,7 +3255,7 @@ impl RemoteState {
     }
 
     fn push_targets(&self) -> Vec<(String, u64, crate::remote_delivery::May)> {
-        self.devices().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect()
+        self.devices().into_iter().filter(|d| d.device.kind.is_phone()).map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect()
     }
 
     pub fn test_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
@@ -3104,6 +3265,8 @@ impl RemoteState {
         let old = self.core.old_androids();
         self.core.push.test(&self.push_targets(), old as u32, now(), TEST_WAIT, sender)
     }
+
+    pub fn core(&self) -> &Arc<Core> { &self.core }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
         self.core.status()
@@ -3702,6 +3865,7 @@ mod tests {
             relay: Some("https://relay.example.com/".into()),
             token: "t".into(),
             name: Some("Studio Łukasza".into()),
+            kind: DeviceKind::Phone,
         };
         let s = encode_payload(&p);
         assert!(s.starts_with("desk://pair/"));
@@ -4135,7 +4299,7 @@ mod tests {
         assert!(!after_restart.resumes());
         // Neither a late attempt to come back nor the settings page undoes the switch.
         assert!(after_restart.resume().await && !after_restart.info().await.running);
-        assert!(after_restart.pairing().await.is_err() && !after_restart.info().await.running);
+        assert!(after_restart.pairing(DeviceKind::Phone).await.is_err() && !after_restart.info().await.running);
     }
 
     #[test]

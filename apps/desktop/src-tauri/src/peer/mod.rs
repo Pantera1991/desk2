@@ -1,11 +1,18 @@
 //! Another computer with Desk that works with this one ("Twoje komputery"). It has a list of requests of its own,
 //! `Ask`, and nothing beside it: no screen, no mouse, no power, no unlocking, no clipboard and no command of the window.
-//! `remote.rs` checks the right, the lock and that the computer is still paired. The page's half of the agreement is `packages/protocol/src/peer.ts`.
+//! `remote.rs` checks the right, the lock and that the computer is still paired; `host.rs` carries a request out and
+//! `client.rs` is the side that asks. The page's half of the agreement is `packages/protocol/src/peer.ts`.
 
 use crate::phone::{Right, Rights};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+pub mod client;
+pub mod host;
+pub mod link;
+#[cfg(test)]
+mod two_desks;
 
 /// As `PEER_PROTOCOL` in `peer.ts`.
 pub const PROTOCOL: u32 = 1;

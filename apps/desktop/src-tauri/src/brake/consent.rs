@@ -53,10 +53,10 @@ impl Consents {
     /// The answer to a question goes to the agent. `input` is the question as the agent sent it.
     pub fn answered(&mut self, request: &str, input: &Value, answers: &serde_json::Map<String, Value>, passes: &BTreeMap<String, Passes>, now: Instant) {
         let held = std::mem::take(&mut self.held);
-        let phone = phone_said(request, answers, now);
+        let afar = said_afar(request, answers, now);
         for (question, passes) in passes {
             let Some(option) = answers.get(question).and_then(Value::as_str) else { continue };
-            if phone || held.iter().any(|(r, q, o)| r == request && q == question && o == option) {
+            if afar(question) || held.iter().any(|(r, q, o)| r == request && q == question && o == option) {
                 self.given.extend(consent(input, question, option, passes, now));
             }
         }
@@ -217,22 +217,38 @@ struct Said {
     request: String,
     answers: BTreeMap<String, String>,
     at: Instant,
+    /// The questions whose answer was held down there. `None`: a phone, where every answer counts so.
+    held: Option<Vec<String>>,
 }
 
 static PHONE: Mutex<Vec<Said>> = Mutex::new(Vec::new());
 
 /// Called where the message of a phone with the right to approve comes in, before the window gets it.
 pub fn from_phone(request: &str, answers: &BTreeMap<String, String>) {
+    from_afar(request, answers, None);
+}
+
+/// The same for the paired computer of the person, whose Desk saw which of the answers were held down. The others go to the
+/// agent as they are, and the brake asks about its steps by itself.
+pub fn from_computer(request: &str, answers: &BTreeMap<String, String>, held: Vec<String>) {
+    from_afar(request, answers, Some(held));
+}
+
+fn from_afar(request: &str, answers: &BTreeMap<String, String>, held: Option<Vec<String>>) {
     let mut said = PHONE.lock().unwrap();
     let now = Instant::now();
     said.retain(|s| now.saturating_duration_since(s.at) < Duration::from_secs(60) && s.request != request);
-    said.push(Said { request: request.into(), answers: answers.clone(), at: now });
+    said.push(Said { request: request.into(), answers: answers.clone(), at: now, held });
 }
 
-fn phone_said(request: &str, answers: &serde_json::Map<String, Value>, now: Instant) -> bool {
+/// Whether an answer to `question` that came from afar counts as a held press.
+fn said_afar(request: &str, answers: &serde_json::Map<String, Value>, now: Instant) -> impl Fn(&str) -> bool {
     let mut said = PHONE.lock().unwrap();
-    let Some(at) = said.iter().position(|s| s.request == request) else { return false };
-    let said = said.remove(at);
+    let said = said.iter().position(|s| s.request == request).map(|at| said.remove(at)).filter(|said| same_answers(said, answers, now));
+    move |question| said.as_ref().is_some_and(|s| s.held.as_ref().is_none_or(|held| held.iter().any(|q| q == question)))
+}
+
+fn same_answers(said: &Said, answers: &serde_json::Map<String, Value>, now: Instant) -> bool {
     now.saturating_duration_since(said.at) < Duration::from_secs(60) && said.answers.len() == answers.len() && said.answers.iter().all(|(q, a)| answers.get(q).and_then(Value::as_str) == Some(a))
 }
 
@@ -427,6 +443,11 @@ mod tests {
         from_phone("c-2", &BTreeMap::from([(question.to_string(), option.to_string())]));
         assert!(after("c-2", &|_| {}));
         assert!(!after("c-2", &|_| {}));
+        // The other computer of the person: only what was held down there.
+        from_computer("c-3", &BTreeMap::from([(question.to_string(), option.to_string())]), vec![]);
+        assert!(!after("c-3", &|_| {}));
+        from_computer("c-3", &BTreeMap::from([(question.to_string(), option.to_string())]), vec![question.to_string()]);
+        assert!(after("c-3", &|_| {}));
     }
 
     #[test]

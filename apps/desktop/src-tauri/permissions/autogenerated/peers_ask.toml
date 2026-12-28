@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-ask"
+description = "Enables the peers_ask command without any pre-configured scope."
+commands.allow = ["peers_ask"]
+
+[[permission]]
+identifier = "deny-peers-ask"
+description = "Denies the peers_ask command without any pre-configured scope."
+commands.deny = ["peers_ask"]
