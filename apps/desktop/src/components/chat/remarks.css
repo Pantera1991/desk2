@@ -1,0 +1,14 @@
+/* Remarks from a live conversation, above the message field (docs/UI.md). */
+.remarks{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2) var(--space-2) var(--space-2) var(--space-3);border:1px solid var(--hairline-strong);border-radius:var(--radius-xl);background:var(--elevated);font-size:var(--text-ui)}
+.remarks-head{display:flex;align-items:center;gap:var(--space-2);min-height:28px}
+.remarks-count,.remarks-n{color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.remarks-hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remarks-list{display:flex;flex-direction:column;gap:var(--space-1);max-height:min(32vh,240px);margin:0;padding:0;overflow:auto;list-style:none}
+.remarks-list li{display:flex;align-items:center;gap:var(--space-2);min-height:44px}
+.remarks-n{flex:none;min-width:16px;text-align:right}
+.remarks-list img,.remarks-none{flex:none;width:60px;height:40px;border:1px solid var(--hairline-strong);border-radius:var(--radius-lg);object-fit:cover}
+.remarks-none{display:grid;place-items:center;border-style:dashed;color:var(--fg-subtle);font-size:var(--text-micro);line-height:12px;text-align:center}
+.remarks-list .grow{min-width:0;display:flex;flex-direction:column}
+.remarks-text{color:var(--fg);font-size:var(--text-body);line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.remarks-place{font-size:var(--text-caption);line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remarks-problem{margin:0;color:var(--rose);overflow-wrap:anywhere}

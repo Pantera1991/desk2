@@ -175,7 +175,7 @@ impl McpEngine {
         let claude_config = (agent == "claude").then(|| config_path.clone()).flatten();
         self.activate_session(ActiveSession {
             // Whether a step is allowed was already decided by the CLI and its permission mode.
-            chat: bot.map(|id| ChatIdentity { id: format!("bot:{id}"), permission: crate::chat::Permission::Yolo, sees_screen: false }),
+            chat: bot.map(|id| ChatIdentity { id: format!("bot:{id}"), permission: crate::chat::Permission::Yolo, sees_screen: false, notes_for: None }),
             slug: slug.clone(),
             agent: agent.into(),
             project_path: project.into(),

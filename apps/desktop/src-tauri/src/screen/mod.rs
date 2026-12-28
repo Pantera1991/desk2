@@ -372,6 +372,21 @@ pub fn look(app: &AppHandle, whole: bool) -> Result<capture::Capture, String> {
     }
 }
 
+/// What the person points at now, for a remark said in a live conversation. Nothing goes to the disk. Blocking.
+pub(crate) fn look_under_pointer(app: &AppHandle) -> Result<capture::Pointed, String> {
+    let epoch = begin_unlocked(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        let check = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
+        capture::under_pointer(&crate::freefall::own_windows(), check)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = epoch;
+        Err(UNSUPPORTED.into())
+    }
+}
+
 #[tauri::command]
 pub async fn screen_capture(app: AppHandle) -> Result<capture::Capture, String> {
     // Checked before the wait for a thread too.

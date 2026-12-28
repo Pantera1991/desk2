@@ -141,7 +141,7 @@ pub fn run(
     bin: &std::path::Path,
     requested: Option<PathBuf>,
     model: Option<&str>,
-    with_screen: bool,
+    wants: &super::live_start::Wants,
     stop: &AtomicBool,
     input: &mpsc::Receiver<String>,
 ) -> Result<(), Failed> {
@@ -168,7 +168,7 @@ pub fn run(
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
     cmd.env("PATH", format!("{}:/opt/homebrew/bin:/usr/local/bin:{path}", home.join(".local/bin").display()));
     // Desk's own tools, for as long as the conversation lasts.
-    let start = super::live_start::begin(app, "claude", "claude", &cwd, &home, with_screen);
+    let start = super::live_start::begin(app, "claude", "claude", &cwd, &home, wants);
     if let Some((mcp, _)) = &start.lease {
         mcp.env.iter().for_each(|(k, v)| cmd.env(k, v));
         cmd.args(&mcp.args);
@@ -178,7 +178,7 @@ pub fn run(
     cmd.args(crate::agents::claude_full().split(' '));
     cmd.args(claude_model_args(model));
     cmd.args(["--session-id", &id]);
-    cmd.args(start.screen.claude_args(false));
+    cmd.args(start.brief.claude_args(false));
     let mut term = Terminal::open(cmd, ROWS, COLS).map_err(Failed::NotStarted)?;
 
     // The composer first, then the call.
@@ -237,7 +237,7 @@ pub fn run(
         Err(e) => return Err(not_started(&term, e)),
     }
 
-    let meter = VoiceMeter::start(app);
+    let meter = VoiceMeter::start(app, false);
     meter.listen(true);
     let mut shown = Phase::Listening;
     let mut words = call::Tail::default();

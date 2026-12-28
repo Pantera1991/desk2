@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Live conversation in the chat of a session (the wave button) collects remarks. Say what is wrong on any screen of the Mac ("this is too small", "this fell apart") and it appears above the message field: your words, a picture from the moment you began to say it with a ring around the pointer, the application, the window and the time. Say "skreśl to" to delete the last one, "wyślij" to send or "koniec" to end, or use the buttons. All remarks go to that session as one numbered message with the pictures, also while the agent works. Questions and small talk are not remarks. What was not sent stays after a broken conversation and after a restart. Works with ChatGPT, Claude, Antigravity and Local; the pictures need macOS 14.
+
 ### Fixed
 - Live conversation: ChatGPT (Codex) and Antigravity see the whole screen and every application on it, as Claude does, without a question about consent for looking. Before, only Claude had the tool, and the others said they saw only windows or only Desk. "Sees the screen and suggests clicks" now works for every assistant, wherever the conversation starts, and Desk remembers it. When macOS has not allowed Screen Recording, the conversation says so on the screen, with a button to System Settings, and the assistant says it too; the Local one no longer answers silently without a picture.
 - Live conversation with Antigravity: the key to Desk's tools is no longer written into the settings that all its sessions read.

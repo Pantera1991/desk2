@@ -8,6 +8,7 @@ import {
 import { DeskProvider } from "@/state/deskContext";
 import { ChatProvider } from "@/state/chats";
 import { CallProvider } from "@/state/call";
+import { RemarksProvider } from "@/state/remarks";
 import { AppShell } from "@/components/Shell";
 import { StartView } from "@/routes/start";
 import { ConversationsView } from "@/routes/rozmowa";
@@ -48,9 +49,11 @@ const rootRoute = createRootRoute({
   component: () => (
     <DeskProvider>
       <ChatProvider>
-        <CallProvider>
-          <AppShell />
-        </CallProvider>
+        <RemarksProvider>
+          <CallProvider>
+            <AppShell />
+          </CallProvider>
+        </RemarksProvider>
       </ChatProvider>
     </DeskProvider>
   ),

@@ -453,14 +453,15 @@ pub(super) struct VoiceMeter {
 }
 
 impl VoiceMeter {
-    pub(super) fn start(app: &AppHandle) -> Self {
+    /// `transcribes`: the assistant's program does not show what the person said, so Desk has to know it itself.
+    pub(super) fn start(app: &AppHandle, transcribes: bool) -> Self {
         let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
         // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
         if !cfg!(target_os = "linux") {
             let (app, wanted, over) = (app.clone(), meter.wanted.clone(), meter.over.clone());
             let _ = std::thread::Builder::new()
                 .name("voice-live-meter".into())
-                .spawn(move || Self::run(&app, &wanted, &over));
+                .spawn(move || Self::run(&app, transcribes, &wanted, &over));
         }
         meter
     }
@@ -470,7 +471,7 @@ impl VoiceMeter {
         self.wanted.store(on, Ordering::Release);
     }
 
-    fn run(app: &AppHandle, wanted: &AtomicBool, over: &AtomicBool) {
+    fn run(app: &AppHandle, transcribes: bool, wanted: &AtomicBool, over: &AtomicBool) {
         while !over.load(Ordering::Acquire) {
             if !wanted.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(60));
@@ -483,10 +484,11 @@ impl VoiceMeter {
             }
             let (tx, rx) = mpsc::sync_channel(12);
             let gate = Arc::new(super::transcription_flow::CaptureGate::default());
-            let Ok((stream, _)) = super::mic::open_input_stream(tx, gate) else { return };
+            let Ok((stream, rate)) = super::mic::open_input_stream(tx, gate) else { return };
             if stream.play().is_err() {
                 return;
             }
+            let mut ear = Ear::new(rate, transcribes);
             let mut next = std::time::Instant::now();
             while wanted.load(Ordering::Acquire) && !over.load(Ordering::Acquire) {
                 let block = match rx.recv_timeout(Duration::from_millis(60)) {
@@ -494,6 +496,7 @@ impl VoiceMeter {
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 };
+                ear.hear(app, block);
                 let now = std::time::Instant::now();
                 if now >= next {
                     next = now + Duration::from_millis(50);
@@ -510,6 +513,47 @@ impl Drop for VoiceMeter {
     }
 }
 
+/// Notices when the person begins and ends a sentence, for the remarks of a session (`remarks.rs`).
+struct Ear {
+    vad: super::vad::Vad,
+    rate: u32,
+    transcribes: bool,
+}
+
+impl Ear {
+    /// Commands are this short, together with the sound kept from before them.
+    const COMMAND_SECS: usize = 4;
+
+    fn new(rate: u32, transcribes: bool) -> Self {
+        Self { vad: super::vad::Vad::new(rate), rate, transcribes }
+    }
+
+    fn hear(&mut self, app: &AppHandle, block: super::vad::Block) {
+        if !crate::remarks::listens(app) {
+            return;
+        }
+        let before = self.vad.hearing();
+        let (_, said) = self.vad.push(block);
+        match (before, self.vad.hearing()) {
+            (false, true) => crate::remarks::speech_began(app),
+            (true, false) => crate::remarks::speech_ended(app, said.is_some()),
+            _ => {}
+        }
+        let short = said.filter(|audio| self.transcribes && audio.len() <= self.rate as usize * Self::COMMAND_SECS);
+        if let Some(audio) = short
+            && super::stt::Stt::has_local_model(app)
+        {
+            let (app, rate) = (app.clone(), self.rate);
+            let _ = std::thread::Builder::new().name("remark-words".into()).spawn(move || {
+                let audio = super::mic::prepare_stt_audio(&audio, rate);
+                if let Ok(text) = app.state::<super::stt::Stt>().transcribe_pcm(&app, audio) {
+                    crate::remarks::heard(&app, &text);
+                }
+            });
+        }
+    }
+}
+
 /// `VoiceLevelEvent`: an ordinary voice near the Mac comes to about 0.08 RMS.
 fn loudness(block: &[f32]) -> Value {
     let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len().max(1) as f32).sqrt();
@@ -523,7 +567,7 @@ fn run_pty_voice(
     bin: PathBuf,
     requested_cwd: Option<PathBuf>,
     model: Option<String>,
-    with_screen: bool,
+    wants: super::live_start::Wants,
     stop: Arc<AtomicBool>,
     input_rx: mpsc::Receiver<String>,
 ) -> Result<(), String> {
@@ -561,7 +605,7 @@ fn run_pty_voice(
         PtyVoiceKind::Codex => "codex",
         PtyVoiceKind::Claude => "claude",
     };
-    let start = super::live_start::begin(&app, agent, kind.engine_str(), &cwd, &home, with_screen);
+    let start = super::live_start::begin(&app, agent, kind.engine_str(), &cwd, &home, &wants);
     if let Some((chat_mcp, _)) = &start.lease {
         for (k, v) in &chat_mcp.env {
             cmd.env(k, v);
@@ -578,7 +622,7 @@ fn run_pty_voice(
             for (k, v) in super::native_dictate::best_codex_env() {
                 cmd.env(k, v);
             }
-            cmd.args(start.screen.codex_args());
+            cmd.args(start.brief.codex_args());
         }
         PtyVoiceKind::Claude => {
             for (k, v) in super::native_dictate::best_claude_env() {
@@ -588,7 +632,7 @@ fn run_pty_voice(
             // Full access where the company's policy allows it, otherwise "auto", as for every session.
             cmd.args(crate::agents::claude_full().split(' '));
             cmd.args(claude_model_args(model.as_deref()));
-            cmd.args(start.screen.claude_args(true));
+            cmd.args(start.brief.claude_args(true));
         }
     }
 
@@ -1004,7 +1048,7 @@ fn run_pty_voice(
         }
     }
 
-    let meter = VoiceMeter::start(&app);
+    let meter = VoiceMeter::start(&app, kind == PtyVoiceKind::Codex);
     let mut muted = false;
     meter.listen(true);
     let mut claude_muted = false;
@@ -1282,7 +1326,7 @@ fn start_pty_voice(
     bin: PathBuf,
     cwd: Option<PathBuf>,
     model: Option<String>,
-    with_screen: bool,
+    wants: super::live_start::Wants,
 ) -> Result<EngineStatus, String> {
     // Stop any local Desk mic capture or native dictation so CoreAudio is cleanly free.
     super::native_dictate::cancel(app);
@@ -1324,7 +1368,7 @@ fn start_pty_voice(
         .name(format!("voice-live-pty-{engine}"))
         .spawn(move || {
             let called = if kind == PtyVoiceKind::Claude {
-                super::claude_live::run(&handle, &bin, cwd.clone(), model.as_deref(), with_screen, &stop, &rx)
+                super::claude_live::run(&handle, &bin, cwd.clone(), model.as_deref(), &wants, &stop, &rx)
             } else {
                 Err(super::claude_live::Failed::NotStarted(String::new()))
             };
@@ -1341,7 +1385,7 @@ fn start_pty_voice(
                     if !reason.is_empty() {
                         eprintln!("voice call: {reason}");
                     }
-                    run_pty_voice(handle.clone(), kind, bin, cwd, model, with_screen, stop.clone(), rx)
+                    run_pty_voice(handle.clone(), kind, bin, cwd, model, wants, stop.clone(), rx)
                 }
             };
             done.store(true, Ordering::Release);
@@ -1381,6 +1425,7 @@ fn start_pty_voice(
 }
 
 pub(super) fn emit_live(app: &AppHandle, payload: Value) {
+    crate::remarks::follow(app, &payload);
     crate::freefall::emit_ui(app, "voice://live", payload);
 }
 
@@ -1952,11 +1997,13 @@ pub fn voice_live_start(
     cwd: Option<String>,
     model: Option<String>,
     screen: Option<bool>,
+    // The chat that takes the remarks: the one whose button started the conversation.
+    chat: Option<String>,
 ) -> Result<EngineStatus, String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err("Desk jest zablokowany".into());
     }
-    let with_screen = screen.unwrap_or(true);
+    let wants = super::live_start::Wants { screen: screen.unwrap_or(true), notes_for: chat.filter(|chat| !chat.is_empty()) };
     let live = app.state::<LiveHub>();
     live.session_gen.fetch_add(1, Ordering::AcqRel);
     if let Some(prev) = live.stop.lock().unwrap().take() {
@@ -1975,7 +2022,7 @@ pub fn voice_live_start(
             "codex" | "openai" => {
                 let codex_bin = check_cli_installed("codex")?;
                 // Launch Codex's own native `/voice` session in a background PTY (zero API key!).
-                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin, cwd_path, None, with_screen);
+                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin, cwd_path, None, wants);
             }
             "codex-fast" => {
                 let _ = check_cli_installed("codex")?;
@@ -1986,12 +2033,12 @@ pub fn voice_live_start(
             "claude" => {
                 let claude_bin = check_cli_installed("claude")?;
                 // Launch Claude Code's own native `/voice` in a background PTY (zero Whisper, zero API key!).
-                return start_pty_voice(&app, &live, PtyVoiceKind::Claude, claude_bin, cwd_path, model, with_screen);
+                return start_pty_voice(&app, &live, PtyVoiceKind::Claude, claude_bin, cwd_path, model, wants);
             }
             "gemini" => {
                 // Launch Antigravity (`agy`) native `/voice live` (real Google Gemini Live voice, zero Whisper/API!).
                 if let Some(agy_bin) = crate::agents::which("agy") {
-                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin, cwd_path, None, with_screen);
+                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin, cwd_path, None, wants);
                 }
                 return Err("Wymagane Antigravity CLI (`agy`) do natywnej rozmowy Gemini Live (bez Whispera).".into());
             }

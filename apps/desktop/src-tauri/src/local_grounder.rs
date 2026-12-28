@@ -612,6 +612,11 @@ impl LocalGrounder {
         let live_ctx = app
             .map(|a| build_live_desk_context(a, user_text))
             .unwrap_or_default();
+        let notes = if app.is_some_and(crate::remarks::listens) {
+            "6. Gdy użytkownik mówi, że coś na ekranie jest złe, za małe, rozjechane albo ma być inaczej, to uwaga: odpowiedz samą linią [AKCJA: note_for_session {}]. Pytanie i zwykła rozmowa to nie uwagi.\n"
+        } else {
+            ""
+        };
         let now = crate::spoken_now::line();
         let system_prompt = format!(
             "Jesteś Desk — osobistym polskim asystentem głosowym na komputerze Mac użytkownika.\n\
@@ -626,7 +631,7 @@ Zasady:\n\
 [AKCJA: focus_session {{\"slug\":\"<slug>\"}}]\n\
 [AKCJA: open_session {{\"project\":\"<nazwa>\",\"agent\":\"codex\"}}]\n\
 [AKCJA: run_workflow {{\"name\":\"<nazwa>\"}}]\n\
-{live_ctx}"
+{notes}{live_ctx}"
         );
         let mut messages: Vec<Value> = vec![json!({
             "role": "system",
@@ -691,8 +696,9 @@ Zasady:\n\
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Model lokalny zwrócił pustą odpowiedź.".to_string())?;
-        let cleaned = strip_think_and_run_actions(app, raw_reply);
-        Ok(if cleaned.is_empty() { "Gotowe.".into() } else { cleaned })
+        let (cleaned, noted) = strip_think_and_run_actions(app, raw_reply, user_text);
+        // A remark gets one word, whatever the model adds to it.
+        Ok(if noted { "Mam.".into() } else if cleaned.is_empty() { "Gotowe.".into() } else { cleaned })
     }
 
     pub fn refine(
@@ -920,7 +926,8 @@ fn build_live_desk_context(app: &tauri::AppHandle, user_text: &str) -> String {
     lines.join("\n")
 }
 
-fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> String {
+/// `said`: the person's words. The second answer: they were kept as a remark.
+fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str, said: &str) -> (String, bool) {
     use tauri::Manager;
     // Strip any `<think>...</think>` blocks if emitted.
     let mut text = raw.to_string();
@@ -932,6 +939,7 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> Str
         }
     }
     let mut spoken_lines = Vec::new();
+    let mut noted = false;
     for line in text.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed
@@ -960,6 +968,9 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> Str
                             .stderr(Stdio::null())
                             .spawn();
                     }
+                } else if tool == "note_for_session" {
+                    // Once, even when the model repeats itself.
+                    noted = noted || app.is_some_and(|app| crate::remarks::note_local(app, said));
                 } else if matches!(tool, "focus_session" | "open_session" | "run_workflow")
                     && let Some(handle) = app
                     && let Some(mcp) = handle.try_state::<crate::mcp::AppMcp>()
@@ -973,7 +984,7 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> Str
             spoken_lines.push(trimmed);
         }
     }
-    spoken_lines.join(" ").trim().to_string()
+    (spoken_lines.join(" ").trim().to_string(), noted)
 }
 
 #[cfg(test)]

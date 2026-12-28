@@ -85,6 +85,13 @@ export interface CallBackend {
     imagePath?: string | null,
   ): Promise<string>;
   onError?: (message: string) => void;
+  /** Remarks for the session that a conversation was started from (`remarks.ts`). */
+  remarks?: {
+    live(chat: string | null, screen: boolean): Promise<void>;
+    /** True: the sentence was a command about the remarks, already carried out. */
+    heard(text: string): Promise<boolean>;
+    send(chat: string): Promise<void>;
+  };
 }
 
 /** What happens in the conversation that Claude leads itself in the session that called. */
@@ -218,6 +225,8 @@ export class CallEngine {
   private agentCalled = false;
   /** The call in which Claude listens and speaks itself, so Desk does neither. */
   private talk: string | null = null;
+  /** The chat of the session that this conversation was started from. */
+  private notesFor: string | null = null;
   /** That conversation is connected, so it can be muted. */
   private talkReady = false;
   private lastSpokenText = "";
@@ -539,6 +548,8 @@ export class CallEngine {
       model?: string | null;
       account?: string | null;
       greeting?: string;
+      /** The chat of a session: it gets the remarks said in this conversation. */
+      notesFor?: string;
     },
   ): Promise<void> {
     if (this.locked || this.isPhase("active")) return;
@@ -576,6 +587,8 @@ export class CallEngine {
       });
     }
     this.agentCalled = false;
+    this.notesFor = opts?.notesFor ?? null;
+    if (this.notesFor) void this.backend.remarks?.live(this.notesFor, Boolean(opts?.screenVision)).catch((e) => this.reportError(e));
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
     this.pendingVoiceLines = [];
@@ -652,7 +665,19 @@ export class CallEngine {
     this.dispatch({type:"decline",at:this.now()});
   }
 
+  /** Whether the conversation that runs in this window gives its remarks to this chat. */
+  takesRemarksFor(chat: string): boolean {
+    return this.isPhase("active") && this.notesFor === chat;
+  }
+
   end(): void {
+    const notesFor = this.notesFor;
+    this.notesFor = null;
+    if (notesFor) {
+      void this.backend.remarks?.live(null, false).catch(() => {});
+      // A locked Desk hands nothing out, so then they stay on the list.
+      if (!this.locked) void this.backend.remarks?.send(notesFor);
+    }
     if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
     this.talk = null;
     this.stopTurn();
@@ -720,6 +745,7 @@ export class CallEngine {
       return;
     }
     if (this.state.call?.agent === "local") {
+      if (fromVoice && this.notesFor && (await this.backend.remarks?.heard(text).catch(() => false))) return;
       if (this.localInFlight) {
         if (fromVoice) {
           this.pendingVoiceLines.push(text);

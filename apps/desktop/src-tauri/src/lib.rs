@@ -106,6 +106,7 @@ pub mod remote_audio;
 pub mod remote_audio_codex;
 pub mod remote_delivery;
 pub mod remote_hosts;
+mod remarks;
 pub mod restore;
 pub mod serve;
 pub mod router;
@@ -4066,6 +4067,7 @@ impl mcp::McpHost for DesktopMcpHost {
         let _ = std::fs::remove_file(&seen.path);
         Ok(serde_json::json!({ "app": seen.target_app, "window": seen.target_window, "image": seen.png_base64, "mimeType": "image/png" }))
     }
+    fn note_for_session(&self, chat: &str, text: &str) -> Result<usize, String> { remarks::note(&self.app, chat, text) }
     fn api_bot_profiles(&self) -> Result<serde_json::Value, String> { api_bots::profiles_for_mcp() }
     fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::enqueue_web(requester, provider, prompt)?).map_err(|e| e.to_string())
@@ -5121,6 +5123,7 @@ pub fn run() {
                             r.devices().iter().any(|d| d.route.is_some() && d.device.terminal_access)
                         })
             });
+            app.manage(remarks::Remarks::load(&env::support_dir()));
             app.manage(inbox::Inbox::new(env::support_dir().join("inbox.json")));
             mac_notices::setup(app.handle());
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
@@ -5534,6 +5537,13 @@ pub fn run() {
             screen::screen_move,
             screen::screen_click,
             screen::screen_capture,
+            remarks::remarks_list,
+            remarks::remarks_remove,
+            remarks::remarks_take,
+            remarks::remarks_settle,
+            remarks::remarks_detach,
+            remarks::remarks_live,
+            remarks::remarks_heard,
             screen::screen_type,
             screen::screen_dictate_insert,
             screen::screen_key,
@@ -6566,6 +6576,13 @@ mod acl_tests {
             "screen_move",
             "screen_click",
             "screen_capture",
+            "remarks_list",
+            "remarks_remove",
+            "remarks_take",
+            "remarks_settle",
+            "remarks_detach",
+            "remarks_live",
+            "remarks_heard",
             "screen_type",
             "screen_dictate_insert",
             "screen_key",

@@ -609,7 +609,15 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             GateStep::Forward => {}
         }
 
+        let before = vad.hearing();
         let (level, speech) = vad.push(block);
+        if session.owner == Some(super::MicOwner::Call) {
+            match (before, vad.hearing()) {
+                (false, true) => crate::remarks::speech_began(app),
+                (true, false) => crate::remarks::speech_ended(app, speech.is_some()),
+                _ => {}
+            }
+        }
         if now >= next_level {
             crate::freefall::emit_ui(app, "voice://level", level.event());
             next_level = now + Duration::from_nanos(1_000_000_000 / 15);

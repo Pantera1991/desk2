@@ -823,7 +823,7 @@ fn decode_image(data: &str) -> Result<(Vec<u8>, ImageType), String> {
 
 /// A pasted image has no file. Desk keeps a copy for a while: a terminal chat can only take a path,
 /// and any agent may need the file itself ("put this picture on the page").
-fn keep_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
+pub(crate) fn keep_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
     let (bytes, (ext, ..)) = decode_image(data)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {

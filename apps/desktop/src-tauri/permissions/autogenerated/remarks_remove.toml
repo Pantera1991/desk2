@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remarks-remove"
+description = "Enables the remarks_remove command without any pre-configured scope."
+commands.allow = ["remarks_remove"]
+
+[[permission]]
+identifier = "deny-remarks-remove"
+description = "Denies the remarks_remove command without any pre-configured scope."
+commands.deny = ["remarks_remove"]

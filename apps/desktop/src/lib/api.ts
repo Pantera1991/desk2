@@ -9,10 +9,13 @@ import type { UpdateProgress } from "./updateProgress";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
+import type { Remark, TakenRemark } from "./remarks";
 import { getLiveModel, getLiveScreen } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+let liveChat: string | null = null;
 
 function listenLocal<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
   let target: string | undefined;
@@ -2804,15 +2807,46 @@ export const api = {
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set_key", { provider, key }) : voiceFixtureEngineSetKey(provider, key),
   voiceEngineClearKey: async (provider: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_clear_key", { provider }) : voiceFixtureEngineClearKey(provider),
-  voiceLiveStart: async (provider?: string, cwd?: string): Promise<VoiceLiveEngineStatus> =>
-    isTauriRuntime()
+  /** `chat`: the chat of a session that gets the remarks said in the conversation. */
+  voiceLiveStart: async (provider?: string, cwd?: string, chat?: string): Promise<VoiceLiveEngineStatus> => {
+    liveChat = chat ?? null;
+    return isTauriRuntime()
       ? invoke<VoiceLiveEngineStatus>("voice_live_start", {
           ...(provider ? { provider } : {}),
           ...(cwd ? { cwd } : {}),
           ...(provider === "claude" ? { model: getLiveModel() } : {}),
           screen: getLiveScreen(),
+          ...(chat ? { chat } : {}),
         })
-      : voiceFixtureLiveStart(),
+      : voiceFixtureLiveStart();
+  },
+  /** The chat that the last live conversation was started from. */
+  voiceLiveChat: (): string | null => liveChat,
+  remarksList: async (chat: string, session: string | null): Promise<Remark[]> =>
+    isTauriRuntime() ? invoke<Remark[]>("remarks_list", { chat, session }) : [],
+  remarksRemove: async (chat: string, id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("remarks_remove", { chat, id });
+  },
+  remarksTake: async (chat: string): Promise<TakenRemark[]> =>
+    isTauriRuntime() ? invoke<TakenRemark[]>("remarks_take", { chat }) : [],
+  remarksSettle: async (chat: string, ids: string[], sent: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("remarks_settle", { chat, ids, sent });
+  },
+  /** The session is closed: a new one with its name must not get these remarks. */
+  remarksDetach: async (chat: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("remarks_detach", { chat });
+  },
+  /** The local conversation, which runs in this window, begins (`chat`) or ends (null). */
+  remarksLive: async (chat: string | null, screen: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("remarks_live", { chat, screen });
+  },
+  /** True: the sentence was a command about the remarks, and it is carried out. */
+  remarksHeard: async (text: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("remarks_heard", { text }) : false,
+  onRemarksChanged: async (cb: (chat: string) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<{ chat: string }>("remarks://changed", (e) => cb(e.chat)) : () => {},
+  onRemarksCommand: async (cb: (e: { chat: string; command: "send" | "end" }) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<{ chat: string; command: "send" | "end" }>("remarks://command", cb) : () => {},
   voiceLiveStop: async (): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("voice_live_stop");

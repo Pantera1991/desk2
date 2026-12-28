@@ -130,13 +130,22 @@ where
     }
 }
 
+/// A picture that stays in memory: the display under the pointer, and what the person points at there.
+pub struct Pointed {
+    pub jpeg: Vec<u8>,
+    pub app: String,
+    pub window: String,
+    /// Where the pointer is, as parts of the width and the height.
+    pub pointer: (f64, f64),
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
     use crate::screen::{
         desktop::{self, Display},
         frame::{self, Rect},
-        picture,
+        input, picture,
     };
 
     /// Longest edge sent to the model; keeps the image cheap and the click
@@ -173,6 +182,46 @@ mod mac {
             .arg(path)
             .output();
         fs::read(path).map_err(|e| e.to_string())
+    }
+
+    /// The whole display under the pointer without the windows in `hidden` and without password managers. No file.
+    pub fn under_pointer<C>(hidden: &[u32], check_unlocked: C) -> Result<Pointed, String>
+    where
+        C: Fn() -> Result<(), String>,
+    {
+        if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+            return Err(denied());
+        }
+        let (x, y) = input::pointer()?;
+        let holds = |r: &Rect| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+        let displays = desktop::displays();
+        let display = displays.iter().find(|d| holds(&d.bounds)).or(displays.first()).ok_or_else(denied)?;
+        for _ in 0..TRIES {
+            check_unlocked()?;
+            let secret = desktop::secret_windows()?;
+            let left_out = [hidden, &secret].concat();
+            let under = desktop::windows()?.into_iter().find(|window| {
+                window.layer == 0
+                    && holds(&window.bounds)
+                    && !left_out.iter().any(|id| i64::from(*id) == window.number)
+            });
+            let area = display.bounds;
+            let size = frame::picture_size(area, display.pixels_per_point, MAX_EDGE);
+            // macOS older than 14 can leave no window out, so there it is no picture at all.
+            let jpeg = picture::take_jpeg_without(display, area, size, &left_out).ok_or_else(denied)?;
+            check_unlocked()?;
+            // A password manager may have been opened meanwhile.
+            if desktop::secret_windows()?.iter().any(|id| !secret.contains(id)) {
+                continue;
+            }
+            return Ok(Pointed {
+                jpeg,
+                app: under.as_ref().and_then(|w| desktop::app_name(w.pid)).unwrap_or_default(),
+                window: under.map(|w| w.title).unwrap_or_default(),
+                pointer: (((x - area.x) / area.w).clamp(0., 1.), ((y - area.y) / area.h).clamp(0., 1.)),
+            });
+        }
+        Err(denied())
     }
 
     /// A picture without the windows in `hidden` (Desk's bar and drawings).
@@ -256,7 +305,7 @@ mod mac {
     }
 }
 #[cfg(target_os = "macos")]
-pub use mac::capture_with_fence;
+pub use mac::{capture_with_fence, under_pointer};
 
 #[cfg(test)]
 mod tests {

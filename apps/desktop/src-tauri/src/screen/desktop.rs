@@ -113,6 +113,14 @@ pub(super) fn secret_windows() -> Result<Vec<u32>, String> {
         .collect())
 }
 
+/// The name of a running application as the person knows it.
+pub(super) fn app_name(pid: i32) -> Option<String> {
+    autoreleasepool(|_| {
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        app.localizedName().map(|name| name.to_string())
+    })
+}
+
 /// The application in front and the window the person works in. The floating
 /// bar never counts: it takes the keyboard without coming to the front.
 pub(super) struct Front {

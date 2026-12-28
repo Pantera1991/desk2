@@ -80,6 +80,11 @@ pub(super) fn take_jpeg(display: &Display, area: Rect, size: (u32, u32)) -> Opti
     take_as(display, area, size, &[], jpeg)
 }
 
+/// The same without the windows in `hidden`.
+pub(super) fn take_jpeg_without(display: &Display, area: Rect, size: (u32, u32), hidden: &[u32]) -> Option<Vec<u8>> {
+    take_as(display, area, size, hidden, jpeg)
+}
+
 fn take_as(display: &Display, area: Rect, size: (u32, u32), hidden: &[u32], encode: fn(&CGImage) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let kit = kit()?;
     autoreleasepool(|_| {

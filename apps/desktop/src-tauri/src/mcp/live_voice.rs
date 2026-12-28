@@ -7,19 +7,23 @@ const AGY_LIVE_SERVER: &str = "desk-live";
 
 impl McpEngine {
     /// `sees_screen`: with `look_at_screen`, which needs no consent. Without it the tool is not there at all.
+    /// `notes_for`: the chat that the conversation was started from; `note_for_session` writes to it and to no other.
     /// `words`: what the assistant is told. Only Antigravity takes them here, because it has no argument for them.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn register_live_voice(
         self: &Arc<Self>,
         agent: &str,
         project_path: &str,
         home: &Path,
         sees_screen: bool,
+        notes_for: Option<&str>,
         words: &str,
     ) -> Result<Option<(ChatMcp, ChatProcessSession)>, String> {
         let chat = ChatIdentity {
             id: format!("voice-live-{agent}-{}", std::process::id()),
             permission: crate::chat::Permission::Ask,
             sees_screen,
+            notes_for: notes_for.map(str::to_owned),
         };
         let Some((mut mcp, session)) = self.register_chat(chat, agent, project_path, home, &[])? else {
             return Ok(None);

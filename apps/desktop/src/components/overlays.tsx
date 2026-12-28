@@ -245,6 +245,7 @@ export function QuitDialog({
 
 import { describeCallFolder, formatCallDuration } from "@/lib/callModel";
 import { useCall } from "@/state/call";
+import { useOptionalRemarks } from "@/state/remarks";
 import { useDesk } from "@/state/deskContext";
 
 /** Incoming and active agent call overlay (`.call`), backed by `CallEngine` + Reverb-TTS / system voice. */
@@ -269,6 +270,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
   const [nativeElapsed, setNativeElapsed] = useState(0);
   const [blind, setBlind] = useState<string | null>(null);
   const [inlineNativeLive, setInlineNativeLive] = useState(false);
+  const remarks = useOptionalRemarks();
   const logRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -379,7 +381,8 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
     const endNative = () => {
       setNativeLive(null);
       setTyping(false);
-      void api.voiceLiveStop().catch(() => {});
+      const chat = remarks ? api.voiceLiveChat() : null;
+      void api.voiceLiveStop().catch(() => {}).then(() => (chat ? remarks?.send(chat) : undefined));
       toast(t("call.ended"));
     };
     return (

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { configureChat } from "@/lib/botThread";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createElement, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
 import { useChatsCore, useChatThread } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
+import { useOptionalRemarks } from "@/state/remarks";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
@@ -36,6 +37,7 @@ import { DiskPauseBar } from "./DiskPauseBar";
 import { ToolsOffBar } from "./ToolsOffBar";
 import { GoneFolderBar, goneText } from "./GoneFolderBar";
 import { PersistentBar } from "./PersistentBar";
+import { RemarksBar } from "./RemarksBar";
 import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
@@ -93,6 +95,7 @@ export function ChatPane({
   );
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts, setAccountSwitchSlug } = useDesk();
   const callCtx = useOptionalCall();
+  const remarks = useOptionalRemarks();
   const view = useChatView();
   const { artifacts } = useArtifacts();
   const changesOpen = useChangesPane(threadId).open;
@@ -204,9 +207,16 @@ export function ChatPane({
   const localHere = localCall?.phase === "active" && localCallId !== null && localCall.call?.id === localCallId;
   const blindText = nativeLive ? blind : localHere ? localCall.screenProblem : null;
   const blindWanted = !nativeLive && localHere && localCall.screenVision;
+  const talksHere = !!nativeLive || localHere;
+  const agentSession = thread?.chat.sessionId ?? null;
   const liveNotice = useMemo(
-    () => (blindText || blindWanted ? createElement(ScreenBlindNotice, { text: blindText, wanted: blindWanted }) : null),
-    [blindText, blindWanted],
+    () => createElement(
+      Fragment,
+      null,
+      blindText || blindWanted ? createElement(ScreenBlindNotice, { text: blindText, wanted: blindWanted }) : null,
+      remarks ? createElement(RemarksBar, { remarks, chat: threadId, session: agentSession, live: talksHere }) : null,
+    ),
+    [blindText, blindWanted, remarks, threadId, agentSession, talksHere],
   );
   const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
@@ -350,7 +360,7 @@ export function ChatPane({
             nativeOwnedHereRef.current = false;
             setNativeLive(null);
             window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
-            void api.voiceLiveStop().catch(() => {});
+            void api.voiceLiveStop().catch(() => {}).then(() => remarks?.send(id));
             return;
           }
           if (!callCtx) return;
@@ -386,7 +396,7 @@ export function ChatPane({
                     : "Łączę z Codex…",
             });
             void api
-              .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined)
+              .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined, id)
               .then((liveSt) => {
                 if (liveSt.active !== "gemini" && liveSt.active !== "openai" && liveSt.active !== "claude") {
                   nativeOwnedHereRef.current = false;
@@ -421,6 +431,7 @@ export function ChatPane({
               inline: true,
               screenVision: getLiveScreen(),
               greeting: "Słucham.",
+              notesFor: id,
             },
           );
         },
@@ -480,7 +491,7 @@ export function ChatPane({
             nativeOwnedHereRef.current = false;
             setNativeLive(null);
             window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
-            void api.voiceLiveStop().catch(() => {});
+            void api.voiceLiveStop().catch(() => {}).then(() => remarks?.send(id));
             return;
           }
           setLocalCallId(null);
@@ -513,7 +524,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, remarks, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;
