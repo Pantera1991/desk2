@@ -36,7 +36,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
-  const addressSelect = useAddressSelect();
+  const addressSelect = useAddressSelect({ enter: () => setEditing(true), leave: () => setEditing(false) });
   const widthKey = session === DESK_SESSION ? WIDTH_KEY : `${WIDTH_KEY}.${session}`;
   const [width, resizeTo] = usePaneWidth(widthKey, 520, widest);
   const native = isTauriRuntime();
@@ -135,8 +135,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
           onClick={() => act(active?.loading ? "stop" : "reload")}>{active?.loading ? <Loader2 size={15} className="session-browser-spin" /> : <RotateCw size={15} />}</button>
         <form className="session-browser-address" onSubmit={submit}>
           <input value={address} aria-label={t("link.address")} spellCheck={false} autoComplete="off"
-            onFocus={(e) => { setEditing(true); addressSelect.onFocus(e); }} onMouseDown={addressSelect.onMouseDown}
-            onBlur={() => { setEditing(false); addressSelect.onBlur(); }} onChange={(e) => setAddress(e.target.value)} />
+            ref={addressSelect} onChange={(e) => setAddress(e.target.value)} />
           {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
         </form>
         <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />
