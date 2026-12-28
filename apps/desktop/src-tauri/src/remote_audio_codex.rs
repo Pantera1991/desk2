@@ -563,6 +563,40 @@ pub fn rate_limits_exhausted(limits: &Value) -> bool {
     false
 }
 
+fn rate_limits_reset_at(limits: &Value) -> Option<u64> {
+    let root = limits
+        .get("rateLimits")
+        .filter(|v| v.is_object())
+        .or_else(|| {
+            limits
+                .pointer("/rateLimitsByLimitId/codex")
+                .filter(|v| v.is_object())
+        })
+        .unwrap_or(limits);
+    for key in ["primary", "secondary"] {
+        let Some(window) = root.get(key) else { continue };
+        let pct = window.get("usedPercent").and_then(Value::as_f64).unwrap_or(0.0);
+        if pct >= 100.0 {
+            if let Some(ts) = window
+                .get("resetsAt")
+                .or_else(|| window.get("resets_at"))
+                .and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|f| *f > 0.0).map(|f| f as u64)))
+            {
+                return Some(ts);
+            }
+        }
+    }
+    None
+}
+
+static LAST_RATE_LIMIT_RESET: LazyLock<std::sync::Mutex<Option<u64>>> =
+    LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Returns the unix reset timestamp (seconds) from the latest exhausted Codex rate-limit probe, if known.
+pub fn last_rate_limit_reset_at() -> Option<u64> {
+    *LAST_RATE_LIMIT_RESET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Secret-free probe cache entry: stores ONLY `(timestamp, program, account_key, probe)` —
 /// never environment variables, tokens, or API keys.
 type ProbeCacheEntry = (Instant, PathBuf, String, CodexProbe);
@@ -691,6 +725,12 @@ async fn probe_codex_live(program: &Path, env_vars: &[(String, String)]) -> Code
         Ok(limits) => !rate_limits_exhausted(limits),
         Err(err) => !matches!(classify_codex_error(err), CodexFailureKind::RateLimited),
     };
+    let reset_at = if has_free_limit {
+        None
+    } else {
+        limits_res.as_ref().ok().and_then(rate_limits_reset_at)
+    };
+    *LAST_RATE_LIMIT_RESET.lock().unwrap_or_else(|e| e.into_inner()) = reset_at;
     let realtime_supported = match features_res.as_ref().ok().and_then(parse_realtime_supported) {
         Some(supported) => supported,
         None => {
@@ -2477,6 +2517,10 @@ where
     if pending_greeting.is_none() {
         send_phone_event(&out_tx, json!({ "kind": "listening" }));
     }
+    send_phone_event(
+        &out_tx,
+        json!({ "kind": "voice", "engine": "codex", "reason": "codex_active" }),
+    );
 
     let (handoff_done_tx, mut handoff_done_rx) =
         mpsc::unbounded_channel::<(u64, HandoffEvent)>();

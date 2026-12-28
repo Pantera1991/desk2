@@ -11,6 +11,16 @@ export interface PendingRing {
   initialPrompt: string | null;
   /** When the desktop started ringing: with `id` it names one ringing occurrence. */
   ts?: number;
+  /** True when this bot does not yet have remembered OpenAI consent (`botCallOpenai`) and either its model or call voice uses OpenAI. */
+  botOpenaiConsentNeeded?: boolean;
+  /** True when the bot's own model may send words to OpenAI (false: local computer voice can answer without OpenAI consent). */
+  botWordsNeedOpenai?: boolean;
+}
+
+export interface CallVoiceRoute {
+  engine: 'codex' | 'codex_stt' | 'local' | 'phone';
+  reason: string | null;
+  resetAt?: number | null;
 }
 
 export type CallPhase =
@@ -64,6 +74,8 @@ export interface CallState {
   streamLineId: string | null;
   /** Quiet one-line hint when the desktop's Desk is too old for live audio (`old_desk`). */
   voiceNotice: 'old_desk' | null;
+  /** Which voice engine currently carries the call and why when on fallback. */
+  voiceRoute: CallVoiceRoute | null;
 }
 
 export type CallEvent =
@@ -71,11 +83,12 @@ export type CallEvent =
   | { type: 'ring_gone'; id: string }
   | { type: 'answer' }
   | { type: 'connected'; callId: string; greeting: string | null; can?: string[]; voiceNotice?: 'old_desk' | null }
-  | { type: 'heard'; text: string; typed?: boolean }
+  | { type: 'heard'; text: string; typed?: boolean; fromStream?: boolean }
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
   | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean }
   | { type: 'speaking' }
+  | { type: 'voice_route'; route: CallVoiceRoute | null }
   | { type: 'reply'; text: string }
   /** The rest of an answer the user talked over: it only completes its line. */
   | { type: 'late_reply'; lineId: string; text: string }
@@ -99,7 +112,7 @@ export function initialCallState(): CallState {
   return {
     phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null,
     failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0,
-    can: [], activity: null, streaming: false, streamLineId: null, voiceNotice: null,
+    can: [], activity: null, streaming: false, streamLineId: null, voiceNotice: null, voiceRoute: null,
   };
 }
 
@@ -151,6 +164,11 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
         streaming: false,
         streamLineId: null,
         voiceNotice: e.voiceNotice ?? null,
+        voiceRoute: e.voiceNotice === 'old_desk'
+          ? { engine: 'phone', reason: 'old_desk' }
+          : e.can?.includes('reverb_missing') && !e.can.includes('audio')
+            ? { engine: 'phone', reason: 'reverb_missing' }
+            : null,
       };
       return greeting
         ? { ...withLine(next, 'a', greeting), phase: 'speaking' }
@@ -158,8 +176,14 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     }
     case 'heard': {
       const text = e.text.trim();
+      if (!text) return s;
+      // In ChatGPT WebRTC, UserTurnDone transcription can arrive right after the assistant already began speaking.
+      // Keep the user's line in the transcript without kicking the live speaking state back to thinking.
+      if (e.fromStream && s.phase === 'speaking') {
+        return { ...withLine(s, 'u', text), heard: '' };
+      }
       // Written words are sent whatever the microphone does.
-      if (s.phase !== 'listening' || !text || (!e.typed && (s.muted || s.typing))) return s;
+      if (s.phase !== 'listening' || (!e.typed && (s.muted || s.typing))) return s;
       return {
         ...withLine(s, 'u', text),
         phase: 'thinking', since: s.sec, error: null, again: null, heard: '', cut: false,
@@ -191,6 +215,8 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'speaking':
       if (!LIVE.has(s.phase) || s.typing) return s;
       return { ...s, phase: 'speaking', working: false, heard: '' };
+    case 'voice_route':
+      return LIVE.has(s.phase) || s.phase === 'connecting' ? { ...s, voiceRoute: e.route } : s;
     case 'reply': {
       const inTurn = s.phase === 'thinking' || !!s.working || s.streaming || s.streamLineId !== null;
       if (!inTurn) return s;
@@ -251,7 +277,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       }
       return s;
     case 'end':
-      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null, voiceNotice: null };
+      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null, voiceNotice: null, voiceRoute: null };
     case 'reset':
       return initialCallState();
   }

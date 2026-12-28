@@ -366,6 +366,8 @@ pub async fn serve_stream<R, W>(
     let mut initial_muted = false;
     let mut resume = crate::remote_audio_codex::LiveResume::default();
     let mut fallback_notice: Option<String> = None;
+    let mut voice_engine_override: Option<&'static str> = None;
+    let mut voice_reason_override: Option<&'static str> = None;
 
     // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
     // 1. CodexLive -> 2. CodexStt -> 3. PhoneEars -> 4. LocalWhisper.
@@ -489,6 +491,24 @@ pub async fn serve_stream<R, W>(
                     return;
                 }
                 fallback_notice = Some(notice);
+                voice_engine_override = Some(if using_codex_stt {
+                    crate::remote_audio_codex::CALL_VOICE_CODEX_STT
+                } else {
+                    crate::remote_audio_codex::CALL_VOICE_LOCAL
+                });
+                voice_reason_override = Some(if using_codex_stt {
+                    "codex_stt_fallback"
+                } else {
+                    match kind {
+                        crate::remote_audio_codex::CodexFailureKind::RateLimited => "rate_limited",
+                        crate::remote_audio_codex::CodexFailureKind::NotLoggedIn => "not_chatgpt_plan",
+                        crate::remote_audio_codex::CodexFailureKind::MissingBinary => "codex_missing",
+                        crate::remote_audio_codex::CodexFailureKind::CustomEndpoint => "custom_endpoint",
+                        crate::remote_audio_codex::CodexFailureKind::RevokedOrLocal => "consent_denied",
+                        crate::remote_audio_codex::CodexFailureKind::Disconnected => "disconnected",
+                        crate::remote_audio_codex::CodexFailureKind::ConnectionFailed => "connection_failed",
+                    }
+                });
                 initial_rx_buf = rx_buf;
                 initial_muted = muted;
             }
@@ -511,6 +531,22 @@ pub async fn serve_stream<R, W>(
     if opening.is_none() {
         send_event(&out_tx, json!({ "kind": "listening" }));
     }
+    let reported_engine = voice_engine_override.unwrap_or(decision.effective.as_str());
+    let reported_reason = voice_reason_override.unwrap_or(decision.reason.as_str());
+    let reset_at = if reported_reason == "rate_limited" {
+        core.bridge().call_codex_reset_at()
+    } else {
+        None
+    };
+    send_event(
+        &out_tx,
+        json!({
+            "kind": "voice",
+            "engine": reported_engine,
+            "reason": reported_reason,
+            "resetAt": reset_at,
+        }),
+    );
 
     #[cfg(feature = "voice")]
     let codex_stt_active = !external_stt_disabled.load(Ordering::Acquire);

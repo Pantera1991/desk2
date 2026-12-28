@@ -1665,4 +1665,58 @@ describe('single-accept incoming call, double-tap safety, cleanup, and voice lev
     expect(callStart).toHaveBeenLastCalledWith({ incomingId: 'bot-call-1' });
     expect(view().state.phase).toBe('speaking');
   });
+
+  it('grants per-bot OpenAI consent in one tap on the ringing screen and preserves Codex WebRTC speaking state when final transcript arrives late', async () => {
+    const callAllowBotOpenai = vi.fn(async () => {});
+    let audioEvent!: (ev: any) => void;
+    let audioLevel!: (lvl: number, source?: 'user' | 'agent') => void;
+    const botRing = {
+      id: 'bot-call-live',
+      agent: 'claude',
+      title: 'Asystent dzwoni',
+      reason: 'Gotowe',
+      project: null,
+      initialPrompt: null,
+      ts: 30,
+      botOpenaiConsentNeeded: true,
+      botWordsNeedOpenai: false,
+    };
+    const { view } = mount(client({
+      pendingCalls: async () => [botRing],
+      callAllowBotOpenai,
+      callStart: async ({ incomingId }: { incomingId?: string | null }) => ({ callId: incomingId ?? 'bot-call-live', greeting: null, can: ['audio', 'codex'] }),
+      openCallAudio: async (_id: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        audioLevel = cfg.onLevel;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: ok };
+      },
+    }));
+
+    const seen: number[] = [];
+    const off = view().onLevel((lvl) => seen.push(lvl));
+    view();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+    expect(view().state.ring?.botOpenaiConsentNeeded).toBe(true);
+
+    // One tap on "Answer & allow": saves bot consent and starts the call immediately.
+    view().answer(false, { allowBotOpenai: true });
+    await flush();
+    expect(callAllowBotOpenai).toHaveBeenCalledWith('bot-call-live');
+    expect(view().state.phase).toBe('listening');
+
+    audioEvent({ kind: 'voice', engine: 'codex', reason: 'codex_active' });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'codex', reason: 'codex_active', resetAt: null });
+
+    // In ChatGPT WebRTC, assistant audio/speaking can start before UserTurnDone (`final`) arrives.
+    audioEvent({ kind: 'speaking', gen: 1 });
+    audioEvent({ kind: 'final', text: 'Sprawdź status' });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+    expect(view().state.lines.at(-1)).toMatchObject({ who: 'u', text: 'Sprawdź status' });
+    audioLevel(0.77, 'agent');
+    expect(seen).toEqual([0.77]);
+    off();
+  });
 });

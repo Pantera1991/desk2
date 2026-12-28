@@ -243,6 +243,8 @@ impl PhonePush for IrohPhonePush<'_> {
                 project: Some(r.session.path.clone()),
                 initial_prompt: None,
                 ts: r.at,
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             });
         // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock).
         let app = self.0.clone();

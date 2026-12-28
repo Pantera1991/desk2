@@ -265,8 +265,44 @@ describe('the call screen', () => {
     expect(all('CallAura')[0].props.mode).toBe('off');
     press('Connect after allowing')!.onPress();
     press('Decline')!.onPress();
-    expect(call.answer).toHaveBeenCalledOnce();
+    expect(call.answer).toHaveBeenCalledWith(false, { allowBotOpenai: true });
     expect(call.decline).toHaveBeenCalledOnce();
+  });
+
+  it('embeds one-tap bot OpenAI consent and computer-voice alternative on the same incoming ring screen', () => {
+    const { press, call, texts } = screen({
+      phase: 'ringing',
+      callId: null,
+      ring: {
+        id: 'bot-call-2',
+        agent: 'claude',
+        title: 'Monitor dzwoni',
+        reason: 'Report ready.',
+        project: null,
+        initialPrompt: null,
+        ts: 1,
+        botOpenaiConsentNeeded: true,
+        botWordsNeedOpenai: false,
+      },
+    });
+    expect(texts()).toEqual(expect.arrayContaining(['Answer & allow', 'Answer with computer voice', 'Decline']));
+    press('Answer & allow')!.onPress();
+    press('Answer with computer voice')!.onPress();
+    expect(call.answer.mock.calls).toEqual([[false, { allowBotOpenai: true }], [false]]);
+  });
+
+  it('shows the active voice engine and fallback reason under the header during a call', () => {
+    const codex = screen({ phase: 'listening', voiceRoute: { engine: 'codex', reason: 'codex_active' } });
+    expect(codex.texts()).toContain('ChatGPT via Codex');
+    codex.unmount();
+
+    const resetAt = Math.floor(new Date(2026, 11, 28, 13, 9, 0).getTime() / 1000);
+    const limited = screen({ phase: 'listening', voiceRoute: { engine: 'local', reason: 'rate_limited', resetAt } });
+    expect(limited.texts()).toContain('Computer voice · Codex limit until 13:09');
+    limited.unmount();
+
+    const noBot = screen({ phase: 'listening', voiceRoute: { engine: 'local', reason: 'bot_no_consent' } });
+    expect(noBot.texts()).toContain('Computer voice · no OpenAI consent for this bot');
   });
 
   it('offers to wake a computer that does not answer', () => {

@@ -350,6 +350,11 @@ export class IrohTransport implements DeskTransport {
     if (res.type !== 'done') this.unexpected(res);
   }
 
+  async callAllowBotOpenai(callId: string): Promise<void> {
+    const res = await this.send({ type: 'callAllowBotOpenai', callId });
+    if (res.type !== 'done') this.unexpected(res);
+  }
+
   async pendingCalls(): Promise<RemotePendingCall[]> {
     const res = await this.send({ type: 'pendingCalls' });
     return res.type === 'pendingCalls' ? res.calls : this.unexpected(res);

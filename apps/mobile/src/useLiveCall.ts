@@ -86,7 +86,7 @@ export interface LiveCall {
   /** The user starts a call: it connects at once. A ring that is already showing waits to be answered. */
   open(textOnly?: boolean): void;
   /** Answer using text only, without microphone permissions or speech output. */
-  answer(textOnly?: boolean): void;
+  answer(textOnly?: boolean, opts?: { allowBotOpenai?: boolean }): void;
   decline(): void;
   end(): void;
   /** The screen of an ended call was left. */
@@ -551,6 +551,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const fallbackToLocal = (reason: 'reverb' | 'link') => {
       if (!mine() || audioModeRef.current === 'fallback') return;
       stopAudioStream();
+      send({ type: 'voice_route', route: { engine: 'phone', reason: reason === 'reverb' ? 'reverb_missing' : 'weak_link' } });
       if (!phoneMayListen.current) return cannotHear();
       setAudioMode('fallback');
       const msg = reason === 'reverb'
@@ -565,7 +566,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           send({ type: 'interim', text: ev.text });
           break;
         case 'final':
-          send({ type: 'heard', text: ev.text, typed: true });
+          send({ type: 'heard', text: ev.text, typed: true, fromStream: true });
           break;
         case 'activity':
           send({ type: 'progress', activity: ev.text });
@@ -590,6 +591,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         case 'barge_in':
           send({ type: 'barge_in' });
           break;
+        case 'voice':
+          send({ type: 'voice_route', route: { engine: ev.engine, reason: ev.reason, resetAt: ev.resetAt ?? null } });
+          break;
         case 'error':
           if (ev.fatal) {
             stopAudioStream();
@@ -613,7 +617,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         onLevel: (lvl, source) => {
           const curPhase = stateRef.current.phase;
           if (source === 'agent') {
-            if (curPhase === 'speaking') levels.current.forEach((l) => l(lvl));
+            if (curPhase === 'thinking' && lvl > 0.04) {
+              send({ type: 'speaking' });
+              levels.current.forEach((l) => l(lvl));
+            } else if (curPhase === 'speaking') {
+              levels.current.forEach((l) => l(lvl));
+            }
           } else if (curPhase === 'listening') {
             levels.current.forEach((l) => l(lvl));
           }
@@ -634,7 +643,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     }
   }, [cannotHear, send, setAudioMode, stopAudioStream]);
 
-  const answer = useCallback((textOnly = false) => {
+  const answer = useCallback((textOnly = false, opts?: { allowBotOpenai?: boolean }) => {
     const cur = stateRef.current;
     const ring = cur.ring;
     const canAnswer = cur.phase === 'ringing' || (cur.phase === 'ended' && cur.failure === 'openai_consent' && !!ring);
@@ -676,6 +685,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         }
       }
       try {
+        if (opts?.allowBotOpenai && ring && typeof peer.callAllowBotOpenai === 'function') {
+          await peer.callAllowBotOpenai(ring.id);
+          if (!mine()) return;
+        }
         const started = await peer.callStart({ incomingId: ring?.id ?? null });
         if (!mine()) {
           // An older attempt came back late: it owns nothing here, give the call back.
@@ -768,11 +781,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   const answerIncomingDirect = useCallback((ringId: string) => {
     const cur = stateRef.current;
     if (cur.phase === 'ringing' && (!ringId || cur.ring?.id === ringId)) {
+      if (cur.ring?.botOpenaiConsentNeeded) {
+        // Never assume per-bot OpenAI consent from a generic lock-screen button; show the embedded choice once.
+        handledActions.current.delete(cur.ring.id);
+        return;
+      }
       answer(false);
       return;
     }
     if (cur.phase !== 'idle' && cur.phase !== 'ended') return;
-    if (ringId) {
+    if (ringId && !ringId.startsWith('bot-call-')) {
       const ring: PendingRing = {
         id: ringId,
         title: '',
@@ -786,17 +804,33 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       return;
     }
     void live.current.transport.pendingCalls().then((rings) => {
-      const fresh = rings.find((r) => !preHandledIds.current.has(r.id) && !seenRings.current.has(ringKey(r)));
-      if (!fresh) return;
+      const fresh = ringId
+        ? rings.find((r) => r.id === ringId)
+        : rings.find((r) => !preHandledIds.current.has(r.id) && !seenRings.current.has(ringKey(r)));
+      if (!fresh) {
+        if (ringId) {
+          // Fallback if pendingCalls already moved on: let callStart confirm or report ring gone.
+          const fallbackRing: PendingRing = { id: ringId, title: '', reason: '', project: null, initialPrompt: null };
+          if (stateRef.current.phase === 'ended') send({ type: 'reset' });
+          send({ type: 'ring', ring: fallbackRing });
+          answer(false);
+        }
+        return;
+      }
       const nowState = stateRef.current;
       if (nowState.phase === 'ringing' && nowState.ring?.id === fresh.id) {
-        answer(false);
+        if (!fresh.botOpenaiConsentNeeded) answer(false);
         return;
       }
       if (nowState.phase !== 'idle' && nowState.phase !== 'ended') return;
       rememberRing(seenRings.current, ringKey(fresh));
       if (nowState.phase === 'ended') send({ type: 'reset' });
       send({ type: 'ring', ring: fresh });
+      if (fresh.botOpenaiConsentNeeded) {
+        // Let the user explicitly pick "Answer & allow" or "Answer with computer voice" once for this bot.
+        handledActions.current.delete(fresh.id);
+        return;
+      }
       answer(false);
     }).catch(() => {});
   }, [answer, send]);
@@ -1013,6 +1047,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
               project: fresh.project,
               initialPrompt: fresh.initialPrompt,
               ts: fresh.ts,
+              botOpenaiConsentNeeded: fresh.botOpenaiConsentNeeded,
+              botWordsNeedOpenai: fresh.botWordsNeedOpenai,
             };
             if (cur.phase === 'ended') send({ type: 'reset' });
             send({ type: 'ring', ring });

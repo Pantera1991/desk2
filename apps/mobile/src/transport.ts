@@ -31,6 +31,7 @@ export type CallAudioEvent =
   | { kind: 'speaking'; gen: number }
   | { kind: 'listening' }
   | { kind: 'barge_in' }
+  | { kind: 'voice'; engine: 'codex' | 'codex_stt' | 'local'; reason: string; resetAt?: number | null }
   | { kind: 'error'; message: string; fatal?: boolean }
   | { kind: 'fallback'; reason: 'reverb_unavailable' | 'stt_unavailable' | 'weak_link' | 'stream_closed' };
 
@@ -79,5 +80,7 @@ export interface DeskTransport {
   callEnd(callId: string): Promise<void>;
   /** Confirms to the desktop that an incoming call is ringing on this phone (ignored by older Desks). */
   callRinging?(callId: string, blocked?: boolean): Promise<void>;
+  /** Grants remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call. */
+  callAllowBotOpenai?(callId: string): Promise<void>;
   pendingCalls(): Promise<RemotePendingCall[]>;
 }

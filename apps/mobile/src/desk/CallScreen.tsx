@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { formatString, useI18n } from '../i18n';
+import { formatString, useI18n, type Messages } from '../i18n';
 import { FONTS, useTheme } from '../theme';
-import { callsBack, type PendingRing } from '../callLogic';
+import { callsBack, type CallVoiceRoute, type PendingRing } from '../callLogic';
 import type { LiveCall } from '../useLiveCall';
 import { CallAura, DeskLightBars, DockAura, type GlowMode } from './CallGlow';
 import { Act, CopyAct, Fade, Kard, NARROW, NUMBERS, Pair, Txt } from './chatKit';
@@ -47,6 +47,62 @@ const calledBy = (title?: string) => /^(.+) dzwoni$/.exec(title ?? '')?.[1];
 
 /** Bot calls carry the `bot-call-` id prefix from the desktop (or `agent === 'bot'`). */
 const isBotRing = (ring: PendingRing) => ring.id.startsWith('bot-call-') || ring.agent === 'bot';
+
+function formatResetClock(resetAt: number, locale: string): string {
+  const d = new Date(resetAt * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return locale === 'en' ? `${hh}:${mm}` : `${hh}:${mm}`;
+}
+
+/** Short muted line explaining which voice engine carries the call and why when on fallback. */
+export function formatVoiceRoute(route: CallVoiceRoute | null, t: Messages, locale: string): string {
+  if (!route) return '';
+  if (route.engine === 'codex') return t.callVoiceCodex;
+  if (route.engine === 'codex_stt') return t.callVoiceCodexStt;
+  const base = route.engine === 'phone' ? t.callVoicePhone : t.callVoiceLocal;
+  const reason = (() => {
+    switch (route.reason) {
+      case null:
+      case undefined:
+      case '':
+      case 'choice_local':
+      case 'codex_active':
+        return '';
+      case 'rate_limited': {
+        const at = route.resetAt ? formatResetClock(route.resetAt, locale) : '';
+        return at ? formatString(t.callVoiceReasonRateLimitedUntil, { time: at }) : t.callVoiceReasonRateLimited;
+      }
+      case 'bot_no_consent':
+        return t.callVoiceReasonBotNoConsent;
+      case 'waiting_consent':
+      case 'consent_denied':
+        return t.callVoiceReasonNoConsent;
+      case 'not_chatgpt_plan':
+        return t.callVoiceReasonNotLoggedIn;
+      case 'codex_missing':
+        return t.callVoiceReasonMissing;
+      case 'custom_endpoint':
+        return t.callVoiceReasonCustomEndpoint;
+      case 'realtime_unsupported':
+        return t.callVoiceReasonUnsupported;
+      case 'connection_failed':
+      case 'disconnected':
+      case 'probe_failed':
+        return t.callVoiceReasonConnection;
+      case 'old_desk':
+        return t.callVoiceReasonOldDesk;
+      case 'reverb_missing':
+        return t.callVoiceReasonNoComputerVoice;
+      case 'weak_link':
+        return t.callVoiceReasonWeakLink;
+      default:
+        return '';
+    }
+  })();
+  return reason ? `${base} · ${reason}` : base;
+}
 
 /** Surface and high-contrast accents for Desk's Obsidian and Paper voice screen. */
 function useVoiceColors() {
@@ -123,8 +179,8 @@ const Sign = ({ d }: { d: string }) => (
   <View style={[s.sign, { backgroundColor: C.waitingTint }]}><Icon d={d} size={30} color={C.waiting} /></View>
 );
 
-/** Quiet top bar: single muted line on active voice screens, titled header on ended calls. */
-function Head({ meta, title, note, right }: { meta?: string; title?: string; note?: string; right?: ReactNode }) {
+/** Quiet top bar: single muted line on active voice screens (plus optional voice-route caption), titled header on ended calls. */
+function Head({ meta, sub, title, note, right }: { meta?: string; sub?: string; title?: string; note?: string; right?: ReactNode }) {
   const ios = Platform.OS === 'ios';
   const { tight } = useScale();
   if (title) {
@@ -143,6 +199,7 @@ function Head({ meta, title, note, right }: { meta?: string; title?: string; not
       {ios ? <View style={{ width: right ? 84 : MIN_TOUCH }} /> : null}
       <View style={{ flex: 1, minWidth: 0, alignItems: ios ? 'center' : 'flex-start' }}>
         {meta ? <Txt size="sm" muted one style={NUMBERS}>{meta}</Txt> : null}
+        {sub && !tight ? <Txt size="xs" muted one style={NUMBERS}>{sub}</Txt> : null}
       </View>
       {right ?? (ios ? <View style={{ width: MIN_TOUCH }} /> : null)}
     </View>
@@ -231,7 +288,7 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
           </>
         ) : failure === 'openai_consent' ? (
           <>
-            <Big kind="main" label={t.callOpenaiConsentRetry} onPress={() => call.answer()} />
+            <Big kind="main" label={t.callOpenaiConsentRetry} onPress={() => call.answer(false, { allowBotOpenai: true })} />
             <Big label={t.callDecline} onPress={() => call.decline()} />
           </>
         ) : failure === 'offline' ? (
@@ -392,7 +449,7 @@ function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' |
 
 export function CallScreen(props: Props) {
   const { w, call, computer, owner, speaker, onSpeaker, onCopy, onSettings } = props;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { fontScale, large, small, tight } = useScale();
   const vc = useVoiceColors();
   const [draft, setDraft] = useState('');
@@ -408,6 +465,9 @@ export function CallScreen(props: Props) {
   const caller = calledBy(state.ring?.title) ?? state.ring?.title;
   const who = caller || computer;
   const meta = incoming ? `Desk · ${computer}` : empty ? (caller || `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
+  const voiceRouteLine = !incoming && !ended ? formatVoiceRoute(state.voiceRoute, t, locale) : '';
+  const botConsentOnRing = incoming && !!state.ring?.botOpenaiConsentNeeded;
+  const botCanUseLocalVoice = botConsentOnRing && state.ring?.botWordsNeedOpenai === false;
 
   const glow: GlowMode = ended ? 'off'
     : incoming ? 'ring'
@@ -436,6 +496,7 @@ export function CallScreen(props: Props) {
         <>
           <Head
             meta={meta}
+            sub={voiceRouteLine || undefined}
             right={incoming ? undefined : typing ? (
               <Pressable accessibilityRole="button" accessibilityLabel={t.callEnd} onPress={end} style={s.headEnd}>
                 <Txt size="sm" strong color={vc.endFg}>{t.callEnd}</Txt>
@@ -507,10 +568,23 @@ export function CallScreen(props: Props) {
                 <DockAura mode={glow} onLevel={call.onLevel} />
                 <DeskLightBars mode={glow} onLevel={call.onLevel} compact={small} />
                 {incoming ? (
-                  <View style={s.pair}>
-                    <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
-                    <Big kind="good" d={ICON.call} label={t.callAnswer} onPress={() => call.answer()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
-                  </View>
+                  botConsentOnRing ? (
+                    <View style={{ gap: 8 }}>
+                      <Txt size="sm" muted style={{ textAlign: 'center', paddingHorizontal: 8 }}>{t.callBotOpenaiNote}</Txt>
+                      <View style={s.pair}>
+                        <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                        <Big kind="good" d={ICON.call} label={t.callAnswerAllow} onPress={() => call.answer(false, { allowBotOpenai: true })} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                      </View>
+                      {botCanUseLocalVoice ? (
+                        <Big d={ICON.call} label={t.callAnswerLocal} onPress={() => call.answer(false)} />
+                      ) : null}
+                    </View>
+                  ) : (
+                    <View style={s.pair}>
+                      <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                      <Big kind="good" d={ICON.call} label={t.callAnswer} onPress={() => call.answer()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                    </View>
+                  )
                 ) : typing ? (
                   <View style={[s.barType, { borderColor: C.edge }]}>
                     <IconTap d={ICON.mic} label={t.callTalk} back={vc.dockWell} onPress={() => call.setTyping(false)} />
@@ -569,7 +643,7 @@ export function CallScreen(props: Props) {
                 )}
               </View>
 
-              {incoming ? (
+              {incoming && (!botConsentOnRing || botCanUseLocalVoice) ? (
                 <Act kind="text" d={ICON.keyboard} label={t.callReplyText} onPress={() => call.answer(true)} style={{ minHeight: MIN_TOUCH }} />
               ) : null}
             </View>
