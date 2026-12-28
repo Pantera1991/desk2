@@ -2762,6 +2762,13 @@ export const api = {
     }
     voiceFixtureModelCancel(modelId);
   },
+  voiceRemoveLegacyModels: async (): Promise<number> =>
+    isTauriRuntime() ? invoke<number>("voice_remove_legacy_models") : 0,
+  voiceRetryLast: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_retry_last");
+    }
+  },
   voiceShortcut: async (): Promise<VoiceShortcut> =>
     isTauriRuntime() ? invoke<VoiceShortcut>("voice_shortcut") : voiceFixtureShortcut(),
   voiceSetShortcut: async (shortcut: string): Promise<VoiceShortcut> =>

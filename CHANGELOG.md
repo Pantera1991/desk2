@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Local speech recognition now uses TinyASR (34 MB, ~60 ms latency, ~60–200 MB RAM) by default across dictation, "Talk to Desk", "Hey Desk", phone call local fallback, and long meeting transcriptions, replacing Whisper and Parakeet. Polish (`pl/cs/sk`) is the default package and English (`en/es/it/pt`) is available as a second optional pack. When updating from an earlier version with Whisper or Parakeet on disk, Desk downloads the new 34 MB TinyASR model automatically (or explains when offline) and shows how much disk space the old models occupy with an explicit "Remove old models" button instead of deleting anything silently. When TinyASR misses a spoken sentence, Desk restarts the helper on crash, runs a second pass on empty speech, or notifies "Couldn't hear that" with a button to retry the same recording without inventing guessed text.
+
 ### Added
 - Ten design and animation skills by Emil Kowalski (MIT) come with Desk for Claude, Codex, Gemini, Antigravity, Grok, OpenCode and Mistral Vibe: building and reviewing motion, gestures, Apple-style interfaces, testing a screen with difficult data, fixing layout shift, and mobile and Expo apps. Options → Agents has one switch for the whole set and one for each skill; they are on by default, and a change works from the agent's next session. A skill of your own with the same name stays untouched, and Options says so. Desk ships a fixed version and downloads nothing; commands that install packages and links that advertise were removed.
 - Local call latency telemetry (durations and engine/agent/model metadata only, never speech text or audio) stored for the last 50 voice-call replies and shown as a single summary line next to the call voice selector in Settings and Voice.

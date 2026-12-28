@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { nativeBundleConfig, releaseConfig } from "./release-tauri.mjs";
+import { nativeBundleConfig, releaseConfig, requireSttHelper } from "./release-tauri.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -75,4 +75,16 @@ test("release workflow lists build-essential and pkg-config for Linux builds", (
   assert.ok(installLine, "Linux apt-get install step should exist in release.yml");
   assert.match(installLine, /\bbuild-essential\b/);
   assert.match(installLine, /\bpkg-config\b/);
+});
+
+test("release build fails with a clear message when desk-stt-helper sidecar is missing", () => {
+  const emptyDir = fs.mkdtempSync(path.join(rootDir, ".voice-work-release-test-"));
+  try {
+    assert.throws(
+      () => requireSttHelper(emptyDir, "darwin", "arm64"),
+      /Release build requires the TinyASR sidecar.*desk-stt-helper-aarch64-apple-darwin/,
+    );
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
 });

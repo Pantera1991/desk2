@@ -139,10 +139,14 @@ async function prepareHelperSource() {
 }
 
 async function main() {
-  const optional = process.argv.includes("--optional");
+  const requireHelper = process.argv.includes("--require");
+  const optional = !requireHelper && process.argv.includes("--optional");
   const force = process.argv.includes("--force");
   const triple = resolveTargetTriple();
   if (!triple) {
+    if (requireHelper) {
+      throw new Error(`TinyASR sidecar is required for release builds, but ${process.platform}/${process.arch} is unsupported.`);
+    }
     console.log(`TinyASR sidecar: unsupported platform ${process.platform}/${process.arch}; skipping.`);
     return;
   }
