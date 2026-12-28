@@ -3205,6 +3205,12 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     {
         remote_audio_codex::notify_call_voice_policy_changed();
     }
+    #[cfg(feature = "voice")]
+    if prev.local_stt_engine != normalized.local_stt_engine
+        && let Some(stt) = handle.try_state::<voice::stt::Stt>()
+    {
+        stt.on_setting_changed();
+    }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
         mcp.0.set_manager_yolo(normalized.manager_yolo);

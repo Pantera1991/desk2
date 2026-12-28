@@ -1,29 +1,89 @@
 //! One recognizer serves all holds. Keep inference off the realtime callback
 //! and the capture thread. Never queue a backlog of speculative transcripts.
 use super::{
-    MicOwner, Session,
+    MicOwner, Session, capture_error,
     diarize::{AudioChannel, Embedding},
-    capture_error,
-    model::{Model, WhisperModel},
+    model::{MODEL_ID, Model, TINYASR_MODEL_ID, TinyAsrModel, WHISPER_PL_MODEL_ID, WhisperModel},
     transcription_flow::CaptureDrain,
+    tts::kill_process_tree,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sherpa_rs::{
     transducer::{TransducerConfig, TransducerRecognizer},
     whisper::{WhisperConfig, WhisperRecognizer},
 };
 use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const RATE: u32 = 16_000;
+const TINY_TIMEOUT: Duration = Duration::from_secs(2);
+const TINY_MAX_FAILURES: u8 = 3;
+const MAX_HINTS: usize = 64;
+
+const BASE_DESK_HINTS: &[&str] = &[
+    "Desk",
+    "Hej Desk",
+    "commit",
+    "branch",
+    "worktree",
+    "merge",
+    "rebase",
+    "pull request",
+    "push",
+    "fetch",
+    "stash",
+    "diff",
+    "checkout",
+    "cherry-pick",
+    "TypeScript",
+    "JavaScript",
+    "Rust",
+    "Cargo",
+    "Tauri",
+    "React",
+    "Vite",
+    "Vitest",
+    "pnpm",
+    "tmux",
+    "Docker",
+    "SQL",
+    "JSON",
+    "MCP",
+    "API",
+    "CLI",
+    "SSH",
+    "GitHub",
+    "deploy",
+    "staging",
+    "build",
+    "lint",
+    "refactor",
+];
+
+/// Protocol `VoiceSttStatus`: which local STT engine is configured and which one is actually working.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SttEngineStatus {
+    pub configured: &'static str,
+    pub active: Option<&'static str>,
+    pub helper_available: bool,
+    pub disabled: bool,
+    pub failures: u8,
+    pub reason: Option<&'static str>,
+}
 
 /// Minimal recognizer abstraction so the chunked transcription pipeline can be
 /// unit-tested with fake audio and no downloaded model.
@@ -37,14 +97,26 @@ impl Recognizer for TransducerRecognizer {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveSttKind {
+    Tiny,
     WhisperTurbo,
     WhisperSmall,
     Parakeet,
 }
 
+impl ActiveSttKind {
+    fn model_id(self) -> &'static str {
+        match self {
+            Self::Tiny => TINYASR_MODEL_ID,
+            Self::WhisperTurbo | Self::WhisperSmall => WHISPER_PL_MODEL_ID,
+            Self::Parakeet => MODEL_ID,
+        }
+    }
+}
+
 enum ActiveRecognizer {
+    Tiny(TinyRecognizer),
     Whisper(WhisperRecognizer),
     Parakeet(TransducerRecognizer),
 }
@@ -52,10 +124,436 @@ enum ActiveRecognizer {
 impl Recognizer for ActiveRecognizer {
     fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String {
         match self {
+            Self::Tiny(engine) => engine.transcribe(sample_rate, samples),
             Self::Whisper(engine) => engine.transcribe(sample_rate, samples).text,
             Self::Parakeet(engine) => TransducerRecognizer::transcribe(engine, sample_rate, samples),
         }
     }
+}
+
+#[derive(Deserialize, Debug)]
+struct HelperReply {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+struct TinyRecognizer {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    replies: mpsc::Receiver<HelperReply>,
+    next_id: u64,
+}
+
+impl TinyRecognizer {
+    fn start(
+        helper: &Path,
+        model_dir: &Path,
+        hints: &[String],
+        timeout: Duration,
+    ) -> Result<Self, String> {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(4);
+        let mut command = crate::background::command(helper);
+        command
+            .arg("--model-dir")
+            .arg(model_dir)
+            .arg("--lang")
+            .arg("pl")
+            .arg("--threads")
+            .arg(threads.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("Nie udało się uruchomić pomocnika TinyASR: {e}"))?;
+        let output = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Brak kanału wyjściowego pomocnika TinyASR".to_string())?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Brak kanału wejściowego pomocnika TinyASR".to_string())?;
+        let (tx, replies) = mpsc::sync_channel(16);
+        thread::Builder::new()
+            .name("tinyasr-output".into())
+            .spawn(move || {
+                let mut reader = BufReader::new(output);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    let result = reader.by_ref().take(65_537).read_until(b'\n', &mut line);
+                    if !matches!(result, Ok(1..))
+                        || line.len() > 65_536
+                        || line.last() != Some(&b'\n')
+                    {
+                        break;
+                    }
+                    let Ok(reply) = serde_json::from_slice::<HelperReply>(&line) else {
+                        break;
+                    };
+                    if tx.send(reply).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut this = Self {
+            child: Some(child),
+            stdin: Some(stdin),
+            replies,
+            next_id: 0,
+        };
+        let ready = this
+            .replies
+            .recv_timeout(timeout)
+            .map_err(|_| "Pomocnik TinyASR nie uruchomił się w czasie 2 s".to_string())?;
+        if ready.kind != "ready" {
+            return Err(ready
+                .message
+                .unwrap_or_else(|| format!("Nieoczekiwany start pomocnika TinyASR: {}", ready.kind)));
+        }
+        if !hints.is_empty() {
+            this.send_hints(hints, timeout)?;
+        }
+        Ok(this)
+    }
+
+    fn send_hints(&mut self, hints: &[String], timeout: Duration) -> Result<(), String> {
+        let joined = hints.join(",");
+        let bytes = joined.as_bytes();
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "Pomocnik TinyASR zakończył pracę".to_string())?;
+        let header = format!("HINTS {}\n", bytes.len());
+        stdin
+            .write_all(header.as_bytes())
+            .and_then(|_| stdin.write_all(bytes))
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("Nie udało się przekazać słów Deska do TinyASR: {e}"))?;
+        let reply = self
+            .replies
+            .recv_timeout(timeout)
+            .map_err(|_| "Pomocnik TinyASR nie potwierdził słów w czasie 2 s".to_string())?;
+        if reply.kind == "ok" {
+            Ok(())
+        } else {
+            Err(reply
+                .message
+                .unwrap_or_else(|| "Pomocnik TinyASR odrzucił listę słów".to_string()))
+        }
+    }
+
+    fn recognize_checked(
+        &mut self,
+        samples: &[f32],
+        partial: bool,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        if samples.is_empty() {
+            return Ok(String::new());
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        let cmd = if partial { "PARTIAL" } else { "UTTERANCE" };
+        let header = format!("{cmd} {id} {}\n", samples.len());
+        let mut payload = Vec::with_capacity(samples.len() * 4);
+        for &s in samples {
+            payload.extend_from_slice(&s.to_le_bytes());
+        }
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "Pomocnik TinyASR zakończył pracę".to_string())?;
+        stdin
+            .write_all(header.as_bytes())
+            .and_then(|_| stdin.write_all(&payload))
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("Błąd zapisu dźwięku do pomocnika TinyASR: {e}"))?;
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("Pomocnik TinyASR nie odpowiedział w 2 s".into());
+            }
+            match self.replies.recv_timeout(remaining) {
+                Ok(reply) if reply.id == Some(id) => match reply.kind.as_str() {
+                    "final" | "partial" => return Ok(reply.text.unwrap_or_default()),
+                    "error" => {
+                        return Err(reply
+                            .message
+                            .unwrap_or_else(|| "Błąd rozpoznawania w pomocniku TinyASR".into()));
+                    }
+                    _ => {}
+                },
+                Ok(reply) if reply.id.is_none() && reply.kind == "error" => {
+                    return Err(reply
+                        .message
+                        .unwrap_or_else(|| "Błąd pomocnika TinyASR".into()));
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err("Pomocnik TinyASR nie odpowiedział w 2 s".into());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Pomocnik TinyASR zakończył pracę".into());
+                }
+            }
+        }
+    }
+}
+
+impl Recognizer for TinyRecognizer {
+    fn transcribe(&mut self, _sample_rate: u32, samples: &[f32]) -> String {
+        self.recognize_checked(samples, false, TINY_TIMEOUT)
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for TinyRecognizer {
+    fn drop(&mut self) {
+        self.stdin.take();
+        if let Some(child) = self.child.take() {
+            kill_process_tree(child);
+        }
+    }
+}
+
+#[derive(Default)]
+struct TinyRuntimeState {
+    failures: u8,
+    disabled_until_restart: bool,
+    last_reason: Option<&'static str>,
+}
+
+impl TinyRuntimeState {
+    fn record_failure(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+        if self.failures >= TINY_MAX_FAILURES {
+            self.disabled_until_restart = true;
+            self.last_reason = Some("fallback_after_errors");
+        } else {
+            self.last_reason = Some("fallback_error");
+        }
+    }
+
+    fn record_empty_fallback(&mut self) {
+        if !self.disabled_until_restart {
+            self.last_reason = Some("fallback_empty");
+        }
+    }
+
+    fn record_success(&mut self) {
+        if !self.disabled_until_restart {
+            self.last_reason = None;
+        }
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.is_absolute()
+            && fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_absolute() && fs::metadata(path).is_ok_and(|m| m.is_file())
+    }
+}
+
+fn is_regular_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.is_absolute()
+            && fs::symlink_metadata(path)
+                .is_ok_and(|m| m.file_type().is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_absolute() && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+    }
+}
+
+fn stt_helper_candidates(
+    exe_dir: &Path,
+    target_triple: Option<&str>,
+    windows: bool,
+) -> Vec<PathBuf> {
+    let ext = if windows { ".exe" } else { "" };
+    let mut candidates = vec![exe_dir.join(format!("desk-stt-helper{ext}"))];
+    if let Some(triple) = target_triple.filter(|t| !t.is_empty()) {
+        candidates.push(exe_dir.join(format!("desk-stt-helper-{triple}{ext}")));
+    }
+    candidates
+}
+
+fn resolve_stt_helper(
+    exe_dir: Option<&Path>,
+    target_triple: Option<&str>,
+    debug_override: Option<&std::ffi::OsStr>,
+    dev_dir: Option<&Path>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if let Some(custom) = debug_override.filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(custom);
+        if path.is_absolute() && is_executable_file(&path) {
+            return Some(path);
+        }
+    }
+    if let Some(dir) = exe_dir
+        && let Some(found) = stt_helper_candidates(dir, target_triple, windows)
+            .into_iter()
+            .find(|p| is_regular_executable_file(p))
+    {
+        return Some(found);
+    }
+    if let Some(dir) = dev_dir
+        && let Some(found) = stt_helper_candidates(dir, target_triple, windows)
+            .into_iter()
+            .find(|p| is_regular_executable_file(p))
+    {
+        return Some(found);
+    }
+    None
+}
+
+/// Locates the bundled `desk-stt-helper` sidecar next to the main executable
+/// (Tauri `externalBin` convention). Never searches `PATH` or the support directory.
+/// `DESK_STT_BIN` and the source `binaries/` folder are honoured only in debug builds.
+pub(crate) fn find_stt_helper() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    #[cfg(debug_assertions)]
+    let debug_override = std::env::var_os("DESK_STT_BIN");
+    #[cfg(not(debug_assertions))]
+    let debug_override: Option<std::ffi::OsString> = None;
+    #[cfg(debug_assertions)]
+    let dev_dir = Some(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries")));
+    #[cfg(not(debug_assertions))]
+    let dev_dir: Option<&Path> = None;
+    resolve_stt_helper(
+        exe_dir.as_deref(),
+        option_env!("DESK_TARGET_TRIPLE"),
+        debug_override.as_deref(),
+        dev_dir,
+        cfg!(windows),
+    )
+}
+
+fn tiny_enabled_in_layout() -> bool {
+    let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
+    let layout = crate::layout::load(&layout_path);
+    layout.local_stt_engine.trim().eq_ignore_ascii_case(TINYASR_MODEL_ID)
+}
+
+fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        if out.len() >= MAX_HINTS {
+            return;
+        }
+        let cleaned: String = raw
+            .chars()
+            .filter(|c| !c.is_control() && *c != ',' && *c != ';')
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.len() < 2 {
+            return;
+        }
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+            out.push(trimmed.to_string());
+        }
+    };
+    for word in BASE_DESK_HINTS {
+        push(word);
+    }
+    for entry in crate::agent_catalog::CATALOG.iter().take(12) {
+        push(entry.name);
+        push(entry.id);
+    }
+    for custom in &layout.agents {
+        push(&custom.id);
+    }
+    for path in layout
+        .lanes
+        .iter()
+        .flatten()
+        .chain(&layout.project_order)
+        .chain(&layout.extra_folders)
+        .chain(&layout.autostart)
+    {
+        if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+            push(name);
+        }
+    }
+    out
+}
+
+fn collect_desk_hints() -> Vec<String> {
+    let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
+    let layout = crate::layout::load(&layout_path);
+    collect_desk_hints_from_layout(&layout)
+}
+
+fn has_speech_energy(samples: &[f32]) -> bool {
+    samples.iter().any(|&s| s.is_finite() && s.abs() > 0.002)
+}
+
+/// Coordinates TinyASR recognition with automatic fallback to Whisper/Parakeet on
+/// helper failure, timeout, or empty result despite speech, and disables TinyASR
+/// until restart after 3 helper failures. Never holds the mutex during inference.
+fn recognize_with_fallback<E>(
+    runtime: &Mutex<TinyRuntimeState>,
+    try_tiny: impl FnOnce() -> Result<String, E>,
+    try_fallback: impl FnOnce() -> Result<String, String>,
+    allow_empty_fallback: bool,
+) -> Result<String, String> {
+    let disabled = runtime.lock().unwrap().disabled_until_restart;
+    if !disabled {
+        match try_tiny() {
+            Ok(raw) => {
+                let text = raw.trim();
+                if !silence(text) {
+                    runtime.lock().unwrap().record_success();
+                    return Ok(text.to_string());
+                }
+                if !allow_empty_fallback {
+                    return Ok(String::new());
+                }
+                runtime.lock().unwrap().record_empty_fallback();
+            }
+            Err(_) => {
+                runtime.lock().unwrap().record_failure();
+            }
+        }
+    }
+    let raw = try_fallback()?;
+    let text = raw.trim();
+    Ok(if silence(text) {
+        String::new()
+    } else {
+        text.to_string()
+    })
 }
 
 struct DictJob {
@@ -86,7 +584,13 @@ impl Pause {
 }
 
 impl DictJob {
-    fn recognize(&self, recognizer: &mut Option<(ActiveSttKind, ActiveRecognizer)>, pause: &mut Pause) {
+    fn recognize(
+        &self,
+        tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+        legacy: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+        runtime: &Arc<Mutex<TinyRuntimeState>>,
+        pause: &mut Pause,
+    ) {
         if self.stale() {
             return;
         }
@@ -102,28 +606,90 @@ impl DictJob {
         let text = match known {
             Some(text) => text,
             None => {
-                if let Err(e) = ensure_recognizer(&self.app, recognizer) {
-                    capture_error(&self.app, &self.session, e);
-                }
-                let Some((kind, engine)) = recognizer else { return };
+                let watched = self.session.owner.is_some_and(MicOwner::shows_words);
+                let use_tiny = should_try_tiny(&self.app, runtime);
+                let recognized = if use_tiny {
+                    let allow_empty_fallback = !self.partial && has_speech_energy(&self.samples);
+                    let result = recognize_with_fallback(
+                        runtime,
+                        || {
+                            let (kind, engine) = ensure_tiny_recognizer(&self.app, tiny)?;
+                            debug_assert_eq!(*kind, ActiveSttKind::Tiny);
+                            let res = match engine {
+                                ActiveRecognizer::Tiny(helper) => {
+                                    helper.recognize_checked(&self.samples, self.partial, TINY_TIMEOUT)
+                                }
+                                _ => Err("Nieprawidłowy silnik TinyASR".into()),
+                            };
+                            if res.is_err() {
+                                *tiny = None;
+                            }
+                            res
+                        },
+                        || {
+                            if self.partial && self.spoken.is_none() {
+                                // Mid-utterance partials do not block on slow Whisper after a helper hiccup.
+                                return Ok(String::new());
+                            }
+                            ensure_legacy_recognizer(&self.app, legacy)?;
+                            let Some((kind, engine)) = legacy else {
+                                return Ok(String::new());
+                            };
+                            if self.stale() {
+                                return Ok(String::new());
+                            }
+                            if self.partial
+                                && (*kind == ActiveSttKind::WhisperSmall
+                                    || (*kind == ActiveSttKind::WhisperTurbo && !watched))
+                            {
+                                return Ok(String::new());
+                            }
+                            Ok(Recognizer::transcribe(engine, RATE, &self.samples))
+                        },
+                        allow_empty_fallback,
+                    );
+                    match result {
+                        Ok(t) => t,
+                        Err(e) => {
+                            capture_error(&self.app, &self.session, e);
+                            return;
+                        }
+                    }
+                } else {
+                    if let Err(e) = ensure_legacy_recognizer(&self.app, legacy) {
+                        capture_error(&self.app, &self.session, e);
+                    }
+                    let Some((kind, engine)) = legacy else { return };
+                    if self.stale() {
+                        return;
+                    }
+                    // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
+                    // WhisperTurbo when nobody watches the words appear.
+                    if self.partial
+                        && (*kind == ActiveSttKind::WhisperSmall
+                            || (*kind == ActiveSttKind::WhisperTurbo && !watched))
+                    {
+                        return;
+                    }
+                    let raw = Recognizer::transcribe(engine, RATE, &self.samples);
+                    let trimmed = raw.trim();
+                    if silence(trimmed) {
+                        String::new()
+                    } else {
+                        trimmed.to_string()
+                    }
+                };
                 if self.stale() {
                     return;
                 }
-                // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
-                // WhisperTurbo when nobody watches the words appear.
-                let watched = self.session.owner.is_some_and(MicOwner::shows_words);
-                if self.partial
-                    && (*kind == ActiveSttKind::WhisperSmall || (*kind == ActiveSttKind::WhisperTurbo && !watched))
-                {
-                    return;
-                }
-                let raw = Recognizer::transcribe(engine, RATE, &self.samples);
-                let text = if silence(raw.trim()) { "" } else { raw.trim() };
                 // Kept also when the key was let go meanwhile: the last sentence comes next.
-                if let (true, Some(spoken)) = (self.partial, self.spoken) {
-                    pause.keep(self.session.id, spoken, text);
+                // Never cache an empty TinyASR pause so the final pass can still fall back.
+                if let (true, Some(spoken)) = (self.partial, self.spoken)
+                    && (!use_tiny || !recognized.is_empty())
+                {
+                    pause.keep(self.session.id, spoken, &recognized);
                 }
-                text.to_string()
+                recognized
             }
         };
         if self.stale() || (text.is_empty() && !awaited) {
@@ -162,6 +728,8 @@ pub(super) struct TranscriptJob {
 enum Job {
     /// The model is read into memory while the person begins to speak.
     Warm(AppHandle),
+    /// User changed the local STT engine preference in Settings.
+    Reload,
     Dictation(DictJob),
     Transcript(TranscriptJob),
     /// Synchronous one-shot recognition for live remote phone audio streams.
@@ -176,6 +744,7 @@ pub struct Stt {
     queue: mpsc::SyncSender<Job>,
     partial_pending: Arc<AtomicBool>,
     transcript_partial_pending: Arc<AtomicBool>,
+    runtime: Arc<Mutex<TinyRuntimeState>>,
 }
 
 impl Stt {
@@ -183,43 +752,84 @@ impl Stt {
         let (queue, rx) = mpsc::sync_channel::<Job>(12);
         let pending = Arc::new(AtomicBool::new(false));
         let tr_pending = Arc::new(AtomicBool::new(false));
+        let runtime = Arc::new(Mutex::new(TinyRuntimeState::default()));
         let partial_pending = pending.clone();
         let transcript_partial_pending = tr_pending.clone();
+        let worker_runtime = runtime.clone();
         thread::Builder::new()
             .name("voice-stt".into())
             .spawn(move || {
-                let mut recognizer: Option<(ActiveSttKind, ActiveRecognizer)> = None;
+                let mut tiny: Option<(ActiveSttKind, ActiveRecognizer)> = None;
+                let mut legacy: Option<(ActiveSttKind, ActiveRecognizer)> = None;
                 let mut pause = Pause::default();
                 for job in rx {
                     match job {
                         // What goes wrong is told with the first sentence.
-                        Job::Warm(app) => drop(ensure_recognizer(&app, &mut recognizer)),
+                        Job::Warm(app) => {
+                            if should_try_tiny(&app, &worker_runtime) {
+                                drop(ensure_tiny_recognizer(&app, &mut tiny));
+                            } else {
+                                tiny = None;
+                                drop(ensure_legacy_recognizer(&app, &mut legacy));
+                            }
+                        }
+                        Job::Reload => {
+                            if !tiny_enabled_in_layout() {
+                                tiny = None;
+                            }
+                        }
                         Job::Dictation(job) => {
-                            job.recognize(&mut recognizer, &mut pause);
+                            if !tiny_enabled_in_layout() {
+                                tiny = None;
+                            }
+                            job.recognize(&mut tiny, &mut legacy, &worker_runtime, &mut pause);
                             if job.partial && job.spoken.is_none() {
                                 pending.store(false, Ordering::Release);
                             }
                         }
                         Job::Transcript(job) => {
+                            // Long meeting transcriptions stay on the legacy engine (Whisper/Parakeet)
+                            // whenever one is installed; TinyASR is only used if no legacy model exists.
                             let mut recognized = None;
                             let locked = job.app.state::<crate::lock::Lock>().is_locked();
                             if !locked
                                 && !super::transcription::is_cancelled(&job.app, &job.session_id)
                             {
-                                if let Err(e) = ensure_recognizer(&job.app, &mut recognizer) {
-                                    super::transcription::report_error(&job.app, &e);
-                                }
-                                if let Some((_, engine)) = &mut recognizer
-                                    && !job.app.state::<crate::lock::Lock>().is_locked()
-                                    && !super::transcription::is_cancelled(
-                                        &job.app,
-                                        &job.session_id,
-                                    )
-                                {
-                                    let raw = Recognizer::transcribe(engine, RATE, &job.samples);
-                                    let text = raw.trim();
-                                    if !silence(text) {
-                                        recognized = Some(text.to_string());
+                                if has_legacy_model(&job.app) {
+                                    if let Err(e) = ensure_legacy_recognizer(&job.app, &mut legacy) {
+                                        super::transcription::report_error(&job.app, &e);
+                                    }
+                                    if let Some((_, engine)) = &mut legacy
+                                        && !job.app.state::<crate::lock::Lock>().is_locked()
+                                        && !super::transcription::is_cancelled(
+                                            &job.app,
+                                            &job.session_id,
+                                        )
+                                    {
+                                        let raw = Recognizer::transcribe(engine, RATE, &job.samples);
+                                        let text = raw.trim();
+                                        if !silence(text) {
+                                            recognized = Some(text.to_string());
+                                        }
+                                    }
+                                } else {
+                                    match ensure_tiny_recognizer(&job.app, &mut tiny) {
+                                        Ok((_, engine))
+                                            if !job.app.state::<crate::lock::Lock>().is_locked()
+                                                && !super::transcription::is_cancelled(
+                                                    &job.app,
+                                                    &job.session_id,
+                                                ) =>
+                                        {
+                                            let raw =
+                                                Recognizer::transcribe(engine, RATE, &job.samples);
+                                            let text = raw.trim();
+                                            if !silence(text) {
+                                                recognized = Some(text.to_string());
+                                            }
+                                        }
+                                        Ok(_) => {}
+                                        Err(e) => super::transcription::report_error(&job.app, &e),
                                     }
                                 }
                             }
@@ -245,16 +855,53 @@ impl Stt {
                         Job::Raw { app, samples, reply } => {
                             let res = if app.state::<crate::lock::Lock>().is_locked() {
                                 Err("Desk jest zablokowany".into())
-                            } else if let Err(e) = ensure_recognizer(&app, &mut recognizer) {
-                                Err(e)
-                            } else if let Some((_, engine)) = &mut recognizer {
-                                // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
-                                let audio = super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
-                                let raw = Recognizer::transcribe(engine, RATE, &audio);
-                                let text = raw.trim();
-                                Ok(if silence(text) { String::new() } else { text.to_string() })
                             } else {
-                                Err("Brak modelu rozpoznawania mowy".into())
+                                // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
+                                let audio =
+                                    super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
+                                if !tiny_enabled_in_layout() {
+                                    tiny = None;
+                                }
+                                if should_try_tiny(&app, &worker_runtime) {
+                                    let allow_empty_fallback = has_speech_energy(&samples);
+                                    recognize_with_fallback(
+                                        &worker_runtime,
+                                        || {
+                                            let (_, engine) =
+                                                ensure_tiny_recognizer(&app, &mut tiny)?;
+                                            let res = match engine {
+                                                ActiveRecognizer::Tiny(helper) => helper
+                                                    .recognize_checked(&audio, false, TINY_TIMEOUT),
+                                                _ => Err("Nieprawidłowy silnik TinyASR".into()),
+                                            };
+                                            if res.is_err() {
+                                                tiny = None;
+                                            }
+                                            res
+                                        },
+                                        || {
+                                            ensure_legacy_recognizer(&app, &mut legacy)?;
+                                            if let Some((_, engine)) = &mut legacy {
+                                                Ok(Recognizer::transcribe(engine, RATE, &audio))
+                                            } else {
+                                                Err("Brak modelu rozpoznawania mowy".into())
+                                            }
+                                        },
+                                        allow_empty_fallback,
+                                    )
+                                } else if let Err(e) = ensure_legacy_recognizer(&app, &mut legacy) {
+                                    Err(e)
+                                } else if let Some((_, engine)) = &mut legacy {
+                                    let raw = Recognizer::transcribe(engine, RATE, &audio);
+                                    let text = raw.trim();
+                                    Ok(if silence(text) {
+                                        String::new()
+                                    } else {
+                                        text.to_string()
+                                    })
+                                } else {
+                                    Err("Brak modelu rozpoznawania mowy".into())
+                                }
                             };
                             let _ = reply.send(res);
                         }
@@ -266,6 +913,7 @@ impl Stt {
             queue,
             partial_pending,
             transcript_partial_pending,
+            runtime,
         }
     }
 
@@ -274,11 +922,54 @@ impl Stt {
         let _ = self.queue.try_send(Job::Warm(app.clone()));
     }
 
-    /// True when at least one local offline STT model (Whisper Turbo, legacy Whisper, or Parakeet) is installed.
+    /// Releases the TinyASR helper process promptly when the user turns it off in Settings.
+    pub(crate) fn on_setting_changed(&self) {
+        let _ = self.queue.try_send(Job::Reload);
+    }
+
+    /// Reports the configured local STT choice and which engine is actually working right now.
+    pub(crate) fn status(&self, app: &AppHandle) -> SttEngineStatus {
+        let configured_tiny = tiny_enabled_in_layout();
+        let helper_available = find_stt_helper().is_some();
+        let tiny_ready = app
+            .try_state::<TinyAsrModel>()
+            .is_some_and(|m| m.ready());
+        let legacy_id = preferred_legacy_kind(app).map(ActiveSttKind::model_id);
+        let rt = self.runtime.lock().unwrap();
+        let (active, reason) = if configured_tiny {
+            if rt.disabled_until_restart {
+                (legacy_id, Some("fallback_after_errors"))
+            } else if !helper_available {
+                (legacy_id, Some("helper_missing"))
+            } else if !tiny_ready {
+                (legacy_id, Some("model_missing"))
+            } else {
+                (Some(TINYASR_MODEL_ID), rt.last_reason)
+            }
+        } else {
+            (legacy_id, None)
+        };
+        SttEngineStatus {
+            configured: if configured_tiny {
+                TINYASR_MODEL_ID
+            } else {
+                "auto"
+            },
+            active,
+            helper_available,
+            disabled: rt.disabled_until_restart,
+            failures: rt.failures,
+            reason,
+        }
+    }
+
+    /// True when at least one local offline STT model (Whisper Turbo, legacy Whisper, Parakeet, or usable TinyASR) is installed.
     pub(crate) fn has_local_model(app: &AppHandle) -> bool {
-        let whisper = app.state::<WhisperModel>();
-        let parakeet = app.state::<Model>();
-        whisper.turbo_installed() || whisper.legacy_small_paths().is_some() || parakeet.installed()
+        has_legacy_model(app)
+            || (app
+                .try_state::<TinyAsrModel>()
+                .is_some_and(|m| m.installed())
+                && find_stt_helper().is_some())
     }
 
     /// Runs local STT on 16 kHz mono `f32` PCM on the shared recognizer thread (reusing warm weights).
@@ -358,21 +1049,71 @@ impl Stt {
     }
 }
 
-fn ensure_recognizer(
+fn has_legacy_model(app: &AppHandle) -> bool {
+    preferred_legacy_kind(app).is_some()
+}
+
+fn preferred_legacy_kind(app: &AppHandle) -> Option<ActiveSttKind> {
+    if let Some(whisper) = app.try_state::<WhisperModel>() {
+        if whisper.turbo_installed() {
+            return Some(ActiveSttKind::WhisperTurbo);
+        }
+        if whisper.legacy_small_paths().is_some() {
+            return Some(ActiveSttKind::WhisperSmall);
+        }
+    }
+    if let Some(parakeet) = app.try_state::<Model>()
+        && parakeet.installed()
+    {
+        return Some(ActiveSttKind::Parakeet);
+    }
+    None
+}
+
+fn should_try_tiny(app: &AppHandle, runtime: &Arc<Mutex<TinyRuntimeState>>) -> bool {
+    if !tiny_enabled_in_layout() {
+        return false;
+    }
+    if runtime.lock().unwrap().disabled_until_restart {
+        return false;
+    }
+    app.state::<TinyAsrModel>().installed() && find_stt_helper().is_some()
+}
+
+fn ensure_tiny_recognizer<'a>(
+    app: &AppHandle,
+    current: &'a mut Option<(ActiveSttKind, ActiveRecognizer)>,
+) -> Result<&'a mut (ActiveSttKind, ActiveRecognizer), String> {
+    if current.is_none() {
+        let tiny = app.state::<TinyAsrModel>();
+        if !tiny.ready() {
+            return Err(tr!(
+                "Pobierz model TinyASR (szybki, mały)",
+                "Download TinyASR (fast, small) first"
+            )
+            .into());
+        }
+        let helper = find_stt_helper().ok_or_else(|| {
+            tr!(
+                "Brak programu pomocniczego desk-stt-helper w tej paczce Deska.",
+                "The desk-stt-helper binary is not bundled in this Desk build."
+            )
+            .to_string()
+        })?;
+        let hints = collect_desk_hints();
+        let engine = TinyRecognizer::start(&helper, tiny.dir(), &hints, TINY_TIMEOUT)?;
+        *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
+    }
+    Ok(current.as_mut().unwrap())
+}
+
+fn ensure_legacy_recognizer(
     app: &AppHandle,
     current: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
 ) -> Result<(), String> {
     let whisper = app.state::<WhisperModel>();
     let parakeet = app.state::<Model>();
-    let preferred = if whisper.turbo_installed() {
-        Some(ActiveSttKind::WhisperTurbo)
-    } else if whisper.legacy_small_paths().is_some() {
-        Some(ActiveSttKind::WhisperSmall)
-    } else if parakeet.installed() {
-        Some(ActiveSttKind::Parakeet)
-    } else {
-        None
-    };
+    let preferred = preferred_legacy_kind(app);
     if let (Some((loaded_kind, _)), Some(want)) = (current.as_ref(), preferred)
         && *loaded_kind == want
     {
@@ -397,7 +1138,7 @@ fn ensure_recognizer(
             *current = Some((ActiveSttKind::Parakeet, ActiveRecognizer::Parakeet(engine)));
             Ok(())
         }
-        None => {
+        Some(ActiveSttKind::Tiny) | None => {
             *current = None;
             Err(tr!(
                 "Pobierz model mowy (Whisper Large-v3-Turbo PL lub Parakeet)",
@@ -623,6 +1364,7 @@ const SILENCE: &[&str] = &[
     "dziękuję za obejrzenie",
     "dziękujemy za obejrzenie",
     "dzięki za oglądanie",
+    "dziękuje za oglądanie",
     "dziękuję za oglądanie",
     "dziękujemy za oglądanie",
     "dziękuję za uwagę",
@@ -906,12 +1648,84 @@ mod tests {
             SILENCE
                 .iter()
                 .copied()
-                .chain(["…?!", "", "Dziękuję.", "DZIĘKI za   obejrzenie!"])
+                .chain(["…?!", "", "Dziękuję.", "Dziękuje za oglądanie.", "DZIĘKI za   obejrzenie!"])
         {
             assert!(silence(phrase));
         }
         assert!(!silence("Dziękuję. Otwórz Notatki."));
         assert!(!silence("wyślij!"));
+    }
+
+    #[test]
+    fn tinyasr_fallback_preserves_recording_and_disables_after_three_failures() {
+        let rt = Mutex::new(TinyRuntimeState::default());
+        let mut tiny_calls = 0usize;
+        let mut fallback_calls = 0usize;
+
+        // 1. Empty output despite speech falls back without counting as a helper crash.
+        let text = recognize_with_fallback(
+            &rt,
+            || -> Result<String, &str> {
+                tiny_calls += 1;
+                Ok(String::new())
+            },
+            || {
+                fallback_calls += 1;
+                Ok("Napraw branch w worktree".into())
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(text, "Napraw branch w worktree");
+        {
+            let guard = rt.lock().unwrap();
+            assert_eq!(guard.failures, 0);
+            assert!(!guard.disabled_until_restart);
+            assert_eq!(guard.last_reason, Some("fallback_empty"));
+        }
+
+        // 2. Three helper failures preserve every recording via fallback, then disable TinyASR.
+        for expected in 1..=TINY_MAX_FAILURES {
+            let text = recognize_with_fallback(
+                &rt,
+                || -> Result<String, &str> {
+                    tiny_calls += 1;
+                    Err("timeout")
+                },
+                || {
+                    fallback_calls += 1;
+                    Ok(format!("nagranie {expected}"))
+                },
+                true,
+            )
+            .unwrap();
+            assert_eq!(text, format!("nagranie {expected}"));
+            assert_eq!(rt.lock().unwrap().failures, expected);
+        }
+        {
+            let guard = rt.lock().unwrap();
+            assert!(guard.disabled_until_restart);
+            assert_eq!(guard.last_reason, Some("fallback_after_errors"));
+        }
+
+        // 3. After 3 failures, TinyASR is bypassed directly until restart.
+        let calls_before = tiny_calls;
+        let text = recognize_with_fallback(
+            &rt,
+            || -> Result<String, &str> {
+                tiny_calls += 1;
+                Ok("should not run".into())
+            },
+            || {
+                fallback_calls += 1;
+                Ok("nagranie 4".into())
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(text, "nagranie 4");
+        assert_eq!(tiny_calls, calls_before);
+        assert_eq!(fallback_calls, 5);
     }
 
     /// What the local models hear of short commands read by synthesizers.
