@@ -257,7 +257,8 @@ fn computer(app: &AppHandle) -> Value {
         "awake": app.state::<AppCoffee>().0.status().level != coffee::Level::Off,
         "evening": crate::evening::for_phone(app),
         "seesScreen": permissions.screen_recording,
-        "controls": permissions.accessibility,
+        // The hand of the phone (`screen::phone_input`) works on macOS only.
+        "controls": cfg!(target_os = "macos") && permissions.accessibility,
         "network": network(),
     })
 }
