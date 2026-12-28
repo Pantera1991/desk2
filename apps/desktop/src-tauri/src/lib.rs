@@ -98,6 +98,7 @@ pub mod project;
 pub mod prompt_ai;
 pub mod pty;
 pub mod push_server;
+pub mod peer;
 pub mod phone;
 pub mod pictures;
 mod phone_host;

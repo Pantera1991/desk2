@@ -2034,6 +2034,7 @@ impl Core {
                 match result {
                     Ok(mut data) => {
                         if about {
+                            crate::peer::about(&mut data);
                             data["rights"] = serde_json::json!(rights);
                         }
                         if list {

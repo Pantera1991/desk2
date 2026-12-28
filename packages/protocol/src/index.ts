@@ -1,5 +1,6 @@
 // Shared protocol types for Desk 2.0 (Desktop, Mobile iOS/Android, Relay).
 
+import type { DeviceKind, PeerInfo } from "./peer";
 import type { RunState } from "./report";
 import type { PhoneSwarmAction } from "./swarmPhone";
 
@@ -106,6 +107,8 @@ export interface Notice {
   muted: boolean;
   /** A failure that was only read: its work still stands. */
   stands?: boolean;
+  /** The computer it comes from, when that is another one of the owner. The window adds it. */
+  computer?: string;
 }
 
 export interface NoticeView {
@@ -1644,6 +1647,8 @@ export interface RemoteDevice {
   terminalAccess?: boolean;
   /** Absent for a phone paired before these rights existed. */
   rights?: PhoneRights | null;
+  /** Absent: a phone. */
+  kind?: DeviceKind;
   /** null while the device is not connected. */
   route: RemoteRouteInfo | null;
 }
@@ -1953,6 +1958,9 @@ export interface PhoneComputer {
   /** Where a wake-up packet goes. */
   network: { mac: string; ip: string; broadcast: string }[];
   rights: PhoneRights;
+  /** The version of Desk and what it can do for another computer. Missing in an older Desk. */
+  version?: string;
+  peer?: PeerInfo;
 }
 
 /** What `overview` answers. All but the sessions is missing from older desktops and while the window does not answer. */
@@ -3121,6 +3129,7 @@ export * from "./front";
 export * from "./frontState";
 export * from "./chatCards";
 export * from "./liveBoard";
+export * from "./peer";
 export * from "./report";
 export * from "./swarm";
 export * from "./swarmDemo";
