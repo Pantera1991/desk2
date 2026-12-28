@@ -333,6 +333,14 @@ export class KeptChats {
     };
   }
 
+  /** Incorporates a conversation entry migrated from localStorage into the active index. */
+  ingestMigrated(entry: ChatHistoryIndexEntry) {
+    if (entry.kind !== "loose" && entry.kind !== "tile") return;
+    this.index.set(entry.id, entry);
+    this.records.set(entry.id, entryToRecord(entry));
+    this.publish();
+  }
+
   /** Syncs metadata index from disk (recovers the list if WebKit cleared localStorage or another window wrote). */
   async syncFromDisk(): Promise<void> {
     if (!this.history) return;

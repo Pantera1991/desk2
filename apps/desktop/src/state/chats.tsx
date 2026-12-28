@@ -22,7 +22,8 @@ import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
 import { threadModel, tileChatId } from "@/lib/tileChat";
 import { followBots, keepBotThreads, withBotPermission } from "@/lib/botThread";
-import { flushAllChatHistory } from "@/lib/chatHistory";
+import { activeHistoryBackend, flushAllChatHistory } from "@/lib/chatHistory";
+import { migrateLegacyChatStorage } from "@/lib/chatHistoryMigration";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
 import { useOwnerEvents } from "@/phone/useOwnerEvents";
@@ -185,6 +186,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const desk = useRef({ locked, sessions: [...sessions, ...hiddenSessions] });
   desk.current = { locked, sessions: [...sessions, ...hiddenSessions] };
   useEffect(() => {
+    if (!main || locked) return;
+    const backend = activeHistoryBackend();
+    if (!backend) return;
+    let cancelled = false;
+    void migrateLegacyChatStorage({
+      storage: storage(),
+      backend,
+      onMigrated: (entry) => kept.ingestMigrated(entry),
+      isCancelled: () => cancelled,
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [main, locked, kept]);
+  useEffect(() => {
     if (!isTauriRuntime()) return;
     const flushNow = () => {
       void flushAllChatHistory();
@@ -288,6 +304,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     for (const slug of idleOrphans(open, store, tileStates)) void store.close(tileChatId(slug));
   }, [sessions, hiddenSessions, restored, startupRestoring, store, tileStates]);
   // Reclaim ~270 MB OS RAM per idle background chat process while preserving resumable sessionIds.
+  useEffect(() => {
+    if (!main || locked) return;
+    const backend = activeHistoryBackend();
+    if (!backend) return;
+    let cancelled = false;
+    void migrateLegacyChatStorage({
+      storage: storage(),
+      backend,
+      onMigrated: (entry) => kept.ingestMigrated(entry),
+      isCancelled: () => cancelled,
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [main, locked, kept]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const timer = window.setInterval(() => {
