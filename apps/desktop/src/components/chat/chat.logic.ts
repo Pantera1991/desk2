@@ -411,7 +411,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const log = this.historyEl;
       // Short turns leave a part of the screen empty: then the whole window is needed before this frame is drawn.
       const short = !log || log.scrollHeight <= log.clientHeight * 1.5;
-      const more = () => this.setState((st) => ({ visibleLimit: short ? INITIAL_VISIBLE_TURNS : Math.min(INITIAL_VISIBLE_TURNS, st.visibleLimit + OPENING_TURNS) }));
+      // "Select all" may have asked for every turn meanwhile: that is never taken back.
+      const more = () => this.setState((st) => ({ visibleLimit: Math.max(st.visibleLimit, short ? INITIAL_VISIBLE_TURNS : Math.min(INITIAL_VISIBLE_TURNS, st.visibleLimit + OPENING_TURNS)) }));
       if (short) flushSync(more);
       else more();
       this.fillWindow();
