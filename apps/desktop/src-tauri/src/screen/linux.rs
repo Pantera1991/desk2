@@ -15,6 +15,7 @@ use super::{
         wayland_unsupported_reason, x11_keysym,
     },
     platform::{Check, ScreenPlatform, WindowRead},
+    programs,
 };
 use ashpd::desktop::{
     PersistMode, Session as PortalSession,
@@ -605,9 +606,16 @@ mod x11 {
         Ok((win, pid, title))
     }
 
+    /// The process of a window that Desk may touch.
+    fn may_touch(pid: u32) -> Result<u32, String> {
+        let pid = allowed_linux_pid(std::process::id(), pid)?;
+        programs::may_touch(&process_name(pid))?;
+        Ok(pid)
+    }
+
     pub(super) fn front() -> Result<Front, String> {
         let (win, pid, title) = front_window_raw()?;
-        let pid = allowed_linux_pid(std::process::id(), pid)?;
+        let pid = may_touch(pid)?;
         Ok(Front {
             app: process_name(pid),
             window: title,
@@ -643,7 +651,7 @@ mod x11 {
             let w = f64::from(geom.width);
             let h = f64::from(geom.height);
             if at.0 >= x0 && at.0 < x0 + w && at.1 >= y0 && at.1 < y0 + h {
-                let pid = allowed_linux_pid(std::process::id(), window_pid(&conn, win))?;
+                let pid = may_touch(window_pid(&conn, win))?;
                 return Ok((pid as i32, i64::from(win), window_title(&conn, win)));
             }
         }
@@ -856,7 +864,7 @@ mod x11 {
         }
         let (conn, root, _) = connect()?;
         let (win, pid, _) = front_window_raw()?;
-        let pid = allowed_linux_pid(std::process::id(), pid)?;
+        let pid = may_touch(pid)?;
         for part in keys::parts(text) {
             check()?;
             let (now_win, now_pid, _) = front_window_raw()?;
@@ -884,7 +892,7 @@ mod x11 {
         let sym = x11_keysym(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
         let (conn, root, _) = connect()?;
         let (win, pid, _) = front_window_raw()?;
-        let pid = allowed_linux_pid(std::process::id(), pid)?;
+        let pid = may_touch(pid)?;
         check()?;
         let (now_win, now_pid, _) = front_window_raw()?;
         if now_win != win || now_pid != pid {
@@ -1269,9 +1277,9 @@ fn front_via_atspi() -> Result<Front, String> {
             )
             .into());
         };
-        if win.pid != 0 {
-            allowed_linux_pid(std::process::id(), win.pid)?;
-        }
+        let pid = allowed_linux_pid(std::process::id(), win.pid)?;
+        programs::may_touch(&process_name(pid))?;
+        programs::may_touch(&win.app_name)?;
         Ok(Front {
             app: win.app_name,
             window: win.window_title,
@@ -1350,6 +1358,10 @@ impl ScreenPlatform for LinuxPlatform {
             let Some(win) = find_active_atspi_window(&a11y, preferred_pid).await? else {
                 return Ok(None);
             };
+            // A program may call itself anything, so the name of its file counts too.
+            if programs::closed(&win.app_name) || programs::closed(&process_name(win.pid)) {
+                return Ok(None);
+            }
             if skip_app == Some(win.app_name.as_str()) {
                 return Ok(None);
             }

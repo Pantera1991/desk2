@@ -7,6 +7,7 @@ use super::{
     input_target::still_there,
     keys,
     platform::{Check, ScreenPlatform, WindowRead},
+    programs,
     win_logic::{
         RawUiaNode, allowed_win_pid, build_view, check_password, check_uipi, map_uia_role,
         to_virtual_abs, win_vk,
@@ -55,7 +56,7 @@ use windows::Win32::{
             VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON,
         },
         WindowsAndMessaging::{
-            GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+            EnumChildWindows, GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
             GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
             SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
             WindowFromPoint,
@@ -188,10 +189,40 @@ fn target_is_elevated(pid: u32) -> bool {
     elevated
 }
 
-fn verify_target_pid(pid: u32) -> Result<u32, String> {
-    let pid = allowed_win_pid(std::process::id(), pid)?;
-    check_uipi(desk_is_elevated(), target_is_elevated(pid))?;
-    Ok(pid)
+struct Hosted {
+    frame: u32,
+    found: u32,
+}
+unsafe extern "system" fn find_hosted(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `program_pid` passes its own `Hosted`, alive for the whole call.
+    let hosted = unsafe { &mut *(data.0 as *mut Hosted) };
+    let pid = window_pid(hwnd);
+    if pid != 0 && pid != hosted.frame {
+        hosted.found = pid;
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+/// The program behind a window. A Store application, such as Settings, stands in a frame of another process.
+fn program_pid(hwnd: HWND) -> u32 {
+    let pid = window_pid(hwnd);
+    if !process_name(pid).eq_ignore_ascii_case("ApplicationFrameHost") {
+        return pid;
+    }
+    let mut hosted = Hosted { frame: pid, found: 0 };
+    let _ = unsafe { EnumChildWindows(Some(hwnd), Some(find_hosted), LPARAM((&raw mut hosted) as isize)) };
+    if hosted.found == 0 { pid } else { hosted.found }
+}
+
+/// The process of a window that Desk may touch, and the name of its program.
+fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
+    let pid = allowed_win_pid(std::process::id(), window_pid(hwnd))?;
+    let program = program_pid(hwnd);
+    check_uipi(desk_is_elevated(), target_is_elevated(program))?;
+    let name = process_name(program);
+    programs::may_touch(&name)?;
+    Ok((pid, name))
 }
 
 fn hwnd_id(hwnd: HWND) -> i64 {
@@ -207,7 +238,7 @@ fn foreground_window() -> Result<(HWND, u32), String> {
         )
         .into());
     }
-    let pid = verify_target_pid(window_pid(hwnd))?;
+    let (pid, _) = verify_window(hwnd)?;
     Ok((hwnd, pid))
 }
 
@@ -226,7 +257,7 @@ fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
     }
     let root = unsafe { GetAncestor(hit, GA_ROOT) };
     let hwnd = if root.0.is_null() { hit } else { root };
-    let pid = verify_target_pid(window_pid(hwnd))?;
+    let (pid, _) = verify_window(hwnd)?;
     Ok((pid as i32, hwnd_id(hwnd)))
 }
 
@@ -549,9 +580,9 @@ impl ScreenPlatform for WindowsPlatform {
     }
 
     fn front(&self) -> Result<Front, String> {
-        let (hwnd, pid) = foreground_window()?;
+        let (hwnd, _) = foreground_window()?;
         Ok(Front {
-            app: process_name(pid),
+            app: process_name(program_pid(hwnd)),
             window: window_title(hwnd),
             id: Some(hwnd_id(hwnd)),
         })
@@ -574,9 +605,9 @@ impl ScreenPlatform for WindowsPlatform {
         }
         let root = unsafe { GetAncestor(hit, GA_ROOT) };
         let hwnd = if root.0.is_null() { hit } else { root };
-        let pid = verify_target_pid(window_pid(hwnd))?;
+        let (_, app) = verify_window(hwnd)?;
         Ok(Front {
-            app: process_name(pid),
+            app,
             window: window_title(hwnd),
             id: Some(hwnd_id(hwnd)),
         })
@@ -595,9 +626,12 @@ impl ScreenPlatform for WindowsPlatform {
         if raw_pid == 0 || raw_pid == std::process::id() {
             return Ok(None);
         }
-        check_uipi(desk_is_elevated(), target_is_elevated(raw_pid))?;
-        let pid = raw_pid;
-        let app_name = process_name(pid);
+        let program = program_pid(hwnd);
+        check_uipi(desk_is_elevated(), target_is_elevated(program))?;
+        let app_name = process_name(program);
+        if programs::closed(&app_name) {
+            return Ok(None);
+        }
         if skip_app == Some(app_name.as_str()) {
             return Ok(None);
         }
@@ -611,8 +645,8 @@ impl ScreenPlatform for WindowsPlatform {
     }
 
     fn ax_snapshot(&self) -> Result<Snapshot, String> {
-        let (hwnd, pid) = foreground_window()?;
-        let app_name = process_name(pid);
+        let (hwnd, _) = foreground_window()?;
+        let app_name = process_name(program_pid(hwnd));
         let title = window_title(hwnd);
         let (raw, _) = read_window_nodes(hwnd, Duration::from_secs(2))?;
         let mut elements = Vec::new();

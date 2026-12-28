@@ -33,6 +33,8 @@ mod ocr;
 #[cfg(target_os = "macos")]
 mod picture;
 pub(crate) mod platform;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod programs;
 #[cfg(target_os = "macos")]
 mod remote_hand;
 pub(crate) mod quick;
