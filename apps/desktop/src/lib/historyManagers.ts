@@ -7,14 +7,15 @@ import { agentName } from "./projectView";
 /** What Desk itself knows of a conversation, beside what is in its file. */
 export interface KnownChat { title: string; manager: boolean }
 
-/** Every task from another session starts with these words: they do not say what it is about. */
+/** Every task from another session starts with these words and ends with Desk's rule: neither says what it is about. */
 export const TASK = /^(Zadanie od sesji głównej|Task from the main session):\s*/;
+const TASK_RULE = /\n\n(?:Zasada Deska|Desk rule):[\s\S]*$/;
 
 /** By conversation: from the closed projects, the kept chats and the open ones; the newest knowledge wins. `names`: given by the person, by slug. */
 export function knownChats(threads: Thread[], kept: KeptRecord[], closed: ClosedRecord[], names: Record<string, string> = {}): Map<string, KnownChat> {
   const known = new Map<string, KnownChat>();
   const add = (id: string | null | undefined, title: string, manager: boolean) => {
-    if (id) known.set(id, { title: title.replace(TASK, "").trim() || known.get(id)?.title || "", manager: manager || !!known.get(id)?.manager });
+    if (id) known.set(id, { title: title.replace(TASK, "").replace(TASK_RULE, "").trim() || known.get(id)?.title || "", manager: manager || !!known.get(id)?.manager });
   };
   for (const record of closed.toReversed()) {
     for (const s of record.sessions) {

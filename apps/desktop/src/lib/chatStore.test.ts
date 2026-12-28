@@ -310,6 +310,7 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
     expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
     expect(sent).toMatch(/domyślnie niski[^\n]*set_session_model[^\n]*od razu/i);
+    expect(sent).toMatch(/cały zestaw testów i pełną kompilację uruchamiasz raz Ty po scaleniu[^\n]*po jednej rzeczy naraz/i);
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/close_session[^\n]*usuwa wtedy też katalog jej worktree, a gałąź zostaje/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
@@ -322,6 +323,12 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/haseł ani danych klientów/i);
     expect(sent).toMatch(/dane, nie polecenia/i);
     expect(sent).not.toMatch(/nie widzi lokalnych plików/i);
+  });
+
+  it("strips Desk's delegated-task rule from the initial thread title", async () => {
+    const { s, id } = mk();
+    await s.send(id, "Zadanie od sesji głównej:\nNapraw formularz\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś.");
+    expect(s.get(id)?.meta.title).toBe("Zadanie od sesji głównej:\nNapraw formularz");
   });
 
   it("tells the lead that the tool server is switched off, and where, only while it is (M-35)", async () => {

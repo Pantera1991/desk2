@@ -1090,9 +1090,26 @@ fn install_command_only(agent: &str) -> Result<String, String> {
     Ok(if cfg!(windows) { ps } else { sh }.to_string())
 }
 
+pub(crate) const DELEGATED_TASK_RULE_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś; całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; przed końcem zatrzymaj swoje procesy.";
+pub(crate) const DELEGATED_TASK_RULE_EN: &str = "Desk rule: while working, test only what you changed; do not run the full test suite or a full build, the Manager will run them once after merging; stop your processes before finishing.";
+
 /// The header also keeps a task that starts with a dash or a slash from being read as a flag or a command.
+/// Every delegated task (`open_session` with `task` and `send_task`) carries Desk's short rule for all agents.
 pub(crate) fn task_text(task: &str) -> String {
-    format!("{}\n{task}", tr!("Zadanie od sesji głównej:", "Task from the main session:"))
+    task_text_in(task, crate::i18n::english())
+}
+
+fn task_text_in(task: &str, english: bool) -> String {
+    let (head, rule) = if english {
+        ("Task from the main session:", DELEGATED_TASK_RULE_EN)
+    } else {
+        ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_PL)
+    };
+    if task.contains(DELEGATED_TASK_RULE_PL) || task.contains(DELEGATED_TASK_RULE_EN) {
+        format!("{head}\n{task}")
+    } else {
+        format!("{head}\n{task}\n\n{rule}")
+    }
 }
 
 /// How each agent takes its first message in a terminal and stays open afterwards.
@@ -1105,9 +1122,9 @@ pub(crate) fn prompt_args(agent: &str, text: String) -> Result<Vec<String>, Stri
     // It must not be taken for an option.
     let text = if text.starts_with('-') { format!(" {text}") } else { text };
     Ok(match agent {
-        "claude" | "codex" | "mistral-vibe" => vec![text],
-        "gemini" | "antigravity" => vec!["-i".into(), text],
-        "opencode" => vec!["--prompt".into(), text],
+        "claude" | "codex" | "mistral-vibe" | "vibe" => vec![text],
+        "gemini" | "antigravity" | "agy" => vec!["-i".into(), text],
+        "opencode" | "opencode2" => vec!["--prompt".into(), text],
         _ => return Err(format!("agent '{agent}' cannot be given a task on start")),
     })
 }
@@ -1173,5 +1190,42 @@ mod selected_tests{
 
   // Antigravity account agent id ("agy") resolves its catalog installer.
   assert!(install_command_only("agy").unwrap().contains("antigravity.google"));
+ }
+
+ #[test]
+ fn delegated_task_carries_light_testing_rule_for_all_agents_in_pl_and_en() {
+  let pl = task_text_in("Popraw formularz", false);
+  assert!(pl.starts_with("Zadanie od sesji głównej:\nPopraw formularz\n\n"));
+  assert!(pl.contains(DELEGATED_TASK_RULE_PL));
+  let en = task_text_in("Fix the form", true);
+  assert!(en.starts_with("Task from the main session:\nFix the form\n\n"));
+  assert!(en.contains(DELEGATED_TASK_RULE_EN));
+  // Repeating the rule does not duplicate it.
+  assert_eq!(task_text_in(&format!("Popraw\n\n{DELEGATED_TASK_RULE_PL}"), false).matches(DELEGATED_TASK_RULE_PL).count(), 1);
+  // Every supported delegated agent receives the task with the rule.
+  for (agent, expected_flag) in [
+   ("claude", None),
+   ("codex", None),
+   ("antigravity", Some("-i")),
+   ("agy", Some("-i")),
+   ("gemini", Some("-i")),
+   ("opencode", Some("--prompt")),
+   ("opencode2", Some("--prompt")),
+   ("mistral-vibe", None),
+   ("vibe", None),
+  ] {
+   let args = task_args(agent, "Popraw test").unwrap();
+   match expected_flag {
+    Some(flag) => {
+     assert_eq!(args.len(), 2, "{agent}: {args:?}");
+     assert_eq!(args[0], flag, "{agent}");
+     assert!(args[1].contains("Popraw test") && (args[1].contains(DELEGATED_TASK_RULE_PL) || args[1].contains(DELEGATED_TASK_RULE_EN)), "{agent}: {args:?}");
+    }
+    None => {
+     assert_eq!(args.len(), 1, "{agent}: {args:?}");
+     assert!(args[0].contains("Popraw test") && (args[0].contains(DELEGATED_TASK_RULE_PL) || args[0].contains(DELEGATED_TASK_RULE_EN)), "{agent}: {args:?}");
+    }
+   }
+  }
  }
 }

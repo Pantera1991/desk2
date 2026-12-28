@@ -14,7 +14,7 @@ const keyOf = (s: HistorySession) => s.id;
 describe("Managers in the history", () => {
   it("knows them from open chats, kept chats and closed projects, with the name the person gave", () => {
     const threads = [
-      { meta: { tile: "crm-1", title: "Zadanie od sesji głównej: popraw koszyk" }, chat: { sessionId: "open" } },
+      { meta: { tile: "crm-1", title: "Zadanie od sesji głównej: popraw koszyk\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś." }, chat: { sessionId: "open" } },
       { meta: { tile: "crm-2", title: "Temat", managerMode: true }, chat: { sessionId: "named" } },
       { meta: { mirror: true, title: "Terminal", managerMode: true }, chat: { sessionId: "mirror" } },
     ] as unknown as Thread[];
