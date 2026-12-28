@@ -10,6 +10,7 @@ import type {
   FrontState,
   FrontView,
 } from "@desk2/protocol";
+import type { FrontConsentChange } from "@/lib/api";
 
 export type DemoSceneId =
   | "mapping"
@@ -19,6 +20,7 @@ export type DemoSceneId =
   | "stress3000"
   | "detect"
   | "edge-failed"
+  | "edge-consent"
   | "edge-login"
   | "edge-clean"
   | "edge-ai-limit"
@@ -37,6 +39,7 @@ export interface DemoScenario {
   playbackEvents: FrontEvent[];
   stepIntervalMs: number;
   aiLimit?: DemoAiLimit;
+  consentChanged?: FrontConsentChange;
 }
 
 export const DEMO_PROJECT: FrontProject = {
@@ -743,6 +746,21 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
       },
       playbackEvents: [],
       stepIntervalMs: 0,
+    };
+  }
+
+  if (scene === "edge-consent") {
+    const failed = buildDemoScenario("edge-failed");
+    return {
+      ...failed,
+      id: scene,
+      snapshot: { ...failed.snapshot, project: { ...DEMO_PROJECT, allowed: false }, states: [], views: [], problems: [] },
+      consentChanged: {
+        files: ["package.json", "vite.config.ts"],
+        diff: "--- a/vite.config.ts\n+++ b/vite.config.ts\n-    port: 5173,\n+    port: 4173,",
+        previousStart: "pnpm dev",
+        currentStart: DEMO_PROJECT.start,
+      },
     };
   }
 

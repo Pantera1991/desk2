@@ -28,6 +28,7 @@ const SCENE_OPTIONS: { id: DemoSceneId; label: string }[] = [
   { id: "stress3000", label: "3000 widoków" },
   { id: "detect", label: "Wykrycie" },
   { id: "edge-failed", label: "Brzegowe: start" },
+  { id: "edge-consent", label: "Brzegowe: zgoda" },
   { id: "edge-login", label: "Brzegowe: logowanie" },
   { id: "edge-clean", label: "Brzegowe: czysto" },
   { id: "edge-ai-limit", label: "Brzegowe: limit AI" },
@@ -69,6 +70,7 @@ interface PreviewRuntime {
   stepMs: number;
   playing: boolean;
   aiLimit?: DemoAiLimit;
+  consentChanged?: ReturnType<typeof buildDemoScenario>["consentChanged"];
 }
 
 function initRuntime(scene: DemoSceneId, immediateEnd: boolean): PreviewRuntime {
@@ -88,6 +90,7 @@ function initRuntime(scene: DemoSceneId, immediateEnd: boolean): PreviewRuntime 
     stepMs: scenario.stepIntervalMs || 220,
     playing,
     aiLimit: scenario.aiLimit,
+    consentChanged: scenario.consentChanged,
   };
 }
 
@@ -383,6 +386,7 @@ export function FrontPreviewPage() {
           <FrontScreensView
             key={`${runtime.scene}-${sceneKey}`}
             state={runtime.state}
+            consentChanged={runtime.consentChanged}
             getShotImage={resolver.getShotImage}
             actions={actions}
             aiLimit={runtime.aiLimit}

@@ -455,6 +455,12 @@
   border: 1px solid color-mix(in srgb, var(--rose) 36%, transparent);
 }
 
+.fr-edge-ico.is-amber {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
+}
+
 .fr-log-details {
   display: flex;
   flex-direction: column;

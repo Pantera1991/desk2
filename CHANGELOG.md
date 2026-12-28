@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Merging, undoing, consent to changed tests and answers to questions stay with you. The Manager hears when its swarm ends, stands still or asks something, and tells you.
 
 ### Fixed
+- Screens of a project: when the start command or the config changed after your consent, Desk asks for it again and shows what changed. Before, after a run that failed or ended, the screen kept its old result, every new check was refused, and there was no button to allow it.
 - Scheduled, event-triggered and manual bot runs stay on Bots, including runs by fallback agents. Desk hides recognized older runs from Conversations, session history, search, tabs and the phone, and keeps runs a person continued.
 - Every bot works in a folder of its own or in the project you chose for it, never in the folder of Conversations. This holds for bots made on the Bots screen, on the phone and by agents, and for the chat with a bot, which could open in the folder of Conversations. `create_bot` no longer needs `projectPath`.
 - Bots that worked in the folder of Conversations move out once, at the first start after the update, and Desk says so in a notice. The files their instructions name are copied; the originals stay, and nothing is overwritten. A file that two bots share stays where it is. When something cannot be copied, the bot stays in the old folder, its screen says why, and the next start tries again.

@@ -11,7 +11,7 @@ import {
   type FrontStoreState,
   type FrontText,
 } from "@desk2/protocol";
-import { api, type FrontEventBatch, type FrontMeta, type FrontStateEnvelope } from "./api";
+import { api, type FrontConsentChange, type FrontEventBatch, type FrontMeta, type FrontStateEnvelope } from "./api";
 
 export interface FrontQueueInfo {
   queued: boolean;
@@ -67,6 +67,8 @@ export interface FrontProjectEntry {
   dir: string;
   queue: FrontQueueInfo | null;
   autoFixed: FrontProblem[];
+  /** What changed since the owner allowed the project, when that consent no longer holds. */
+  consentChanged?: FrontConsentChange | null;
 }
 
 export interface FrontHeaderSummary {
@@ -407,6 +409,7 @@ export class FrontProjectStore {
       seq: this.lastSeq,
       queue: nextQueue,
       autoFixed: nextAutoFixed,
+      consentChanged: update.meta ? update.meta.consentChanged ?? null : this.entry.consentChanged,
     });
   }
 
@@ -428,6 +431,7 @@ export class FrontProjectStore {
       dir: env.snapshot.project.dir,
       queue: queueFromMeta(env.meta),
       autoFixed: autoFixedFromMeta(env.meta),
+      consentChanged: env.meta.consentChanged ?? null,
     });
   }
 
