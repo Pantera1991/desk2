@@ -1,0 +1,92 @@
+name: CI changes
+description: Decide which CI jobs a change needs. See .github/scripts/ci-changes.cjs.
+outputs:
+  full:
+    value: ${{ steps.detect.outputs.full }}
+  all_os:
+    value: ${{ steps.detect.outputs.all_os }}
+  versions:
+    value: ${{ steps.detect.outputs.versions }}
+  build_web:
+    value: ${{ steps.detect.outputs.build_web }}
+  typecheck_packages:
+    value: ${{ steps.detect.outputs.typecheck_packages }}
+  test_packages:
+    value: ${{ steps.detect.outputs.test_packages }}
+  screens_only:
+    value: ${{ steps.detect.outputs.screens_only }}
+  site:
+    value: ${{ steps.detect.outputs.site }}
+  scripts:
+    value: ${{ steps.detect.outputs.scripts }}
+  js_check:
+    value: ${{ steps.detect.outputs.js_check }}
+  js_check_install:
+    value: ${{ steps.detect.outputs.js_check_install }}
+  js_test:
+    value: ${{ steps.detect.outputs.js_test }}
+  rust:
+    value: ${{ steps.detect.outputs.rust }}
+  android:
+    value: ${{ steps.detect.outputs.android }}
+  js_os:
+    value: ${{ steps.detect.outputs.js_os }}
+  rust_os:
+    value: ${{ steps.detect.outputs.rust_os }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        GITHUB_REF: ${{ github.ref }}
+        BEFORE_SHA: ${{ github.event.before }}
+      run: |
+        set -uo pipefail
+
+        decide() {
+          node .github/scripts/ci-changes.cjs "$@" | tee -a "$GITHUB_OUTPUT"
+          exit "${PIPESTATUS[0]}"
+        }
+
+        # Manual dispatch always verifies everything across Linux, Windows, and macOS.
+        if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+          echo "Manual workflow_dispatch: running full matrix on Linux, Windows, and macOS."
+          decide --full --all-os
+        fi
+
+        fail_open() {
+          echo "$* Running full checks."
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            decide --full --all-os
+          else
+            decide --full
+          fi
+        }
+
+        if [[ "$EVENT_NAME" == pull_request ]]; then
+          # A pull request checks out GitHub's merge commit with fetch-depth: 2,
+          # so its first parent is the base branch and the diff is the PR's change.
+          base=HEAD^1
+          git rev-parse --verify "$base" >/dev/null 2>&1 \
+            || fail_open "Could not resolve ${base}."
+          extra_args=()
+        else
+          base=$BEFORE_SHA
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            fail_open "No previous commit (${base:-empty})."
+          fi
+          git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$base" \
+            || fail_open "Could not fetch ${base}."
+          extra_args=()
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            extra_args=(--check-release --base-ref "$base")
+          fi
+        fi
+
+        # --no-renames lists a rename as both its old and new path, so moving a file
+        # out of a package still tests the package it left.
+        git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
+          || fail_open "Could not diff against ${base}."
+        decide --paths "$RUNNER_TEMP/changed-paths" "${extra_args[@]}"
