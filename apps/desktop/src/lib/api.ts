@@ -1872,13 +1872,14 @@ export const api = {
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
-  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[], botCall?: true): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments, ...(botCall && { botCall }) });
+  /** `owner`: the owner wrote this message. A Manager may start a swarm only while it works on one. */
+  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }) });
     else fixtureSend(chatId, text, chatFixturePerm.get(chatId) === "ask");
   },
   /** A message for the running turn (Claude only); `message_taken` with its id (a UUID) tells when it was read. Rejects when the agent cannot take it now. */
-  chatSteer: async (chatId: string, id: string, text: string, attachments: ChatAttachment[], botCall?: true): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments, ...(botCall && { botCall }) });
+  chatSteer: async (chatId: string, id: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }) });
     else throw new Error("No turn is running");
   },
   /** Takes a given message back. False: the agent has read it. */

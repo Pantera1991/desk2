@@ -98,7 +98,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
         </span>
         <span className={own ? "badge badge--accent" : "badge"} role="status">
           {own && <span className="dot dot--accent live-dot" aria-hidden="true" />}
-          {own ? tr("Pracuje") : tr("Propozycja")}
+          {run?.manager && run.hash === view.hash ? tr("Uruchomił Kierownik") : own ? tr("Pracuje") : tr("Propozycja")}
         </span>
       </header>
       <div className="rj-podzial dot-grid">

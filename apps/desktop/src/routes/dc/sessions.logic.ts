@@ -1663,6 +1663,13 @@ export class Component extends DCLogic {
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
           const pSwarms = this.swarmsOf(p.id);
+          // One that a Manager started stands under it, like its sessions; when that one is closed, above the rest.
+          const leads = new Set(pSess.map((x) => x.slug));
+          const swarmRows = (of, depth) => {
+            const rows = pSwarms.flatMap((x, i) => ((leads.has(x.manager) ? x.manager : null) === of
+              ? [this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth)] : []));
+            return rows.length ? createElement(Fragment, null, rows) : null;
+          };
           const here = swarm?.projId === p.id;
           const hasSessions = pSess.length > 0 || pSwarms.length > 0 || !!p.hidden?.length;
           const branchOf = (x) => { const own = p.worktrees.find((w) => w.id === x.wtId); return own?.label ?? own?.branch; };
@@ -1688,8 +1695,7 @@ export class Component extends DCLogic {
               open: !shut,
               holds: shut && (wSess.some((x) => x.id === at) || (here && ids.has(p.id))),
               // A swarm works in copies of its own and brings its change here.
-              swarms: ids.has(p.id) && pSwarms.length ? createElement(Fragment, null, pSwarms.map((x, i) =>
-                this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false })))) : null,
+              swarms: ids.has(p.id) ? swarmRows(null, 0) : null,
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
                 const queue = this.queueOf(en);
@@ -1715,6 +1721,7 @@ export class Component extends DCLogic {
                   hasUnder: under.count > 0,
                   fold: this.foldButton(under, closed, holds, 'session:' + en.id),
                   helperDepth: Math.min(depth + 1, 4),
+                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3)),
                   id: en.id,
                   slug: en.slug,
                   path: en.wtId,

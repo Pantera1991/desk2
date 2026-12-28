@@ -242,11 +242,16 @@ export function ChatPane({
       blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {
         // While the disk of the chat is away the message waits in the queue.
+        // With the button "Rój" the owner was promised to see the plan first, so then a Manager does not get their word
+        // to start it by itself.
         send: (text, attachments, swarm) => told(text, () => (store.isSuspended(id)
-          ? queue.add(id, text, attachments, undefined, swarm)
-          : store.send(id, text, attachments, false, swarm ? SWARM_NOTE : undefined))),
+          ? queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })
+          : store.send(id, text, attachments, false, swarm ? SWARM_NOTE : undefined, undefined, swarm ? undefined : true))),
+        sendFromCard: (text, attachments) => told(text, () => (store.get(id)?.chat.busy || store.isSuspended(id)
+          ? queue.add(id, text, attachments)
+          : store.send(id, text, attachments))),
         queue,
-        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm)),
+        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
@@ -510,10 +515,7 @@ export function ChatPane({
       animate: false,
       busy,
       sendMessage: (text, attachments) => {
-        if (!props) return;
-        const list = attachments ?? [];
-        if (busy) props.actions.enqueue?.(text, list);
-        else props.actions.send(text, list);
+        props?.actions.sendFromCard?.(text, attachments ?? []);
       },
       prepareSketchAttachment: async (base64Png) => {
         if (!isTauriRuntime()) {

@@ -5,6 +5,7 @@ import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol
 import { setAcpAgents } from "@/lib/tileChat";
 import { focusQuietly } from "@/lib/quietFocus";
 import { makeTr } from "@/i18n/tpl";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
@@ -290,6 +291,18 @@ describe("sessions.logic controller regressions", () => {
     expect(rows[0].sessions.map((x: any) => x.id)).toEqual(["s1", "k", "o2", "g"]);
     // Its branch is still told, by the session itself.
     expect(rows[0].sessions[1].tooltip).toContain("feat/kid");
+  });
+
+  it("puts a swarm under the Manager that started it, and above the sessions once that one is closed", () => {
+    const { c } = makeController();
+    const projId = c.props.model.projects[0].id;
+    const row = vi.fn((id: string, shortcut: string, _on: boolean, _open: () => void, depth: number) => createElement("i", { key: id }, `${id} ${shortcut} ${depth}`));
+    c.props.swarms = { list: [{ id: "own", projId }, { id: "led", projId, manager: "s1" }, { id: "left", projId, manager: "gone" }], shown: null, row };
+    const text = (slot: any) => renderToStaticMarkup(createElement("div", null, slot));
+    const [main] = c.renderVals().hosts[0].projects[0].nodes;
+    expect(text(main.swarms)).toMatch(/own \S+ 0.*left \S+ 0/);
+    expect(text(main.swarms)).not.toContain("led");
+    expect(text(main.sessions[0].swarms)).toMatch(/^<div><i>led \S+ 1<\/i><\/div>$/);
   });
 
   it("crowns the avatar of a session in Manager mode instead of calling it the lead", () => {

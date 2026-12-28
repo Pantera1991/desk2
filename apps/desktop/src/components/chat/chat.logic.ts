@@ -99,6 +99,8 @@ export interface ChatPaneProps {
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
     enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
+    /** The owner clicked on a card in the conversation: its words come from the agent, so they are not the owner's own. */
+    sendFromCard?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     /** Answers to the agent's questions, by the question. False when they did not get there. */

@@ -799,12 +799,12 @@ export function SessionsView() {
           startupRestoring,
           browserOpen,
           swarms: {
-            list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects) })),
+            list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects), manager: run.manager })),
             shown: swarm ? { id: swarm.id, projId: rootPathOf(swarm.project, projects) } : null,
             show: (id: string) => showSwarm(id),
-            row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void) => {
+            row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void, depth?: number) => {
               const run = swarms.find((r) => r.id === id);
-              return run ? <SwarmRow key={id} run={run} shortcut={shortcut} keyOn={keyOn} onOpen={onOpen} /> : null;
+              return run ? <SwarmRow key={id} run={run} shortcut={shortcut} keyOn={keyOn} onOpen={onOpen} depth={depth} /> : null;
             },
             screen: (lead: ReactNode) => swarm && <SwarmScreen key={swarm.id} run={swarm} lead={lead} agent={shown.agent} onAgent={(agent) => showSwarm(swarm.id, agent)} />,
           },

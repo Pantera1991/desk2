@@ -30,6 +30,7 @@ import { useDesk } from "./deskContext";
 import { useNight } from "./evening";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
+import { useFlowRuns } from "@/routes/flow/flowData";
 
 import { ChatsCoreContext, type ChatsCoreValue } from "./chatsCoreContext";
 export type { ChatsCoreValue };
@@ -166,6 +167,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     });
   }, [nights, sessions, hiddenSessions, states, locked, layout?.autoSwitchAccounts, main, startupRestoring, night]);
   useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
+  const { data: flowRuns } = useFlowRuns();
+  useEffect(() => { if (main && flowRuns) reports.flows(flowRuns); }, [reports, main, flowRuns]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;

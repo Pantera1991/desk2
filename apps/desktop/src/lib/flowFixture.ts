@@ -137,6 +137,11 @@ if (wanted) {
   const saved = swarmDemoView(size, now);
   if (moment !== "plan") {
     const run = swarmDemoRun(size, Number(moment) || (moment as "work"), now);
+    // `&manager`: the demo session of acme-crm started it as a Manager, so it works there.
+    if (/[?&]manager\b/.test(globalThis.window?.location?.hash ?? "")) {
+      run.manager = "acme-crm-claude-1";
+      run.project = saved.project = "/Users/adam/Documents/projects/acme-crm";
+    }
     runs.set(run.id, run);
     saved.run = run.id;
   }

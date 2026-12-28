@@ -82,6 +82,7 @@ function sessionStep(b: ToolBlock, tr: Tr): { verb: string; what: string } | nul
     send_task: () => [tr("Dał zadanie podsesji"), said("slug", b.input)],
     set_session_model: () => [tr("Zmienił model podsesji"), said("slug", b.input)],
     close_session: () => [tr("Zamknął podsesję"), said("slug", b.input)],
+    workflow_start: () => [/started\\?":\s*true/.test(output) ? tr("Uruchomił rój") : tr("Zostawił rój do uruchomienia Tobie"), said("id", b.input)],
   };
   // A step that failed or still runs did none of it.
   const step = b.status === "ok" && tool ? steps[tool]?.() : undefined;

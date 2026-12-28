@@ -898,5 +898,7 @@ export const tplPl = {
   "roj.1": "Rój",
   "roj.2": "Rój: kilku agentów robi to zadanie naraz",
   "roj.3": "Rój · Desk pokaże podział pracy, zanim cokolwiek ruszy",
-  "roj.4": "„/{name}” poszło bez roju. Rój czeka na następną wiadomość.",
+  "roj.5": "Uruchomił rój",
+  "roj.6": "Zostawił rój do uruchomienia Tobie",
+  "roj.4":"„/{name}” poszło bez roju. Rój czeka na następną wiadomość.",
 } as const;

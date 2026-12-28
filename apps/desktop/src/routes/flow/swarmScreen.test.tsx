@@ -422,6 +422,16 @@ describe("the screen of a swarm", () => {
       return view;
     };
 
+    it("says that the Manager started it, only about the version on the card", async () => {
+      const view = swarmDemoView("large", NOW);
+      const run = { ...swarmDemoRun("large", "work", NOW), hash: view.hash, manager: "sklep-1" };
+      const badge = () => host.querySelector("header .badge")!.textContent;
+      await render(<SwarmPlan view={view} def={view.def!} run={run} />);
+      expect(badge()).toBe("Uruchomił Kierownik");
+      await render(<SwarmPlan view={view} def={view.def!} run={{ ...run, hash: "inny" }} />);
+      expect(badge()).toBe("Propozycja");
+    });
+
     it("shows the split, the accounts, who checks and the whole tasks", async () => {
       mocks.accounts = [{ id: "codex/", agent: "codex", name: "Codex", isDefault: true }];
       mocks.usage = [{ accountId: "codex/", windows: [{ usedPercent: 31.4 }, { usedPercent: 12 }] }];

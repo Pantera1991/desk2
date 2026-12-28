@@ -897,5 +897,7 @@ export const tplEn = {
   "roj.1": "Swarm",
   "roj.2": "Swarm: several agents do this task at once",
   "roj.3": "Swarm · Desk shows how the work is split before anything starts",
-  "roj.4": "\"/{name}\" went without the swarm. The swarm waits for your next message.",
+  "roj.5": "Started a swarm",
+  "roj.6": "Left the swarm for you to start",
+  "roj.4":"\"/{name}\" went without the swarm. The swarm waits for your next message.",
 } as const;

@@ -1181,6 +1181,8 @@ export interface FlowQuestion {
 
 /** One run of a workflow; also the payload of `flow://run`. */
 export interface FlowRun {
+  /** The tile of the Manager that started it by itself; left out when the owner did. */
+  manager?: string;
   resultName?: string | null;
   id: string;
   flowId: string;
