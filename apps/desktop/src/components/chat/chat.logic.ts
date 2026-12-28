@@ -25,7 +25,7 @@ import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from 
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { changedFiles, type ChatView } from "@/lib/answerParts";
-import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
+import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
@@ -33,7 +33,7 @@ import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCo
 import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
+import { flushDrafts, keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { canAskSwarm } from "@/lib/swarmAsk";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
@@ -302,6 +302,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     artifactCard: ChatPaneProps["artifactCard"];
     value: Vals[][];
   } | null = null;
+  private shownTurns: { from: unknown[]; turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } | null = null;
   private async rewrite() {
     const text = this.draft;
     if (!text.trim() || this.state.improving === text || !this.props.actions.improve) return;
@@ -688,6 +689,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     el.style.height = `${el.scrollHeight}px`;
   }
   componentWillUnmount() {
+    flushDrafts();
     this.unregisterDraft?.();
     document.removeEventListener("mousedown", this.outside);
     document.removeEventListener("mousedown", this.onPointerDown, true);
@@ -1302,38 +1304,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return value;
   }
 
-  renderVals(): Vals {
-    const { thread, files, skills, mcp, projects, cleanDir, branch, actions } = this.props;
-    const { meta, chat } = thread;
-    const owner = this.props.ownerFirstName?.trim() ?? "";
+  /** The messages in the window of the conversation. All they depend on is in `from` in `renderVals`. */
+  private listTurns(lastAgent: Turn | undefined, avatar: string, modelName: string, thinkLabel: string): { turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } {
+    const { thread: { meta, chat }, actions } = this.props;
     const s = this.state;
-    const model = threadModel(meta);
-    const acp = isAcp(model.agent);
-    const chosenModel = meta.selectedModel?.id ?? meta.acpModel ?? chat.currentModel;
-    const activeModel = chat.models.find((m) => m.id === chat.currentModel)?.name ?? chat.currentModel ?? model.name;
-    const mirrorEffortNames: Record<string, string> = { xhigh: "Bardzo wysoki", auto: "Domyślny (terminal)" };
-    const modelName = meta.mirror
-      ? CHAT_MODELS.find((m) => m.agent === "claude" && m.id === meta.mirrorModel)?.name ?? meta.mirrorModel ?? this.tr("Model z terminala")
-      : meta.autoModel ? meta.autoDecision ? "Auto · " + model.author + " · " + activeModel : "Auto"
-      : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
-    const priced = pricedModel(thread);
-    const effortName = meta.mirror
-      ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
-      : meta.selectedModel?.effort ? effortLabel(meta.selectedModel.effort) : CHAT_EFFORTS[meta.effort];
-    const tileAgent = meta.tileAgent;
-    const claudeMirror = meta.mirror && (tileAgent ?? model.agent) === "claude";
-    const effectiveProgram = meta.selectedModel?.program ?? (model.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
-    const author = tileAgent === "gemini" ? (this.props.agyInstalled ? "Antigravity" : "Gemini") : tileAgent === "agy" || tileAgent === "antigravity" ? "Antigravity" : model.author;
-    const perm = CHAT_PERMS.find((p) => p.id === meta.perm) ?? CHAT_PERMS[2];
-    // Until "Auto" has chosen, it may be an agent without the brake.
-    const braked = !(meta.autoModel && !meta.autoDecision) && !!this.props.brakedAgents?.includes(model.agent);
-    const lastAgent = [...chat.turns].reverse().find((t) => t.role === "agent");
-    const rawBrand = meta.autoModel && !meta.autoDecision
-      ? "auto"
-      : brandAvatarId(tileAgent || model.agent, effectiveProgram);
-    const displayAvatar = this.props.botAvatar || rawBrand;
-    const displayName = this.props.botName || author;
-    const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
     const flowCards = this.flowCards();
     const events = [...(this.props.events ?? [])];
     const focusEvent = this.props.focusRun ? events.find((event) => event.id === this.props.focusRun!.id) : undefined;
@@ -1346,7 +1320,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const afterFocus = chat.turns.findIndex((turn) => turn.at > focusEvent.at);
       startIdx = afterFocus <= 0 ? 0 : Math.min(startIdx, afterFocus - 1);
     }
-    const hiddenTurns = startIdx;
     if (startIdx > 0 && chat.turns[startIdx]) {
       // Older side-events before the visible turn window stay hidden until earlier turns are expanded.
       eventsBefore(chat.turns[startIdx]!.at);
@@ -1385,10 +1358,55 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
                 quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
               }
-            : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
+            : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
+    const changesPane = this.props.changesOpen
+      ? createElement(ChangesPane, { chatId: meta.id, turns: chat.turns, root: meta.cwd, onRemarks: this.addRemarks })
+      : null;
+    return { turns, hiddenTurns: startIdx, changesPane };
+  }
+
+  renderVals(): Vals {
+    const { thread, files, skills, mcp, projects, cleanDir, branch, actions } = this.props;
+    const { meta, chat } = thread;
+    const owner = this.props.ownerFirstName?.trim() ?? "";
+    const s = this.state;
+    const model = threadModel(meta);
+    const acp = isAcp(model.agent);
+    const chosenModel = meta.selectedModel?.id ?? meta.acpModel ?? chat.currentModel;
+    const activeModel = chat.models.find((m) => m.id === chat.currentModel)?.name ?? chat.currentModel ?? model.name;
+    const mirrorEffortNames: Record<string, string> = { xhigh: "Bardzo wysoki", auto: "Domyślny (terminal)" };
+    const modelName = meta.mirror
+      ? CHAT_MODELS.find((m) => m.agent === "claude" && m.id === meta.mirrorModel)?.name ?? meta.mirrorModel ?? this.tr("Model z terminala")
+      : meta.autoModel ? meta.autoDecision ? "Auto · " + model.author + " · " + activeModel : "Auto"
+      : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
+    const priced = pricedModel(thread);
+    const effortName = meta.mirror
+      ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
+      : meta.selectedModel?.effort ? effortLabel(meta.selectedModel.effort) : CHAT_EFFORTS[meta.effort];
+    const tileAgent = meta.tileAgent;
+    const claudeMirror = meta.mirror && (tileAgent ?? model.agent) === "claude";
+    const effectiveProgram = meta.selectedModel?.program ?? (model.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
+    const author = tileAgent === "gemini" ? (this.props.agyInstalled ? "Antigravity" : "Gemini") : tileAgent === "agy" || tileAgent === "antigravity" ? "Antigravity" : model.author;
+    const perm = CHAT_PERMS.find((p) => p.id === meta.perm) ?? CHAT_PERMS[2];
+    // Until "Auto" has chosen, it may be an agent without the brake.
+    const braked = !(meta.autoModel && !meta.autoDecision) && !!this.props.brakedAgents?.includes(model.agent);
+    const lastAgent = [...chat.turns].reverse().find((t) => t.role === "agent");
+    const rawBrand = meta.autoModel && !meta.autoDecision
+      ? "auto"
+      : brandAvatarId(tileAgent || model.agent, effectiveProgram);
+    const displayAvatar = this.props.botAvatar || rawBrand;
+    const displayName = this.props.botName || author;
+    const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
+    // Typing changes nothing here: the messages stay as they were drawn.
+    const from = [this.props, chat.turns, s.visibleLimit, s.askOpen, s.resolvedAsks, s.tick];
+    if (!this.shownTurns || from.some((x, i) => x !== this.shownTurns!.from[i])) {
+      const thinkLabel = this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) });
+      this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel) };
+    }
+    const { turns, hiddenTurns, changesPane } = this.shownTurns;
     const draft = this.draft;
     const partial = s.partialDraft.trim();
     const displayDraft = partial
@@ -1882,9 +1900,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           })
         : null,
       send: () => this.submit(),
-      changesPane: this.props.changesOpen
-        ? createElement(ChangesPane, { chatId: meta.id, turns: chat.turns, root: meta.cwd, onRemarks: this.addRemarks })
-        : null,
+      changesPane,
       paneKeys: (e: KeyboardEvent) => {
         if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.code === "KeyO") nextChatView();
         else if (hasDeskModifier(e) && e.shiftKey && !e.altKey && e.code === "KeyD") toggleChanges(meta.id);

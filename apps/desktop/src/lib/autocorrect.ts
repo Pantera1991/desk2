@@ -15,6 +15,11 @@ export type AskChecker = (word: string, lang: Lang) => Promise<string | null>;
 
 const KEPT_KEY = "desk2.autocorrect-kept";
 const KEPT_LIMIT = 500;
+/**
+ * After this pause an unfinished word is asked about, so that Enter finds the answer. The checker works on the main thread
+ * and takes up to 20 ms for a piece of a word (a whole word under 1 ms), so it is not asked between keys.
+ */
+const PAUSE_MS = 150;
 
 /** Written without Polish letters they are words too, so the checker leaves them; here they are practically always these. */
 const COMMON: Record<string, string> = {
@@ -202,7 +207,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     const at = wordBefore(el.value, finished ? caret - 1 : caret);
     if (!finished) {
       writing = el;
-      if (at) timer = setTimeout(() => void look(at.word, lang), 40);
+      if (at) timer = setTimeout(() => void look(at.word, lang), PAUSE_MS);
     } else {
       const word = caret - 1 - (/\S+$/.exec(el.value.slice(0, caret - 1))?.[0].length ?? 0);
       const now = at ? ready.get(`${lang}:${at.word}`) : null;
