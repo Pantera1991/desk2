@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter};
 
 const EVENT: &str = "phone://ask";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Miss {
     /// No answer in time. The window may still have done it.
     Silent,
