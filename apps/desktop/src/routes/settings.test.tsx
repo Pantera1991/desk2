@@ -267,6 +267,25 @@ describe("Options", () => {
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
   });
 
+  it("shows one-line local call stage timings summary next to call voice settings when samples exist", async () => {
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "allow",
+      effective: "codex",
+      reason: "codex_active",
+      needsConsent: false,
+      codexReady: true,
+    });
+    vi.spyOn(api, "callVoiceTimings").mockResolvedValue([
+      { ts: 1, route: "whisper", agent: "claude", model: "sonnet", sttMs: 400, agentMs: 1300, ttsMs: 400, totalMs: 2100 },
+      { ts: 2, route: "whisper", agent: "claude", model: "sonnet", sttMs: 420, agentMs: 1280, ttsMs: 390, totalMs: 2090 },
+    ]);
+    await open("/settings?tab=chat");
+    expect(host.querySelector("[data-call-voice-timings]")?.textContent).toBe(
+      "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4",
+    );
+  });
+
   it("does not show the removed code checks setting in Opcje → Agenci or match 'dowód'/'proof' in options search", async () => {
     await open("/settings?tab=agents");
     expect(host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]')).toBeNull();

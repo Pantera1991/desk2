@@ -1061,6 +1061,12 @@ pub trait Bridge: Send + Sync {
     fn call_allow_bot_openai(&self, _call_id: &str) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// Agent and model identifier for latency telemetry (no user content).
+    fn call_agent_meta(&self, _call_id: &str) -> (String, String) {
+        (String::new(), String::new())
+    }
+    /// Records one local-only call reply latency sample (durations and metadata only).
+    fn call_record_timing(&self, _entry: crate::call_timings::CallTimingEntry) {}
     /// Signals the desktop UI to show the one-time OpenAI consent notice while the call proceeds locally.
     fn call_voice_notify_consent_needed(&self) {}
     /// Optional intermediate STT fallback via Codex transcription (ChatGPT listens, Desk agent answers, Reverb speaks).

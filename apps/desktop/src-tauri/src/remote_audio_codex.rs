@@ -2531,6 +2531,9 @@ where
     let mut user_interim = String::new();
     let mut last_user_final = String::new();
     let mut last_assistant_reply = String::new();
+    let mut live_speech_end: Option<Instant> = None;
+    let mut handoff_started_at: Option<Instant> = None;
+    let mut pending_handoff_timing: Option<(Instant, Instant)> = None;
 
     let mut limiter = RateLimiter::new();
     let mut barge = BargeInState::new(1);
@@ -2607,6 +2610,8 @@ where
                 let handoff_cancel = Arc::new(AtomicBool::new(false));
                 let turn = LiveTurn { request: human_task.clone(), ..Default::default() };
                 active_handoff = Some((seq, handoff_cancel.clone(), turn));
+                handoff_started_at = Some(Instant::now());
+                pending_handoff_timing = None;
                 let summary = summarize_handoff_for_announcement(&human_task);
                 send_phone_event(
                     &out_tx,
@@ -2728,6 +2733,7 @@ where
                             OaiDataEvent::UserTurnDone(transcript) => {
                                 user_interim.clear();
                                 resume.speech.clear();
+                                live_speech_end = Some(Instant::now());
                                 human_gate.on_user_turn_done(&transcript);
                                 maybe_stop_active_handoff!(&transcript);
                                 if transcript != last_user_final {
@@ -2773,6 +2779,33 @@ where
                         let rms = (slice.iter().map(|s| s * s).sum::<f32>() / decoded as f32).sqrt();
                         let audible = rms.is_finite() && rms >= DOWNLINK_SPEECH_RMS;
                         if audible && barge.note_audible_downlink(now_m) {
+                            if let Some((started, reply_at)) = pending_handoff_timing.take() {
+                                let to_ms = |d: Duration| d.as_millis().min(u32::MAX as u128) as u32;
+                                let (agent, model) = core.bridge().call_agent_meta(call_id);
+                                core.bridge().call_record_timing(crate::call_timings::CallTimingEntry {
+                                    ts: crate::remote::now(),
+                                    route: CALL_VOICE_CODEX.into(),
+                                    agent,
+                                    model,
+                                    stt_ms: None,
+                                    agent_ms: Some(to_ms(reply_at.saturating_duration_since(started))),
+                                    tts_ms: Some(to_ms(now_m.saturating_duration_since(reply_at))),
+                                    total_ms: to_ms(now_m.saturating_duration_since(started)),
+                                });
+                            } else if let Some(speech_end) = live_speech_end.take() {
+                                let total_ms = now_m.saturating_duration_since(speech_end).as_millis().min(u32::MAX as u128) as u32;
+                                let (agent, model) = core.bridge().call_agent_meta(call_id);
+                                core.bridge().call_record_timing(crate::call_timings::CallTimingEntry {
+                                    ts: crate::remote::now(),
+                                    route: CALL_VOICE_CODEX.into(),
+                                    agent,
+                                    model,
+                                    stt_ms: None,
+                                    agent_ms: None,
+                                    tts_ms: None,
+                                    total_ms,
+                                });
+                            }
                             send_phone_event(
                                 &out_tx,
                                 json!({ "kind": "speaking", "gen": barge.speech_gen }),
@@ -2838,6 +2871,9 @@ where
                         continue;
                     }
                     active_handoff = None;
+                    if let Some(started) = handoff_started_at.take() {
+                        pending_handoff_timing = Some((started, Instant::now()));
+                    }
                     if !allows_live() {
                         fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                         break;
@@ -2901,6 +2937,7 @@ where
                     Some(CodexNotif::TranscriptDone { role, text }) => {
                         if role == "user" {
                             resume.speech.clear();
+                            live_speech_end = Some(Instant::now());
                             human_gate.on_user_turn_done(&text);
                             maybe_stop_active_handoff!(&text);
                             if text != last_user_final {

@@ -372,6 +372,17 @@ pub(crate) fn uses_codex(app: &AppHandle, id: &str) -> bool {
     if a.target.is_chat() { super::chat::as_chat(app, a.session).agent == "codex" } else { a.target.agent == Agent::Codex }
 }
 
+/// Agent and model metadata for an active session call (for latency telemetry only).
+pub(crate) fn meta(app: &AppHandle, id: &str) -> Option<(String, String)> {
+    let active = app.state::<Calls>().active.lock().unwrap().get(id).cloned()?;
+    let agent = if active.target.is_chat() {
+        super::chat::as_chat(app, active.session).agent
+    } else {
+        active.session.agent
+    };
+    Some((agent, String::new()))
+}
+
 pub fn is_call(app: &AppHandle, id: &str) -> bool {
     app.state::<Calls>()
         .store

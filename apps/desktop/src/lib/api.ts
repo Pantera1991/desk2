@@ -238,6 +238,7 @@ import type {
   VoiceLevelEvent,
   VoiceOutputLevelEvent,
   VoiceModelStatus,
+  CallTimingEntry,
   CallVoiceStatus,
   VoiceLiveEngineStatus,
   VoiceLiveEvent,
@@ -2732,6 +2733,8 @@ export const api = {
           needsConsent: false,
           codexReady: false,
         },
+  callVoiceTimings: async (): Promise<CallTimingEntry[]> =>
+    isTauriRuntime() ? invoke<CallTimingEntry[]>("call_voice_timings") : [],
   voiceEngineSet: async (choice: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set", { choice }) : voiceFixtureEngineSet(choice),
   voiceEngineSetKey: async (provider: string, key: string): Promise<VoiceLiveEngineStatus> =>

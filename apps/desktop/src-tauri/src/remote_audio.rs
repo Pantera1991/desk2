@@ -616,7 +616,7 @@ pub async fn serve_stream<R, W>(
     #[cfg(feature = "voice")]
     for audio in recovered {
         if sentences.try_send(talk::Sentence {
-            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None,
+            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None, ended_at: Instant::now(),
         }).is_err() {
             talk.voice.recognized();
             talk.cannot_hear();
@@ -786,6 +786,7 @@ pub async fn serve_stream<R, W>(
                                             over_desk,
                                             stt_cancel: stt_cancel.clone(),
                                             heard,
+                                            ended_at: Instant::now(),
                                         })
                                         .is_err()
                                     {

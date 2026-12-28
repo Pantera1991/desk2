@@ -99,6 +99,17 @@ pub(crate) fn allows_openai(app: &AppHandle, call: &str) -> bool {
     bot.is_some_and(|bot| bot_has_consent(app, &bot))
 }
 
+/// Agent and model metadata for an active bot call (for latency telemetry only).
+pub(crate) fn meta(app: &AppHandle, call: &str) -> Option<(String, String)> {
+    let caller = line().active.get(call).map(|a| a.caller.clone())?;
+    let model = app
+        .try_state::<crate::automations::AppAutomations>()
+        .and_then(|store| store.0.list().into_iter().find(|entry| entry.id == caller.id))
+        .map(|entry| entry.spec.model)
+        .unwrap_or_default();
+    Some((caller.agent, model))
+}
+
 /// Annotates a pending bot ring with whether per-bot OpenAI consent is still missing
 /// (either because the bot's own model may send words to OpenAI, or because the owner's
 /// call voice uses OpenAI/Codex) so the phone can embed "Answer & allow" on the same screen.

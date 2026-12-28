@@ -2620,6 +2620,20 @@ export interface CallVoiceStatus {
   codexReady: boolean;
 }
 
+export type CallTimingRoute = "codex" | "codex_stt" | "phone" | "whisper";
+
+/** Local-only voice call reply timing (durations & metadata only, never speech text or audio). */
+export interface CallTimingEntry {
+  ts: number;
+  route: CallTimingRoute;
+  agent: string;
+  model: string;
+  sttMs?: number;
+  agentMs?: number;
+  ttsMs?: number;
+  totalMs: number;
+}
+
 export interface VoiceLiveEngineStatus {
   choice: VoiceEngineChoice;
   active: VoiceEngineId;

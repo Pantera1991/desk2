@@ -15,6 +15,7 @@ pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
 pub mod brake;
+pub mod call_timings;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -849,6 +850,25 @@ impl remote::Bridge for AppBridge {
 
     fn call_allow_bot_openai(&self, call_id: &str) -> Result<(), String> {
         bot_calls::allow_ring_openai(&self.app, call_id)
+    }
+
+    fn call_agent_meta(&self, call_id: &str) -> (String, String) {
+        if bot_calls::is_call(call_id) {
+            return bot_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        self.app
+            .state::<chat::Chats>()
+            .agent_and_model(call_id)
+            .unwrap_or_default()
+    }
+
+    fn call_record_timing(&self, entry: call_timings::CallTimingEntry) {
+        std::thread::spawn(move || {
+            call_timings::record(&env::support_dir(), entry);
+        });
     }
 
     fn call_voice_should_use_codex(&self) -> bool {
@@ -3103,6 +3123,11 @@ async fn call_voice_status(
     )
     .await;
     remote_audio_codex::decide_call_voice(choice, consent, &probe)
+}
+
+#[tauri::command]
+fn call_voice_timings() -> Vec<call_timings::CallTimingEntry> {
+    call_timings::list(&env::support_dir())
 }
 
 #[tauri::command]
@@ -5430,6 +5455,7 @@ pub fn run() {
             pty_capture_restore,
             save_layout,
             call_voice_status,
+            call_voice_timings,
             tile_info,
             git_branches,
             lens_try,

@@ -33,6 +33,7 @@ import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
 import {
   CALL_VOICE_STATUS_KEY,
+  CALL_VOICE_TIMINGS_KEY,
   normalizeCallVoiceChoice,
   normalizeCallVoiceConsent,
   patchForCallVoiceChoice,
@@ -143,6 +144,12 @@ export function GlosView() {
     queryKey: [...CALL_VOICE_STATUS_KEY, callVoiceChoice, callVoiceConsent],
     queryFn: () => api.callVoiceStatus(false),
     staleTime: 60_000,
+    retry: false,
+  });
+  const { data: callVoiceTimings } = useQuery({
+    queryKey: CALL_VOICE_TIMINGS_KEY,
+    queryFn: () => api.callVoiceTimings(),
+    staleTime: 30_000,
     retry: false,
   });
   const { data: grounderStatus = null } = useQuery({
@@ -507,6 +514,7 @@ export function GlosView() {
         callVoice: callVoiceChoice,
         callVoiceConsent,
         callVoiceStatus,
+        callVoiceTimings,
         setCallVoice: (next: CallVoiceChoice) => {
           void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
             .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))
