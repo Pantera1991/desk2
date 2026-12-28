@@ -424,6 +424,8 @@ export const tplEn = {
   "rz.348": "Changed the model of its session",
   "rz.349": "Closed its session",
   "rz.350": "without asking",
+  "rz.351": "The whole conversation is copied. Messages: {n}.",
+  "rz.352": "Only a part of the conversation is copied. Messages: {n}. The earlier ones could not be loaded.",
   "wf.000": "Workflow · {{projectName}}",
   "wf.001": "Sub-agents · {{saRoot.project}}",
   "wf.002": "Agent team",

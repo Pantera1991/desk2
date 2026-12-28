@@ -22,7 +22,7 @@ import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
-import { getHistoryWindow, loadOlderHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
+import { getHistoryWindow, loadOlderHistory, loadWholeHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
 import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
@@ -273,6 +273,10 @@ export function ChatPane({
       moreHistoryCount: historyWindow.diskPrefix,
       loadingOlderHistory: historyWindow.loading,
       onLoadOlderHistory: () => { void loadOlderHistory(threadId); },
+      loadWholeHistory: async () => {
+        const whole = await loadWholeHistory(threadId);
+        return { turns: store.get(threadId)?.chat.turns ?? [], whole };
+      },
       swarms: !botName && layout?.mcpEnabled !== false,
       blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {

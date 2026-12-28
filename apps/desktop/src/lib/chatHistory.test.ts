@@ -10,6 +10,7 @@ import {
   ChatHistoryWriter,
   flushAllChatHistory,
   getHistoryWindow,
+  loadWholeHistory,
   onChatHistoryWriteError,
   setHistoryBackendForTest,
   type ChatHistoryBackend,
@@ -264,6 +265,40 @@ describe("file-based conversation history", () => {
     expect(getHistoryWindow("c-long").diskPrefix).toBe(0);
     expect(store2.get("c-long")!.chat.turns).toHaveLength(162);
     expect((store2.get("c-long")!.chat.turns[0] as { text?: string }).text).toBe("Pytanie 0");
+    stop2();
+  });
+
+  it("loads the whole history page by page for copying, and says when a page cannot be read", async () => {
+    const storage = makeMemoryStorage();
+    const fake = makeFakeHistoryBackend();
+    let now = 1_000;
+    const store = new ChatStore(makeChatBackend(), () => ++now);
+    const kept = new KeptChats(store, storage, fake.backend);
+    const stop = kept.connect();
+    store.create({ id: "c-copy", cwd: "/chat", projectPath: null, projectName: "" });
+    for (let i = 0; i < 110; i++) {
+      await store.send("c-copy", `Pytanie ${i}`);
+      store.handleEvent({ chatId: "c-copy", type: "turn_start" } as ChatEvent);
+      store.handleEvent({ chatId: "c-copy", type: "text_delta", text: `Odpowiedź ${i}` } as ChatEvent);
+      store.handleEvent({ chatId: "c-copy", type: "turn_end", sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824", interrupted: false } as ChatEvent);
+    }
+    store.flush();
+    await kept.flush();
+    stop();
+
+    const again = new ChatStore(makeChatBackend(), () => ++now);
+    const kept2 = new KeptChats(again, storage, fake.backend);
+    const stop2 = kept2.connect();
+    await kept2.ensureLoaded("c-copy");
+    expect(again.get("c-copy")!.chat.turns).toHaveLength(60);
+    const read = vi.spyOn(fake.backend, "read").mockRejectedValueOnce(new Error("disk away"));
+    expect(await loadWholeHistory("c-copy")).toBe(false);
+    read.mockRestore();
+    expect(await loadWholeHistory("c-copy")).toBe(true);
+    const turns = again.get("c-copy")!.chat.turns;
+    expect(turns).toHaveLength(220);
+    expect(new Set(turns.map((t) => t.id)).size).toBe(220);
+    expect((turns[0] as { text?: string }).text).toBe("Pytanie 0");
     stop2();
   });
 

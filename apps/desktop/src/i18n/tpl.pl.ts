@@ -424,6 +424,8 @@ export const tplPl = {
   "rz.348": "Zmienił model podsesji",
   "rz.349": "Zamknął podsesję",
   "rz.350": "bez pytania",
+  "rz.351": "Skopiowano całą rozmowę. Wiadomości: {n}.",
+  "rz.352": "Skopiowano tylko część rozmowy. Wiadomości: {n}. Wcześniejszych nie udało się wczytać.",
   "wf.000": "Workflow · {{projectName}}",
   "wf.001": "Sub-agenci · {{saRoot.project}}",
   "wf.002": "Zespół agentów",

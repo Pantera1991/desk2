@@ -539,6 +539,31 @@ export function loadOlderHistory(id: string): Promise<number> {
   return olderLoaders.get(id)?.() ?? Promise.resolve(0);
 }
 
+/** How long to wait for a page that somebody else is loading. */
+const LOADING_WAIT_MS = 5_000;
+
+function pageLoaded(id: string): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); off(); resolve(); };
+    const off = subscribeHistoryWindow(() => { if (!getHistoryWindow(id).loading) done(); });
+    const timer = setTimeout(done, LOADING_WAIT_MS);
+  });
+}
+
+/** Loads every earlier page of a conversation. False: a part of it could not be read. */
+export async function loadWholeHistory(id: string): Promise<boolean> {
+  for (;;) {
+    if (getHistoryWindow(id).loading) await pageLoaded(id);
+    const before = getHistoryWindow(id);
+    if (before.loading) return false;
+    if (!before.diskPrefix && !before.hasMoreTranscript) return true;
+    const added = await loadOlderHistory(id);
+    const after = getHistoryWindow(id);
+    // Nothing came and nothing moved: the next try would end the same.
+    if (!added && after.diskPrefix === before.diskPrefix && after.hasMoreTranscript === before.hasMoreTranscript) return false;
+  }
+}
+
 export function subscribeHistoryWindow(fn: () => void): () => void {
   windowListeners.add(fn);
   return () => {

@@ -238,6 +238,41 @@ describe("chat select-all and copy inside mounted ChatPane", () => {
     expect(copied.text).not.toContain("Pokaż wcześniejsze wiadomości");
   });
 
+  it("copies also the part that is still on the disk, without drawing it, and leaves a later copy alone", async () => {
+    const all = Array.from({ length: 220 }, (_, i) => i % 2 ? agentTurn(`a${i}`, `Odpowiedź ${i}`, i) : userTurn(`u${i}`, `Pytanie ${i}`, i));
+    const loaded = makeProps("c-disk", all.slice(180), { hasMoreHistory: true });
+    let finish = (_: { turns: Turn[]; whole: boolean }) => {};
+    loaded.loadWholeHistory = () => new Promise((resolve) => { finish = resolve; });
+    const draw = (p: ChatPaneProps) => act(async () => root.render(<div className="dc-talk"><DcView template={template} logic={Component} props={p} tr={p.tr} /></div>));
+    await draw(loaded);
+    const history = host.querySelector<HTMLElement>(".history")!;
+    const copyAll = () => { act(() => history.focus()); fireSelectAllShortcut(); return fireCopy(history).text!; };
+
+    // At once what is loaded, then the whole of it.
+    expect(copyAll()).toMatch(/^Ty:\nPytanie 180\n/);
+    await draw({ ...loaded, thread: { ...loaded.thread, chat: { ...loaded.thread.chat, turns: all } } });
+    expect(host.querySelector(".turns")!.textContent).not.toContain("Pytanie 178");
+    await act(async () => finish({ turns: all, whole: true }));
+    const text = vi.mocked(loaded.actions.copy!).mock.calls[0][0];
+    expect(text.match(/^(Ty|Claude):$/gm)).toHaveLength(220);
+    expect(text.startsWith("Ty:\nPytanie 0\n")).toBe(true);
+    expect(loaded.toast).toHaveBeenLastCalledWith("Skopiowano całą rozmowę. Wiadomości: 220.");
+
+    // The disk is away: the owner learns how much there is.
+    await draw(loaded);
+    copyAll();
+    await act(async () => finish({ turns: all.slice(180), whole: false }));
+    expect(loaded.actions.copy).toHaveBeenCalledOnce();
+    expect(loaded.toast).toHaveBeenLastCalledWith("Skopiowano tylko część rozmowy. Wiadomości: 40. Wcześniejszych nie udało się wczytać.");
+
+    // Something else copied meanwhile stays in the clipboard.
+    copyAll();
+    act(() => window.getSelection()!.removeAllRanges());
+    fireCopy(document.body);
+    await act(async () => finish({ turns: all, whole: true }));
+    expect(loaded.actions.copy).toHaveBeenCalledOnce();
+  });
+
   it("handles empty composer immediately and two-step selection when composer has text", async () => {
     const props = makeProps("seschat:p-1", [
       userTurn("u1", "Hej", 1000),

@@ -103,6 +103,8 @@ export interface ChatPaneProps {
   loadingOlderHistory?: boolean;
   /** Fetches the next older history chunk into the store. */
   onLoadOlderHistory?: () => void;
+  /** Fetches all of the older history. `whole` is false when a part of it could not be read. */
+  loadWholeHistory?: () => Promise<{ turns: readonly Turn[]; whole: boolean }>;
   /** Desk's tools are on and this is no bot: the owner can hand a task to a swarm from here. */
   swarms?: boolean;
   actions: {
@@ -290,6 +292,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private allSelected = false;
   private selecting = false;
   private pendingSelectAll = false;
+  /** Counts what was copied in Desk: a later copy is never replaced by an earlier one that was still loading. */
+  private copies = 0;
   /** Files still being read: a message sent now waits for them. */
   private reading: Promise<void> | null = null;
   /** Claude is telling its commands. */
@@ -653,6 +657,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   };
 
   private onCopy = (e: ClipboardEvent) => {
+    this.copies++;
     if (!this.allSelected) return;
     const turns = this.turnsEl();
     const sel = window.getSelection();
@@ -660,12 +665,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       this.clearAllSelected();
       return;
     }
-    const transcript = formatChatTranscript(this.props.thread.chat.turns, {
+    const labels = {
       userLabel: this.tr("Ty"),
       agentLabel: this.agentSpeakerFallback(),
       botName: this.props.botName,
       threadError: this.props.thread.chat.error,
-    });
+    };
+    const transcript = formatChatTranscript(this.props.thread.chat.turns, labels);
     if (!transcript) return;
     if (e.clipboardData) {
       e.clipboardData.setData("text/plain", transcript);
@@ -675,7 +681,33 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       e.preventDefault();
       void this.props.actions.copy?.(transcript);
     }
+    if (this.props.hasMoreHistory) void this.copyWhole(labels);
   };
+
+  /**
+   * The event has to be answered at once, with what is loaded. The rest comes from the disk, and then the whole
+   * conversation takes its place. The earlier messages are not drawn for that, so a long one does not stop the window.
+   */
+  private async copyWhole(labels: Parameters<typeof formatChatTranscript>[1]) {
+    const { loadWholeHistory, actions, toast, thread } = this.props;
+    const copied = this.copies;
+    let count = thread.chat.turns.length;
+    let whole = false;
+    try {
+      const all = await loadWholeHistory?.();
+      if (copied !== this.copies) return;
+      if (all && actions.copy && all.turns.length > count) {
+        await actions.copy(formatChatTranscript(all.turns, labels));
+        count = all.turns.length;
+      }
+      whole = !!all?.whole && count === all.turns.length;
+    } catch (error) {
+      console.warn("copy whole conversation", error);
+    }
+    toast(whole
+      ? this.tr("Skopiowano całą rozmowę. Wiadomości: {n}.", { n: count })
+      : this.tr("Skopiowano tylko część rozmowy. Wiadomości: {n}. Wcześniejszych nie udało się wczytać.", { n: count }));
+  }
 
   /** Lines sent here from a file go into the message that is being written. */
   private bindDraft() {
@@ -762,7 +794,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         const prepended = nextTurns.findIndex((turn) => turn.id === prevFirstId);
         // Only expand the rendered window when the top of `prevTurns` was already visible;
         // when scrolled at the bottom with hidden turns above, keep the viewport untouched.
-        if (prepended > 0 && this.state.visibleLimit >= prevTurns.length) {
+        // Loaded for copying, they are not drawn: the button above the messages still shows them.
+        if (prepended > 0 && !this.allSelected && this.state.visibleLimit >= prevTurns.length) {
           this.setState((st) => ({ visibleLimit: st.visibleLimit + prepended }));
         }
       }
