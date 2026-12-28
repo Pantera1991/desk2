@@ -36,6 +36,11 @@ export function serveFilesCurrent(dir = out, stamp = serveStamp()) {
     && Object.keys(SERVE_TARGETS).every((name) => existsSync(path.join(dir, name)));
 }
 
+/** The macOS servers on Linux need the libraries of macOS to link with: zig brings them (cargo-zigbuild). */
+export function buildCommand(target, platform = process.platform) {
+  return platform !== "darwin" && target.endsWith("-apple-darwin") ? "zigbuild" : "build";
+}
+
 /** Linux: static musl binaries, linked by the linker that comes with Rust, so no C tools are needed. */
 export function targetEnv(target) {
   return target.endsWith("-musl") ? { [`CARGO_TARGET_${target.toUpperCase().replaceAll("-", "_")}_LINKER`]: "rust-lld" } : {};
@@ -48,13 +53,13 @@ function run(program, args, env = {}) {
 }
 
 function build() {
-  if (process.platform !== "darwin") throw new Error("The macOS servers can be built only on a Mac (in release.yml the job `serve` does it).");
+  if (process.platform === "win32") throw new Error("Build the servers on a Mac or on Linux (in release.yml the job `serve` does it).");
   const targetDir = path.join(crate, "target");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   run("rustup", ["target", "add", ...Object.values(SERVE_TARGETS)]);
   for (const [name, target] of Object.entries(SERVE_TARGETS)) {
-    run("cargo", ["build", "--release", "--locked", "--target", target, "--target-dir", targetDir], targetEnv(target));
+    run("cargo", [buildCommand(target), "--release", "--locked", "--target", target, "--target-dir", targetDir], targetEnv(target));
     copyFileSync(path.join(targetDir, target, "release/desk-serve"), path.join(out, name));
     chmodSync(path.join(out, name), 0o755);
   }
@@ -66,7 +71,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   if (serveFilesCurrent()) {
     console.log("desk-serve: files are current.");
   } else if (process.argv.includes("--check")) {
-    throw new Error("desk-serve files are missing or old in apps/desktop/src-tauri/binaries/serve. Build them on a Mac: node apps/desktop/scripts/serve-helper.mjs");
+    throw new Error("desk-serve files are missing or old in apps/desktop/src-tauri/binaries/serve. Build them on a Mac, or on Linux with cargo-zigbuild: node apps/desktop/scripts/serve-helper.mjs");
   } else {
     try {
       build();

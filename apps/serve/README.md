@@ -17,7 +17,8 @@ all four into `apps/desktop/src-tauri/binaries/serve`, and `build.rs` of Desk em
 
     node apps/desktop/scripts/serve-helper.mjs
 
-`release-mac.mjs` runs it, and `release.yml` builds them in its own job on macOS. The Linux files are
+`release-mac.mjs` runs it. `release.yml` builds them in its own job on Linux, the macOS ones with
+cargo-zigbuild. The Linux files are
 static (musl) and need no C tools, so keep C dependencies out of this crate.
 
 A file `desk-serve-<os>-<arch>` in `$DESK_SERVE_ARTIFACTS` or `<support dir>/serve/artifacts` goes before

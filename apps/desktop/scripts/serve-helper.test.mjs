@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "vitest";
-import { SERVE_TARGETS, serveFilesCurrent } from "./serve-helper.mjs";
+import { buildCommand, SERVE_TARGETS, serveFilesCurrent } from "./serve-helper.mjs";
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 
@@ -22,11 +22,19 @@ test("the server files count as current only when all four are there and come fr
   }
 });
 
+test("only the macOS servers on Linux need zig", () => {
+  assert.equal(buildCommand("aarch64-apple-darwin", "linux"), "zigbuild");
+  assert.equal(buildCommand("x86_64-unknown-linux-musl", "linux"), "build");
+  assert.equal(buildCommand("aarch64-apple-darwin", "darwin"), "build");
+});
+
 // Desk 2.0.0 to 2.0.19 went out without the server, and "Dodaj serwer" ended with an error for everybody.
 test("no release can go out without the server files", () => {
   const release = read("../../../.github/workflows/release.yml");
   assert.match(release, /needs: serve/);
   assert.match(release, /serve-helper\.mjs --check/);
+  // Machines with macOS run out on GitHub, and Windows and Linux would wait for one.
+  assert.match(release, /\n  serve:\n[^]*?runs-on: ubuntu-24\.04\n[^]*?\n  release:\n/);
   assert.match(read("../../../scripts/release-mac.mjs"), /serve-helper\.mjs"\]/);
   assert.match(read("../src-tauri/tauri.conf.json"), /serve-helper\.mjs --optional/);
   const embedded = read("../src-tauri/build.rs");

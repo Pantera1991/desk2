@@ -15,11 +15,11 @@ on:
 permissions: {}
 
 jobs:
-  # desk-serve for Linux and macOS goes inside every Desk; only a Mac can build all of it.
+  # desk-serve for Linux and macOS goes inside every Desk. Built on Linux: GitHub is often out of machines with macOS.
   serve:
     permissions:
       contents: read
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -29,6 +29,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+      - name: Install zig and cargo-zigbuild, pinned by SHA-256
+        run: |
+          printf '%s\n' \
+            'ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54' \
+            'cargo-zigbuild==0.25.1 --hash=sha256:629980ec64a07528b21e0493efe88780fe7faec40a473e25fcbfcff65261b76d' \
+            > "$RUNNER_TEMP/zig.txt"
+          python3 -m pip install --user --break-system-packages --require-hashes --only-binary :all: --no-deps -r "$RUNNER_TEMP/zig.txt"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: node apps/desktop/scripts/serve-helper.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
