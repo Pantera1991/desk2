@@ -7,6 +7,7 @@ import { voiceEngineView } from "@/lib/voiceEngine";
 import { usePrefs, useT } from "@/state/prefs";
 import { useToast } from "./ui/toast";
 import { ReverbDownloadPanel } from "./ReverbDownloadPanel";
+import { ReverbNonCommercialNotice } from "./ReverbNonCommercialBanner";
 import { Zonos3DownloadPanel } from "./Zonos3DownloadPanel";
 
 export function VoiceEnginePanel({
@@ -47,6 +48,7 @@ export function VoiceEnginePanel({
         )}
       </div>
       <span className="muted">{view.detail}</span>
+      {view.nonCommercial ? <ReverbNonCommercialNotice /> : null}
       {view.action === "download-zonos3" ? (
         <Zonos3DownloadPanel initial={zonos3Model} onReady={() => void refresh()} />
       ) : null}

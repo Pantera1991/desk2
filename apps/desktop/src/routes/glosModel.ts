@@ -45,6 +45,8 @@ export interface SpeechCatalogEntry {
   note: string;
   size: string;
   rec?: boolean;
+  nonCommercial?: boolean;
+  licenseUrl?: string;
 }
 
 export type SpeechLanguage = "pl" | "en";
@@ -63,7 +65,7 @@ export const SPEECH: readonly SpeechCatalogEntry[] = [
   { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", note: "Opcjonalny pakiet angielski (także ES/IT/PT) — pobierany dopiero po ręcznym wyborze w ustawieniach Głosu.", size: "34 MB", rec: false },
   { id: "zonos3", name: "ZONOS3-Mini", kind: "głos agentów · Apache-2.0", note: "Domyślny lokalny polski głos (Piotr, Marek, Anna, Kasia) na macOS, Windows i Linux. Do pracy i dla klientów.", size: "1,1 GB", rec: true },
   { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos zapasowy (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: false },
-  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
+  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.", size: "955 MB", rec: false, nonCommercial: true, licenseUrl: "https://creativecommons.org/licenses/by-nc/4.0/" },
 ];
 
 export function localSttModelLabel(id: string | null | undefined, tr: (text: string) => string): string {
@@ -338,6 +340,8 @@ export interface SpeechModelRow {
   note: string;
   size: string;
   rec: boolean;
+  nonCommercial: boolean;
+  licenseUrl: string | null;
   done: boolean;
   busy: boolean;
   idle: boolean;
@@ -367,6 +371,8 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
       note: entry.note,
       size,
       rec: unsupported ? false : entry.id === "reverb" ? false : info ? info.recommended : Boolean(entry.rec),
+      nonCommercial: Boolean(entry.nonCommercial),
+      licenseUrl: entry.licenseUrl ?? null,
       done: !unsupported && state === "ready",
       busy: !unsupported && state === "downloading",
       idle: !unsupported && (state === "missing" || state === "error"),
