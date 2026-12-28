@@ -148,9 +148,15 @@ function formatSec(ms: number, decimalSep: string): string {
   return `${whole}${decimalSep}${frac}`;
 }
 
+function formatClockTime(tsSec: number): string {
+  const d = new Date(tsSec * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 /**
- * Formats the last recorded voice-call reply timings (up to 50) into one plain summary line,
- * e.g. "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4".
+ * Formats the last recorded voice-call reply timings and cut-in traces (up to 50) into one plain
+ * summary line, e.g. "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4 · Wejście w słowo 14:32:05: ucichło po 210 ms".
  */
 export function callVoiceTimingsLine(
   entries: CallTimingEntry[] | undefined,
@@ -158,25 +164,43 @@ export function callVoiceTimingsLine(
 ): string {
   if (!entries || entries.length === 0) return "";
   const recent = entries.slice(-50);
-  const totals = recent.map((e) => e.totalMs).filter((n) => Number.isFinite(n) && n >= 0);
+  const replies = recent.filter((e) => e.kind !== "barge_in");
+  const cutIns = recent.filter(
+    (e) => e.kind === "barge_in" && Number.isFinite(e.totalMs) && e.totalMs >= 0 && Number.isFinite(e.ts),
+  );
+
+  let replyLine = "";
+  const totals = replies.map((e) => e.totalMs).filter((n) => Number.isFinite(n) && n >= 0);
   const total = medianMs(totals);
-  if (total === null) return "";
+  if (total !== null) {
+    const isEn = tr("Zwykle") !== "Zwykle";
+    const sep = isEn ? "." : ",";
+    const stt = medianMs(replies.map((e) => e.sttMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+    const agent = medianMs(replies.map((e) => e.agentMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+    const tts = medianMs(replies.map((e) => e.ttsMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
 
-  const isEn = tr("Zwykle") !== "Zwykle";
-  const sep = isEn ? "." : ",";
-  const stt = medianMs(recent.map((e) => e.sttMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
-  const agent = medianMs(recent.map((e) => e.agentMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
-  const tts = medianMs(recent.map((e) => e.ttsMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+    const parts: string[] = [];
+    if (stt !== null) parts.push(`${tr("rozpoznanie")} ${formatSec(stt, sep)}`);
+    if (agent !== null) parts.push(`${tr("agent")} ${formatSec(agent, sep)}`);
+    if (tts !== null) parts.push(`${tr("głos")} ${formatSec(tts, sep)}`);
 
-  const parts: string[] = [];
-  if (stt !== null) parts.push(`${tr("rozpoznanie")} ${formatSec(stt, sep)}`);
-  if (agent !== null) parts.push(`${tr("agent")} ${formatSec(agent, sep)}`);
-  if (tts !== null) parts.push(`${tr("głos")} ${formatSec(tts, sep)}`);
-
-  const totalLabel = `${tr("Zwykle")} ${formatSec(total, sep)} s`;
-  if (parts.length > 0) {
-    return `${totalLabel}: ${parts.join(", ")}`;
+    const totalLabel = `${tr("Zwykle")} ${formatSec(total, sep)} s`;
+    if (parts.length > 0) {
+      replyLine = `${totalLabel}: ${parts.join(", ")}`;
+    } else {
+      const allCodex = replies.every((e) => e.route === "codex");
+      replyLine = allCodex ? `${totalLabel} (${tr("ChatGPT przez Codexa")})` : totalLabel;
+    }
   }
-  const allCodex = recent.every((e) => e.route === "codex");
-  return allCodex ? `${totalLabel} (${tr("ChatGPT przez Codexa")})` : totalLabel;
+
+  let cutInLine = "";
+  if (cutIns.length > 0) {
+    const last = cutIns[cutIns.length - 1];
+    const quietMs = Math.max(0, Math.round(last.totalMs));
+    const med = medianMs(cutIns.map((e) => Math.max(0, Math.round(e.totalMs))));
+    const base = `${tr("Wejście w słowo")} ${formatClockTime(last.ts)}: ${tr("ucichło po")} ${quietMs} ms`;
+    cutInLine = cutIns.length > 1 && med !== null ? `${base} (${tr("zwykle")} ${med} ms)` : base;
+  }
+
+  return [replyLine, cutInLine].filter(Boolean).join(" · ");
 }

@@ -279,11 +279,12 @@ describe("Options", () => {
     vi.spyOn(api, "callVoiceTimings").mockResolvedValue([
       { ts: 1, route: "whisper", agent: "claude", model: "sonnet", sttMs: 400, agentMs: 1300, ttsMs: 400, totalMs: 2100 },
       { ts: 2, route: "whisper", agent: "claude", model: "sonnet", sttMs: 420, agentMs: 1280, ttsMs: 390, totalMs: 2090 },
+      { ts: 1_700_000_000, route: "codex", agent: "claude", model: "sonnet", totalMs: 215, kind: "barge_in" },
     ]);
     await open("/settings?tab=chat");
-    expect(host.querySelector("[data-call-voice-timings]")?.textContent).toBe(
-      "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4",
-    );
+    const timingsText = host.querySelector("[data-call-voice-timings]")?.textContent ?? "";
+    expect(timingsText).toContain("Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4");
+    expect(timingsText).toMatch(/Wejście w słowo \d{2}:\d{2}:\d{2}: ucichło po 215 ms/);
   });
 
   it("does not show the removed code checks setting in Opcje → Agenci or match 'dowód'/'proof' in options search", async () => {
