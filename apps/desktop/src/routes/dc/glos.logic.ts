@@ -18,9 +18,11 @@ import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
   aimsLocally,
   CLICK_MODEL_OPTIONS,
+  getClickSpeechMode,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
   setClickGrounderMode,
+  setClickSpeechMode,
   setDefaultClickModelIdx,
   setDefaultVoiceAgent,
   VOICE_DEFAULTS_EVENT,
@@ -92,6 +94,7 @@ export class Component extends DCLogic {
       barge: true,
       liveMuted: false,
       clickModel: getDefaultClickModelIdx(),
+      clickSpeech: getClickSpeechMode(),
       liveWithScreen: true,
       liveAsk: true,
       liveTakeover: true,
@@ -113,6 +116,7 @@ export class Component extends DCLogic {
       this.setState({
         model: idx >= 0 ? idx : 3,
         clickModel: getDefaultClickModelIdx(),
+        clickSpeech: getClickSpeechMode(),
         hybridGrounder: aimsLocally(),
       });
     };
@@ -683,6 +687,35 @@ export class Component extends DCLogic {
         this.setState({ liveMuted: !liveMuted });
         if (sl) sl.setMuted(!liveMuted);
       },
+      liveSpeechMuted: s.clickSpeech === "muted",
+      liveSpeechLabel: this.tr(
+        s.clickSpeech === "always" ? "Zawsze" : s.clickSpeech === "muted" ? "Cicho" : "Tylko gdy trzeba",
+      ),
+      liveSpeechAria: this.tr(
+        s.clickSpeech === "always"
+          ? "Głośnik: zawsze"
+          : s.clickSpeech === "muted"
+            ? "Głośnik: cicho"
+            : "Głośnik: tylko gdy trzeba",
+      ),
+      cycleLiveSpeech: () => {
+        const order = ["needed", "always", "muted"];
+        const next = order[(order.indexOf(s.clickSpeech) + 1) % order.length];
+        this.setState({ clickSpeech: next });
+        setClickSpeechMode(next);
+      },
+      clickSpeechOptions: [
+        { id: "needed", label: this.tr("Tylko gdy trzeba") },
+        { id: "always", label: this.tr("Zawsze") },
+        { id: "muted", label: this.tr("Cicho") },
+      ].map(({ id, label }) => ({
+        label,
+        active: s.clickSpeech === id,
+        pick: () => {
+          this.setState({ clickSpeech: id });
+          setClickSpeechMode(id);
+        },
+      })),
       toggleTakeover: () => {
         if (sl) live.phase === "paused" ? sl.resume() : sl.pause();
       },

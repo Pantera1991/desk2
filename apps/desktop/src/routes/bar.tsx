@@ -192,7 +192,10 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                 <div className="pk-mini" key="small" data-queued={!!view.queued}>
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role={trouble ? "alert" : "status"} data-trouble={!!trouble} title={trouble || undefined}>{trouble || view.text}</span>
-                  {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
+                  <div className="pk-mini-acts">
+                    <Speaker mode={view.options.speech} compact tr={tr} />
+                    {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
+                  </div>
                   {view.queued && <Queued text={view.queued} tr={tr} />}
                 </div>
               ) : (
@@ -201,6 +204,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                     <span>{view.app}</span>
                     <div className="pk-corner">
                       {view.corner && <span className="pk-who">{view.corner}</span>}
+                      <Speaker mode={view.options.speech} tr={tr} />
                       {takesTask(mode) && (
                         <button type="button" className="pk-dots" aria-label={tr("Ustawienia paska")} aria-expanded={menu} onClick={() => setMenu(!menu)}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
@@ -312,13 +316,23 @@ function keepKeyboard(e: MouseEvent) {
 }
 
 function Settings({ options, tr }: { options: BarView["options"]; tr: Tr }) {
-  const change = (patch: Partial<Omit<BarView["options"], "shortcut">>) => pass({ type: "options", ...patch });
+  const change = (patch: Partial<Omit<BarView["options"], "shortcut" | "speech">>) => pass({ type: "options", ...patch });
   const row = (label: string, on: boolean, flip: () => void) => (
     <li className="pk-row"><span>{label}</span><button type="button" className="switch" role="switch" aria-label={label} aria-checked={on} onClick={flip} /></li>
   );
   return (
     <ul className="pk-rows pk-rows--wide">
       <li className="pk-row"><span>{tr("Ekran ogląda")}</span><span className="pk-who">Claude</span></li>
+      <li className="pk-row">
+        <span>{tr("Głośnik")}</span>
+        <div className="pk-seg" role="group" aria-label={tr("Głośnik")}>
+          {(["needed", "always", "muted"] as const).map((mode) => (
+            <button key={mode} type="button" className="pk-seg-b" aria-pressed={options.speech === mode} onClick={() => pass({ type: "speech", mode })}>
+              {tr(SPEECH_LABEL[mode])}
+            </button>
+          ))}
+        </div>
+      </li>
       {row(tr("Pytaj przed kliknięciem i pisaniem"), options.ask, () => change({ ask: !options.ask }))}
       {row(tr("Pauza, gdy ruszysz myszą lub klawiaturą"), options.takeover, () => change({ takeover: !options.takeover }))}
       {row(tr("Rysuj podpisy na ekranie"), options.draw, () => change({ draw: !options.draw }))}
@@ -338,6 +352,38 @@ const Stop = ({ tr }: { tr: Tr }) => (
     <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect width="10" height="10" rx="2.5" /></svg>
   </button>
 );
+
+type SpeechMode = BarView["options"]["speech"];
+const SPEECH_ORDER: readonly SpeechMode[] = ["needed", "always", "muted"];
+const SPEECH_LABEL: Record<SpeechMode, string> = { needed: "Tylko gdy trzeba", always: "Zawsze", muted: "Cicho" };
+const SPEECH_ARIA: Record<SpeechMode, string> = {
+  needed: "Głośnik: tylko gdy trzeba",
+  always: "Głośnik: zawsze",
+  muted: "Głośnik: cicho",
+};
+const nextSpeech = (mode: SpeechMode): SpeechMode => SPEECH_ORDER[(SPEECH_ORDER.indexOf(mode) + 1) % SPEECH_ORDER.length];
+
+const Speaker = ({ mode, compact = false, tr }: { mode: SpeechMode; compact?: boolean; tr: Tr }) => {
+  const aria = tr(SPEECH_ARIA[mode]);
+  return (
+    <button
+      type="button"
+      className={compact ? "pk-spk pk-spk--compact" : "pk-spk"}
+      aria-label={aria}
+      title={aria}
+      data-speech={mode}
+      onClick={() => pass({ type: "speech", mode: nextSpeech(mode) })}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+        {mode === "muted" && <path d="m22 9-6 6M16 9l6 6" />}
+        {mode === "needed" && <path d="M15.5 8.5a5 5 0 0 1 0 7" />}
+        {mode === "always" && <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14" />}
+      </svg>
+      {!compact && <span>{tr(SPEECH_LABEL[mode])}</span>}
+    </button>
+  );
+};
 
 const Queued = ({ text, tr }: { text: string; tr: Tr }) => (
   <div className="pk-queued" role="status">

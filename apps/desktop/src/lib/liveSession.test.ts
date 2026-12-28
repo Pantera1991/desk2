@@ -303,16 +303,16 @@ describe("LiveSession", () => {
     expect(t.session.getState().outcome).toBeNull();
     t.session.allow();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true, speak: "status" });
     t.session.say("czego brakuje?");
     expect(t.session.getState().outcome).toBeNull();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true, speak: "status" });
     t.session.say("wyślij jeszcze raz");
     await until(() => t.session.getState().consent !== null);
     t.session.deny();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true, speak: "status" });
     t.session.stop();
   });
 
@@ -425,7 +425,7 @@ describe("LiveSession", () => {
     expect(r.ran).toEqual([1]);
     expect(captures).toBe(0);
     expect(t.prompts).toEqual([]);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true, speak: "status" });
     for (const said of ["Halo, wejdź w Notatnik", "Otwórz Brave'a, wejdź na Allegro", "otwórz Brave i wejdź na Allegro"]) {
       t.session.say(said);
       await until(() => t.session.getState().outcome?.say === "Zrobione");
@@ -502,7 +502,7 @@ describe("LiveSession", () => {
     await t.session.start(opts);
     t.session.say("wpisz tajne");
     await until(() => t.session.getState().outcome !== null);
-    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true, speak: "trouble" });
     expect(t.prompts).toEqual([]);
     expect(r.ran).toEqual([]);
     t.session.stop();
@@ -1666,7 +1666,7 @@ describe("a plan carried out by Desk", () => {
     expect(t.screen.clicked).toEqual(["Nowa", "Temat", "Zapisz"]);
     expect(t.screen.typed).toEqual(["Obiad"]);
     expect(t.screen.prompts).toHaveLength(1);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true, speak: "status" });
     t.session.stop();
   });
 

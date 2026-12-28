@@ -3,11 +3,11 @@ import { Component as Glos } from "@/routes/dc/glos.logic";
 import { CHAT_MODELS } from "./chatCatalog";
 import { liveThreadOptions } from "./screenLive";
 import {
-  adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getDictationProvider, rememberAsking,
-  setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
+  adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getClickSpeechMode, getDictationProvider, rememberAsking,
+  setClickApprovalMode, setClickSpeechMode, setDictationProvider, shouldSpeak, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
-  getTtsOutputMode, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
+  getTtsOutputMode, resolveTtsEngineForAgent, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
   getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
 
@@ -154,6 +154,24 @@ it("a live conversation runs on the cheaper Sonnet until the person picks anothe
   localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
   expect(getLiveModel()).toBe("sonnet");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
+});
+
+it("remembers the click speaker mode separately from voice calls and defaults to only when needed", () => {
+  expect(getClickSpeechMode()).toBe("needed");
+  expect(shouldSpeak("needed", "consent")).toBe(true);
+  expect(shouldSpeak("needed", "answer")).toBe(true);
+  expect(shouldSpeak("needed", "trouble")).toBe(true);
+  expect(shouldSpeak("needed", "status")).toBe(false);
+  expect(shouldSpeak("always", "status")).toBe(true);
+  expect(shouldSpeak("muted", "consent")).toBe(false);
+  expect(shouldSpeak("muted", "answer")).toBe(false);
+  expect(shouldSpeak("muted", "trouble")).toBe(false);
+
+  setClickSpeechMode("muted");
+  expect(getClickSpeechMode()).toBe("muted");
+  // Does not mute voice calls / phone TTS.
+  expect(resolveTtsEngineForAgent("claude")).not.toBeNull();
+  expect(resolveTtsEngineForAgent("local", true)).not.toBeNull();
 });
 
 it("offers Reverb only on macOS, the one system whose package can run it (L-12)", () => {

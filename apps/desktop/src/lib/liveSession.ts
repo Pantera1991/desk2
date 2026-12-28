@@ -165,6 +165,8 @@ export interface LiveOutcome {
   done: boolean;
   /** The person said "stop". */
   stopped?: boolean;
+  /** Why this outcome is spoken aloud, decided by state or an explicit model field (never guessed from wording). */
+  speak?: "answer" | "trouble" | "status";
 }
 
 /** What the person has said and Desk has not taken up yet: a task of its own, or words for the task that runs. */
@@ -848,12 +850,12 @@ export class LiveSession {
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
-    const finish = (say: string, done = true) => {
+    const finish = (say: string, done = true, speak: LiveOutcome["speak"] = done ? "status" : "trouble") => {
       this.line("Desk", say, "ln-a");
-      this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, done, say) }) });
+      this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, done, say, speak) }) });
       return "done" as const;
     };
-    if ("refused" in found) return finish(found.refused);
+    if ("refused" in found) return finish(found.refused, true, "trouble");
     let plan = found;
     /** The core said that the yes no longer holds: whatever the settings are, it is asked again. */
     let again = false;
@@ -874,7 +876,7 @@ export class LiveSession {
       if (this.opts.preview) {
         if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
         this.line("Desk", `Podgląd: ${text}`, "ln-a");
-        this.set({ outcome: this.outcome(task, true, "") });
+        this.set({ outcome: this.outcome(task, true, "", "status") });
         return "done";
       }
       if (needed && shot) {
@@ -883,7 +885,7 @@ export class LiveSession {
         if (!this.alive(id)) return "done";
         if (verdict === "deny") {
           task.denied = true;
-          if (!this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, true) });
+          if (!this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, true, task.say, "status") });
           return "done";
         }
         if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
@@ -977,7 +979,7 @@ export class LiveSession {
         unsent = null;
         if (notes.at(-1) !== STOPPED) notes.push(STOPPED);
         this.line("Desk", "Zatrzymane.", "ln-a");
-        this.set({ doing: null, consent: null, cursor: null, labels: [], outcome: { ...this.outcome(task, false, "Zatrzymane."), stopped: true } });
+        this.set({ doing: null, consent: null, cursor: null, labels: [], outcome: { ...this.outcome(task, false, "Zatrzymane.", "status"), stopped: true } });
         return true;
       }
       if (this.cutBy === "queue") {
@@ -1120,7 +1122,14 @@ export class LiveSession {
         const handed = run.stopped === "handed";
         continuing = !done && !refusedByPerson && !handed && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
         // Something new said in the meantime replaces or follows the task: it goes on without an ending.
-        if (!continuing && !this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, done || refusedByPerson) });
+        if (!continuing && !this.pending && !this.queue.length) {
+          const speak: LiveOutcome["speak"] = handed || (!done && !refusedByPerson) || reply.trouble
+            ? "trouble"
+            : reply.answer
+              ? "answer"
+              : "status";
+          this.set({ outcome: this.outcome(task, done || refusedByPerson, task.say, speak) });
+        }
         if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {
@@ -1141,8 +1150,8 @@ export class LiveSession {
     if (say) task.say = say;
   }
 
-  private outcome(task: LiveTask, done: boolean, say = task.say): LiveOutcome {
-    return { say, acted: task.acted, denied: task.denied, done };
+  private outcome(task: LiveTask, done: boolean, say = task.say, speak: LiveOutcome["speak"] = "status"): LiveOutcome {
+    return { say, acted: task.acted, denied: task.denied, done, speak };
   }
 
   /** For the last step of a finished plan, a native check can replace another model turn. */

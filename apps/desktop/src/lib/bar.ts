@@ -5,6 +5,7 @@ import type { BarTalkState } from "./barTalk";
 import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
+import type { ClickSpeechMode } from "./voiceDefaults";
 
 export type BarMode =
   | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error"
@@ -25,6 +26,8 @@ export interface BarOptions {
   draw: boolean;
   /** The keys that open the bar, as shown to the person. */
   shortcut: string;
+  /** When Desk speaks aloud during screen control ("needed" | "always" | "muted"). */
+  speech: ClickSpeechMode;
 }
 
 export interface BarView {
@@ -127,7 +130,9 @@ export type BarOrder =
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
   /** A button under a command that was not understood. */
   | { type: "quick"; pick: "suggest" | "claude" }
-  | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut">>)
+  | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut" | "speech">>)
+  /** When Desk speaks aloud during screen control. */
+  | { type: "speech"; mode: ClickSpeechMode }
   | { type: "permission"; id: BarPermissionId }
   /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
   | { type: "settings"; tab: "browser" | "shortcuts" };
@@ -150,6 +155,8 @@ export interface BarState {
   missing: Record<BarPermissionId, boolean> | null;
   shortcut: string;
   lang: Lang;
+  /** When Desk speaks aloud during screen control; defaults to "needed". */
+  speech?: ClickSpeechMode;
   /** Claude leads the conversation itself. */
   talk?: BarTalkState | null;
   /** A short command: it is shown instead of everything else. */
@@ -298,7 +305,7 @@ export function barView(s: BarState, tr: Tr): BarView {
   const show = (mode: BarMode, more: Partial<BarView> = {}): BarView => ({
     mode, lang: s.lang, app: live.shot?.targetApp || s.app, listening: s.listening, text: "", detail: "", ok: false,
     yes: "", no: "", frame: "", permissions: [],
-    options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut },
+    options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut, speech: s.speech ?? "needed" },
     queued: waitingLine(live.waiting ?? [], tr),
     ...more,
   });
@@ -427,6 +434,8 @@ export function parseOrder(text: string): BarOrder | null {
       return o.id === "screen" || o.id === "accessibility" ? { type: "permission", id: o.id } : null;
     case "settings":
       return o.tab === "browser" || o.tab === "shortcuts" ? { type: "settings", tab: o.tab } : null;
+    case "speech":
+      return o.mode === "needed" || o.mode === "always" || o.mode === "muted" ? { type: "speech", mode: o.mode } : null;
     case "options": {
       const order: BarOrder = { type: "options" };
       for (const key of ["ask", "takeover", "draw"] as const) {

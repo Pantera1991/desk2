@@ -42,7 +42,18 @@ html, body { background: transparent; overflow: hidden; }
 /* The first row lies beside the notch, so nothing may stand in its middle. */
 .pk-ears { height: var(--pk-top); padding: 0 14px 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; line-height: 16px; color: var(--pk-dim); }
 .pk-ears > span { max-width: 144px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-corner { display: flex; align-items: center; gap: 2px; }
+.pk-corner { display: flex; align-items: center; gap: 4px; }
+.pk-spk { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: 12px; color: var(--pk-dim); font-size: 12px; line-height: 16px; transition: color 0.14s, background-color 0.14s, transform 0.14s; }
+.pk-spk:hover { background: var(--pk-fill); color: var(--pk-ink); }
+.pk-spk:active { transform: scale(0.97); }
+.pk-spk[data-speech="always"] { color: var(--pk-ink); }
+.pk-spk--compact { width: 24px; padding: 0; justify-content: center; }
+.pk-mini-acts { display: flex; align-items: center; gap: 4px; }
+.pk-seg { display: inline-flex; gap: 4px; padding: 2px; border-radius: 12px; background: var(--pk-fill); }
+.pk-seg-b { height: 24px; padding: 0 10px; border-radius: 10px; font-size: 12px; line-height: 16px; color: var(--pk-dim); transition: color 0.14s, background-color 0.14s, transform 0.14s; }
+.pk-seg-b:hover { color: var(--pk-ink); }
+.pk-seg-b[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }
+.pk-seg-b:active { transform: scale(0.97); }
 .pk-dots { width: 32px; height: 24px; display: grid; place-items: center; border-radius: 12px; color: var(--pk-dim); }
 .pk-dots:hover, .pk-dots[aria-expanded="true"] { background: var(--pk-fill); color: var(--pk-ink); }
 .pk-body { padding: 18px 26px 24px; }

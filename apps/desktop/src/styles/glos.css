@@ -47,6 +47,8 @@
 .dv .sl-bar[data-on="true"]{border-color:color-mix(in srgb,#D97757 45%,var(--hairline-strong));box-shadow:0 10px 40px -18px color-mix(in srgb,#D97757 70%,transparent)}
 .dv .sl-bar .av{border-radius:9999px}
 .dv .sl-ib[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
+.dv .sl-spk{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.dv .sl-spk[aria-pressed="true"]{color:var(--fg-subtle)}
 .dv .sl-stop{padding:6px 16px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600}
 .dv .sl-stop:disabled{opacity:.35;cursor:default}
 .dv .sl-wait{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline);max-width:620px;font-size:12px;line-height:16px;color:var(--fg-muted)}
