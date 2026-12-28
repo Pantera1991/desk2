@@ -575,6 +575,15 @@ fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bo
     Ok((raw, complete))
 }
 
+/// Since the last input of anyone; what Desk sends counts too.
+fn idle_ms() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    unsafe { GetLastInputInfo(&mut info) }.as_bool().then(|| unsafe { GetTickCount() }.wrapping_sub(info.dwTime))
+}
+
 impl ScreenPlatform for WindowsPlatform {
     fn supported(&self) -> bool {
         true
@@ -912,7 +921,8 @@ impl ScreenPlatform for WindowsPlatform {
 
     fn activity(&self) -> Result<Activity, String> {
         let (x, y) = cursor_pos()?;
-        let idle = self.idle_secs() as f64;
+        // In milliseconds: a second rounded down looks like a hand that has just moved.
+        let idle = idle_ms().map_or(0.0, |ms| f64::from(ms) / 1000.0);
         let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
             .into_iter()
             .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0);
@@ -927,14 +937,6 @@ impl ScreenPlatform for WindowsPlatform {
     }
 
     fn idle_secs(&self) -> u64 {
-        let mut info = LASTINPUTINFO {
-            cbSize: size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
-            return 0;
-        }
-        let now = unsafe { GetTickCount() };
-        u64::from(now.wrapping_sub(info.dwTime) / 1000)
+        idle_ms().map_or(0, |ms| u64::from(ms) / 1000)
     }
 }
