@@ -205,7 +205,8 @@ describe("sessions.logic controller regressions", () => {
     expect(row.nodes).toEqual([]);
     const html = renderToStaticMarkup(renderTemplate(compile(template), vals, tr));
     expect(html).toContain(restore);
-    expect(html).toContain(`title="${tip}"`);
+    expect(html).toContain(`data-tip="${tip}"`);
+    expect(html).not.toContain(`title="${tip}"`);
     row.remove();
     expect(removeProject).toHaveBeenCalledWith("/p/app", "app");
   });

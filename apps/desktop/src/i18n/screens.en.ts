@@ -2340,6 +2340,8 @@ export const screensEn: Record<string, string> = {
   "Zezwól i odbierz": "Allow and answer",
   "Zgody na OpenAI w rozmowach z botami": "OpenAI permissions for bot calls",
   "Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.": "These changes are not saved to the files yet. Check below for drafts that will be lost when Desk quits.",
+  "Tych zmian nie ma jeszcze w plikach. Szkice wrócą po ponownym uruchomieniu Deska.": "These changes are not saved to the files yet. Your drafts will return when you reopen Desk.",
+  "Tych zmian nie ma jeszcze w plikach. Te szkice przepadną po zamknięciu.": "These changes are not saved to the files yet. These drafts will be lost when Desk quits.",
   "przepadnie po zamknięciu": "will be lost when Desk closes",
   "Z rozmowy": "From conversation",
   "Rozmowa": "Conversation",

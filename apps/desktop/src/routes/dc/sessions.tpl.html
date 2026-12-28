@@ -100,7 +100,7 @@
 </sc-for>
 <sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><div class="se-empty-project"><button class="se-tool" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{proj.reopenText}}</button>
 <sc-if value="{{proj.canRemove}}" hint-placeholder-val="{{false}}">
-<button type="button" class="icon-btn se-remove-project" onClick="{{proj.remove}}" aria-label="{{proj.removeTip}}" title="{{proj.removeTip}}">✕</button>
+<button type="button" class="icon-btn se-remove-project" onClick="{{proj.remove}}" aria-label="{{proj.removeTip}}" data-tip="{{proj.removeTip}}">✕</button>
 </sc-if>
 </div></sc-if>
 </sc-if>
