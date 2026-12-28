@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.18] - 2026-12-28
+
 ### Added
 - On-demand `desk.check_changed` MCP tool for all Desk-connected agents (Claude, Codex, Gemini, OpenCode, Antigravity, Mistral Vibe): inspects changed files in the calling session's git worktree (relative to the base branch or last commit, including uncommitted and untracked files), discovers installed project tools from project files without installing or downloading anything and without writing inside the project, and runs only targeted checks — Vitest (`vitest related --run`), Jest (`--findRelatedTests`), TypeScript (`tsc --noEmit --incremental` with `.tsbuildinfo` outside the project), ESLint on changed files only, pytest on changed and corresponding test files (without `.pytest_cache` or `__pycache__`), Go (`go test` of changed packages), and pnpm/npm/yarn monorepo workspaces (affected packages and TypeScript dependents only). Rust crates are never compiled locally and are explicitly reported; when nothing is recognized or a binary is missing, the tool reports what is missing instead of guessing. Runs exclusively when invoked by an agent (never automatically after replies, no chat card, no notifications), passes through the Smooth work queue at low priority with timeouts and full child-process-tree cleanup on cancel, enforces Desk's safety brake and session permissions (refused in Read-only mode and while locked), caches green results in Desk's data directory across worktrees with age and size limits, and returns a concise summary with at most 80 lines of relevant error excerpts.
 
@@ -20,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - A conversation that an agent hands over to a new session (`handoff_conversation`) goes on in the chat of that session, where you see the agent write. It used to go to the terminal behind an empty chat. An agent that you set to open in the terminal still gets it there, also when the text is long. When Desk's window does not answer, nothing opens and the agent is told so.
 - In chat, the "Working" row shows its whole icon and the seconds stand in one line with their unit.
+- The time of work in the header of a session is right. It ran ahead of the time in the chat.
+- "What works in the background" no longer lists the watcher of files that Claude keeps for git, or a command that waits in Desk's queue.
+- ⌘⇧T also brings back what you closed when the cursor is in the message field.
 - Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
 - Closing, sleeping, hiding or removing a session or a project no longer scrolls the Sessions sidebar to the top, also after Undo. Desk now moves to the neighbouring session; a jump you make yourself still scrolls to it.
 - In chat, /mcp opens Desk’s server panel even while Claude is working. It shows live Claude connection status and lets you reconnect, sign in, or toggle a server. Other agents show the configuration Desk can read.
