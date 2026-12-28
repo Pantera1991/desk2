@@ -541,7 +541,7 @@ export function ModelPicker({
         )}
         <button
           type="button"
-          className={`model-head-btn${catalog.isFetching || refreshingCatalog ? " is-spin" : ""}`}
+          className="model-head-btn"
           title="Odśwież katalog modeli"
           aria-label="Odśwież katalog modeli"
           onClick={() => {
@@ -554,7 +554,7 @@ export function ModelPicker({
               .finally(() => setRefreshingCatalog(false));
           }}
         >
-          <RefreshCw size={13} aria-hidden="true" />
+          <RefreshCw size={13} className={catalog.isFetching || refreshingCatalog ? "is-loading-icon" : undefined} aria-hidden="true" />
         </button>
       </div>
 
@@ -683,13 +683,13 @@ export function ModelPicker({
               </span>
               <button
                 type="button"
-                className={`model-bench-refresh${refreshingBenchmarks || benchmarksQuery.isFetching ? " is-spin" : ""}`}
+                className="model-bench-refresh"
                 aria-label="Odśwież ranking Artificial Analysis"
                 title="Odśwież dane z Artificial Analysis teraz"
                 disabled={refreshingBenchmarks}
                 onClick={() => void handleRefreshBenchmarks()}
               >
-                <RefreshCw size={11} aria-hidden="true" />
+                <RefreshCw size={11} className={refreshingBenchmarks || benchmarksQuery.isFetching ? "is-loading-icon" : undefined} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -802,13 +802,6 @@ export function ModelPicker({
                 <span className="effort-thumb" aria-hidden="true">
                   <i />
                 </span>
-                {tier === "max" && (
-                  <span className="effort-sparks" aria-hidden="true">
-                    <i className="effort-spark s1" />
-                    <i className="effort-spark s2" />
-                    <i className="effort-spark s3" />
-                  </span>
-                )}
                 <input
                   aria-label="Wysiłek modelu"
                   className="effort-range-sr"

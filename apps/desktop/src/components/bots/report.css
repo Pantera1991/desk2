@@ -82,8 +82,7 @@ details[open] > summary .br-chevron { transform: rotate(180deg); }
 .br-tech > summary .br-chevron { margin: 0; }
 .br-run-facts { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.br-live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent); animation: br-pulse 1.8s ease-in-out infinite; }
-@keyframes br-pulse { 50% { box-shadow: 0 0 0 6px transparent; opacity: .55; } }
+.br-live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent); }
 
 .br-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; background: none; color: var(--fg); font: 500 var(--br-meta)/1.3 var(--font-sans); white-space: nowrap; cursor: pointer; transition: background-color .12s; }
 .br-btn:hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 7%, transparent); }
@@ -117,6 +116,5 @@ details[open] > summary .br-chevron { transform: rotate(180deg); }
   .br-foot .br-btn { flex: 1 1 auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .br-live { animation: none; }
   .br-chevron { transition: none; }
 }

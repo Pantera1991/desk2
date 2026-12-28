@@ -4,10 +4,6 @@
 .mk ul{list-style:none}
 .mk .art-said{padding-left:10px}
 /* The shell resets buttons: bring the shared ones back. */
-.mk .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
-.mk .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
-.mk .btn-ghost:hover{color:var(--fg);background:var(--elevated-2)}
-.mk .btn-sm{font-size:11px;padding:4px 10px}
 .mk button:disabled{opacity:.48;cursor:default;transform:none}
 .mk :is(button,select,textarea):focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 
@@ -15,8 +11,7 @@
 .mk-head h1{font-size:24px;font-weight:600;line-height:32px;letter-spacing:-.03em}
 .mk-filters{gap:10px;flex-wrap:wrap}
 .mk-filters .field{width:auto;max-width:220px;padding:4px 8px;font-size:12px}
-.mk-filters .seg button{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:11px;font-weight:500;color:var(--fg-muted)}
-.mk-filters .seg button[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
+.mk-filters .seg button{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:11px}
 .mk-filters .seg .mono{color:var(--fg-subtle)}
 .mk-filters .seg button[aria-pressed="true"] .mono{color:inherit}
 

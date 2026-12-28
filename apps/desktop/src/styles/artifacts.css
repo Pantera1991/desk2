@@ -47,9 +47,8 @@
 .art-in .art-pick>button:hover,.art-in .art-pick>button[aria-expanded="true"]{background:var(--elevated-2)}
 .art-pick .menu{top:calc(100% + 8px);left:-7px;width:max-content;max-width:min(420px,calc(100vw - 48px));max-height:min(420px,60vh);overflow:auto}
 .art-panel .art-pick .menu{max-width:300px}
-.art-pick .menu button{padding:6px 10px;border-radius:var(--radius-lg)}
+.art-pick .menu button{padding:6px 10px}
 .art-pick .menu .row:last-child{flex:none}
-.art-pick .menu button:focus-visible{background:var(--elevated-2)}
 .art-bar{min-width:0;gap:8px}
 .art-bar .art-versions{flex:0 1 340px;width:auto;min-width:0;padding:4px 8px;font-size:12px}
 .art-bar .seg,.art-bar .icon-btn{flex:none}
@@ -67,7 +66,3 @@
 .art-said{padding-left:10px;border-left:2px solid var(--rose);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:90px;overflow:auto;user-select:text}
 .art-error{color:var(--rose);font-size:12px;line-height:18px;overflow-wrap:anywhere;user-select:text}
 /* The shell resets buttons: bring the shared ones back. */
-.art-in .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
-.art-in .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
-.art-in .btn-sm{font-size:11px;padding:4px 10px}
-.art-in .btn-ghost:hover{color:var(--fg);background:var(--elevated-2)}

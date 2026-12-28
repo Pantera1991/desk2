@@ -22,7 +22,7 @@ export function LoginBar({ tabs, active }: { tabs: NativeTab[]; active: NativeTa
   if (login && tabs.some((tab) => tab.id === login.tab)) {
     return (
       <div className="login-bar" role={login.step === "failed" ? "alert" : "status"}>
-        {login.step === "saving" ? <Loader2 size={14} className="session-browser-spin" /> : <KeyRound size={14} />}
+        {login.step === "saving" ? <Loader2 size={14} className="is-loading-icon" /> : <KeyRound size={14} />}
         <span>{login.step === "failed" ? login.error : t(login.step === "saving" ? "link.loginSaving" : "link.loginOpen")}</span>
         {login.step === "open" && <button type="button" className="btn-primary btn-sm" onClick={() => endLogin(true)}>{t("link.loginDone")}</button>}
         {login.step === "failed" && <button type="button" className="btn-primary btn-sm" onClick={() => void startLogin(login.tab)}>{t("link.retry")}</button>}

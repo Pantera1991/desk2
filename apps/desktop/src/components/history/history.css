@@ -44,13 +44,11 @@
 .sh-foot > span { display:inline-flex; align-items:center; gap:6px }
 .sh-foot .sh-total { margin-left:auto }
 .sh-none { padding:40px 20px; text-align:center; color:var(--fg-muted); font-size:13px; overflow-wrap:anywhere }
-.sh-spin { animation:sh-spin .9s linear infinite }
-@keyframes sh-spin { to { transform:rotate(360deg) } }
 
 @media (max-width: 620px) {
   .sh-find { flex-wrap:wrap }
   .sh-find label { flex-basis:100% }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sh, .sh-spin { animation:none }
+  .sh { animation:none }
 }

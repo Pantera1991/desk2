@@ -182,7 +182,7 @@
 .rj-zgoda input{margin-top:2px;flex:none}
 .rj-zgoda>span{display:flex;flex-direction:column;gap:2px}
 .rj-start>.caption{flex:1 1 240px}
-.rj-plan .icon-btn{width:28px;height:28px;color:var(--fg)}
+.rj-plan .icon-btn{width:28px;height:28px}
 .rj-podzial{padding:16px;border-bottom:1px solid var(--hairline)}
 .rj-podzial ul{display:flex;flex-direction:column;gap:8px}
 .rj-podzial li{display:flex;align-items:center;gap:8px}
@@ -203,7 +203,7 @@
 .rj-konto{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .rj-krok{display:inline-flex;align-items:center;flex:none;border:1px solid var(--hairline-strong);border-radius:8px}
 .rj-krok b{min-width:20px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
-.rj-plan select.field{flex:none;width:auto;height:28px;padding:0 6px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated-2);color:var(--fg);font:inherit}
+.rj-plan select.field{flex:none;width:auto;height:28px;padding:0 6px;font:inherit}
 
 .rj-sama .rj-start{bottom:0}
 .rj-sama{display:flex;flex-direction:column;width:min(720px,100%);margin:0 auto;padding:20px}

@@ -79,7 +79,7 @@ export function ReverbDownloadPanel({ initial, onReady }: { initial?: VoiceModel
         <div className="reverb-progress-card" role="status" aria-live="polite" data-downloading={isDownloading ? "true" : "false"} data-ready={isReady ? "true" : "false"}>
           <div className="between">
             <span className="row" style={{ gap: 8 }}>
-              <span className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent live-dot" : ""}`} aria-hidden="true" />
+              <span className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent" : ""}`} aria-hidden="true" />
               <span className={isReady ? "ui-strong t-emerald" : "ui-strong"}>{statusLabel}</span>
             </span>
             {!isReady && <span className="mono reverb-pct">{pct}%</span>}

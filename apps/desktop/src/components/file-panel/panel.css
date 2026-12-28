@@ -2,7 +2,7 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .file-panel-main{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .fp-closed{width:36px;border-left:1px solid var(--hairline);display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 2px;background:var(--canvas);position:relative;flex:none}
 .fp-rail-tools{display:flex;flex-direction:column;align-items:center;gap:4px;position:relative}
-.fp-closed .session-note details{position:absolute;right:38px;top:0;width:300px;z-index:45;padding:10px 12px;border-radius:12px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:0 18px 44px rgba(0,0,0,.45)}
+.fp-closed .session-note details{position:absolute;right:38px;top:0;width:300px;z-index:45;padding:10px 12px;border-radius:12px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:var(--shadow-menu)}
 .fp-no-root{display:none}
 .file-panel-open{display:flex;flex-direction:column;position:relative;flex-shrink:0;min-width:280px;max-width:65%;min-height:0;border-left:1px solid var(--hairline);background:var(--canvas);color:var(--fg);font-size:12px}
 .fp-resize{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:4}
@@ -41,10 +41,6 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-mem-rail-btn[data-has-items="true"]{color:var(--accent)}
 .fp-memory{display:flex;flex-direction:column;gap:12px;padding:12px;flex:1;min-height:0;overflow-y:auto}
 .fp-mem-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--hairline);background:var(--elevated)}
-.fp-mem-switch{position:relative;width:34px;height:20px;border-radius:9999px;border:0;background:var(--hairline-strong);cursor:pointer;flex:none;transition:background-color .15s ease}
-.fp-mem-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s ease}
-.fp-mem-switch[aria-checked="true"]{background:var(--accent)}
-.fp-mem-switch[aria-checked="true"]::after{transform:translateX(14px)}
 .fp-mem-add{display:flex;align-items:center;gap:6px}
 .fp-mem-input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--elevated);color:var(--fg);font:inherit;font-size:12px;outline:none}
 .fp-mem-input:focus{border-color:var(--accent)}
@@ -96,8 +92,7 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-session-tools{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:var(--space-0\.5) var(--space-3);border-bottom:1px solid var(--hairline);background:var(--rail);font-size:12px;flex:none}
 .session-note{flex:0 1 auto;min-width:0}
 .session-note:has(details){flex:1}
-.session-note .icon-btn,.fp-session-tools>.icon-btn{width:26px;height:26px;color:var(--fg-muted)}
-.session-note .icon-btn:hover,.fp-session-tools>.icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
+.session-note .icon-btn,.fp-session-tools>.icon-btn{width:26px;height:26px}
 .session-note details>summary{cursor:pointer;padding:var(--space-1\.5) var(--space-1);color:var(--fg-muted)}
 .session-note-body,.session-note textarea{max-height:min(28vh,240px);overflow:auto;padding:2px 6px}
 .session-note textarea{width:100%;min-height:84px;resize:vertical;background:var(--canvas);border:1px solid var(--hairline);border-radius:8px;color:var(--fg);font:12px/1.5 var(--font-mono,monospace)}

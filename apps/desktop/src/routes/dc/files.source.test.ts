@@ -33,6 +33,6 @@ describe("project HTML source", () => {
     const live = new Component({ isTauri: true, projectPath: "/fixture/site", listeningPorts: [3000, 5173] });
     expect(live.renderVals().webPortLive).toBe(true);
 
-    expect(template).toContain('<sc-if value="{{webPortLive}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald live-dot"></span></sc-if>');
+    expect(template).toContain('<sc-if value="{{webPortLive}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald"></span></sc-if>');
   });
 });

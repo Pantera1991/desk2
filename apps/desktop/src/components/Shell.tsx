@@ -1,3 +1,4 @@
+import { Tooltips } from "@/components/kit/Tooltips";
 import { UnsavedFilesCount } from "@/components/UnsavedFiles";
 import { useTr } from "@/dc/useTr";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
@@ -88,6 +89,7 @@ export function AppShell() {
         <ChatHistoryErrorNotice />
         <UnsavedFilesCount />
         <NoticesProvider><ShellInner /></NoticesProvider>
+        <Tooltips />
       </ToastProvider>
     </div>
   );

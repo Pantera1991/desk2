@@ -41,18 +41,7 @@ interface AnswerProps {
 }
 
 type Tr = (text: string) => string;
-const Dots = () => <span className="typing" aria-hidden="true"><i /><i /><i /></span>;
 const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
-
-/** Soft moving light overlay on the single active label; fades out smoothly when work finishes. */
-function ShimmerLabel({ text, active }: { text: string; active: boolean }) {
-  return (
-    <span className="cx-shimmer" data-shimmer={active ? "active" : "off"}>
-      {text}
-      <span className="cx-shimmer-glint" aria-hidden="true">{text}</span>
-    </span>
-  );
-}
 
 /** Tabular rolling seconds counter for active thinking; instant text under reduced motion. */
 function RollingSeconds({ seconds, animate, unit = "s" }: { seconds: number; animate: boolean; unit?: string }) {
@@ -78,21 +67,10 @@ function RollingSeconds({ seconds, animate, unit = "s" }: { seconds: number; ani
   );
 }
 
-/** True when `AnswerParts` itself already displays an active shimmer for this turn (enforces max 1 shimmer per chat). */
-export function hasActivePartShimmer(blocks: Block[], view: ChatView, running: boolean): boolean {
-  if (!running) return false;
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i]!;
-    if (b.kind === "tool" && b.status === "running") return true;
-    if (b.kind === "thinking" && !b.to && view !== "normal") return true;
-  }
-  return false;
-}
-
 /**
  * Live thinking / working status line below `AnswerParts`:
- * carries the single soft shimmer when no step inside `AnswerParts` is shimmering, and rolls
- * fixed-width tabular digits for elapsed seconds so the line never jitters.
+ * carries the one mark of the window that moves by itself, and rolls fixed-width tabular digits
+ * for elapsed seconds so the line never jitters.
  */
 export function WorkStatusLine({
   chatId,
@@ -102,7 +80,6 @@ export function WorkStatusLine({
   label,
   elapsedMs,
   showElapsed = false,
-  allowShimmer,
 }: {
   chatId: string;
   agent: string;
@@ -111,10 +88,8 @@ export function WorkStatusLine({
   label: string;
   elapsedMs?: number;
   showElapsed?: boolean;
-  allowShimmer: boolean;
 }) {
   const motionActive = useChatMotionActive(chatId);
-  const shimmer = running && allowShimmer && motionActive;
   const sec = Math.max(0, Math.round((elapsedMs ?? 0) / 1000));
   const useMin = sec >= 60;
   const num = useMin ? Math.round(sec / 60) : sec;
@@ -122,14 +97,14 @@ export function WorkStatusLine({
   return (
     <div className="row work-line">
       <AgentAvatar id={agent} size="xs" state={avatarState} working={running} />
-      {shimmer ? <ShimmerLabel text={label} active /> : <span>{label}</span>}
+      <span>{label}</span>
       {showElapsed && (
         <span className="work-elapsed">
           {" · "}
           {motionActive ? <RollingSeconds seconds={num} animate unit={unit} /> : <span className="cx-clock">{workedLabel(elapsedMs ?? 0)}</span>}
         </span>
       )}
-      <span className="typing" aria-hidden="true"><i /><i /><i /></span>
+      {running && <span className="typing" aria-hidden="true" />}
     </div>
   );
 }
@@ -309,7 +284,7 @@ function StepStateIcon({ status, wasRunning }: { status: ToolStatus; wasRunning:
 }
 
 function State({ status, tr, time, motionActive, wasRunning = false }: { status: ToolStatus; tr: Tr; time?: string; motionActive?: boolean; wasRunning?: boolean }) {
-  if (status === "running") return motionActive ? <StepStateIcon status="running" wasRunning /> : <Dots />;
+  if (status === "running") return <StepStateIcon status="running" wasRunning />;
   if (status === "error") return <span className="cx-bad">{[tr("błąd"), time].filter(Boolean).join(" · ")}</span>;
   return (
     <>
@@ -320,9 +295,9 @@ function State({ status, tr, time, motionActive, wasRunning = false }: { status:
 }
 
 /** What a step was about; a step about a session names it with a link. */
-const StepText = ({ step, shimmer = false }: { step: QuietStep; shimmer?: boolean }) => (
+const StepText = ({ step }: { step: QuietStep }) => (
   <>
-    <span className="cx-verb">{shimmer ? <ShimmerLabel text={step.verb} active /> : step.verb}</span>
+    <span className="cx-verb">{step.verb}</span>
     {step.what && <span className="cx-what" title={step.what}>{step.kind === "session" ? <SlugText text={step.what} /> : step.what}</span>}
   </>
 );
@@ -331,14 +306,12 @@ function Quiet({
   part,
   view,
   tr,
-  shimmer,
   motionActive,
   enter,
 }: {
   part: Extract<AnswerPart, { kind: "quiet" }>;
   view: ChatView;
   tr: Tr;
-  shimmer: boolean;
   motionActive: boolean;
   enter: boolean;
 }) {
@@ -364,7 +337,7 @@ function Quiet({
     return (
       <Line
         icon={icon}
-        text={<StepText step={first} shimmer={shimmer} />}
+        text={<StepText step={first} />}
         name={first.kind === "session" ? linkedName(`${first.verb} ${first.what}`) : undefined}
         end={first.kind !== "denied" && <State status={first.status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />}
         animateFold={motionActive}
@@ -383,9 +356,9 @@ function Quiet({
     <Line
       icon={icon}
       iconNode={liveIcon}
-      text={about ? <span><SlugText text={line} /></span> : shimmer ? <ShimmerLabel text={line} active /> : <span>{line}</span>}
+      text={about ? <span><SlugText text={line} /></span> : <span>{line}</span>}
       name={about ? linkedName(line) : undefined}
-      end={<>{failed > 0 && <span className="cx-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}{running && !motionActive && <Dots />}</>}
+      end={<>{failed > 0 && <span className="cx-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}{running && !motionActive && <StepStateIcon status="running" wasRunning />}</>}
       animateFold={motionActive}
       enter={enter}
     >
@@ -393,7 +366,7 @@ function Quiet({
         const isFresh = stepKeysRef.current!.entered.has(step.key);
         return (
           <div key={step.key} className={isFresh ? "cx-step cx-step-enter" : "cx-step"}>
-            <StepText step={step} shimmer={shimmer && activeStep?.key === step.key} />
+            <StepText step={step} />
             {step.status === "error" && step.kind !== "denied" && <State status="error" tr={tr} />}
           </div>
         );
@@ -406,14 +379,12 @@ function ThinkingLine({
   part,
   tr,
   lang,
-  shimmer,
   motionActive,
   enter,
 }: {
   part: Extract<AnswerPart, { kind: "thinking" }>;
   tr: Tr;
   lang: string;
-  shimmer: boolean;
   motionActive: boolean;
   enter: boolean;
 }) {
@@ -430,7 +401,7 @@ function ThinkingLine({
   return (
     <Line
       icon={D.think}
-      text={shimmer ? <ShimmerLabel text={label} active /> : <span>{label}</span>}
+      text={<span>{label}</span>}
       end={part.running ? <RollingSeconds seconds={liveSec} animate={motionActive} /> : undefined}
       open
       animateFold={motionActive}
@@ -448,7 +419,6 @@ function File({
   root,
   view,
   tr,
-  shimmer,
   motionActive,
   liveCounts,
   enter,
@@ -456,7 +426,6 @@ function File({
   part: Extract<AnswerPart, { kind: "file" }>;
   view: ChatView;
   tr: Tr;
-  shimmer: boolean;
   motionActive: boolean;
   liveCounts: boolean;
   enter: boolean;
@@ -470,7 +439,7 @@ function File({
   const head = (
     <>
       <Icon d={D.edit} />
-      {shimmer ? <ShimmerLabel text={path.split(/[\\/]/).filter(Boolean).at(-1) ?? path} active /> : <FileName path={path} kind={change?.kind} from={change?.moved && change.path} tr={tr} />}
+      <FileName path={path} kind={change?.kind} from={change?.moved && change.path} tr={tr} />
       <span className="grow" />
       {change && status !== "error" && <Counts {...change} animate={liveCounts} />}
       <State status={status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />
@@ -495,7 +464,6 @@ function Command({
   view,
   tr,
   lang,
-  shimmer,
   motionActive,
   enter,
 }: {
@@ -503,7 +471,6 @@ function Command({
   view: ChatView;
   tr: Tr;
   lang: string;
-  shimmer: boolean;
   motionActive: boolean;
   enter: boolean;
 }) {
@@ -516,7 +483,7 @@ function Command({
   const head = (
     <>
       <Icon d={D.shell} />
-      <span className="cx-what cx-command" title={shorten(command, 600)}>{shimmer ? <ShimmerLabel text={firstLine} active /> : firstLine}</span>
+      <span className="cx-what cx-command" title={shorten(command, 600)}>{firstLine}</span>
       <span className="grow" />
       <State status={status} tr={tr} time={lasted(ms, lang)} motionActive={motionActive} wasRunning={everRanRef.current} />
     </>
@@ -558,12 +525,12 @@ export const OwnerShellCard = memo(function OwnerShellCard({
       <Icon d={D.shell} />
       <span className="cx-tag">!</span>
       <span className="cx-what cx-command" title={shorten(command, 600)}>
-        {running && motionActive ? <ShimmerLabel text={firstLine} active /> : firstLine}
+        {firstLine}
       </span>
       <span className="grow" />
       {running ? (
         <>
-          {motionActive ? <StepStateIcon status="running" wasRunning /> : <Dots />}
+          <StepStateIcon status="running" wasRunning />
           {onStop && (
             <button type="button" className="sbtn cx-head-act" onClick={onStop}>
               {tr("Zatrzymaj")}
@@ -648,7 +615,7 @@ function SubAgent({ part, view, root, tr, motionActive, enter, ...ids }: { part:
       <span className="muted cx-role">{card.agent}</span>
       {running && card.step && <span className="cx-dir" title={card.step} aria-live="polite">{card.step}</span>}
       <span className="grow" />
-      {running ? <Dots /> : card.status === "failed" ? <span className="cx-bad">{tr("błąd")}</span> : <span className="cx-ok">{tr("gotowe")}</span>}
+      {running ? <StepStateIcon status="running" wasRunning /> : card.status === "failed" ? <span className="cx-bad">{tr("błąd")}</span> : <span className="cx-ok">{tr("gotowe")}</span>}
     </>
   );
   const body = children.length > 0 || result;
@@ -706,19 +673,6 @@ function Changes({
   );
 }
 
-/** At most one moving light sheen is active at a time in one conversation. */
-function activeShimmerKey(parts: AnswerPart[], running: boolean, motionActive: boolean): string | null {
-  if (!running || !motionActive) return null;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const p = parts[i]!;
-    if (p.kind === "thinking" && p.running) return p.key;
-    if (p.kind === "quiet" && p.running) return p.key;
-    if ((p.kind === "command" || p.kind === "file") && p.status === "running") return p.key;
-    if (p.kind === "picture" && p.drawing) return p.key;
-  }
-  return null;
-}
-
 /** What the agent said and did, in the order in which it happened. */
 export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false }: AnswerProps) {
   const tr = useTr();
@@ -758,28 +712,26 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
     [parentCardEnv, chatId, turnId, root, stale, running, motionActive],
   );
 
-  const shimmerKey = activeShimmerKey(parts, running, motionActive);
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
   const isFreshPart = (key: string) => mountRef.current!.entered.has(key);
 
   const draw = (part: AnswerPart): ReactNode => {
     const enter = isFreshPart(part.key);
-    const shimmer = part.key === shimmerKey;
     switch (part.kind) {
       case "text":
         return tooShort && part.text.trim() === TOO_SHORT
           ? null
           : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} /></div>;
       case "thinking":
-        return <ThinkingLine part={part} tr={tr} lang={lang} shimmer={shimmer} motionActive={motionActive} enter={enter} />;
+        return <ThinkingLine part={part} tr={tr} lang={lang} motionActive={motionActive} enter={enter} />;
       case "quiet":
-        return <Quiet part={part} view={view} tr={tr} shimmer={shimmer} motionActive={motionActive} enter={enter} />;
+        return <Quiet part={part} view={view} tr={tr} motionActive={motionActive} enter={enter} />;
       case "file":
-        return <File part={part} {...ids} root={root} view={view} tr={tr} shimmer={shimmer} motionActive={motionActive} liveCounts={motionActive && running} enter={enter} />;
+        return <File part={part} {...ids} root={root} view={view} tr={tr} motionActive={motionActive} liveCounts={motionActive && running} enter={enter} />;
       case "command":
-        return <Command part={part} view={view} tr={tr} lang={lang} shimmer={shimmer} motionActive={motionActive} enter={enter} />;
+        return <Command part={part} view={view} tr={tr} lang={lang} motionActive={motionActive} enter={enter} />;
       case "picture":
-        return <PictureCard part={part} tr={tr} enter={enter} label={shimmer ? <ShimmerLabel text={tr("Rysuje obrazek")} active /> : <><span>{tr("Rysuje obrazek")}</span><Dots /></>} />;
+        return <PictureCard part={part} tr={tr} enter={enter} label={<><span>{tr("Rysuje obrazek")}</span><StepStateIcon status="running" wasRunning /></>} />;
       case "plan":
         return <Plan steps={part.steps} tr={tr} enter={enter} />;
       case "agent":
@@ -787,7 +739,7 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
       case "peer":
         return <Peer part={part} root={root} tr={tr} motionActive={motionActive} enter={enter} />;
       case "compaction":
-        return <div role="status"><Line icon={D.condense} text={<span>{compactionText(part.block, tooShort, tr, lang)}</span>} end={part.block.state === "running" && <Dots />} animateFold={motionActive} enter={enter} /></div>;
+        return <div role="status"><Line icon={D.condense} text={<span>{compactionText(part.block, tooShort, tr, lang)}</span>} end={part.block.state === "running" && <StepStateIcon status="running" wasRunning />} animateFold={motionActive} enter={enter} /></div>;
       case "changes":
         return <Changes part={part} {...ids} root={root} tr={tr} enter={enter} liveCounts={motionActive && mountRef.current!.wasRunning} />;
       case "answers": {

@@ -152,7 +152,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
           <h2>{t("hist.title")}</h2>
           <button type="button" className="icon-btn" title={t("hist.refresh")} aria-label={t("hist.refresh")}
             onClick={() => void client.invalidateQueries({ queryKey: ["session-history"] })}>
-            <RefreshCw size={15} className={listed.isFetching ? "sh-spin" : undefined} />
+            <RefreshCw size={15} className={listed.isFetching ? "is-loading-icon" : undefined} />
           </button>
           <button type="button" className="icon-btn" title={`${t("common.close")} (Esc)`} aria-label={t("common.close")} onClick={closeHistory}><X size={15} /></button>
         </header>
@@ -217,7 +217,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
                     )}
                     {s.last &&<span className="sh-last"><b>{s.last.mine ? t("hist.you") : `${agentName(s.agent)}:`}</b> {s.last.text}</span>}
                     {busy === keyOf(s) ? (
-                      <span className="sh-info" role="status"><Loader2 size={14} className="sh-spin" />{t("hist.resuming")}</span>
+                      <span className="sh-info" role="status"><Loader2 size={14} className="is-loading-icon" />{t("hist.resuming")}</span>
                     ) : (
                       <span className="sh-info">
                         <AgentAvatar id={s.agent} size="xs" />

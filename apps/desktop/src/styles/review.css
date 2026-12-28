@@ -1,18 +1,10 @@
 /* Copied 1:1 from desk_2.0-design/proto/project/Przeglad.dc.html (source of truth: the mockup). */
 .app2 .scr.review,.app .scr.review,.dropdown-win .scr.review{background:transparent;height:auto}
-.review .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
-.review .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
-.review .btn-sm{font-size:11px;padding:4px 10px}
 .review .btn-danger-solid{background:var(--rose);color:var(--canvas);border:1px solid transparent;font-weight:600;padding:8px 12px;border-radius:8px;font-size:12px}
 .review .btn-danger-solid:hover:not(:disabled){opacity:.9}
-.review .icon-btn{color:var(--fg-muted)}
-.review .btn-ghost:hover:not(:disabled),.review .icon-btn:hover:not(:disabled){color:var(--fg);background:var(--elevated-2)}
 .review button:disabled{opacity:.48;cursor:default;transform:none}
 .review .overline{font-size:11px}
 .review .mono{font-variant-numeric:tabular-nums}
-.review .tabs button{padding:8px 12px;color:var(--fg-muted);border-bottom:2px solid transparent}
-.review .tabs button:hover,.review .tabs button[aria-pressed="true"]{color:var(--fg)}
-.review .tabs button[aria-pressed="true"]{border-bottom-color:var(--accent);font-weight:600}
 .review .rv-top{padding:16px 20px 12px;border-bottom:1px solid var(--hairline);flex:none}
 .review .rv-branch,.review .rv-project{font:12px var(--font-mono);background:transparent;color:var(--fg);border:0;cursor:pointer;field-sizing:content}
 .review .rv-branch option,.review .rv-project option{background:var(--elevated);color:var(--fg)}
@@ -70,7 +62,6 @@
 .review .rv-commit-info{min-width:0;overflow-wrap:anywhere;line-height:24px}
 .review .rv-refs{display:inline;margin-inline-start:8px;color:var(--accent);font-size:11px}
 .review .rv-commit-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.review .btn-ghost:hover,.review .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
 .review .notice{position:absolute;z-index:65;bottom:14px;right:16px;max-width:90%}
 .review .rv-branch{font:12px var(--font-mono);background:transparent;color:var(--fg);border:0;cursor:pointer;field-sizing:content}
 .review .rv-branch option{background:var(--elevated)}
