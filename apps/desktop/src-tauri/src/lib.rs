@@ -1680,6 +1680,7 @@ fn start_terminal(
     if let Some(pair) = heavy::vitest_env(&smooth, &env) {
         env.push(pair);
     }
+    env.extend(heavy::shims::env_for_agent(&env::support_dir(), &smooth, agent, false, &env, true));
     permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
@@ -2460,10 +2461,11 @@ fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
     guard.status()
 }
 
-/// The tiles and the chats with their first process.
+/// The tiles, chats and running bots with their first process.
 fn work_roots(app: &App, chats: &chat::Chats) -> Vec<cpu::Root> {
     let mut roots = app.sessions.pids();
     roots.extend(chats.pids());
+    roots.extend(heavy::tracked_roots());
     roots
 }
 

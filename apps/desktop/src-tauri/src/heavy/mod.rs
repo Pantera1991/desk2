@@ -17,6 +17,7 @@ pub mod gate;
 pub mod pace;
 mod queue;
 pub mod shared;
+pub mod shims;
 
 use classify::Verdict;
 use compilers::{Compilers, Goal as CompilerGoal};
@@ -27,7 +28,8 @@ pub use queue::Reason;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -169,6 +171,42 @@ pub fn apply_vitest_env<K: AsRef<str>, V: AsRef<str>>(cmd: &mut std::process::Co
     if let Some((key, value)) = vitest_env(smooth, existing) {
         cmd.env(key, value);
     }
+}
+
+/// Active non-tile/non-chat agent roots (e.g. CLI bots) registered while running so Smooth work recognizes their
+/// process trees, queues their heavy commands, shows them in the Work panel, and applies `nice`.
+static EXTRA_ROOTS: OnceLock<Mutex<Vec<(u64, String, u32)>>> = OnceLock::new();
+static NEXT_ROOT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn extra_roots() -> &'static Mutex<Vec<(u64, String, u32)>> {
+    EXTRA_ROOTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub struct TrackedRoot {
+    id: u64,
+}
+
+impl Drop for TrackedRoot {
+    fn drop(&mut self) {
+        if let Ok(mut list) = extra_roots().lock() {
+            list.retain(|(id, _, _)| *id != self.id);
+        }
+    }
+}
+
+pub fn track_root(owner: String, pid: u32) -> TrackedRoot {
+    let id = NEXT_ROOT_ID.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut list) = extra_roots().lock() {
+        list.push((id, owner, pid));
+    }
+    TrackedRoot { id }
+}
+
+pub fn tracked_roots() -> Vec<(String, u32)> {
+    extra_roots()
+        .lock()
+        .map(|list| list.iter().map(|(_, owner, pid)| (owner.clone(), *pid)).collect())
+        .unwrap_or_default()
 }
 
 /// Heavy work that runs in a tile or a chat.
@@ -449,6 +487,8 @@ pub struct Work {
     niced: HashSet<u32>,
     /// Cached `cwd -> canonical main project root` for per-project test serialization.
     projects: HashMap<PathBuf, String>,
+    /// Queued request IDs that came from PATH shims (plain stderr `.wait` + empty `.go` instead of Claude hook JSON).
+    shim_reqs: HashSet<String>,
     compiling: u32,
     looked: Option<Instant>,
     power: Option<Instant>,
@@ -472,7 +512,8 @@ impl Work {
         if let Some(c) = &compilers {
             c.tidy();
         }
-        shared::init(support, smooth.on && smooth.shared_build, smooth.shared_limit_gb);
+        shared::init(support, smooth.on, smooth.shared_build, smooth.shared_limit_gb);
+        let _ = shims::ensure(support);
         Self {
             smooth,
             queue: Queue::default(),
@@ -483,6 +524,7 @@ impl Work {
             queued_cargo: HashMap::new(),
             niced: HashSet::new(),
             projects: HashMap::new(),
+            shim_reqs: HashSet::new(),
             compiling: 0,
             looked: None,
             power: None,
@@ -510,7 +552,7 @@ impl Work {
             // What was found out under the old settings no longer counts.
             (self.pace, self.extra) = (Pace::default(), false);
         }
-        shared::configure(smooth.on && smooth.shared_build && !self.standby, smooth.shared_limit_gb);
+        shared::configure(smooth.on && !self.standby, smooth.shared_build, smooth.shared_limit_gb);
         self.smooth = smooth;
     }
 
@@ -558,7 +600,7 @@ impl Work {
         }
         (self.hot, self.standby) = (hot, standby);
         let on = self.smooth.on && !standby;
-        shared::configure(on && self.smooth.shared_build, self.smooth.shared_limit_gb);
+        shared::configure(on, self.smooth.shared_build, self.smooth.shared_limit_gb);
         if on {
             self.pace.step(signs, &self.smooth, Instant::now());
         } else {
@@ -586,6 +628,7 @@ impl Work {
             }
             self.queue.keep(|_| false);
             self.queued_cargo.clear();
+            self.shim_reqs.clear();
             self.niced.clear();
             return;
         }
@@ -600,13 +643,18 @@ impl Work {
         };
         self.queue.keep(|a| ids.contains(&a.id));
         self.queued_cargo.retain(|id, _| ids.contains(id));
+        self.shim_reqs.retain(|id| ids.contains(id));
         let new: Vec<_> = ids.iter().filter(|id| !self.queue.waiting().iter().any(|a| a.id == **id)).filter_map(|id| self.gate.as_ref()?.read(id)).collect();
         let mut reused: HashMap<String, String> = HashMap::new();
         for q in &new {
             if q.kind == Some(Kind::Test)
                 && let TestReuse::SkipQueue { note } = (self.test_reuse)(q)
             {
-                reused.insert(q.id.clone(), note.as_deref().map(gate::note).unwrap_or_default());
+                let reply = match q.source {
+                    gate::Source::Hook => note.as_deref().map(gate::note).unwrap_or_default(),
+                    gate::Source::Shim => note.as_deref().map(gate::plain_note).unwrap_or_default(),
+                };
+                reused.insert(q.id.clone(), reply);
             }
         }
         let heavy = new.iter().any(|q| q.kind.is_some() && !reused.contains_key(&q.id));
@@ -627,6 +675,9 @@ impl Work {
                             && let Some(cwd) = &q.cwd
                         {
                             self.queued_cargo.insert(q.id.clone(), cwd.clone());
+                        }
+                        if q.source == gate::Source::Shim {
+                            self.shim_reqs.insert(q.id.clone());
                         }
                         let project = (kind == Kind::Test)
                             .then(|| q.cwd.as_deref().map(|dir| project_cached(&mut self.projects, dir)))
@@ -663,7 +714,18 @@ impl Work {
             {
                 shared::seed_for_dir(&cwd);
             }
-            gate.answer(&ask.id, &gate::told(ask.kind, now.duration_since(ask.since), ask.reason));
+            if self.shim_reqs.remove(&ask.id) {
+                gate.answer(&ask.id, "");
+            } else {
+                gate.answer(&ask.id, &gate::told(ask.kind, now.duration_since(ask.since), ask.reason));
+            }
+        }
+        for ask in self.queue.waiting() {
+            if self.shim_reqs.contains(&ask.id)
+                && let Some(reason) = ask.reason
+            {
+                gate.wait(&ask.id, &gate::waiting_line(ask.kind, reason));
+            }
         }
         self.extra &= self.pace.lowered() == 0 && (self.queue.used(Kind::Build) > limits.builds || self.queue.used(Kind::Test) > limits.tests);
     }
@@ -1178,5 +1240,61 @@ mod tests {
         assert!(let_in("3"), "targeted related test never waits");
         assert!(let_in("4"), "full suite in another project starts concurrently");
         assert_eq!(work.view(false, 0, None, roots).waiting[0].reason, Reason::Project);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shim_heavy_command_queues_in_work_view_and_prints_reason_for_non_claude_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Stdio;
+        let dir = tempfile::tempdir().unwrap();
+        let real_bin = dir.path().join("real-bin");
+        std::fs::create_dir_all(&real_bin).unwrap();
+        let real_pnpm = real_bin.join("pnpm");
+        std::fs::write(&real_pnpm, "#!/bin/sh\nprintf 'ran:%s' \"$*\"\nexit 7\n").unwrap();
+        std::fs::set_permissions(&real_pnpm, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
+        let shims_dir = shims::bin_dir(dir.path());
+        let roots = || vec![("codex-tile".to_string(), std::process::id())];
+        work.need_power(true);
+        work.step(false, false, &Signs::default(), roots);
+
+        let mut child = crate::background::command(shims_dir.join("pnpm"))
+            .arg("test")
+            .current_dir(dir.path())
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", shims_dir.display(), real_bin.display()))
+            .env_remove(shims::IN_ENV)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        for _ in 0..100 {
+            work.step(false, false, &Signs::default(), roots);
+            if work.somebody_waits() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let view = work.view(false, 0, None, roots);
+        assert_eq!(view.waiting.len(), 1);
+        assert_eq!((view.waiting[0].owner.as_str(), view.waiting[0].kind, view.waiting[0].reason), ("codex-tile", Kind::Test, Reason::Power));
+        assert!(child.try_wait().unwrap().is_none());
+
+        work.need_power(false);
+        for _ in 0..200 {
+            work.step(false, false, &Signs::default(), roots);
+            if !work.somebody_waits() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(7));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ran:test");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.lines().count(), 1, "{stderr:?}");
+        assert!(stderr.contains("Desk:"), "{stderr}");
     }
 }

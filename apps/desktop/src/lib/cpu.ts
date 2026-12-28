@@ -46,6 +46,7 @@ export function ownerOf(
   desk: { sessions: SessionInfo[]; projects: Project[]; titles: Layout["titles"] },
   chats: Named[],
 ): { label: string; slug: string | null } | null {
+  if (id.startsWith("bot:")) return { label: `Bot · ${id.slice(4)}`, slug: null };
   const chat = chats.find((c) => c.id === id);
   const slug = chat?.tile ?? id.replace(/^tile:/, "");
   const session = desk.sessions.find((s) => s.slug === slug);
