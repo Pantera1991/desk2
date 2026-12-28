@@ -129,6 +129,13 @@ describe("smooth work in the status bar", () => {
     expect(panel()!.getAttribute("aria-label")).toBe("Procesor");
   });
 
+  it("shows queued bot tasks with their reason", async () => {
+    await show({ ...busy, waiting: [{ kind: "test", owner: "bot:Nocny test", secs: 25, reason: { why: "project" } }] });
+    await click(chip());
+    expect(panel()!.textContent).toContain("Bot · Nocny test");
+    expect(panel()!.textContent).toContain("testy tego projektu już trwają");
+  });
+
   it("gives the power to the person and takes it back", async () => {
     await show(calm);
     await click(chip());
@@ -221,6 +228,8 @@ describe("Options → Płynna praca", () => {
     expect(host.textContent).toContain("ok. 1/4 rdzeni");
     expect(host.textContent).toContain("najwyżej jeden naraz na projekt");
     expect(host.textContent).toContain("Vitest");
+    expect(host.textContent).toContain("wszystkich agentów w sesjach Deska");
+    expect(host.textContent).toContain("Zwykłe terminale bez agenta nie czekają");
     const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].slice(0, 2).map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));

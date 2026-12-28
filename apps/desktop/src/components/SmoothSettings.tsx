@@ -110,7 +110,7 @@ export function SmoothSettings() {
           {tr("Desk zwalnia tylko to, co działa w jego sesjach. Przeglądarki i innych programów nie rusza.")}
           {queue && ` ${tr("Kompilacje i testy w sesjach działają z niższym priorytetem, a domyślny limit kompilatorów Rusta to ok. 1/4 rdzeni. Własne limity i tryb Pełna moc mają pierwszeństwo.")}`}
           {queue && work?.compilers && ` ${tr("Kolejka kompilacji obejmuje cały komputer, także pracę poza Deskiem.")}`}
-          {queue && ` ${tr("Przed startem czekają polecenia Claude. Codex i inni agenci zaczynają od razu, a ich kompilacje pilnuje kolejka.")}`}
+          {queue && ` ${tr("Przed startem czekają pełne testy i kompilacje wszystkich agentów w sesjach Deska (Claude, Codex, Antigravity, OpenCode, Vibe). Zwykłe terminale bez agenta nie czekają.")}`}
         </p>
       </section>
 
