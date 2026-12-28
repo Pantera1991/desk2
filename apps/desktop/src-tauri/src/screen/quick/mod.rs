@@ -333,7 +333,7 @@ mod desk {
             let actual = apps::web_url(&string(&document)?)?;
             let same = apps::front().is_some_and(|now| now.pid == front.pid)
                 && application.node("AXFocusedWindow").is_some_and(|now| now.key() == window.key());
-            Some(same && expected == actual)
+            Some(same && apps::same_web_page(&expected, &actual))
         };
         let matches = read().unwrap_or(false);
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;

@@ -190,6 +190,13 @@ describe("what the bar shows", () => {
     expect(view({ ...running, options, trusted: true }).options.ask).toBe(false);
   });
 
+  it("shows Desk for rule steps and the model name only when a model worked", () => {
+    expect(view({ ...running, status: "acting", source: "Desk" }).corner).toBe("Desk");
+    expect(view({ ...running, status: "acting", source: "Claude" }).corner).toBe("Claude");
+    expect(view({ ...running, status: "thinking", source: null }).corner).toBeUndefined();
+    expect(view({ ...running, status: "listening", source: "Desk", outcome: { say: "Gotowe", acted: 1, denied: false, done: true } }).corner).toBe("Desk");
+  });
+
   it("never carries the picture of the screen", () => {
     expect(JSON.stringify(view(consent(click())))).not.toContain("xxxx");
   });

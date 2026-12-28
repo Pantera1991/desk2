@@ -157,6 +157,24 @@ pub fn web_url(raw: &str) -> Option<url::Url> {
         .then_some(url)
 }
 
+/// True when `actual` is the same https destination as `expected` (allowing an optional "www." redirect
+/// and, when `expected` is a domain root, any landing path on that same host).
+pub fn same_web_page(expected: &url::Url, actual: &url::Url) -> bool {
+    let host = |u: &url::Url| u.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h));
+    if host(expected).is_none()
+        || host(expected) != host(actual)
+        || expected.port_or_known_default() != actual.port_or_known_default()
+    {
+        return false;
+    }
+    let exp_path = expected.path().trim_end_matches('/');
+    if exp_path.is_empty() {
+        return true;
+    }
+    let act_path = actual.path().trim_end_matches('/');
+    act_path == exp_path || act_path.starts_with(&format!("{exp_path}/"))
+}
+
 pub fn open_web(url: &url::Url, browser: Option<&Path>) -> bool {
     let mut open = crate::background::command("/usr/bin/open");
     if let Some(path) = browser {
@@ -208,6 +226,18 @@ mod tests {
         assert_eq!(find("Nieznany Per", None), None);
         assert_eq!(find("Editora", None), None);
         assert_eq!(find("Chrome’a", None), None);
+    }
+
+    #[test]
+    fn confirms_matching_https_destinations_without_accepting_other_hosts() {
+        let ok = |a, b| same_web_page(&web_url(a).unwrap(), &web_url(b).unwrap());
+        assert!(ok("https://allegro.pl/", "https://allegro.pl/"));
+        assert!(ok("https://allegro.pl/", "https://www.allegro.pl/"));
+        assert!(ok("https://allegro.pl/", "https://allegro.pl/strona-glowna?x=1"));
+        assert!(ok("https://github.com/org/repo", "https://github.com/org/repo/issues"));
+        assert!(!ok("https://allegro.pl/", "https://allegro.pl.evil.com/"));
+        assert!(!ok("https://allegro.pl/", "https://onet.pl/"));
+        assert!(!ok("https://github.com/org/repo", "https://github.com/org/repo2"));
     }
 
     #[test]

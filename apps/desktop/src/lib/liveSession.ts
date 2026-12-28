@@ -256,6 +256,22 @@ const EFFECT_MS = { click: 1500, type: 1000, key: 1200, open: 5000, move: 0, lab
 /** Before "done" the screen has to show the same thing for this long, and the plan waits for that at most so long. */
 const STILL_MS = 600;
 const CALM_MS = 4500;
+/** How long Desk waits to confirm an opened app or page natively before falling back to another model turn. */
+const OPEN_CONFIRM_MS = 2500;
+
+const AFTER_OPEN = /(?:^|[\s,;])(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+(?:kliknij|naciśnij|nacisnij|wciśnij|wcisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zobacz|zaloguj|wyślij|wyslij|usuń|usun|kup|zapłać|zaplac|otwórz|otworz|utwórz|utworz|stwórz|stworz|dodaj|przewiń|przewin|zamknij|wybierz|zaznacz|pobierz|pokaż|pokaz|przejdź|przejdz|wejdź|wejdz)\b/iu;
+const AFTER_PAGE = /(?:^|[\s,;])(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+(?:kliknij|naciśnij|nacisnij|wciśnij|wcisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zobacz|zaloguj|wyślij|wyslij|usuń|usun|kup|zapłać|zaplac|utwórz|utworz|stwórz|stworz|dodaj|przewiń|przewin|zamknij|wybierz|zaznacz|pobierz|pokaż|pokaz)\b/iu;
+const COMMA_OPEN = /[,;]\s*(?:kliknij|naciśnij|nacisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zaloguj|wyślij|wyslij|usuń|usun|kup|utwórz|utworz|dodaj|przewiń|przewin|wybierz|wejdź|wejdz|przejdź|przejdz)\b/iu;
+const COMMA_PAGE = /[,;]\s*(?:kliknij|naciśnij|nacisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zaloguj|wyślij|wyslij|usuń|usun|kup|utwórz|utworz|dodaj|przewiń|przewin|wybierz)\b/iu;
+
+/** True when the utterance asks for another step after opening an app or page, so native confirmation must not end the task early. */
+export function hasFollowUp(utterance: string, opened: "app" | "url"): boolean {
+  const text = utterance.trim();
+  if (!text) return false;
+  return opened === "app"
+    ? AFTER_OPEN.test(text) || COMMA_OPEN.test(text)
+    : AFTER_PAGE.test(text) || COMMA_PAGE.test(text);
+}
 
 const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
 const NEW_WORDS = "Użytkownik powiedział coś nowego. Reszta poprzedniego planu nie została wykonana.";
@@ -392,6 +408,7 @@ interface Run {
 
 type Opened = { apps: string[] } | { url: string; target: LiveTarget };
 type LiveTask = {
+  utterance: string;
   say: string;
   acted: number;
   denied: boolean;
@@ -966,7 +983,7 @@ export class LiveSession {
     let idleSteps = 0;
     let badReplies = 0;
     let picture = false;
-    let task: LiveTask = { say: "", acted: 0, denied: false, address: null };
+    let task: LiveTask = { utterance: "", say: "", acted: 0, denied: false, address: null };
     /** What the person said and the agent has not heard yet. */
     let unsent: string | null = null;
     /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
@@ -1005,7 +1022,7 @@ export class LiveSession {
           if (!this.title) this.title = unsent.slice(0, 52);
           this.line("Ty", unsent, "ln-u");
           idleSteps = 0;
-          task = { say: "", acted: 0, denied: false, address: null };
+          task = { utterance: unsent, say: "", acted: 0, denied: false, address: null };
           this.refusals = 0;
           this.handsOff();
           if (!(await this.untilRunning(id))) return;
@@ -1013,6 +1030,7 @@ export class LiveSession {
           if (!this.alive(id)) return;
         } else if (this.pending) {
           this.line("Ty", this.pending, "ln-u");
+          task.utterance = task.utterance ? `${task.utterance} ${this.pending}` : this.pending;
           unsent = unsent ? `${unsent} ${this.pending}` : this.pending;
           this.pending = null;
           this.showWaiting();
@@ -1094,8 +1112,10 @@ export class LiveSession {
 
         let done = false;
         if (!run.stopped && reply.done) {
-          // Nothing was touched after the look on which the agent says so, or Desk sees it for itself.
-          const confirmed = run.opened && await this.confirmOpening(id, epoch, run.opened);
+          // Nothing was touched after the look on which the agent says so, or Desk sees it for itself
+          // (only when the utterance had no further step after opening the app or page).
+          const canConfirm = run.opened && !hasFollowUp(task.utterance, "apps" in run.opened ? "app" : "url");
+          const confirmed = canConfirm && await this.confirmOpening(id, epoch, run.opened!);
           const open = confirmed || !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
@@ -1167,7 +1187,7 @@ export class LiveSession {
         if (!sameTarget(opened.target, current)) return false;
         if (await this.deps.pageMatches!(opened.url).catch(() => false)) return this.current(id, epoch);
       }
-      if (this.deps.now() - began >= 1000) return false;
+      if (this.deps.now() - began >= OPEN_CONFIRM_MS) return false;
       await this.deps.sleep(LOOK_AGAIN_MS);
     }
     return false;

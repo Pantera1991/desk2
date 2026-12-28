@@ -193,6 +193,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role={trouble ? "alert" : "status"} data-trouble={!!trouble} title={trouble || undefined}>{trouble || view.text}</span>
                   <div className="pk-mini-acts">
+                    {view.corner && <span className="pk-who pk-mini-who">{view.corner}</span>}
                     <Speaker mode={view.options.speech} compact tr={tr} />
                     {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
                   </div>

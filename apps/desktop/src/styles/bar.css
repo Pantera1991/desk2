@@ -49,6 +49,7 @@ html, body { background: transparent; overflow: hidden; }
 .pk-spk[data-speech="always"] { color: var(--pk-ink); }
 .pk-spk--compact { width: 24px; padding: 0; justify-content: center; }
 .pk-mini-acts { display: flex; align-items: center; gap: 4px; }
+.pk-mini-who { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; }
 .pk-seg { display: inline-flex; gap: 4px; padding: 2px; border-radius: 12px; background: var(--pk-fill); }
 .pk-seg-b { height: 24px; padding: 0 10px; border-radius: 10px; font-size: 12px; line-height: 16px; color: var(--pk-dim); transition: color 0.14s, background-color 0.14s, transform 0.14s; }
 .pk-seg-b:hover { color: var(--pk-ink); }

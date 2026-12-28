@@ -46,7 +46,7 @@ import {
   voiceCommands,
 } from "../glosModel";
 
-const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], waiting: [], steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
+const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], waiting: [], source: null, steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
 
 export class Component extends DCLogic {
   constructor(props) {
@@ -648,7 +648,7 @@ export class Component extends DCLogic {
         live.phase === "idle"
           ? live.error || this.tr("Mikrofon i ekran wyłączone")
           : this.tr("{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", {
-              model: liveOpts.model,
+              model: live.source || "Desk",
               steps: live.steps,
               actions: live.actions,
             }),
@@ -666,7 +666,7 @@ export class Component extends DCLogic {
       liveCursorTop: live.cursor ? `${live.cursor.y}%` : "0",
       liveLines: live.lines.map((l) => ({
         cls: l.cls,
-        who: l.who === "Ty" ? this.tr("Ty") : agentName,
+        who: l.who === "Ty" ? this.tr("Ty") : l.who === "Desk" ? "Desk" : (l.who && l.who !== "Agent" ? l.who : agentName),
         text: l.text,
       })),
       // Heard while it worked and not taken up yet: one line, which the person may take back.
