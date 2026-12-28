@@ -2,7 +2,9 @@
 import { expect, it, vi } from "vitest";
 import { hand, square } from "./fixtures";
 import { Gestures } from "./gestures";
-import type { LiveGestureId } from "./liveModel";
+import { FACE_UNLOCK_GESTURE, type LiveGestureId } from "./liveModel";
+import { FaceUnlockTrigger } from "./faceUnlockModel";
+import { GESTURES } from "@/routes/glosModel";
 import type { Mode } from "./types";
 
 const OPEN = hand("open");
@@ -38,4 +40,11 @@ it.each(CASES)("%s works, and does nothing once it is turned off", (id, mode, po
   expect(play(mode, poses, [id])).toEqual([]);
   const others = CASES.map(([other]) => other).filter((other) => other !== id);
   expect(play(mode, poses, others)).toEqual([effect]);
+});
+
+it("has a recognition test for every gesture shown in the library", () => {
+  const look = new FaceUnlockTrigger();
+  for (let now = 0; now < 1000; now += 100) look.update(now, true);
+  expect(look.update(1000, true)).toBe("unlock");
+  expect(GESTURES.map((g) => g.id)).toEqual([...CASES.map(([id]) => id), FACE_UNLOCK_GESTURE]);
 });

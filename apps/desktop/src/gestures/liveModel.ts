@@ -13,6 +13,11 @@ export const UI_MODE = { mac: 0, listen: 1, desk: 2 } as const;
 export const LIVE_GESTURES = ["C1", "C5", "F1", "F2"] as const;
 export type LiveGestureId = typeof LIVE_GESTURES[number];
 
+/** Steady look uses the OS owner verification prompt, which is unavailable on Linux. */
+export const FACE_UNLOCK_GESTURE = "F3";
+export const recognizedGestureIds = (canVerifyOwner: boolean) =>
+  canVerifyOwner ? [...LIVE_GESTURES, FACE_UNLOCK_GESTURE] : LIVE_GESTURES;
+
 /** getUserMedia failure -> state shown in the camera pill. */
 export function classifyCameraError(error: unknown): CameraStatus {
   const name = (error as { name?: string } | null)?.name ?? "";

@@ -1,3 +1,4 @@
+import { recognizedGestureIds } from "@/gestures/liveModel";
 // Pure data and helpers for the Głos screen (zero React/Tauri dependencies).
 import type { VoiceModelInfo, VoiceModelStatus } from "@desk2/protocol";
 import { parseCommand } from "@/gestures/commands";
@@ -125,13 +126,6 @@ export function skeleton(pose: string, transform: string): HandSkeleton {
   };
 }
 
-export const LOOP: readonly (readonly [string, string])[] = [
-  ["open", "Otwarta dłoń"],
-  ["point", "Wskazywanie"],
-  ["up", "Kciuk w górę"],
-  ["fist", "Pięść"],
-];
-
 export const GROUPS = [
   "Wskazywanie i klik",
   "Okna i aplikacje",
@@ -152,36 +146,11 @@ export interface GestureItem {
 }
 
 const RAW_GESTURES: readonly [string, string, string, string, string, readonly string[], string?][] = [
-  ["A1", "Wskazywanie", "Wyprostuj palec wskazujący, resztę zegnij. Wzrok wybiera cel, a kąt nadgarstka prowadzi kursor.", "W ruchu", "kursor podąża za kierunkiem palca", ["point"]],
-  ["A2", "Spust kciukiem", "Dotknij kciukiem boku środkowego palca lub podstawy wskazującego, by kliknąć.", "Krótko", "kliknięto lewym przyciskiem", ["point", "trigger"]],
-  ["A3", "Podwójny spust", "Dwa dotknięcia kciukiem działają jak podwójne kliknięcie.", "2 razy", "otwarto plik w acme-crm", ["trigger", "point", "trigger"]],
-  ["A4", "Spust trzymany + wskazywanie", "Przytrzymaj spust i wskaż cel. Przeciągniesz okno, plik lub zaznaczenie.", "Trzymaj w ruchu", "przeciągnięto okno", ["trigger", "drag"], "trigger"],
-  ["A5", "Dwa palce (V) wskazują", "Przechyl palce w górę lub w dół. Im większy kąt, tym szybciej przewijasz.", "W ruchu", "przewinięto stronę w dół", ["v"]],
-  ["A6", "Spust bez ruchu", "Przytrzymaj kciuk nieruchomo, aż wypełni się pierścień. To prawy klik.", "0,6 s", "otwarto menu kontekstowe", ["trigger"]],
-  ["A7", "Uszczypnięcie", "Złącz czubki kciuka i palca wskazującego, żeby kliknąć.", "Przy zetknięciu", "kliknięto lewym przyciskiem", ["pinch"]],
-  ["B1", "Wskaż ikonę i naciśnij spust", "W docku desk otwórz aplikację lub przenieś jej okno na wierzch.", "Krótko", "Safari jest na wierzchu", ["point", "trigger"]],
-  ["B2", "„Otwórz Safari”", "Powiedz „otwórz” i nazwę dowolnej aplikacji, np. Notatki lub Spotify.", "Po komendzie", "otwarto Safari", ["rest"], "mic"],
-  ["B3", "Spojrzenie + polecenie", "Spójrz na okno i powiedz „zamknij”, „zminimalizuj”, „pełny ekran”, „na lewo” lub „na prawo”. Bez wzroku liczy się okno pod kursorem.", "Po komendzie", "okno zajmuje lewą połowę ekranu", ["point"], "eye"],
-  ["B4", "Rzut", "Trzymaj spust na pasku tytułu. Rzuć okno w bok, by zajęło pół ekranu, lub w dół, by je zminimalizować.", "Szybki ruch", "okno zajmuje prawą połowę ekranu", ["trigger", "drag"], "trigger"],
-  ["B5", "Dwie dłonie ze spustem", "Rozsuń lub zsuń dłonie, by zmienić rozmiar okna pod kursorem.", "W ruchu", "powiększono okno", ["trigger", "trigger"], "two"],
-  ["B6", "Dwie otwarte dłonie („zasłony”)", "Rozsuń dłonie, by zobaczyć wszystkie okna w Mission Control. Zsuń je, by wrócić.", "W ruchu", "otwarto przegląd okien", ["open", "open"], "two"],
   ["C1", "Otwarta dłoń", "Przytrzymaj dłoń, by obudzić desk i przejąć sterowanie.", "0,6 s", "włączono tryb desk", ["open"]],
-  ["C2", "„Pa pa”", "Zmień dwa razy kierunek ruchu otwartej dłoni. Wrócisz do zwykłego Maca.", "2 zmiany w 1 s", "wyłączono tryb desk", ["wave", "left", "wave"]],
-  ["C3", "Kciuk w górę", "Potwierdź jak klawiszem Enter lub wyślij szkic do Claude.", "0,5 s", "wysłano szkic do Claude", ["up"]],
-  ["C4", "Kciuk w dół", "Anuluj jak klawiszem Esc lub wyczyść szkic Claude.", "0,5 s", "wyczyszczono szkic Claude", ["down"]],
-  ["C5", "Pięść", "Wyłącz sterowanie kursorem. W przeglądzie rozrzuć karty desk z opcją „Cofnij”.", "1 s", "wyłączono sterowanie kursorem", ["fist"]],
-  ["C6", "Dłoń „stop”", "Pokaż otwartą dłoń, gdy Claude pracuje, żeby przerwać jego zadanie.", "0,8 s", "przerwano pracę Claude", ["open"]],
-  ["D1", "Spojrzenie", "Wskaż okno wzrokiem. Kursor zacznie tam, gdzie patrzysz. Utrzymaj wzrok dalej, by przenieść go w nowe miejsce.", "Skok po 0,3 s", "przeniesiono kursor nad cel", ["point"], "eye"],
-  ["D2", "Ruch ust", "Mowa liczy się przy ruchu ust. Gdy twarz znika z kadru, mikrofon działa jak zwykle.", "Podczas mowy", "rozpoznano Twoją wypowiedź", ["rest"], "lips"],
-  ["D3", "Palec na ustach („ciii”)", "Wycisz mikrofon. Powtórz gest lub powiedz „słuchaj”, żeby go włączyć.", "0,5 s", "wyciszono mikrofon", ["point"]],
-  ["D4", "„Kalibracja”", "Popatrz kolejno na pięć punktów, by dopasować kursor do wzroku.", "Około 10 s", "rozpoczyna się kalibracja wzroku", ["rest"], "focus"],
-  ["E1", "„Pisz”", "Spust lub uszczypnięcie opuszcza pióro. Prowadź ślad kierunkiem palca.", "Trzymaj w ruchu", "pióro kreśli ślad", ["point", "trigger", "drag"], "pen"],
-  ["E2", "Machnięcie otwartą dłonią", "Przesuń otwartą dłoń nad śladem, żeby go zetrzeć.", "W ruchu", "starto ślad", ["left", "wave"]],
-  ["E3", "Kciuk w górę", "Odczytaj pismo i wstaw tekst do aplikacji pod kursorem lub do szkicu Claude.", "0,5 s", "wstawiono tekst do szkicu Claude", ["up"]],
+  ["C5", "Pięść", "Pokaż otwartą dłoń, potem zaciśnij pięść, aby wyłączyć sterowanie kursorem.", "1 s", "wyłączono sterowanie kursorem", ["fist"]],
   ["F1", "Kawa", "Złóż dłoń jak przy kubku i unieś ją do ust. Raz: Mac nie zaśnie przez 1 h. Drugi raz: także z zamkniętą klapką. Trzeci raz: wyłącza.", "1 s", "kawa włączona, Mac nie zaśnie przez 1 h", ["fist", "cup"], "cup"],
   ["F2", "Blokada", "Zakryj kamerę otwartą dłonią na 1 s albo powiedz „zablokuj”. Terminale dalej widać, ale nic nie wpiszesz.", "1 s", "desk zablokowany", ["open", "cover"], "lock"],
-  ["F3", "Odblokowanie twarzą", "Spójrz w kamerę i pokaż otwartą dłoń. Desk odblokuje tylko, gdy rozpozna Twoją twarz. Inna osoba nic nie zrobi, zostaje Touch ID albo hasło.", "Twarz + 0,6 s", "rozpoznano Twoją twarz, desk odblokowany", ["rest", "open"], "face"],
-  ["E4", "„Claude, zrób …”", "Wyślij polecenie od razu. Inne zdania w otwartej karcie tworzą szkic. Powiedz „wyślij” lub podnieś kciuk.", "Po komendzie", "wysłano polecenie do Claude Code", ["rest", "up"], "mic"],
+  ["F3", "Odblokowanie twarzą", "Gdy Desk jest zablokowany, spójrz przez sekundę w ekran, aby otworzyć systemowe potwierdzenie tożsamości.", "1 s", "system prosi o potwierdzenie tożsamości", ["rest"], "face"],
 ];
 
 export const GESTURES: readonly GestureItem[] = RAW_GESTURES.map(
@@ -196,10 +165,13 @@ export const GESTURES: readonly GestureItem[] = RAW_GESTURES.map(
   }),
 );
 
-export function filterGesturesByGroup(groupIndex: number): GestureItem[] {
-  const letter = "ABCDEF"[groupIndex] ?? "A";
-  return GESTURES.filter((g) => g.id[0] === letter);
+export function filterGesturesByGroup(groupIndex: number, canVerifyOwner = true): GestureItem[] {
+  const letter = "ABCDEF"[groupIndex];
+  const recognized: readonly string[] = recognizedGestureIds(canVerifyOwner);
+  return GESTURES.filter((g) => g.id[0] === letter && recognized.includes(g.id));
 }
+
+export const LOOP = filterGesturesByGroup(2).map((g) => [g.frames[0], g.name] as const);
 
 export type VoiceCommandTuple = [label: string, reaction: string, example?: string];
 
@@ -278,22 +250,6 @@ export function matchVoiceReaction(text: string, wake: string): string {
     }
   }
 }
-
-export const HAND_STEPS: readonly (readonly [string, string])[] = [
-  ["open", "Pokaż otwartą dłoń."],
-  ["point", "Wyprostuj tylko palec wskazujący."],
-  ["trigger", "Dotknij kciukiem boku środkowego palca."],
-  ["up", "Unieś kciuk."],
-  ["fist", "Zaciśnij pięść."],
-];
-
-export const FOCUS_POINTS: readonly (readonly [number, number, string])[] = [
-  [13, 18, "w lewym górnym rogu"],
-  [87, 18, "w prawym górnym rogu"],
-  [87, 82, "w prawym dolnym rogu"],
-  [13, 82, "w lewym dolnym rogu"],
-  [50, 50, "na środku"],
-];
 
 export const RIPPLES = Array.from({ length: 17 }, (_, i) => {
   const k = i - 8;

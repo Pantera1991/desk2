@@ -720,7 +720,6 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               </span>
             </div>
             <button type="button" className="btn-ghost" onClick={()=>engine.later()}>{t("agentCalls.later")}</button>
-            <div className="subtle" style={{ fontSize: 11 }}>{t("call.gest")}</div>
           </>
         ) : (
           <>
