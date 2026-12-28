@@ -34,7 +34,7 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
           {onBack ? <T muted style={{ lineHeight: 22 }}>{w.helloHint}</T> : (
             <View style={{ gap: 14 }}>
               <Image source={logo} accessibilityLabel="Desk" style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 6 }} />
-              <T accessibilityRole="header" style={{ fontSize: 30, lineHeight: 36, letterSpacing: -1.05, ...STRONG }}>{w.helloTitle}</T>
+              <T accessibilityRole="header" maxFontSizeMultiplier={1.4} style={{ fontSize: 30, lineHeight: 36, letterSpacing: -1.05, ...STRONG }}>{w.helloTitle}</T>
               <T muted style={{ fontSize: 16, lineHeight: 24 }}>{w.helloText}</T>
             </View>
           )}
