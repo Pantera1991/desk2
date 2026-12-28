@@ -114,7 +114,7 @@ describe("on the screen", () => {
 
   const one = artifactOf([artifactVersion(1)]);
   const two = artifactOf([artifactVersion(1), artifactVersion(2, { note: "Większy przycisk" })]);
-  const decided = (verdict: "accepted" | "changes", note = "") => artifactOf([artifactVersion(1), artifactVersion(2, { decision: { verdict, note, atMs: ARTIFACT_NOW } })]);
+  const decided = (verdict: "accepted" | "changes" | "cancelled", note = "") => artifactOf([artifactVersion(1), artifactVersion(2, { decision: { verdict, note, atMs: ARTIFACT_NOW } })]);
 
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -192,6 +192,24 @@ describe("on the screen", () => {
     await click("Cofnij decyzję");
     expect(api.artifactDecide).toHaveBeenLastCalledWith(ID, 2, null, "");
     expect(host.querySelector(".art-said")).toBeNull();
+  });
+
+  it("is cancelled with one click, a reason may follow, and it can be brought back", async () => {
+    const later = artifactOf([artifactVersion(1), artifactVersion(2, { decision: { verdict: "cancelled", note: "Robimy inaczej", atMs: ARTIFACT_NOW + 1 } })]);
+    vi.mocked(api.artifactDecide).mockResolvedValueOnce(decided("cancelled")).mockResolvedValueOnce(later).mockResolvedValueOnce(two);
+    await show(<ArtifactViewer locked={false} />);
+    await step(() => openArtifact(ID));
+    await click("Anuluj makietę");
+    expect(api.artifactDecide).toHaveBeenLastCalledWith(ID, 2, "cancelled", "");
+    expect(host.textContent).toContain("Anulowana");
+    expect([button("Akceptuję"), button("Do poprawy"), button("Anuluj makietę")]).toEqual([undefined, undefined, undefined]);
+    await click("Dodaj uwagę");
+    await type("Robimy inaczej");
+    await click("Zapisz uwagę");
+    expect(api.artifactDecide).toHaveBeenLastCalledWith(ID, 2, "cancelled", "Robimy inaczej");
+    await click("Przywróć makietę");
+    expect(api.artifactDecide).toHaveBeenLastCalledWith(ID, 2, null, "");
+    expect(button("Akceptuję")).toBeTruthy();
   });
 
   it("says how far the decision got", async () => {

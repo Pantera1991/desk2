@@ -11,6 +11,8 @@ pub const READ: &str = "read_artifact";
 pub const RESTORE: &str = "restore_artifact";
 pub const ALL: &[&str] = &[SAVE, LIST, READ, RESTORE];
 
+/// What `Artifact::state` can say.
+const STATES: [&str; 4] = ["review", "accepted", "changes", "cancelled"];
 /// One answer of `read_artifact`, in characters.
 const PART: usize = 60_000;
 const LISTED: usize = 50;
@@ -68,7 +70,7 @@ pub fn definitions() -> Vec<Value> {
             json!({
                 "query": { "type": "string", "maxLength": 200, "description": "Words in the name or in the content." },
                 "kind": { "type": "string", "enum": Kind::NAMES },
-                "state": { "type": "string", "enum": ["review", "accepted", "changes"], "description": "Mockups only: waiting for the owner, accepted, to be corrected." }
+                "state": { "type": "string", "enum": STATES, "description": "Mockups only: waiting for the owner, accepted, to be corrected, cancelled (the owner gave it up: do not build from it)." }
             }),
             &[],
         ),
@@ -122,8 +124,9 @@ pub fn call(store: &Store, who: &Caller, tool: &str, args: &Value, saved: &dyn F
             known(args, &["query", "kind", "state"])?;
             let (query, kind, state) = (text(args, "query", 200)?.to_lowercase(), text(args, "kind", 40)?, text(args, "state", 40)?);
             let kind = if kind.is_empty() { None } else { Some(kind_of(&kind)?) };
-            if !["", "review", "accepted", "changes"].contains(&state.as_str()) {
-                return Err(tr!("Pole „state” może mieć wartość: review, accepted, changes.", "The field \"state\" can be: review, accepted, changes.").into());
+            if !state.is_empty() && !STATES.contains(&state.as_str()) {
+                let all = STATES.join(", ");
+                return Err(tr!(format!("Pole „state” może mieć wartość: {all}."), format!("The field \"state\" can be: {all}.")));
             }
             let found: Vec<Artifact> = store
                 .list()
@@ -331,6 +334,7 @@ pub fn state_line(v: &Version) -> String {
             let word = match d.verdict {
                 Verdict::Accepted => tr!("zaakceptowana przez właściciela", "accepted by the owner"),
                 Verdict::Changes => tr!("do poprawy", "to be corrected"),
+                Verdict::Cancelled => tr!("anulowana przez właściciela, nie buduj według niej", "cancelled by the owner, do not build from it"),
             };
             if d.note.is_empty() { word.into() } else { format!("{word}: {}", d.note) }
         }
@@ -481,7 +485,12 @@ mod tests {
             (SAVE, json!({ "name": "B", "content": "<p>2</p>", "decision": { "verdict": "accepted" } })),
             (LIST, json!({ "state": "accepted", "set": true })),
             (RESTORE, json!({ "id": id, "version": 1, "state": "accepted" })),
+            (SAVE, json!({ "id": id, "content": "<p>2</p>", "state": "cancelled" })),
+            (SAVE, json!({ "id": id, "content": "<p>2</p>", "verdict": "cancelled" })),
+            (LIST, json!({ "id": id, "state": "cancelled" })),
+            (RESTORE, json!({ "id": id, "version": 1, "decision": { "verdict": "cancelled" } })),
             ("review_artifact", json!({ "id": id })),
+            ("cancel_artifact", json!({ "id": id })),
         ] {
             assert!(d.ask("claude", tool, args.clone()).is_err(), "{tool} {args}");
         }
@@ -499,6 +508,13 @@ mod tests {
         assert!(text.contains("state: review") && text.contains("Większe przyciski"), "{text}");
         d.store.decide(&id, 2, Some(Verdict::Accepted), "").unwrap();
         assert!(d.text("codex", json!({ "id": id })).contains("state: accepted"));
+
+        d.store.decide(&id, 2, Some(Verdict::Cancelled), "").unwrap();
+        let list = d.ask("codex", LIST, json!({ "state": "cancelled" })).unwrap();
+        assert_eq!((&list["found"], &list["artifacts"][0]["state"]), (&json!(1), &json!("cancelled")));
+        assert_eq!(d.ask("codex", LIST, json!({ "state": "review" })).unwrap()["found"], 0);
+        let text = d.text("codex", json!({ "id": id }));
+        assert!(text.contains("state: cancelled") && text.contains("[anulowana przez właściciela, nie buduj według niej]"), "{text}");
     }
 
     #[test]

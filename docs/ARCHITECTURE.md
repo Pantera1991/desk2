@@ -605,8 +605,9 @@ Ta sama treść nie tworzy wersji.
 Limity: 5 MB na tekst, 15 MB i 16384 px na obraz, 200 wersji, 2 GB na wszystko razem.
 Przed zapisem `automations::redact_markup` zakrywa klucze i hasła (`[REDACTED]`), nie psując HTML.
 
-**Stan makiety** (`review`, `accepted`, `changes` z uwagą) to decyzja właściciela o najnowszej wersji.
-Ustawia go tylko komenda okna `artifact_decide`; żadne narzędzie ani plik agenta tego nie potrafi.
+**Stan makiety** (`review`, `accepted`, `changes` z uwagą, `cancelled`) to decyzja właściciela o najnowszej wersji.
+`cancelled`: właściciel zrezygnował. Makieta nigdzie nie czeka, ale zostaje ze wszystkimi wersjami. Desk do 2.0.20 nie zna tego stanu i pomija taką makietę na liście; pliki zostają nietknięte.
+Ustawia go tylko komenda okna `artifact_decide` i jej odpowiednik ze sparowanego telefonu; żadne narzędzie ani plik agenta tego nie potrafi.
 Nowa wersja zawsze znowu czeka na ocenę.
 To granica narzędzi, nie systemu: agent bez piaskownicy działa na koncie właściciela i mógłby zmienić pliki Deska na dysku.
 

@@ -264,10 +264,16 @@ pub fn artifact_list(lock: State<lock::Lock>, artifacts: State<AppArtifacts>) ->
 #[tauri::command(async)]
 pub fn artifact_decide(app: AppHandle, lock: State<lock::Lock>, artifacts: State<AppArtifacts>, id: String, version: u32, verdict: Option<Verdict>, note: String) -> Result<ArtifactView, String> {
     unlocked(&lock)?;
-    let artifact = artifacts.0.store.decide(&id, version, verdict, &note)?;
-    crate::inbox::mockup(&app, &format!("mockup:{id}"), verdict.map(|v| match v {
+    decide(&app, &artifacts.0.store, &id, version, verdict, &note).map(Into::into)
+}
+
+/// The owner's click in the window or on a paired phone: the notice about the mockup stops waiting too.
+pub(super) fn decide(app: &AppHandle, store: &Store, id: &str, version: u32, verdict: Option<Verdict>, note: &str) -> Result<Artifact, String> {
+    let artifact = store.decide(id, version, verdict, note)?;
+    crate::inbox::mockup(app, &format!("mockup:{id}"), verdict.map(|v| match v {
         Verdict::Accepted => tr!("Zaakceptowana", "Accepted"),
         Verdict::Changes => tr!("Do poprawy", "To be changed"),
+        Verdict::Cancelled => tr!("Anulowana", "Cancelled"),
     }));
     // Record what the owner disagreed with on this mockup so it survives compaction and restarts.
     if verdict == Some(Verdict::Changes)
@@ -282,16 +288,16 @@ pub fn artifact_decide(app: AppHandle, lock: State<lock::Lock>, artifacts: State
             .or_else(|| (!artifact.latest().author.session.is_empty()).then_some(artifact.latest().author.session.as_str()));
         if rejected
             .0
-            .add(&artifact.project, chat, crate::rejected::Source::Mockup, &artifact.name, &note)
+            .add(&artifact.project, chat, crate::rejected::Source::Mockup, &artifact.name, note)
             .ok()
             .flatten()
             .is_some()
         {
-            crate::rejected::notify_changed(&app);
+            crate::rejected::notify_changed(app);
         }
     }
-    tell(&app, artifact.clone(), false);
-    Ok(artifact.into())
+    tell(app, artifact.clone(), false);
+    Ok(artifact)
 }
 
 #[tauri::command(async)]

@@ -38,4 +38,4 @@ The pages of Apple and Material need a browser that runs scripts. Without one, a
 1. Draw real states, not only the good one: empty, long text, error, loading. Use believable content, never real personal data.
 2. Save the mockup with the `save_artifact` tool of Desk as one self-contained HTML file. Without that tool, save the file in the project and say where it is.
 3. Say in a few sentences what you decided, which references you used, and what is still open.
-4. Do not build the screen before the mockup is accepted. After remarks, save a new version of the same artifact.
+4. Do not build the screen before the mockup is accepted. After remarks, save a new version of the same artifact. A cancelled mockup is given up: do not build it, and do not draw it again unless the owner asks.

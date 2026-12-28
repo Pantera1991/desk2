@@ -17,6 +17,7 @@ const STATES: [ArtifactState | null, string][] = [
   ["review", "Do oceny"],
   ["changes", "Do poprawy"],
   ["accepted", "Zaakceptowane"],
+  ["cancelled", "Anulowane"],
 ];
 const KINDS: [ArtifactKind, string][] = [
   ["mockup", "Makiety"],
@@ -177,7 +178,7 @@ function Card({ artifact: a, current, open }: { artifact: Artifact; current: boo
         {author.agent && <AgentAvatar id={author.agent} size="xs" />}
         <span>{[a.projectName, fill(tr("wersja {n}"), a.version), whenSaved(a.updatedMs, lang, tr)].filter(Boolean).join(" · ")}</span>
       </span>
-      {a.state === "changes" && a.decision?.note && <span className="mk-said">{a.decision.note}</span>}
+      {(a.state === "changes" || a.state === "cancelled") && a.decision?.note &&<span className="mk-said">{a.decision.note}</span>}
     </button>
   );
 }

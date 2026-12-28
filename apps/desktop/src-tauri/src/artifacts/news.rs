@@ -106,6 +106,7 @@ fn message(a: &Artifact, news: &News, author: &Author, lead: bool) -> String {
     let what = match news.verdict {
         Some(Verdict::Accepted) => tr!("ZAAKCEPTOWANA. Możesz budować według tej wersji.", "ACCEPTED. You may build from this version."),
         Some(Verdict::Changes) => tr!("DO POPRAWY. Popraw ją według uwagi i zapisz nową wersję; nie buduj według tej.", "TO BE CORRECTED. Correct it as the note says and save a new version; do not build from this one."),
+        Some(Verdict::Cancelled) => tr!("ANULOWANA. Właściciel z niej zrezygnował: nie buduj według niej i nie rób jej nowej wersji, chyba że sam o to poprosi.", "CANCELLED. The owner gave it up: do not build from it and do not make a new version of it unless they ask for one."),
         None => tr!("właściciel COFNĄŁ swoją wcześniejszą decyzję. Nie buduj według tej wersji i czekaj na nową ocenę.", "the owner TOOK BACK the earlier decision. Do not build from this version and wait for a new review."),
     };
     let mut out = marker().to_string();
@@ -220,6 +221,13 @@ mod tests {
         let (a, back) = store.with_news().remove(0);
         assert_eq!(back.verdict, None);
         assert!(message(&a, &back, &a.latest().author, false).contains("COFNĄŁ"));
+
+        store.news_told(&id, &back, told()).unwrap();
+        let a = store.decide(&id, 1, Some(Verdict::Cancelled), "").unwrap();
+        let text = message(&a, &store.with_news()[0].1, &a.latest().author, false);
+        assert!(text.contains("wersja 1: ANULOWANA.") && text.contains("nie buduj według niej") && !text.contains("Uwaga właściciela"), "{text}");
+        store.decide(&id, 1, None, "").unwrap();
+        assert!(store.with_news().is_empty(), "brought back before anybody heard of it");
 
         // The window did not say whether the session got it: better one message too many.
         store.decide(&id, 1, Some(Verdict::Accepted), "").unwrap();
