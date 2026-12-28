@@ -1142,7 +1142,7 @@ describe('places', () => {
     get('SessionsScreen').onProject(places[0]);
     item(get, 'Files and preview').run();
     await settle();
-    expect([get('FilesScreen').trail, get('Tabs').tab]).toEqual([[{ path: '/shop' }], 'more']);
+    expect([get('FilesScreen').trail, get('Tabs').tab]).toEqual([[{ path: '/shop' }], 'sessions']);
   });
 
   it('finds a session, and reviews what its agent changed', async () => {

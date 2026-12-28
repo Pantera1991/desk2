@@ -1494,7 +1494,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>
-        {whole ? null : <Tabs w={w} tab={top ? (top.k === 'search' ? null : 'more') : tab} waiting={on ? waiting.length : 0} toReview={toReview} onOpen={toTab} />}
+        {whole ? null : <Tabs w={w} tab={top?.k === 'search' ? null : tab} waiting={on ? waiting.length : 0} toReview={toReview} onOpen={toTab} />}
       </>
     );
   };
