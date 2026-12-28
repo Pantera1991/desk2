@@ -13,7 +13,7 @@ import { SwarmBus, type SwarmTarget } from "./SwarmBus";
 import { SwarmChange } from "./SwarmChange";
 import { SwarmMark } from "./SwarmMark";
 import { SwarmReplay, useReplay } from "./SwarmReplay";
-import { DOT, SwarmScene, SwarmStatus } from "./SwarmScene";
+import { DOT, swarmFace, SwarmScene, SwarmStatus } from "./SwarmScene";
 import { useSwarmWords } from "./swarmOpen";
 
 const BADGE: Record<SwarmTone, string> = { work: "badge--accent", done: "badge--emerald", wait: "badge--amber", bad: "badge--rose", idle: "" };
@@ -46,7 +46,7 @@ function Panel({ run, agent: a, at, live, held, busy, onStop, onWrite, onOpen }:
     <section className="fl-panel surface rj-panel" aria-label={tr("Wybrany agent")}>
       <div className="between wrap">
         <div className="row fl-title">
-          <AgentAvatar id={a.agent} size="sm" live={works} />
+          <AgentAvatar id={a.agent} size="sm" state={live ? swarmFace(a) : "idle"} />
           <span className="section">{a.name}</span>
           <span className="muted">{[agentName(a.agent), a.model].filter(Boolean).join(", ")}</span>
           <span className="caption muted">{when}</span>
@@ -115,7 +115,7 @@ function Trouble({ trouble: t, agent, agents, approval, busy, onAnswer, onApprov
   const tr = useTr();
   const head = (
     <header>
-      {agent && <AgentAvatar id={agent.agent} size={20} />}
+      {agent && <AgentAvatar id={agent.agent} size={20} state={swarmFace(agent)} />}
       <span className="ui-strong rj-cut">{agent?.name ?? tr("Jedna zmiana")}</span>
       <SwarmStatus tone={t.tone === "bad" ? "bad" : "wait"} text={t.badge} />
       {!t.question && agent && (

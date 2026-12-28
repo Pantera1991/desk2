@@ -10,6 +10,7 @@ import { startGreeting } from "@/lib/greeting";
 import { displayCombo, type KeyMap } from "@/lib/keys";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { nameOf, openNotice, placeOf } from "@/lib/notices";
+import { listMotion } from "@/lib/listMotion";
 import { ONBOARDING_ROUTE, type OnboardingStep } from "@/lib/onboarding";
 import { agentName } from "@/lib/projectView";
 import type { Evening } from "@/state/evening";
@@ -34,7 +35,7 @@ function Hero({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const place = placeOf(n, tr);
   const bad = n.kind === "failed";
   return (
-    <section className="st-hero" aria-label={nameOf(n, tr)}>
+    <section className="st-hero" data-row={n.id} aria-label={nameOf(n, tr)}>
       <div className="st-who">
         <span className="st-big"><Face n={n} size={40} /></span>
         <div className="st-grow">
@@ -59,7 +60,7 @@ function Item({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const whole = agrees(buttons);
   const who = n.agent && !n.agent.startsWith("bot-") && !n.chat.startsWith("bot:") ? `${agentName(n.agent)}, ` : "";
   return (
-    <section className="st-item" aria-label={nameOf(n, tr)}>
+    <section className="st-item" data-row={n.id} aria-label={nameOf(n, tr)}>
       <Mark is={bad ? "bad" : "wait"} />
       <div className="st-grow">
         <h3>{nameOf(n, tr)} <span className="st-s">{bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : who + waited(n, now, tr)}</span></h3>
@@ -77,13 +78,14 @@ function Queue({ list, empty, now, onAccounts }: { list: Notice[]; empty: { spen
   const tr = useTr();
   const [all, setAll] = useState(false);
   const ready = useSettled(list);
+  const [cards] = useState(() => listMotion(".st-hero, .st-item"));
   const rest = list.slice(1);
   const shown = all ? rest : rest.slice(0, WAITS);
   return (
-    <div className="st-queue">
+    <div className="st-queue" ref={cards}>
       {list[0] && <Hero key={list[0].id} n={list[0]} ready={ready} now={now} />}
       {empty.map(({ spent, other }) => (
-        <section key={spent.id} className="st-item" aria-label={spent.name}>
+        <section key={spent.id} className="st-item" data-row={spent.id} aria-label={spent.name}>
           <Mark is="bad" />
           <div className="st-grow">
             <h3>{spent.name}{spent.resetsAt * 1000 > now && <> <span className="st-s">{fill(tr("odnowi się {when}"), { when: whenText(spent.resetsAt * 1000, now, tr) })}</span></>}</h3>
@@ -102,15 +104,16 @@ function Queue({ list, empty, now, onAccounts }: { list: Notice[]; empty: { spen
 function Work({ rows, now, open, onAll }: { rows: WorkRow[]; now: number; open: (slug: string) => void; onAll: () => void }) {
   const tr = useTr();
   const [all, setAll] = useState(false);
+  const [lines] = useState(() => listMotion(".st-row"));
   const shown = all ? rows : rows.filter((r) => !r.helper).slice(0, WORKS);
   return (
     <section aria-label={tr("Pracuje")}>
       <Head link={tr("Wszystkie sesje")} onLink={onAll}><Mark is="work" />{tr("Pracuje")}: {rows.length}</Head>
-      <div className="st-work">
+      <div className="st-work" ref={lines}>
         <span className="st-scale st-s" aria-hidden="true"><span>{tr("godzinę temu")}</span><span>{tr("teraz")}</span></span>
         {shown.map((r) => (
-          <button key={r.slug} type="button" className="st-row" title={r.title} onClick={() => open(r.slug)}>
-            <AgentAvatar id={r.agent} size={28} />
+          <button key={r.slug} type="button" className="st-row" data-row={r.slug} title={r.title} onClick={() => open(r.slug)}>
+            <AgentAvatar id={r.agent} size={28} live />
             <span className="st-grow">
               <span className="st-name st-cut">{r.title}</span>
               <span className="st-s st-cut">{r.place}{r.helpers > 0 && `, ${fill(tr("pomocnicy: {n}"), { n: r.helpers })}`}{r.helper && `, ${tr("pomocnik")}`}</span>

@@ -382,7 +382,7 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 @keyframes pDrop { from { transform: translateY(-100%); } }
 .dropdown-win { animation: pDrop 0.34s cubic-bezier(0.2, 0.9, 0.2, 1); }
 .lock { animation: pFade 0.24s ease-out; }
-/* The one thing that moves by itself: beside the words of the agent that is writing now. */
+/* Beside the words of the agent that is writing now. Its face moves too (avatars.css); nothing else does by itself. */
 .typing { display: inline-flex; flex: none; width: 8px; height: 8px; border-radius: 9999px; background: var(--emerald); animation: pAlive 1.8s ease-in-out infinite; }
 @keyframes pAlive { 50% { opacity: 0.35; } }
 .nav-btn, .li, .tree button, .proj, .ftab { transition: background-color 0.15s, color 0.15s, border-color 0.15s; }

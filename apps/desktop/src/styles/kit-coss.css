@@ -107,7 +107,7 @@ select.field { appearance: none; padding-right: var(--space-7) !important; backg
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ---- Loading ---- */
-/* The only thing that turns, and only while something is being fetched or started. The work of an agent is not loading. */
+/* Only while something is being fetched or started. The work of an agent has its own circle: `.se-state` in sessions.css. */
 .is-loading-icon { animation: kitSpin 0.9s linear infinite; }
 @keyframes kitSpin { to { transform: rotate(360deg); } }
 

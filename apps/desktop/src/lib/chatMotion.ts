@@ -9,6 +9,9 @@ export const MOTION_MS = {
   count: 260,
 } as const;
 
+/** The curve of an entrance for `element.animate`; mirrors `--m-ease-out`. */
+export const MOTION_EASE = { out: "cubic-bezier(0.22, 1, 0.36, 1)" } as const;
+
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined"
     && typeof window.matchMedia === "function"

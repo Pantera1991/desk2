@@ -1,5 +1,5 @@
 /* The screen Makiety: every mockup of the agents, and the other artifacts. */
-.scr.mk{animation:none;flex-direction:column;overflow:hidden;height:auto}
+.scr.mk{flex-direction:column;overflow:hidden;height:auto}
 .mk :is(h1,h2,p,ul){margin:0;padding:0}
 .mk ul{list-style:none}
 .mk .art-said{padding-left:10px}

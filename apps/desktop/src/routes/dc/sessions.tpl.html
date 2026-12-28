@@ -8,7 +8,7 @@
 <button class="icon-btn" onClick="{{hideTree}}" aria-label="Ukryj drzewo pracy" title="Ukryj drzewo pracy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
 </div>
 </header>
-<div class="se-tree" onKeyDown="{{treeKeys}}">
+<div class="se-tree" ref="{{treeRef}}" onKeyDown="{{treeKeys}}">
 <sc-for list="{{hosts}}" as="host" hint-placeholder-count="2">
 <section class="se-hosts">
 <button class="se-host" onClick="{{host.toggle}}" aria-expanded="{{host.open}}">
@@ -201,7 +201,7 @@
 </sc-for>
 </nav>
 </sc-if>
-<div class="{{boardClass}}">
+<div class="{{boardClass}}" ref="{{boardRef}}">
 <sc-if value="{{noFrames}}">
 <div class="stack se-empty-board">
   <p class="muted">Otwórz projekt lub wybierz sesję z listy.</p>
@@ -218,7 +218,7 @@
 </section>
 </sc-if>
 <sc-if value="{{frame.live}}" hint-placeholder-val="{{true}}">
-<section class="{{frame.classes}}" data-drop="{{frame.drag}}" data-drop-id="{{frame.path}}" data-focus="{{frame.focused}}" data-state="{{frame.status}}" data-stack="{{frame.stack}}" aria-label="{{frame.name}}" style="--se-weight: {{frame.weight}}; --se-stack: {{frame.minHeight}}px" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
+<section class="{{frame.classes}}" data-row="{{frame.path}}" data-drop="{{frame.drag}}" data-drop-id="{{frame.path}}" data-focus="{{frame.focused}}" data-state="{{frame.status}}" data-stack="{{frame.stack}}" aria-label="{{frame.name}}" style="--se-weight: {{frame.weight}}; --se-stack: {{frame.minHeight}}px" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
 <header class="frame-head" data-drag="{{frame.drag}}" data-drag-id="{{frame.path}}" data-drag-name="{{frame.name}}">
 <sc-if value="{{frame.naming}}" hint-placeholder-val="{{false}}">
 <input class="field se-rename" autoFocus="{{true}}" aria-label="Nazwa kafelka" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">

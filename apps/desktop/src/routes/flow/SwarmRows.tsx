@@ -6,7 +6,7 @@ import { useTr } from "@/dc/useTr";
 import { showSwarm, useShownSwarm } from "@/lib/shownSwarm";
 import { treeStatusMeta } from "@/routes/dc/sessions.logic";
 import { useNow } from "./flowData";
-import { DOT } from "./SwarmScene";
+import { DOT, swarmFace } from "./SwarmScene";
 import { useSwarmWords } from "./swarmOpen";
 
 /** Unfolded rows stay unfolded as the screen changes. */
@@ -50,7 +50,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
           <span className="se-face">
             <span className="rj-znak" aria-hidden="true">
               {marks.map((id) => (
-                <AgentAvatar key={id} id={id} size={9} />
+                <AgentAvatar key={id} id={id} size={9} status={row.status} />
               ))}
             </span>
           </span>
@@ -80,7 +80,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
       {open &&
         swarm.agents.map((a) => (
           <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={depth > 0 ? depth + 1 : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
-            <AgentAvatar id={a.agent} size={16} />
+            <AgentAvatar id={a.agent} size={16} state={swarmFace(a)} />
             <span className="cut grow">{a.name}</span>
             <span className="fl-status" data-tone={a.tone}>
               {short(a, words, now)}

@@ -10,6 +10,7 @@ import { alwaysText } from "@/lib/chatModel";
 import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
+import { listMotion } from "@/lib/listMotion";
 import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
@@ -225,6 +226,9 @@ export class Component extends DCLogic {
     this.seq = 1;
     this.toastSeq = 0;
     this.rootEl = null;
+    // The same function each time, or React would take the list away and give it back with every render.
+    this.treeRef = listMotion('.se-proj, .se-work-row, .se-item-row, .se-helper');
+    this.boardRef = listMotion('.frame, .sess', { settle: false });
     this.revealed = null;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
@@ -2076,6 +2080,8 @@ export class Component extends DCLogic {
 
     return {
       screenRef: (el) => { this.rootEl = el; },
+      treeRef: this.treeRef,
+      boardRef: this.boardRef,
       remember: () => {},
       keys: (e) => this.handleKeyDown(e),
       treeKeys: (e) => this.treeKeys(e),

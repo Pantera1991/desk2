@@ -29,7 +29,7 @@
         </div>
       </sc-if>
       <sc-if value="{{t.agentTurn}}">
-        <article class="agent-turn">
+        <article class="{{t.agentTurnClass}}">
           <div class="turn-body">
             <sc-slot value="{{t.parts}}"></sc-slot>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>

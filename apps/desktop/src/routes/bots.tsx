@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
+import { listMotion } from "@/lib/listMotion";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
@@ -505,6 +506,7 @@ export function BotsView() {
   const chatWorking = useMemo(() => botsWorkingInChat(threads), [threads]);
   const { projects, layout, home, agents, accounts, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const notices = useNotices();
+  const [rows] = useState(() => listMotion(".bots-row"));
   const [botMenu, setBotMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** The bot asked about before it is removed, and the bin that asked. */
   const [deleting, setDeleting] = useState<{ id: string; at: "list" | "head"; bin: HTMLElement } | null>(null);
@@ -1201,7 +1203,7 @@ export function BotsView() {
           </div>
         )}
 
-        <div className="bots-list">
+        <div className="bots-list" ref={rows}>
           {hasChatGptDot && dotStatus && (
             <div className="bots-row bots-row--dot" data-active={isDotSelected}>
               <button
@@ -1264,7 +1266,7 @@ export function BotsView() {
             const Sign = bot.triggers.some(isEvent) ? Zap : Clock;
             return (
               <Fragment key={bot.id}>
-              <div className="bots-row" data-active={active} data-unread={dots.has(bot.id) || undefined}
+              <div className="bots-row" data-row={bot.id} data-active={active} data-unread={dots.has(bot.id) || undefined}
                 onContextMenu={(e) => { e.preventDefault(); setBotMenu({ id: bot.id, x: e.clientX, y: e.clientY }); }}
                 onKeyDown={(e) => {
                   if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;

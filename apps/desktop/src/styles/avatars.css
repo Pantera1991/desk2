@@ -1,6 +1,6 @@
 /*
- * Agent and bot avatars. They stand still: the eyes follow the pointer and the mouth follows a voice,
- * nothing else moves (docs/UI.md). The colours come from the tokens of the window themes.
+ * Agent and bot avatars. A face moves only while its agent works, speaks or waits for an answer; at rest it stands,
+ * and only the eyes follow the pointer (docs/UI.md). The colours come from the tokens of the window themes.
  */
 
 .desk-av {
@@ -246,15 +246,60 @@
   border-width: 1px;
 }
 
+/* ── Life ───────────────────────────────────────────────────────────────── */
+/* A mark of a maker moves as a whole, a bot moves its body and its eyes. Only whole layers move, never a path inside
+   the picture, so the graphics card does it alone. `--av-lag` keeps the faces of a list from moving in step. */
 
+.desk-av--brand[data-state="speaking"][data-has-level="true"] .desk-av__brand {
+  transform: scale(calc(1 + var(--av-mouth-level) * 0.14));
+  transition: transform 0.04s ease-out;
+}
 
+/* Works: looks from side to side, like somebody who thinks. */
+.desk-av[data-state="thinking"] .desk-av__brand { animation: avSway var(--m-face-work) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="thinking"] .desk-av__body { animation: avBreathe var(--m-face-work) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="thinking"] .desk-av__eyes { animation: avLook calc(var(--m-face-work) * 2) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
 
+/* Waits for an answer: two small nods and a long pause. */
+.desk-av[data-state="waiting-for-approval"] :is(.desk-av__brand, .desk-av__body) { animation: avNod var(--m-face-wait) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
 
+/* Speaks, but nobody measures the voice. With a level the voice itself moves the face. */
+.desk-av[data-state="speaking"][data-has-level="false"] :is(.desk-av__brand, .desk-av__body) { animation: avTalk var(--m-face-talk) var(--m-ease-sway) infinite; }
 
+/* Has just stopped: one blink, and the face stands. Never when a list opens. */
+.desk-av[data-state="idle"][data-changed] :is(.desk-av__brand, .desk-av__body) { animation: avSettle var(--m-enter) var(--m-ease-out); }
+.desk-av[data-state="idle"][data-changed] .desk-av__eyes { animation: avBlink var(--m-enter) var(--m-ease-sway); }
 
-
-
-
+@keyframes avSway {
+  0%, 100% { transform: none; }
+  25% { transform: rotate(-14deg) scale(1.12); }
+  50% { transform: none; }
+  75% { transform: rotate(14deg) scale(1.12); }
+}
+@keyframes avBreathe {
+  0%, 50%, 100% { transform: none; }
+  25%, 75% { transform: translateY(-4%) scale(1.07); }
+}
+/* `translate` and `scale` add to the `transform` that turns the eyes to the pointer. */
+@keyframes avLook {
+  0%, 8%, 92%, 100% { translate: 0 0; }
+  20%, 42% { translate: 6% -4%; }
+  56%, 80% { translate: -6% -4%; }
+  0%, 47%, 51%, 100% { scale: 1 1; }
+  49% { scale: 1 0.12; }
+}
+@keyframes avNod {
+  0%, 12%, 24%, 100% { transform: none; }
+  6% { transform: translateY(-16%); }
+  18% { transform: translateY(-9%); }
+}
+@keyframes avTalk {
+  0%, 100% { transform: none; }
+  30% { transform: scale(1.07); }
+  60% { transform: scale(0.98); }
+}
+@keyframes avSettle { from { transform: scale(1.05); } }
+@keyframes avBlink { 50% { scale: 1 0.12; } }
 
 @media (prefers-reduced-motion: reduce) {
   .desk-av[data-state="speaking"][data-has-level="true"] .desk-av__mouth {
@@ -263,6 +308,7 @@
 
   .desk-av,
   .desk-av__ring,
+  .desk-av__brand,
   .desk-av__body,
   .desk-av__sheen,
   .desk-av__sheen--alt,
@@ -272,6 +318,7 @@
     transition: none !important;
   }
 
+  .desk-av__brand,
   .desk-av__body,
   .desk-av__ring,
   .desk-av__eyes {
@@ -284,6 +331,7 @@
 }
 
 /* Live audio must not keep transforming a hidden document. */
+.desk-av[data-paused="true"] .desk-av__brand,
 .desk-av[data-paused="true"] .desk-av__body,
 .desk-av[data-paused="true"] .desk-av__ring,
 .desk-av[data-paused="true"] .desk-av__sheen,

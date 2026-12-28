@@ -27,6 +27,8 @@ const syncPageHidden = () => {
 };
 syncPageHidden();
 document.addEventListener("visibilitychange", syncPageHidden);
+// The way back must never be missed, or the whole window would stand still.
+window.addEventListener("focus", syncPageHidden);
 
 // A file dropped where nothing takes it would open in place of the whole app.
 for (const type of ["dragover", "drop"] as const) {

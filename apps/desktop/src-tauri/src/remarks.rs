@@ -232,7 +232,8 @@ impl Remarks {
         remarks
     }
 
-    fn inner(&self) -> MutexGuard<'_, Inner> {
+    /// Not `inner`: the state of Tauri has a method of that name, and it would answer instead.
+    fn hold(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -258,7 +259,7 @@ impl Remarks {
             return Err("Say what the remark is: text is empty".into());
         }
         let marked = picture.and_then(mark);
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         if turn.is_some() && inner.live.as_ref().map(|live| live.turn) != turn {
             return Err(OVER.into());
         }
@@ -296,7 +297,7 @@ impl Remarks {
 
     /// The remarks that wait in this conversation. `session`: found by it too, when the chat has another id now.
     pub fn list(&self, chat: &str, session: Option<&str>) -> Vec<Remark> {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         let session = session.filter(|s| !s.is_empty());
         let live = inner.live.as_ref().map(|live| live.chat.clone());
         if !inner.sets.iter().any(|set| set.chat == chat)
@@ -340,11 +341,11 @@ impl Remarks {
     }
 
     pub fn remove(&self, chat: &str, id: &str) -> Result<bool, String> {
-        self.delete(&mut self.inner(), chat, |r| r.id == id)
+        self.delete(&mut self.hold(), chat, |r| r.id == id)
     }
 
     pub fn remove_last(&self, chat: &str) -> Result<bool, String> {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         let Inner { sets, taken, .. } = &*inner;
         let last = sets.iter().find(|set| set.chat == chat).and_then(|set| set.items.iter().rfind(|r| !taken.contains(&r.id)));
         let Some(id) = last.map(|r| r.id.clone()) else { return Ok(false) };
@@ -355,7 +356,7 @@ impl Remarks {
     /// `copy`: keeps a picture where the agent can open it later.
     pub fn take(&self, chat: &str, copy: impl Fn(&str) -> Result<PathBuf, String>) -> Vec<Taken> {
         let remarks = self.list(chat, None);
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         let mut out = Vec::new();
         for remark in remarks {
             if !inner.taken.insert(remark.id.clone()) {
@@ -370,7 +371,7 @@ impl Remarks {
 
     /// They are in the conversation (`sent`), or go back to the list.
     pub fn settle(&self, chat: &str, ids: &[String], sent: bool) -> Result<(), String> {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         if sent {
             return self.delete(&mut inner, chat, |r| ids.contains(&r.id)).map(|_| ());
         }
@@ -383,7 +384,7 @@ impl Remarks {
     /// The session was closed. A new one with the same name must not get its remarks; the same conversation, opened
     /// again, finds them by its number.
     pub fn detach(&self, chat: &str) -> Result<(), String> {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         // The conversation may go on, but it has no session to write to any more.
         if inner.live.as_ref().is_some_and(|live| live.chat == chat) {
             inner.live = None;
@@ -398,7 +399,7 @@ impl Remarks {
     }
 
     fn begin(&self, chat: &str, sees: bool) -> u64 {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         inner.turns += 1;
         let turn = inner.turns;
         inner.live = Some(Live {
@@ -418,7 +419,7 @@ impl Remarks {
     }
 
     fn end(&self, turn: u64) {
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         if inner.live.as_ref().is_some_and(|live| live.turn == turn) {
             inner.live = None;
         }
@@ -428,7 +429,7 @@ impl Remarks {
     /// `last`: how many times something had been heard when these words came.
     fn due(&self, said: &str, last: Option<u64>) -> Option<(String, Command)> {
         let command = command(said)?;
-        let mut inner = self.inner();
+        let mut inner = self.hold();
         let live = inner.live.as_mut()?;
         if let Some(last) = last {
             // Only what is settled counts, and the same line on the screen again is nothing new.
@@ -459,7 +460,7 @@ pub fn note(app: &AppHandle, chat: &str, text: &str) -> Result<usize, String> {
     app.state::<crate::lock::Lock>().require_unlocked()?;
     let remarks = app.try_state::<Remarks>().ok_or("Remarks are not ready")?;
     let (turn, sees, shot) = {
-        let inner = remarks.inner();
+        let inner = remarks.hold();
         let live = inner.live.as_ref().filter(|live| live.chat == chat).ok_or(OVER)?;
         let fresh = |shot: &&Shot| shot.picture.is_some() && shot.since.elapsed() < FRESH;
         // The last finished sentence: the person may already be saying the next one.
@@ -494,14 +495,14 @@ fn picture(app: &AppHandle) -> Option<Picture> {
 
 /// Whether anybody needs to know when the person speaks.
 pub fn listens(app: &AppHandle) -> bool {
-    app.try_state::<Remarks>().is_some_and(|remarks| remarks.inner().live.is_some())
+    app.try_state::<Remarks>().is_some_and(|remarks| remarks.hold().live.is_some())
 }
 
 /// The person has begun a sentence: the picture of this moment, in memory.
 pub fn speech_began(app: &AppHandle) {
     let Some(remarks) = app.try_state::<Remarks>() else { return };
     let (turn, sentence) = {
-        let mut inner = remarks.inner();
+        let mut inner = remarks.hold();
         let Some(live) = inner.live.as_mut() else { return };
         live.hearing = true;
         live.began = Some(Instant::now());
@@ -520,7 +521,7 @@ pub fn speech_began(app: &AppHandle) {
     let _ = std::thread::Builder::new().name("remark-picture".into()).spawn(move || {
         let Some(taken) = picture(&app) else { return };
         let Some(remarks) = app.try_state::<Remarks>() else { return };
-        let mut inner = remarks.inner();
+        let mut inner = remarks.hold();
         if let Some(shot) = inner
             .live
             .as_mut()
@@ -535,7 +536,7 @@ pub fn speech_began(app: &AppHandle) {
 /// The sentence is over. `words`: false for a cough or a knock.
 pub fn speech_ended(app: &AppHandle, words: bool) {
     let Some(remarks) = app.try_state::<Remarks>() else { return };
-    let mut inner = remarks.inner();
+    let mut inner = remarks.hold();
     let Some(live) = inner.live.as_mut() else { return };
     live.hearing = false;
     live.lasted = live.began.take().map(|at| at.elapsed()).unwrap_or_default();
@@ -565,7 +566,7 @@ fn carry_out(app: &AppHandle, chat: &str, command: Command) {
 pub fn heard(app: &AppHandle, said: &str) {
     let last = {
         let Some(remarks) = app.try_state::<Remarks>() else { return };
-        let mut inner = remarks.inner();
+        let mut inner = remarks.hold();
         let Some(live) = inner.live.as_mut() else { return };
         live.heard += 1;
         live.heard
@@ -590,7 +591,7 @@ pub fn follow(app: &AppHandle, event: &Value) {
     }
     {
         let remarks = app.state::<Remarks>();
-        let mut inner = remarks.inner();
+        let mut inner = remarks.hold();
         if let Some(live) = inner.live.as_mut() {
             live.speaking = event["mode"] == "speaking";
         }
@@ -649,7 +650,7 @@ pub fn remarks_live(app: AppHandle, chat: Option<String>, screen: bool) -> Resul
             unlocked(&app)?;
             remarks.begin(&chat, screen);
         }
-        None => remarks.inner().live = None,
+        None => remarks.hold().live = None,
     }
     Ok(())
 }
@@ -665,7 +666,7 @@ pub fn remarks_heard(app: AppHandle, text: String) -> Result<bool, String> {
 
 /// The words of the local conversation are known exactly, so its small model only says that they are a remark.
 pub fn note_local(app: &AppHandle, said: &str) -> bool {
-    let chat = app.try_state::<Remarks>().and_then(|remarks| remarks.inner().live.as_ref().map(|live| live.chat.clone()));
+    let chat = app.try_state::<Remarks>().and_then(|remarks| remarks.hold().live.as_ref().map(|live| live.chat.clone()));
     chat.is_some_and(|chat| note(app, &chat, said).map_err(|e| eprintln!("remarks: {e}")).is_ok())
 }
 
@@ -764,13 +765,13 @@ mod tests {
         assert!(remarks.due("skreśl to", None).is_none(), "no conversation runs");
         remarks.begin("a", true);
         let say = |lasted: u64| {
-            let mut inner = remarks.inner();
+            let mut inner = remarks.hold();
             let live = inner.live.as_mut().unwrap();
             live.sentence += 1;
             live.lasted = Duration::from_millis(lasted);
         };
         let hear = || {
-            let mut inner = remarks.inner();
+            let mut inner = remarks.hold();
             let live = inner.live.as_mut().unwrap();
             live.heard += 1;
             live.heard

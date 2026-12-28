@@ -9,6 +9,9 @@ import { linesOf, sceneOf, type Box } from "./swarmLayout";
 
 export const DOT: Record<SwarmTone, string> = { work: "dot--accent", done: "dot--emerald", wait: "dot--amber", bad: "dot--rose", idle: "" };
 
+/** What the face of an agent does: it works, or it asks the owner. Waiting for a limit or for another agent is rest. */
+export const swarmFace = (a: SwarmAgent) => (a.tone === "work" ? "thinking" : a.tone === "wait" && a.asks ? "waiting-for-approval" : "idle");
+
 export function SwarmStatus({ tone, text }: { tone: SwarmTone; text: string }) {
   return (
     <span className="fl-status" data-tone={tone}>
@@ -57,7 +60,7 @@ interface CardProps {
 const same = (a: CardProps, b: CardProps) =>
   a.picked === b.picked && a.live === b.live && a.held === b.held && a.busy === b.busy && a.onPick === b.onPick && a.onStop === b.onStop &&
   a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w &&
-  (["name", "agent", "tone", "text", "doing", "limit", "used", "account", "role", "stopped"] as const).every((k) => a.agent[k] === b.agent[k]);
+  (["name", "agent", "tone", "text", "doing", "limit", "used", "account", "role", "stopped", "asks"] as const).every((k) => a.agent[k] === b.agent[k]);
 
 /** The same size for three agents and for twelve. Drawn again only when something on it has changed. */
 const Card = memo(function Card({ agent: a, box, picked, live, held, busy, onPick, onStop }: CardProps) {
@@ -67,7 +70,7 @@ const Card = memo(function Card({ agent: a, box, picked, live, held, busy, onPic
     <div className="rj-karta surface" data-agent={a.id} data-tone={a.tone} data-wybrany={picked} style={{ left: box.x, top: box.y, width: box.w, height: box.h }}>
       <button type="button" className="rj-pick" aria-pressed={picked} aria-label={[a.name, agentName(a.agent), a.text].filter(Boolean).join(", ")} title={a.doing} onClick={() => onPick(a.id)} />
       <span className="rj-gora">
-        <AgentAvatar id={a.agent} size="sm" live={a.tone === "work"} />
+        <AgentAvatar id={a.agent} size="sm" state={live ? swarmFace(a) : "idle"} />
         <span className="rj-nazwa">{a.name}</span>
         {a.tone === "done" ? (
           <span className="rj-ok" aria-hidden="true">

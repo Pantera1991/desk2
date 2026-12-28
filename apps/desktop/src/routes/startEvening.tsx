@@ -191,7 +191,7 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
             <ul className="kd-plan">
               {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
               {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...waiting(n)} />)}
-              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
+              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} live />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
               {starts.map((s) => (
                 <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
                   is="idle" says={fill(tr("start o {time}"), { time: clock(s.at) })} />
@@ -249,7 +249,7 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 }
 
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
-  return <Row face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={r.place} is="work" says={says} />;
+  return <Row face={<AgentAvatar id={r.agent} size={28} live />} name={r.title} place={r.place} is="work" says={says} />;
 }
 
 function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {

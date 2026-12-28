@@ -278,6 +278,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Approval ids present on mount vs newly arrived live with motion active. */
   private seenAskIds = new Set<string>();
   private enteredAskIds = new Set<string>();
+  /** Turns that are here, and those that came one at a time to a conversation already on the screen. */
+  private knownTurnIds: Set<string> | null = null;
+  private newTurnIds = new Set<string>();
   private allSelected = false;
   private selecting = false;
   private pendingSelectAll = false;
@@ -439,6 +442,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.settledLiveTurns.clear();
     this.seenAskIds.clear();
     this.enteredAskIds.clear();
+    this.knownTurnIds = null;
+    this.newTurnIds.clear();
     const pendId = nextProps.thread.chat.pending?.id;
     if (pendId) this.seenAskIds.add(pendId);
     for (const t of nextProps.thread.chat.turns) {
@@ -474,6 +479,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           break;
         }
       }
+    }
+    // A history that loads later brings many turns at once: those are only shown.
+    if (curTurns.length !== this.knownTurnIds?.size) {
+      const known = this.knownTurnIds;
+      const fresh = known ? curTurns.filter((t) => !known.has(t.id)) : [];
+      if (motion && fresh.length <= 2 && fresh.at(-1) === curTurns.at(-1)) for (const t of fresh) this.newTurnIds.add(t.id);
+      this.knownTurnIds = new Set(curTurns.map((t) => t.id));
     }
     // Track live running -> finished turns so end meta actions settle smoothly once.
     for (const t of curTurns) {
@@ -1194,6 +1206,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const metaEnter = this.settledLiveTurns.has(t.id);
     return {
       key: t.id,
+      agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
       model: turnModel,
@@ -1361,7 +1374,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 key: t.id,
                 user: true,
                 agentTurn: false,
-                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
+                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
                 at: t.at,
                 text: t.text,
                 hasText: !!t.text,

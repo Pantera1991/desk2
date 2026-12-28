@@ -307,7 +307,7 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("animates only locally sent messages, handles first-frame approval with focus recovery, and shows one moving mark for a working agent", async () => {
+  it("animates only new messages, handles first-frame approval with focus recovery, and shows a living face and one mark for a working agent", async () => {
     const makeThread = (turns: Thread["chat"]["turns"], extra: Partial<Thread["chat"]> = {}): Thread => ({
       meta: {
         id: "t-partb",
@@ -374,9 +374,9 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
         );
       });
 
-    // 1. Old conversation opens with zero send animations.
+    // 1. Old conversation opens with zero entrances.
     await renderPane();
-    expect(host.querySelectorAll(".user-turn.is-sent")).toHaveLength(0);
+    expect(host.querySelectorAll(".is-sent, .is-new")).toHaveLength(0);
 
     // 2. Typing and sending locally marks ONLY the locally sent bubble with `.is-sent`.
     const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -392,13 +392,14 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     expect(sentBubbles).toHaveLength(1);
     expect(sentBubbles[0]?.textContent).toContain("Nowa lokalna");
 
-    // 3. A message arriving from outside (e.g. phone/other session) does NOT get `.is-sent`.
+    // 3. A message arriving from outside (e.g. phone/other session) does NOT get `.is-sent`: it does not rise from the field.
     thread = makeThread([
       ...thread.chat.turns,
       { id: "u-phone", role: "user", text: "Z telefonu", attachments: [], at: 3000 },
     ]);
     await renderPane();
     expect(host.querySelectorAll(".user-turn.is-sent")).toHaveLength(1);
+    expect([...host.querySelectorAll(".user-turn.is-new")].map((el) => el.textContent)).toEqual([expect.stringContaining("Z telefonu")]);
 
     // 4. Approval bar enters and its button works on frame 1, collapsing to 1 line and returning focus to composer.
     thread = makeThread(
@@ -423,7 +424,7 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     expect(host.querySelector(".approve-bar")).toBeNull();
     expect(host.querySelector(".approve-done")).not.toBeNull();
 
-    // 5. One mark moves, however many steps are running.
+    // 5. The face works and one mark moves beside it, however many steps are running.
     const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];
     await act(async () =>
       root.render(
@@ -434,6 +435,7 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
       ),
     );
     expect(host.querySelectorAll(".typing")).toHaveLength(1);
+    expect(host.querySelectorAll('.desk-av[data-state="thinking"]')).toHaveLength(1);
   });
 
   it("answers QuestionBar on the first frame without waiting and restores focus on reject, and animates only newly added QueueBar items", async () => {

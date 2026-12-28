@@ -9,7 +9,7 @@ import { routingApi } from "@/lib/routing";
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
-vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout: { statusBar: true }, states: [] }) }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout: { statusBar: true }, states: [], sessions: [] }) }));
 vi.mock("@/state/wake", () => ({ WakeChip: () => null }));
 vi.mock("./thermalStatus", () => ({ useThermal: () => ({ data: null }), useThermalNews: () => {} }));
 vi.mock("./workStatus", () => ({ useWork: () => ({ data: null }) }));

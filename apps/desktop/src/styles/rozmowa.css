@@ -63,6 +63,9 @@
 .dc-talk .user-turn { align-items:flex-end; gap:4px }
 .dc-talk .user-turn.is-sent { animation:dcSendIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes dcSendIn { from { opacity:0; transform:translateY(16px) } to { opacity:1; transform:none } }
+/* Written somewhere else (the phone, another session), and the first line of a new answer. Its steps come in by themselves. */
+.dc-talk .user-turn.is-new { animation:dcCardIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) }
+.dc-talk .agent-turn.is-new .work-line { animation:dcEndIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) }
 .dc-talk .agent-turn { display:flex; flex-direction:column; gap:var(--space-1); min-width:0 }
 /* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
 .dc-talk .turn-body { display:flex; flex-direction:column; gap:var(--space-2); margin-left:0; padding:0 0 0 calc(var(--space-3) + 1px); border-left:0 }
@@ -517,7 +520,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dc-talk .live-bars i,
-  .dc-talk .user-turn.is-sent,
+  .dc-talk .user-turn:is(.is-sent, .is-new),
+  .dc-talk .agent-turn.is-new .work-line,
   .dc-talk .msg-actions.is-agent.is-enter,
   .dc-talk .approve-bar.is-enter,
   .dc-talk .approve-done {

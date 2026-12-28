@@ -58,12 +58,20 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
 - Czasy: 140 ms naciśnięcie i najechanie, 200 ms menu, 240 ms okno i nowa karta.
 - Rusza się tylko `transform`, `scale`, `translate` i `opacity`. Nigdy `transition: all`.
 - Menu wychodzi z przycisku, który je otworzył. Róg bierze się ze stylu `right:` i `bottom:` menu; gdy miejsce ustawia klasa, dopisz ją przy `--from` w `kit-coss.css`. Okno pojawia się na środku.
-- Bez animacji: przełączanie ekranów, wchodzenie list i kart przy otwarciu ekranu, szukanie, paleta, wszystko, co uruchamia klawiatura.
-- **Nic nie porusza się samo z siebie poza jednym znakiem: `.typing` przy słowach agenta, który właśnie pisze.** Wyjątki:
-  - krótkie wczytywanie: ikona z klasą `.is-loading-icon`. Praca agenta to nie wczytywanie,
-  - głos, gdy ktoś mówi albo Desk słucha,
-  - dzwonienie, dopóki nikt nie odbierze.
-- `prefers-reduced-motion`: znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
+- **Rusza się ten, kto coś robi. W spoczynku nic nie rusza się w pętli** (właściciel 28.12.2026: „żywe buźki i płynne wejścia”). W pętli wolno ruszać się tylko:
+  - buźce agenta (`AgentAvatar`), i to różnie: gdy pracuje, rozgląda się; gdy czeka na odpowiedź, kiwa dwa razy i robi długą przerwę; gdy mówi, porusza się w rytm głosu. Po pracy mruga raz i stoi. Kto pokazuje buźkę agenta, który może pracować, podaje jej stan (`state`, `status`, `live`, `waitingForApproval`). Buźka autora, konta albo modelu na liście wyboru stoi, tak samo buźka agenta, który czeka na limit albo na innego agenta,
+  - kółku stanu (`.se-state`): „pracuje” kręci się (1,1 s), „pracuje w tle” kręci się wolniej (2,6 s), tak samo kółko trwającego kroku w odpowiedzi. To jest informacja, nie ozdoba: nie usuwać przy porządkach. Czeka, gotowe i błąd stoją i mają inny kształt,
+  - znakowi `.typing` przy słowach agenta, który właśnie pisze,
+  - krótkiemu wczytywaniu: ikona z klasą `.is-loading-icon`. Praca agenta to nie wczytywanie,
+  - głosowi, gdy ktoś mówi albo Desk słucha, i dzwonieniu, dopóki nikt nie odbierze.
+- Nie wracają: pulsujące kropki, połysk na napisach, świecące ramki, iskry.
+- **To, co przychodzi, wchodzi raz, krótko (najwyżej 240 ms), i niczego nie wstrzymuje:**
+  - ekran wchodzi w całości (`.scr` w `styles/motion.css`). To, co na nim jest, nie wchodzi już osobno: jedno wejście na pojemnik, bez kaskady,
+  - nowy wiersz albo karta na liście, która już jest na ekranie, a także zwijanie i rozwijanie drzewa: `listMotion` z `lib/listMotion.ts` jako `ref` listy, a na wierszu `data-row`. Pierwsze pokazanie listy, szukanie i lista podmieniona na inną nie ruszają się,
+  - nowa wiadomość w otwartej rozmowie. Historia tylko się pokazuje.
+- Bez animacji: szukanie, paleta, pisanie, przewijanie.
+- W ukrytym oknie wszystko stoi (`data-page-hidden` w `main.tsx`).
+- `prefers-reduced-motion`: buźki stoją, znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
 
 ## Podpowiedzi
 
