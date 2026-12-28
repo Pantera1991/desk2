@@ -51,6 +51,7 @@ use x11rb::{
             BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
             MOTION_NOTIFY_EVENT,
         },
+        screensaver::ConnectionExt as _,
         xtest::{self, ConnectionExt as _},
     },
     rust_connection::RustConnection,
@@ -68,6 +69,16 @@ const ARRIVED: Duration = Duration::from_millis(40);
 const HELD: Duration = Duration::from_millis(30);
 const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
 const MOVES_ON: Duration = Duration::from_millis(150);
+/// For one program among all, and for one control among those of a window.
+const ONE_PROGRAM: Duration = Duration::from_millis(400);
+const ONE_CONTROL: Duration = Duration::from_millis(300);
+const FIND: Duration = Duration::from_millis(1500);
+const FOCUS_LIMIT: Duration = Duration::from_millis(1500);
+const PRESS_LIMIT: Duration = Duration::from_millis(2000);
+const STATUS_LIMIT: Duration = Duration::from_millis(1500);
+const NOT_TOLD: f64 = 1e9;
+/// The person answers a question of the portal.
+const PORTAL_LIMIT: Duration = Duration::from_secs(90);
 
 // Linux evdev mouse button codes expected by RemoteDesktop.NotifyPointerButton.
 const BTN_LEFT: i32 = 0x110;
@@ -685,6 +696,12 @@ mod x11 {
             || reply.mask.contains(KeyButMask::BUTTON2)
             || reply.mask.contains(KeyButMask::BUTTON3);
         Ok((f64::from(reply.root_x), f64::from(reply.root_y), held))
+    }
+
+    /// Since the last input of anyone; what Desk sends counts too. None when the server does not tell.
+    pub(super) fn idle_ms() -> Option<u32> {
+        let (conn, root, _) = connect().ok()?;
+        Some(conn.screensaver_query_info(root).ok()?.reply().ok()?.ms_since_user_input)
     }
 
     fn warp(conn: &RustConnection, root: xproto::Window, to: (f64, f64)) -> Result<(), String> {
@@ -1487,12 +1504,14 @@ impl ScreenPlatform for LinuxPlatform {
         match current_session() {
             LinuxSession::X11 => {
                 let (x, y, held) = x11::cursor_pos()?;
+                // Zero would mean that the person has just touched something, all the time. Unknown: only the pointer tells.
+                let idle = x11::idle_ms().map_or(NOT_TOLD, |ms| f64::from(ms) / 1000.0);
                 Ok(Activity {
                     x,
                     y,
-                    key_idle_secs: 0.0,
-                    click_idle_secs: 0.0,
-                    scroll_idle_secs: 0.0,
+                    key_idle_secs: idle,
+                    click_idle_secs: idle,
+                    scroll_idle_secs: idle,
                     held,
                 })
             }
@@ -1502,6 +1521,9 @@ impl ScreenPlatform for LinuxPlatform {
     }
 
     fn idle_secs(&self) -> u64 {
-        0
+        if current_session() != LinuxSession::X11 {
+            return 0;
+        }
+        x11::idle_ms().map_or(0, |ms| u64::from(ms) / 1000)
     }
 }
