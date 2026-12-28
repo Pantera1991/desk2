@@ -636,11 +636,13 @@ export class CallEngine {
   }
 
   toggleScreenVision(): void {
-    this.dispatch({ type: "toggle_screen_vision" });
+    this.setScreenVision(!this.state.screenVision);
   }
 
   setScreenVision(enabled: boolean): void {
     this.dispatch({ type: "set_screen_vision", enabled });
+    // The core takes the pictures of remarks by itself, so it has to know too.
+    if (this.notesFor) void this.backend.remarks?.live(this.notesFor, enabled).catch((e) => this.reportError(e));
   }
 
   setInline(inline: boolean): void {

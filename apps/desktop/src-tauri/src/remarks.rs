@@ -20,6 +20,7 @@ use tauri::{AppHandle, Manager};
 
 /// The conversation is for talking about a screen, not for dictating a book.
 const MOST: usize = 60;
+const OVER: &str = "This conversation is over";
 const LONGEST: usize = 1000;
 const LONGEST_TITLE: usize = 120;
 /// Sentences whose picture waits: the assistant may need a moment, and the person already says the next thing.
@@ -249,14 +250,18 @@ impl Remarks {
         crate::front::storage::write_atomic_private(&self.dir.join("remarks.json"), &bytes)
     }
 
-    /// Keeps a remark for `chat`. Returns how many there are now.
-    pub fn add(&self, chat: &str, text: &str, at: i64, picture: Option<&Picture>) -> Result<usize, String> {
+    /// Keeps a remark for `chat`. Returns how many there are now. `turn`: only while that conversation still runs, so
+    /// that nothing comes back to a session that was closed meanwhile.
+    pub fn add(&self, chat: &str, text: &str, at: i64, picture: Option<&Picture>, turn: Option<u64>) -> Result<usize, String> {
         let text = line(text, LONGEST);
         if text.is_empty() {
             return Err("Say what the remark is: text is empty".into());
         }
         let marked = picture.and_then(mark);
         let mut inner = self.inner();
+        if turn.is_some() && inner.live.as_ref().map(|live| live.turn) != turn {
+            return Err(OVER.into());
+        }
         let known = inner.sets.iter().find(|set| set.chat == chat).map_or(0, |set| set.items.len());
         if known >= MOST {
             return Err(format!("There are already {MOST} remarks. The person has to send them first."));
@@ -379,6 +384,10 @@ impl Remarks {
     /// again, finds them by its number.
     pub fn detach(&self, chat: &str) -> Result<(), String> {
         let mut inner = self.inner();
+        // The conversation may go on, but it has no session to write to any more.
+        if inner.live.as_ref().is_some_and(|live| live.chat == chat) {
+            inner.live = None;
+        }
         if inner.sets.iter().any(|set| set.chat == chat && set.session.is_empty()) {
             return self.delete(&mut inner, chat, |_| true).map(|_| ());
         }
@@ -449,9 +458,9 @@ fn changed(app: &AppHandle, chat: &str) {
 pub fn note(app: &AppHandle, chat: &str, text: &str) -> Result<usize, String> {
     app.state::<crate::lock::Lock>().require_unlocked()?;
     let remarks = app.try_state::<Remarks>().ok_or("Remarks are not ready")?;
-    let (sees, shot) = {
+    let (turn, sees, shot) = {
         let inner = remarks.inner();
-        let live = inner.live.as_ref().filter(|live| live.chat == chat).ok_or("This conversation is over")?;
+        let live = inner.live.as_ref().filter(|live| live.chat == chat).ok_or(OVER)?;
         let fresh = |shot: &&Shot| shot.picture.is_some() && shot.since.elapsed() < FRESH;
         // The last finished sentence: the person may already be saying the next one.
         let id = live
@@ -467,13 +476,13 @@ pub fn note(app: &AppHandle, chat: &str, text: &str) -> Result<usize, String> {
             let p = shot.picture.as_ref()?;
             Some((shot.at, Picture { jpeg: p.jpeg.clone(), app: p.app.clone(), window: p.window.clone(), pointer: p.pointer }))
         });
-        (live.sees, shot)
+        (live.turn, live.sees, shot)
     };
     let (at, picture) = match shot {
         Some((at, picture)) => (at, Some(picture)),
         None => (now_ms(), sees.then(|| picture(app)).flatten()),
     };
-    let count = remarks.add(chat, text, at, picture.as_ref())?;
+    let count = remarks.add(chat, text, at, picture.as_ref(), Some(turn))?;
     changed(app, chat);
     Ok(count)
 }
@@ -630,7 +639,8 @@ pub fn remarks_detach(app: AppHandle, chat: String) -> Result<(), String> {
     app.state::<Remarks>().detach(&chat)
 }
 
-/// The local conversation runs in the window, so the window says when it begins (`chat`) and ends.
+/// The local conversation runs in the window, so the window says when it begins (`chat`) and ends. Said again when the
+/// person switches the screen on or off: the pictures that waited are gone then.
 #[tauri::command(async)]
 pub fn remarks_live(app: AppHandle, chat: Option<String>, screen: bool) -> Result<(), String> {
     let remarks = app.state::<Remarks>();
@@ -682,9 +692,9 @@ mod tests {
     fn remarks_outlive_a_restart_and_stay_with_their_own_conversation() {
         let dir = tempfile::tempdir().unwrap();
         let remarks = Remarks::load(dir.path());
-        assert_eq!(remarks.add("seschat:a", "To jest za małe", now_ms(), Some(&shot())), Ok(1));
-        assert_eq!(remarks.add("seschat:a", "Tu się rozjechało", now_ms(), None), Ok(2));
-        assert_eq!(remarks.add("seschat:b", "Inna sesja", now_ms(), Some(&shot())), Ok(1));
+        assert_eq!(remarks.add("seschat:a", "To jest za małe", now_ms(), Some(&shot()), None), Ok(1));
+        assert_eq!(remarks.add("seschat:a", "Tu się rozjechało", now_ms(), None, None), Ok(2));
+        assert_eq!(remarks.add("seschat:b", "Inna sesja", now_ms(), Some(&shot()), None), Ok(1));
         assert_eq!(remarks.list("seschat:a", Some("num-a")).len(), 2);
 
         let again = Remarks::load(dir.path());
@@ -693,9 +703,11 @@ mod tests {
         assert_eq!((kept[0].app.as_str(), kept[0].window.as_str(), kept[0].picture), ("Safari", "Sklep Krzesła", true));
         assert_eq!(words(&again.list("seschat:b", None)), ["Inna sesja"]);
 
+        let turn = again.begin("seschat:a", true);
         // Closed: a new session of that name gets nothing, the same conversation gets them back under a new id.
         again.detach("seschat:a").unwrap();
         assert!(again.list("seschat:a", Some("num-new")).is_empty());
+        assert_eq!(again.add("seschat:a", "Za późno", now_ms(), None, Some(turn)), Err(OVER.into()));
         assert_eq!(again.list("loose-7", Some("num-a")).len(), 2);
     }
 
@@ -704,7 +716,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let remarks = Remarks::load(dir.path());
         for text in ["raz", "dwa", "trzy"] {
-            remarks.add("a", text, 1, Some(&shot())).unwrap();
+            remarks.add("a", text, 1, Some(&shot()), None).unwrap();
         }
         let first = remarks.list("a", None)[0].id.clone();
         assert_eq!(remarks.remove("b", &first), Ok(false), "another conversation cannot delete it");
@@ -718,8 +730,8 @@ mod tests {
     fn remarks_are_given_out_once_and_come_back_when_they_were_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let remarks = Remarks::load(dir.path());
-        remarks.add("a", "raz", now_ms(), Some(&shot())).unwrap();
-        remarks.add("a", "dwa", now_ms(), None).unwrap();
+        remarks.add("a", "raz", now_ms(), Some(&shot()), None).unwrap();
+        remarks.add("a", "dwa", now_ms(), None, None).unwrap();
         let ids = |taken: &[Taken]| taken.iter().map(|t| t.remark.id.clone()).collect::<Vec<_>>();
         let take = || remarks.take("a", |_| Ok(PathBuf::from("/copy.jpg")));
 
@@ -727,7 +739,7 @@ mod tests {
         assert_eq!((taken.len(), taken[0].image.is_some(), taken[1].image.is_some()), (2, true, false));
         assert!(take().is_empty() && remarks.list("a", None).is_empty());
         // Said while the others are on their way: it stays.
-        remarks.add("a", "trzy", now_ms(), None).unwrap();
+        remarks.add("a", "trzy", now_ms(), None, None).unwrap();
         assert_eq!(Remarks::load(dir.path()).list("a", None).len(), 3, "a crash before the message was there loses nothing");
 
         remarks.settle("a", &ids(&taken), false).unwrap();
