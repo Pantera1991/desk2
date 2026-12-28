@@ -175,7 +175,7 @@ fn local_mark(pid: i32, window: Option<&Node>, node: &Node, role: &str, names: &
 pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessment {
     let (x, y) = at;
     let until = Instant::now() + Duration::from_millis(900);
-    let mut chain = Vec::new();
+    let mut chain: Vec<Under> = Vec::new();
     let mut hit = Vec::new();
     let mut window = None;
     let mut next = app_of(pid).and_then(|app| app.at(x, y));
