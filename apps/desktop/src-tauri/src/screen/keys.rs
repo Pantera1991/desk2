@@ -95,6 +95,25 @@ pub fn password_field(focus: Focus, secure: SecureInput) -> bool {
     }
 }
 
+/// An agent writes combinations as on a Mac. On a PC ⌘ is Ctrl; the Windows key would lock the screen or open "Run".
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn for_pc(mods: Modifiers) -> Modifiers {
+    Modifiers { ctrl: mods.ctrl || mods.cmd, cmd: false, ..mods }
+}
+
+/// Outside macOS Escape is a global shortcut of Desk while it works: the key would come back as the person's stop.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn refuse_stop_key(name: &str) -> Result<(), String> {
+    if !matches!(name, "escape" | "esc") {
+        return Ok(());
+    }
+    Err(tr!(
+        "Klawisz Esc zatrzymuje tu Deska, więc Desk go nie naciska. Zamknij to przyciskiem.",
+        "Here the Esc key stops Desk, so Desk does not press it. Close this with a button."
+    )
+    .into())
+}
+
 /// Windows and Linux have no switch like the secure keyboard of macOS that would tell of a password nobody has named, so
 /// where the keys go must be known.
 #[cfg_attr(target_os = "macos", allow(dead_code))]

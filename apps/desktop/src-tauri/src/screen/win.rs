@@ -50,10 +50,10 @@ use windows::Win32::{
         },
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
-            KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_ABSOLUTE,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_ABSOLUTE,
             MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
             MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput, VIRTUAL_KEY,
-            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON,
+            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON,
         },
         WindowsAndMessaging::{
             EnumChildWindows, GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
@@ -758,7 +758,8 @@ impl ScreenPlatform for WindowsPlatform {
             still_there(meant, agreed, receiver_at(at)?)?;
             send_inputs(&[mouse_input(dx, dy, base | down_flag)])?;
             sleep(HELD);
-            send_inputs(&[mouse_input(dx, dy, base | up_flag)])?;
+            let up = mouse_input(dx, dy, base | up_flag);
+            send_inputs(&[up]).or_else(|_| send_inputs(&[up]))?;
             sleep(BETWEEN_CLICKS);
         }
         Ok(())
@@ -882,7 +883,9 @@ impl ScreenPlatform for WindowsPlatform {
 
     fn press_key(&self, combo: &str, check: Check) -> Result<(), String> {
         let (code, mods) = keys::parse_combo(combo)?;
+        let mods = keys::for_pc(mods);
         let name = keys::key_name(combo);
+        keys::refuse_stop_key(&name)?;
         let vk = win_vk(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
         let (hwnd, pid) = foreground_window()?;
         check()?;
@@ -894,7 +897,7 @@ impl ScreenPlatform for WindowsPlatform {
             )
             .into());
         }
-        let writes_paste = (mods.ctrl || mods.cmd) && name == "v";
+        let writes_paste = mods.ctrl && name == "v";
         if keys::writes(code, mods) || writes_paste {
             keys::refuse_unless_field(focus())?;
         }
@@ -908,19 +911,22 @@ impl ScreenPlatform for WindowsPlatform {
         if mods.alt {
             mod_keys.push(VK_LMENU);
         }
-        if mods.cmd {
-            mod_keys.push(VK_LWIN);
-        }
         let mut seq = Vec::with_capacity(mod_keys.len() * 2 + 2);
         for &m in &mod_keys {
             seq.push(key_input(m, 0, Default::default()));
         }
-        seq.push(key_input(VIRTUAL_KEY(vk), 0, Default::default()));
-        seq.push(key_input(VIRTUAL_KEY(vk), 0, KEYEVENTF_KEYUP));
-        for &m in mod_keys.iter().rev() {
-            seq.push(key_input(m, 0, KEYEVENTF_KEYUP));
+        // Arrows, Home, End, Page Up, Page Down and Delete: without the mark they are the keys of the number pad.
+        let extended = if matches!(vk, 0x21..=0x28 | 0x2E) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+        seq.push(key_input(VIRTUAL_KEY(vk), 0, extended));
+        seq.push(key_input(VIRTUAL_KEY(vk), 0, extended | KEYEVENTF_KEYUP));
+        let ups: Vec<INPUT> = mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)).collect();
+        seq.extend(&ups);
+        let sent = send_inputs(&seq);
+        if sent.is_err() {
+            // Only a part may have gone out: no modifier may stay pressed.
+            let _ = send_inputs(&ups);
         }
-        send_inputs(&seq)
+        sent
     }
 
     fn desk_is_frontmost(&self) -> bool {
