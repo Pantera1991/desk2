@@ -6,14 +6,19 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// The blocks in which the voice from the phone is looked at, 64 ms each.
-const N: usize = 1024;
-type Block = [f32; N];
+pub(crate) const N: usize = 1024;
+pub(crate) type Block = [f32; N];
+
+/// The way to the phone and what it keeps in its buffer.
+pub(crate) const PLAYBACK_DELAY: Duration = Duration::from_millis(200);
+/// After its last word Desk can still come back from the phone.
+pub(crate) const ECHO_TAIL: Duration = Duration::from_millis(250);
 
 /// Quieter than this is nobody.
 const LEAST: f32 = 0.005;
 /// Someone talks when so many of the last blocks (64 ms each) are loud. Between syllables a voice is quiet for a moment,
 /// and a knock is over sooner.
-pub(super) const LOUD: usize = 3;
+pub(crate) const LOUD: usize = 3;
 const OF: usize = 5;
 /// The first half a second of Desk in a call tells how much of it comes back.
 const GRACE: u32 = 8;
@@ -51,8 +56,8 @@ fn loudness(samples: &[f32]) -> f32 {
 
 /// How loud Desk was on the phone lately, in pieces of 20 ms: when each one ends, how long it is and its loudness. Two
 /// seconds are enough, with what was sent ahead.
-#[derive(Default)]
-pub(super) struct Played(VecDeque<(Instant, Duration, f32)>);
+#[derive(Default, Debug)]
+pub(crate) struct Played(VecDeque<(Instant, Duration, f32)>);
 
 const PIECES: usize = 128;
 
@@ -103,14 +108,16 @@ fn alike(a: &[f32], b: &[f32]) -> f32 {
 
 /// Someone began to talk.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Found {
+pub(crate) struct Found {
     /// How much it is like Desk's own voice, whatever the delay: an echo mostly 0.85 and more, a person 0.5 to 0.8.
     pub alike: f32,
+    /// Milliseconds from the first loud block of this utterance to detection.
+    pub lead_ms: u32,
     level: f32,
     needed: f32,
 }
 
-pub(super) struct CutIn {
+pub(crate) struct CutIn {
     kept: VecDeque<Block>,
     /// How loud each of them was next to what was needed. Above 1 it was loud.
     loud: VecDeque<f32>,
@@ -156,6 +163,20 @@ impl CutIn {
     /// A block while Desk does not talk. Only the noise around is of interest.
     pub fn quiet(&mut self, block: &Block) {
         self.measure(block);
+    }
+
+    /// A block while Desk is tentatively hushed: updates room noise and reports whether
+    /// someone clearly above the room noise is still talking.
+    pub fn continues(&mut self, block: &Block) -> bool {
+        let level = self.measure(block);
+        self.around *= 0.99;
+        let noise = if self.levels.len() < NOISE_BLOCKS / 2 {
+            0.0
+        } else {
+            self.levels.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let needed = LEAST.max(noise * OVER_NOISE).max(self.around * OVER_ECHO);
+        level > needed
     }
 
     /// A block while Desk talks, or while its voice may still come back.
@@ -210,8 +231,19 @@ impl CutIn {
         if level <= needed || is_echo || self.measured < GRACE || self.loud.iter().rev().take(OF).filter(|loud| **loud > 1.0).count() < LOUD {
             return None;
         }
+        let span = self
+            .loud
+            .iter()
+            .rev()
+            .take(OF)
+            .enumerate()
+            .filter(|(_, loud)| **loud > 1.0)
+            .map(|(back, _)| back + 1)
+            .max()
+            .unwrap_or(LOUD);
+        let lead_ms = (span as u32) * (N as u32 * 1000 / 16_000);
         self.suspect = share;
-        Some(Found { alike: anywhere, level, needed })
+        Some(Found { alike: anywhere, lead_ms, level, needed })
     }
 
     /// The loudest moment of Desk that can be in the last block.
@@ -281,7 +313,7 @@ impl std::fmt::Display for Found {
 const _: () = assert!(N % STEP == 0);
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const RATE: usize = 16_000;
