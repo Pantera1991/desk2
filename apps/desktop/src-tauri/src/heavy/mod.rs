@@ -19,20 +19,22 @@ mod queue;
 pub mod shared;
 
 use classify::Verdict;
-use compilers::Compilers;
+use compilers::{Compilers, Goal as CompilerGoal};
 use gate::Gate;
 use pace::{Pace, Signs};
 use queue::Queue;
 pub use queue::Reason;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 /// "I need the power" ends by itself after this long.
 pub const POWER: Duration = Duration::from_secs(3600);
+/// Environment variable that caps parallel Vitest worker processes for agent sessions.
+pub const VITEST_MAX_WORKERS: &str = "VITEST_MAX_WORKERS";
 /// A look at the processes serves for so long.
 const FRESH: Duration = Duration::from_millis(1500);
 const PULSE: Duration = Duration::from_secs(5);
@@ -119,6 +121,56 @@ impl Smooth {
     }
 }
 
+/// Parallel Vitest worker limit for agents launched by Desk, derived from Options → Smooth work (`smooth.tests`).
+/// Returns `None` when Smooth work is turned off. Default (`balanced`, `tests = 2`): 3 on >= 12 cores, 2 otherwise.
+pub fn vitest_max_workers(smooth: &Smooth, cores: u32) -> Option<u32> {
+    let smooth = smooth.clone().normalized();
+    if !smooth.on {
+        return None;
+    }
+    let cores = cores.max(1);
+    let base = if cores >= 12 { 3 } else { 2 };
+    let tests = smooth.limits().tests;
+    let cap = (cores / 2).max(base);
+    let workers = match tests {
+        1 => (base - 1).max(1),
+        2 => base,
+        n => ((base * n) / 2).clamp(base, cap),
+    };
+    Some(workers.min(cores))
+}
+
+fn vitest_env_with(
+    smooth: &Smooth,
+    cores: u32,
+    os_value: Option<&std::ffi::OsStr>,
+    existing: &[(&str, &str)],
+) -> Option<(&'static str, String)> {
+    if os_value.is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    if existing.iter().any(|(k, v)| *k == VITEST_MAX_WORKERS && !v.is_empty()) {
+        return None;
+    }
+    vitest_max_workers(smooth, cores).map(|n| (VITEST_MAX_WORKERS, n.to_string()))
+}
+
+/// Returns `("VITEST_MAX_WORKERS", value)` for an agent's environment when Smooth work is on
+/// and the variable is not already set in the OS environment or `existing`.
+pub fn vitest_env<K: AsRef<str>, V: AsRef<str>>(smooth: &Smooth, existing: &[(K, V)]) -> Option<(&'static str, String)> {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+    let os_value = std::env::var_os(VITEST_MAX_WORKERS);
+    let pairs: Vec<(&str, &str)> = existing.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).collect();
+    vitest_env_with(smooth, cores, os_value.as_deref(), &pairs)
+}
+
+/// Applies `VITEST_MAX_WORKERS` to an agent `Command` when Smooth work is on and it is not already set.
+pub fn apply_vitest_env<K: AsRef<str>, V: AsRef<str>>(cmd: &mut std::process::Command, smooth: &Smooth, existing: &[(K, V)]) {
+    if let Some((key, value)) = vitest_env(smooth, existing) {
+        cmd.env(key, value);
+    }
+}
+
 /// Heavy work that runs in a tile or a chat.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Task {
@@ -126,6 +178,9 @@ pub struct Task {
     /// The tile or the chat, as in cpu.rs.
     pub owner: String,
     pub secs: u64,
+    /// Canonical main project root (shared across git worktrees), used internally to serialize full test runs per project.
+    #[serde(skip)]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -213,8 +268,39 @@ fn is_compiler(p: &Proc) -> bool {
     p.args.first().is_some_and(|a| matches!(classify::program(a).as_str(), "rustc" | "clippy-driver" | "rustdoc")) && p.args.iter().any(|a| a == "--crate-name")
 }
 
+/// Canonical project root for a working directory: git worktrees resolve to their shared main repository root
+/// so two sessions on different worktrees of the same project count as the same project.
+fn resolve_project_root(cwd: &Path) -> String {
+    if let Ok(common) = crate::orchestrator::git(cwd, &["rev-parse", "--git-common-dir"]) {
+        let common = common.trim();
+        if !common.is_empty() {
+            let git_dir = cwd.join(common);
+            let canonical = git_dir.canonicalize().unwrap_or(git_dir);
+            if let Some(root) = canonical.parent() {
+                return root.to_string_lossy().into_owned();
+            }
+        }
+    }
+    cwd.canonicalize()
+        .unwrap_or_else(|_| cwd.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn project_cached(cache: &mut HashMap<PathBuf, String>, cwd: &Path) -> String {
+    if let Some(found) = cache.get(cwd) {
+        return found.clone();
+    }
+    if cache.len() >= 256 {
+        cache.clear();
+    }
+    let root = resolve_project_root(cwd);
+    cache.insert(cwd.to_path_buf(), root.clone());
+    root
+}
+
 /// The heavy work under each root. What such work starts itself (`pnpm test` starts vitest) belongs to it.
-fn tasks(roots: &[(String, u32)], table: &[Proc]) -> Vec<Task> {
+fn tasks(roots: &[(String, u32)], table: &[Proc], mut project_for_pid: impl FnMut(u32) -> Option<String>) -> Vec<Task> {
     let by_pid: HashMap<u32, &Proc> = table.iter().map(|p| (p.pid, p)).collect();
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for p in table {
@@ -244,13 +330,83 @@ fn tasks(roots: &[(String, u32)], table: &[Proc]) -> Vec<Task> {
             None => None,
         };
         match kind {
-            Some(kind) => found.push(Task { kind, owner: owner.into(), secs: p.secs }),
+            Some(kind) => {
+                let project = (kind == Kind::Test).then(|| project_for_pid(pid)).flatten();
+                found.push(Task { kind, owner: owner.into(), secs: p.secs, project });
+            }
             None => stack.extend(children.get(&pid).into_iter().flatten().map(|c| (owner, *c))),
         }
     }
     found.sort_by_key(|t| std::cmp::Reverse(t.secs));
     found
 }
+
+/// Build, test (including targeted single-file tests) and compiler processes under Desk's sessions,
+/// together with all their descendants (such as vitest workers), excluding session roots and Desk itself.
+fn work_pids(roots: &[(String, u32)], table: &[Proc]) -> Vec<u32> {
+    let me = std::process::id();
+    let root_pids: HashSet<u32> = roots.iter().map(|(_, pid)| *pid).collect();
+    let by_pid: HashMap<u32, &Proc> = table.iter().map(|p| (p.pid, p)).collect();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for p in table {
+        if p.pid != p.parent {
+            children.entry(p.parent).or_default().push(p.pid);
+        }
+    }
+    let compiles = |pid: u32| {
+        let (mut stack, mut seen) = (vec![pid], HashSet::new());
+        while let Some(pid) = stack.pop() {
+            if seen.insert(pid) {
+                if by_pid.get(&pid).is_some_and(|p| is_compiler(p)) {
+                    return true;
+                }
+                stack.extend(children.get(&pid).into_iter().flatten());
+            }
+        }
+        false
+    };
+    let mut matched = HashSet::new();
+    let mut visited = HashSet::new();
+    let mut stack: Vec<(u32, bool)> = roots.iter().map(|(_, pid)| (*pid, false)).collect();
+    while let Some((pid, under_work)) = stack.pop() {
+        let Some(p) = by_pid.get(&pid).filter(|_| visited.insert(pid)) else { continue };
+        let is_work = under_work
+            || (!root_pids.contains(&pid)
+                && (is_compiler(p)
+                    || matches!(classify::process(&p.args), Some(Verdict::Heavy(_) | Verdict::Light))
+                    || (classify::process(&p.args) == Some(Verdict::WhileCompiling) && compiles(pid))));
+        if is_work && pid > 1 && pid != me && !root_pids.contains(&pid) {
+            matched.insert(pid);
+        }
+        stack.extend(children.get(&pid).into_iter().flatten().map(|&c| (c, is_work)));
+    }
+    let mut out: Vec<u32> = matched.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
+/// Lowers CPU priority (`nice`) of agent build/test processes on Unix without ever raising an already-niced process.
+#[cfg(unix)]
+fn apply_nice(pids: &[u32], already: &mut HashSet<u32>) {
+    let alive: HashSet<u32> = pids.iter().copied().collect();
+    already.retain(|pid| alive.contains(pid));
+    for &pid in pids {
+        if already.contains(&pid) {
+            continue;
+        }
+        // SAFETY: plain POSIX priority syscalls on a single pid; gone or foreign processes fail harmlessly.
+        unsafe {
+            let cur = libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t);
+            if cur < compilers::WORK_NICE {
+                let _ = libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, compilers::WORK_NICE);
+            }
+        }
+        already.insert(pid);
+    }
+}
+
+#[cfg(not(unix))]
+fn apply_nice(_pids: &[u32], _already: &mut HashSet<u32>) {}
 
 /// The tile or the chat that a process runs in.
 fn owner_of(mut pid: u32, roots: &[(String, u32)], table: &[Proc]) -> Option<String> {
@@ -285,8 +441,14 @@ pub struct Work {
     compilers: Option<Compilers>,
     /// Hook for an external shared test-result cache (no second cache inside Desk).
     test_reuse: TestReuseHook,
-    /// The builds and whether they are eased, as last given to `compilers`, and the limit it answered with.
-    limited: Option<((u32, bool), Option<u32>)>,
+    /// The compiler goal last given to `compilers`, and the limit it answered with.
+    limited: Option<(Option<CompilerGoal>, Option<u32>)>,
+    /// Working directory of queued Cargo commands so APFS target seeding runs even after waiting in the queue.
+    queued_cargo: HashMap<String, PathBuf>,
+    /// Build/test PIDs already lowered to `WORK_NICE`.
+    niced: HashSet<u32>,
+    /// Cached `cwd -> canonical main project root` for per-project test serialization.
+    projects: HashMap<PathBuf, String>,
     compiling: u32,
     looked: Option<Instant>,
     power: Option<Instant>,
@@ -318,6 +480,9 @@ impl Work {
             compilers,
             test_reuse: Box::new(|_| TestReuse::Run),
             limited: None,
+            queued_cargo: HashMap::new(),
+            niced: HashSet::new(),
+            projects: HashMap::new(),
             compiling: 0,
             looked: None,
             power: None,
@@ -376,7 +541,11 @@ impl Work {
 
     fn look(&mut self, roots: &[(String, u32)], now: Instant) -> Vec<Proc> {
         let table = processes();
-        self.queue.saw(tasks(roots, &table), now);
+        let projects = &mut self.projects;
+        let running = tasks(roots, &table, |pid| {
+            crate::shells::table::folder(pid).map(|dir| project_cached(projects, &dir))
+        });
+        self.queue.saw(running, now);
         self.compiling = table.iter().filter(|p| is_compiler(p)).count() as u32;
         self.looked = Some(now);
         table
@@ -397,9 +566,16 @@ impl Work {
         }
         self.answer(on, hot, roots);
         let (limits, powered) = (self.limits(), self.powered());
-        // A build let in over the limit (or running while CPU and memory are free) gets its compilers too.
-        let builds = if self.extra || self.pace.has_room() { limits.builds.max(self.queue.used(Kind::Build)) } else { limits.builds };
-        self.limit_compilers(on.then_some((builds, powered)));
+        let custom = self.smooth.builds.is_some();
+        let nice = self.smooth.mode != "full";
+        // Only in Full power mode does extra headroom raise the compiler limit above the mode's build count;
+        // default mode stays within ~1/4 of cores even if several sessions start compiling together.
+        let builds = if self.extra && self.smooth.mode == "full" {
+            limits.builds.max(self.queue.used(Kind::Build))
+        } else {
+            limits.builds
+        };
+        self.limit_compilers(on.then_some(CompilerGoal { builds, custom, eased: powered, nice }));
     }
 
     fn answer(&mut self, on: bool, hot: bool, roots: impl Fn() -> Vec<(String, u32)>) {
@@ -409,6 +585,8 @@ impl Work {
                 gate.close();
             }
             self.queue.keep(|_| false);
+            self.queued_cargo.clear();
+            self.niced.clear();
             return;
         }
         let now = Instant::now();
@@ -421,6 +599,7 @@ impl Work {
             None => return,
         };
         self.queue.keep(|a| ids.contains(&a.id));
+        self.queued_cargo.retain(|id, _| ids.contains(id));
         let new: Vec<_> = ids.iter().filter(|id| !self.queue.waiting().iter().any(|a| a.id == **id)).filter_map(|id| self.gate.as_ref()?.read(id)).collect();
         let mut reused: HashMap<String, String> = HashMap::new();
         for q in &new {
@@ -431,14 +610,29 @@ impl Work {
             }
         }
         let heavy = new.iter().any(|q| q.kind.is_some() && !reused.contains_key(&q.id));
-        // Also until those over the limit have ended.
-        if heavy || self.extra || !self.queue.waiting().is_empty() {
+        let should_nice = self.smooth.mode != "full";
+        let need_nice_scan = should_nice && self.looked.is_none_or(|at| now.duration_since(at) >= FRESH);
+        // Also until those over the limit have ended, or periodically to nice non-Claude agent builds/tests.
+        if heavy || self.extra || !self.queue.waiting().is_empty() || need_nice_scan {
             let roots = roots();
-            let table = self.look(&roots, now);
-            for q in new.iter().filter(|q| !reused.contains_key(&q.id)) {
-                // Not from a tile or a chat of this Desk: not its business.
-                if let Some((kind, owner)) = q.kind.zip(owner_of(q.agent, &roots, &table)) {
-                    self.queue.ask(q.id.clone(), owner, kind, now);
+            if heavy || self.extra || !self.queue.waiting().is_empty() || !roots.is_empty() {
+                let table = self.look(&roots, now);
+                if should_nice && !roots.is_empty() {
+                    apply_nice(&work_pids(&roots, &table), &mut self.niced);
+                }
+                for q in new.iter().filter(|q| !reused.contains_key(&q.id)) {
+                    // Not from a tile or a chat of this Desk: not its business.
+                    if let Some((kind, owner)) = q.kind.zip(owner_of(q.agent, &roots, &table)) {
+                        if q.command.contains("cargo")
+                            && let Some(cwd) = &q.cwd
+                        {
+                            self.queued_cargo.insert(q.id.clone(), cwd.clone());
+                        }
+                        let project = (kind == Kind::Test)
+                            .then(|| q.cwd.as_deref().map(|dir| project_cached(&mut self.projects, dir)))
+                            .flatten();
+                        self.queue.ask(q.id.clone(), owner, kind, project, now);
+                    }
                 }
             }
         }
@@ -462,13 +656,12 @@ impl Work {
             self.let_in = Some(now);
         }
         for ask in go {
-            // Before the first Cargo build/test in a worktree without `target/`, seed it via APFS CoW if possible.
+            // Before the first Cargo build/test in a worktree without `target/`, seed it via APFS CoW if possible
+            // (also when the command waited in the queue across earlier ticks).
             if self.smooth.shared_build
-                && let Some(q) = new.iter().find(|q| q.id == ask.id)
-                && q.command.contains("cargo")
-                && let Some(cwd) = &q.cwd
+                && let Some(cwd) = self.queued_cargo.remove(&ask.id)
             {
-                shared::seed_for_dir(cwd);
+                shared::seed_for_dir(&cwd);
             }
             gate.answer(&ask.id, &gate::told(ask.kind, now.duration_since(ask.since), ask.reason));
         }
@@ -517,16 +710,18 @@ impl Work {
         self.desk_tests.remove(id);
     }
 
-    fn limit_compilers(&mut self, want: Option<(u32, bool)>) {
+    fn limit_compilers(&mut self, want: Option<CompilerGoal>) {
         let Some(compilers) = &self.compilers else { return };
         match want {
             // Asked again when there was nothing to limit: Rust may have come since.
-            Some(want) if self.limited.is_none_or(|(had, limit)| had != want || limit.is_none()) => self.limited = Some((want, compilers.set(want.0, want.1))),
+            Some(goal) if self.limited.is_none_or(|(had, limit)| had != Some(goal) || limit.is_none()) => {
+                self.limited = Some((Some(goal), compilers.set(goal)));
+            }
             Some(_) => {}
             None => {
-                if self.limited != Some(((0, false), None)) {
+                if self.limited != Some((None, None)) {
                     compilers.undo();
-                    self.limited = Some(((0, false), None));
+                    self.limited = Some((None, None));
                 }
             }
         }
@@ -571,8 +766,13 @@ impl Work {
         if let Some(gate) = &self.gate {
             gate.close();
         }
-        if self.smooth.on && self.limited.is_some_and(|((_, eased), _)| eased) {
-            self.limit_compilers(Some((self.smooth.limits().builds, false)));
+        if self.smooth.on && self.limited.is_some_and(|(had, _)| had.is_some_and(|g| g.eased)) {
+            self.limit_compilers(Some(CompilerGoal {
+                builds: self.smooth.limits().builds,
+                custom: self.smooth.builds.is_some(),
+                eased: false,
+                nice: self.smooth.mode != "full",
+            }));
         }
     }
 
@@ -660,6 +860,36 @@ mod tests {
     }
 
     #[test]
+    fn vitest_max_workers_follows_smooth_tests_cores_and_preserves_existing_env() {
+        let balanced = Smooth::default();
+        assert_eq!(vitest_max_workers(&balanced, 18), Some(3));
+        assert_eq!(vitest_max_workers(&balanced, 12), Some(3));
+        assert_eq!(vitest_max_workers(&balanced, 10), Some(2));
+        assert_eq!(vitest_max_workers(&balanced, 8), Some(2));
+        assert_eq!(vitest_max_workers(&balanced, 1), Some(1));
+        // Follows smooth.tests and modes.
+        let gentle = Smooth { mode: "gentle".into(), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&gentle, 18), Some(2));
+        assert_eq!(vitest_max_workers(&gentle, 8), Some(1));
+        let full = Smooth { mode: "full".into(), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&full, 18), Some(6));
+        assert_eq!(vitest_max_workers(&full, 8), Some(4));
+        let custom = Smooth { tests: Some(3), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&custom, 18), Some(4));
+        assert_eq!(vitest_max_workers(&custom, 8), Some(3));
+        // Smooth work off -> Desk adds nothing.
+        let off = Smooth { on: false, ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&off, 18), None);
+        assert_eq!(vitest_env_with(&off, 18, None, &[]), None);
+        // Existing OS or session env wins.
+        assert_eq!(vitest_env_with(&balanced, 18, Some(std::ffi::OsStr::new("6")), &[]), None);
+        assert_eq!(vitest_env_with(&balanced, 18, None, &[(VITEST_MAX_WORKERS, "5")]), None);
+        // Empty env value does not block setting the default.
+        assert_eq!(vitest_env_with(&balanced, 18, Some(std::ffi::OsStr::new("")), &[]), Some((VITEST_MAX_WORKERS, "3".into())));
+        assert_eq!(vitest_env_with(&balanced, 8, None, &[]), Some((VITEST_MAX_WORKERS, "2".into())));
+    }
+
+    #[test]
     fn finds_the_heavy_work_of_each_session() {
         let table = parse_ps(
             "  1 0 10-00:00:00 /sbin/launchd\n\
@@ -681,7 +911,7 @@ mod tests {
              301 300 00:20 rustc -vV\nbad line\n",
         );
         let roots = [("shop".to_string(), 100), ("chat".to_string(), 200)];
-        let found: Vec<_> = tasks(&roots, &table).into_iter().map(|t| (t.kind, t.owner, t.secs)).collect();
+        let found: Vec<_> = tasks(&roots, &table, |_| None).into_iter().map(|t| (t.kind, t.owner, t.secs)).collect();
         assert_eq!(found, [
             (Kind::Build, "shop".into(), 309),
             (Kind::Test, "shop".into(), 60),
@@ -692,6 +922,24 @@ mod tests {
         assert_eq!(owner_of(200, &roots, &table).as_deref(), Some("chat"));
         assert_eq!(owner_of(300, &roots, &table), None);
         assert_eq!(elapsed("1-02:03:04"), Some(93_784));
+        // Builds, tests (including targeted `cargo test one_name`) and their workers get niced;
+        // session roots, agents, shells, non-compiling `cargo run`, and foreign processes stay untouched.
+        assert_eq!(work_pids(&roots, &table), [121, 122, 131, 132, 140, 141, 220, 221]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_nice_lowers_priority_of_session_work_process() {
+        let mut child = crate::background::command("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        let mut already = HashSet::new();
+        apply_nice(&[pid], &mut already);
+        // SAFETY: plain POSIX query on our own child.
+        let prio = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t) };
+        assert!(prio >= compilers::WORK_NICE, "expected nice >= {}, got {prio}", compilers::WORK_NICE);
+        assert!(already.contains(&pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     /// An agent that has ended its answer and waits for its build has no other sign of work.
@@ -722,7 +970,7 @@ mod tests {
         assert!(full(&mut work).is_empty());
         // Let in a moment ago, with no process yet: its place is taken.
         let now = Instant::now();
-        work.queue.ask("t".into(), "a".into(), Kind::Test, now);
+        work.queue.ask("t".into(), "a".into(), Kind::Test, None, now);
         assert_eq!(work.queue.decide(None, Some(gentle.limits()), now).len(), 1);
         assert_eq!(full(&mut work), [Kind::Test]);
         work.need_power(true);
@@ -868,5 +1116,67 @@ mod tests {
         // Quitting: the next one does not wait at all.
         work.end();
         assert!(ask("cargo build").wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_test_suites_serialize_per_project_across_worktrees_while_single_files_proceed() {
+        let dir = tempfile::tempdir().unwrap();
+        let shop = dir.path().join("shop");
+        let wt = dir.path().join("shop-wt");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = crate::background::command("git")
+                .current_dir(cwd)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&shop, &["init", "-q"]);
+        git(&shop, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&shop, &["worktree", "add", "-q", "-b", "feat-a", &wt.display().to_string()]);
+        // Main repo and its worktree resolve to the exact same canonical project root.
+        assert_eq!(resolve_project_root(&shop), resolve_project_root(&wt));
+        assert_ne!(resolve_project_root(&shop), resolve_project_root(&other));
+
+        let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
+        let queue = work.watched().unwrap();
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let agent = KillOnDrop(crate::background::command("sleep").arg("600").spawn().unwrap());
+        let pid = agent.0.id();
+        let roots = || vec![("s1".to_string(), pid)];
+        let calm = Signs { busy: Some(30.0), load: Some(0.5), ..Signs::default() };
+        work.step(false, false, &calm, roots);
+
+        let ask = |id: &str, cwd: &Path, cmd: &str| {
+            std::fs::write(
+                queue.join(format!("{id}.req")),
+                format!("{pid}\n{}", serde_json::json!({ "cwd": cwd, "tool_input": { "command": cmd } })),
+            ).unwrap();
+        };
+        let let_in = |id: &str| queue.join(format!("{id}.go")).exists();
+
+        // Full test suite in main repo and another in its worktree -> second waits with Reason::Project;
+        // single-file / related run in the same worktree AND full suite in another project start at once.
+        ask("1", &shop, "pnpm test");
+        ask("2", &wt, "npx vitest run");
+        ask("3", &wt, "npx vitest related --run src/cart.ts");
+        ask("4", &other, "npx jest");
+        work.step(false, false, &calm, roots);
+        assert!(let_in("1"), "first full suite in shop starts");
+        assert!(!let_in("2"), "second full suite in shop worktree waits");
+        assert!(let_in("3"), "targeted related test never waits");
+        assert!(let_in("4"), "full suite in another project starts concurrently");
+        assert_eq!(work.view(false, 0, None, roots).waiting[0].reason, Reason::Project);
     }
 }

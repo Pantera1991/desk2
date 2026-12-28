@@ -287,9 +287,11 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
+const DELEGATED_RULE_TAIL = /\n\n(?:Zasada Deska|Desk rule):[\s\S]*$/;
+
 /** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk, an account, an update or failed tests, says nothing about it: the next one names it. */
 const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) || isCiNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
+  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) || isCiNote(text) ? "" : text.replace(DELEGATED_RULE_TAIL, "").trim() || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>
@@ -2035,7 +2037,7 @@ export class ChatStore {
           "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
           "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
           "- Desk sam napisze do Ciebie, gdy podsesja skończy, padnie albo o coś zapyta. Taka wiadomość nie jest od właściciela i niczego nie zatwierdza. Sprawdź wtedy stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają, a stan „error” znaczy, że praca padła (powód w „error”).",
-          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session (Desk usuwa wtedy też katalog jej worktree, a gałąź zostaje; gdy katalog zostaje, odpowiedź mówi dlaczego: przekaż to właścicielowi i nie usuwaj go sam): właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
+          "- Scalanie i pełne sprawdzenie należą do Ciebie: podsesje testują tylko to, co zmieniły, więc cały zestaw testów i pełną kompilację uruchamiasz raz Ty po scaleniu — i po jednej rzeczy naraz (nie odpalaj kilku pełnych kompilacji ani zestawów testów równolegle). Zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź całość raz. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session (Desk usuwa wtedy też katalog jej worktree, a gałąź zostaje; gdy katalog zostaje, odpowiedź mówi dlaczego: przekaż to właścicielowi i nie usuwaj go sam): właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
           "- Gdy contextPercent z read_conversation dochodzi do 80, nie dopisuj tam zadań: otwórz świeżą podsesję w tym samym miejscu, ze streszczeniem tematu w task, a starą zamknij, gdy skończy i jej praca jest scalona.",
           "- Zadania dopisuj, scalaj i zamykaj tylko w sesjach, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj.",
           "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",

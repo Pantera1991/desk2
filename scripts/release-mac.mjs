@@ -52,8 +52,8 @@ const steps = {
     const config = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: identity } } };
     run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", JSON.stringify(config)], {
       cwd: desktop,
-      // CI: a DMG without opening a Finder window. The archive for updates is signed after notarisation.
-      env: { ...process.env, CI: "true", DESK_UPDATER_SIGNING_MISSING: "0" },
+      // CI: a DMG without opening a Finder window. DESK_RUSTC_BYPASS: release never waits behind queued agent compilers.
+      env: { ...process.env, CI: "true", DESK_UPDATER_SIGNING_MISSING: "0", DESK_RUSTC_BYPASS: "1" },
     });
     run("codesign", ["--verify", "--deep", "--strict", app]);
     fs.rmSync(out, { recursive: true, force: true });

@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Delegated tasks (`open_session` with `task` and `send_task`) for all agents (Claude, Codex, Antigravity, OpenCode, Mistral Vibe) now include Desk's short rule to test only what was changed (`vitest related --run <files>` in projects using Vitest, or single test files), keep a new test only when it catches a real, serious bug that types or existing tests would miss, leave full test suites and full builds to the Manager once after merging, and stop their own processes before finishing. The Manager prompt now states that it runs the full check once after merging, one thing at a time.
+- Every agent launched by Desk (chat, terminal, and bot across Claude, Codex, Antigravity, OpenCode, and Mistral Vibe) now receives `VITEST_MAX_WORKERS` derived from Smooth work's test limit (default 3 on 12+ CPU cores, 2 on fewer cores), unless already set in the environment or Smooth work is off.
+- Smooth work now caps Rust compilers at roughly 1/4 of CPU cores by default (e.g. 4 instead of 8 on 18 cores) while keeping custom Options limits and Full power mode in charge, runs agent compilations and tests at lower priority (`nice`), lets release builds bypass the compiler queue and bounds per-compiler wait time so queued compilers cannot block a release indefinitely, serializes full test suites (`vitest`, `jest`, `cargo test`, `pnpm test`) to at most one per project across worktrees while single-file and `vitest related` / `jest --findRelatedTests` runs never wait, and seeds APFS CoW `target/` folders for queued and monorepo Cargo commands as well.
+
 ### Fixed
 - Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
 - Closing, sleeping, hiding or removing a session or a project no longer scrolls the Sessions sidebar to the top, also after Undo. Desk now moves to the neighbouring session; a jump you make yourself still scrolls to it.
@@ -12,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Bot calls ask for consent when the recipient may send words to OpenAI. After a limit, Desk can switch to a provider outside OpenAI without consent. OpenAI audio still requires consent. Revoke a bot’s consent in Chat and Voice settings.
 - The gesture library and shortcuts show gestures that Desk recognizes on this system.
 - On macOS, system quit asks about unsaved files and warns which drafts will be lost. Repeated quit requests share the dialog, unresponsive pages time out, and update restarts proceed directly. A locked Desk does not hold up logout when nothing would be lost.
+- Stopping, sleeping, closing, or switching a session to another agent or account now terminates the session's child process groups and orphaned descendants (`ppid 1`, such as leftover vitest workers) by tracked process group, remembered `(pid, start)` identity, or per-launch token—never by process name. Processes of other sessions and the user stay untouched, and consciously backgrounded commands remain running when Desk shows them in "What works in the background".
 
 ### Removed
 - Automatic post-turn verification checks (`proof`) and the proof card under replies, on Start, on the morning page, in "Done for today", and on the phone. Desk no longer runs project test, lint, or typecheck scripts automatically after an agent finishes, and the related setting in Options -> Agents has been removed. Existing `proofMode`, `proof-config.json`, and `proof-runs.json` files are ignored without being modified or deleted.

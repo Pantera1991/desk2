@@ -205,9 +205,17 @@ fn words_verdict(mut words: &[String], depth: u8) -> Option<Verdict> {
         "go" => (args.first()? == "test").then(|| tests(!args.iter().any(|a| a.ends_with("...")))),
         "vitest" => match args.first().map(String::as_str) {
             Some("watch" | "dev" | "list" | "init" | "bench") => None,
+            Some("related") => related_tests(&args[1..]),
             _ => script_tests(args),
         },
-        "jest" | "mocha" | "ava" | "pytest" | "py.test" | "tox" | "rspec" | "phpunit" | "ctest" => script_tests(args),
+        "jest" => {
+            if args.iter().any(|a| a == "--findRelatedTests") {
+                related_tests(args)
+            } else {
+                script_tests(args)
+            }
+        }
+        "mocha" | "ava" | "pytest" | "py.test" | "tox" | "rspec" | "phpunit" | "ctest" => script_tests(args),
         "playwright" => (args.first()? == "test").then(|| script_tests(args)).flatten(),
         "cypress" => (args.first()? == "run").then(|| script_tests(args)).flatten(),
         "uv" | "poetry" | "pipenv" | "rye" => (args.first()? == "run").then(|| deeper(&args[1..])).flatten(),
@@ -272,6 +280,20 @@ fn script_tests(args: &[String]) -> Option<Verdict> {
         .filter(|(i, a)| !a.starts_with('-') && is_code_file(a) && !i.checked_sub(1).is_some_and(|b| TAKE_A_FILE.contains(&args[b].as_str())))
         .count();
     Some(tests(named || (1..=FEW_FILES).contains(&files)))
+}
+
+/// `vitest related --run <files>` and `jest --findRelatedTests <files>` target changed files even when more than
+/// `FEW_FILES` paths are passed, so they stay light whenever at least one file is given.
+fn related_tests(args: &[String]) -> Option<Verdict> {
+    if watches(args) {
+        return None;
+    }
+    const TAKE_A_FILE: &[&str] = &["--config", "-c", "--root", "--rootDir", "--project", "-p", "--outputFile", "--setupFiles"];
+    let has_file = args
+        .iter()
+        .enumerate()
+        .any(|(i, a)| !a.starts_with('-') && is_code_file(a) && !i.checked_sub(1).is_some_and(|b| TAKE_A_FILE.contains(&args[b].as_str())));
+    Some(tests(has_file))
 }
 
 /// "src/cart.test.ts", "tests/test_a.py::test_b", "e2e/a.spec.ts:12".
@@ -377,6 +399,8 @@ mod tests {
             ("npm t", test),
             ("yarn test:unit --run", test),
             ("npx vitest run --config vitest.config.ts", test),
+            ("npx jest", test),
+            ("pnpm exec vitest run", test),
             ("pnpm exec playwright test", test),
             ("timeout 600 python3 -m pytest -q", test),
             ("uv run pytest", test),
@@ -391,6 +415,9 @@ mod tests {
             ("pnpm --filter @desk2/desktop test src/lib/work.test.ts", None),
             ("pnpm -F @desk2/desktop exec vitest run src/components/WorkPanel.test.tsx", None),
             ("npx vitest run src/a.test.ts src/b.test.ts", None),
+            ("npx vitest related --run src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts", None),
+            ("npx jest src/a.test.ts", None),
+            ("npx jest --findRelatedTests src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts", None),
             ("pnpm vitest run -t 'adds one'", None),
             ("pytest tests/test_a.py::test_b", None),
             ("pnpm typecheck", None),

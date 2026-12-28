@@ -222,10 +222,126 @@ mod mac {
     pub const KILL: i32 = libc::SIGKILL;
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub use linux::*;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    /// Parses `/proc/<pid>/stat` after the final `')'`: `(state, ppid, pgid, starttime)`.
+    fn parse_stat(text: &str) -> Option<(u8, u32, u32, u64)> {
+        let (_, rest) = text.rsplit_once(')')?;
+        let mut fields = rest.split_whitespace();
+        let state = *fields.next()?.as_bytes().first()?;
+        let parent = fields.next()?.parse().ok()?;
+        let group = fields.next()?.parse().ok()?;
+        // After state (0), ppid (1), pgrp (2): skip 16 fields to reach starttime (index 19, field 22 overall).
+        let start = fields.nth(16)?.parse().ok()?;
+        Some((state, parent, group, start))
+    }
+
+    pub fn one(pid: u32) -> Option<Proc> {
+        let dir = format!("/proc/{pid}");
+        let stat = std::fs::read_to_string(format!("{dir}/stat")).ok()?;
+        let (state, parent, group, start) = parse_stat(&stat)?;
+        if state == b'Z' {
+            return None;
+        }
+        let meta = std::fs::metadata(&dir).ok()?;
+        // SAFETY: only reads the id of the user.
+        let user = unsafe { libc::getuid() };
+        Some(Proc {
+            id: Id { pid, start },
+            parent,
+            group,
+            own: meta.uid() == user,
+        })
+    }
+
+    pub fn all() -> Vec<Proc> {
+        let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+        entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter_map(one)
+            .collect()
+    }
+
+    pub fn children(pid: u32) -> Vec<u32> {
+        all().into_iter().filter(|p| p.parent == pid).map(|p| p.id.pid).collect()
+    }
+
+    pub fn args(pid: u32) -> Option<Vec<String>> {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<String> = bytes
+            .split(|b| *b == 0)
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect();
+        while parts.last().is_some_and(String::is_empty) {
+            parts.pop();
+        }
+        (!parts.is_empty()).then_some(parts)
+    }
+
+    pub fn mark(pid: u32, names: &[&str]) -> Option<String> {
+        let bytes = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let vars: Vec<&[u8]> = bytes.split(|b| *b == 0).filter(|v| !v.is_empty()).collect();
+        names.iter().find_map(|name| {
+            vars.iter().find_map(|var| {
+                let value = var.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                Some(String::from_utf8_lossy(value).into_owned())
+            })
+        })
+    }
+
+    pub fn folder(pid: u32) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok().filter(|p| p.is_absolute())
+    }
+
+    pub fn session(pid: u32) -> Option<u32> {
+        // SAFETY: only reads a number.
+        u32::try_from(unsafe { libc::getsid(pid as i32) }).ok().filter(|session| *session > 1)
+    }
+
+    pub fn hurry() {}
+
+    pub fn fed(_: u32) -> bool { true }
+
+    pub fn signal(pid: u32, group: bool, signal: i32) -> Result<(), String> {
+        let pid = i32::try_from(pid).ok().filter(|pid| *pid > 1).ok_or("pid")?;
+        // SAFETY: only sends a signal; whom, the caller has checked just now.
+        if unsafe { if group { libc::killpg(pid, signal) } else { libc::kill(pid, signal) } } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(error.to_string()) }
+    }
+
+    pub const TERM: i32 = libc::SIGTERM;
+    pub const KILL: i32 = libc::SIGKILL;
+
+    pub struct Births;
+
+    impl Births {
+        pub fn new() -> Option<Self> { None }
+        pub fn watch(&self, _: u32) {}
+        pub fn ask(&self) {}
+        pub fn wait(&self, longest: Duration) -> Vec<Event> {
+            std::thread::sleep(longest);
+            vec![]
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use nothing::*;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod nothing {
     use super::*;
 

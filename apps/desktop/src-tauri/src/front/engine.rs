@@ -2156,6 +2156,10 @@ fn smooth_reason_text(reason: crate::heavy::Reason) -> FrontText {
             pl: format!("Czeka w kolejce „Płynnej pracy” ({used}/{limit} ciężkich zadań w toku)."),
             en: format!("Waiting in Smooth work queue ({used}/{limit} heavy tasks running)."),
         },
+        crate::heavy::Reason::Project => FrontText {
+            pl: "Czeka w kolejce „Płynnej pracy”: testy tego projektu już trwają.".into(),
+            en: "Waiting in Smooth work queue: tests of this project are already running.".into(),
+        },
         crate::heavy::Reason::Power => FrontText {
             pl: "Wstrzymane: włączono „Potrzebuję mocy”.".into(),
             en: "Paused: \"I need the power\" is on.".into(),

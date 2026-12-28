@@ -7,7 +7,7 @@ export { fill };
 /** What src-tauri/src/heavy keeps: the queue of builds and test suites. */
 export type WorkKind = "build" | "test";
 export interface WorkTask { kind: WorkKind; /** The tile or the chat. */ owner: string; secs: number }
-export type WorkReason = { why: "full"; used: number; limit: number } | { why: "power" | "hot" | "memory" };
+export type WorkReason = { why: "full"; used: number; limit: number } | { why: "project" | "power" | "hot" | "memory" };
 export interface WorkWaiting extends WorkTask { reason: WorkReason }
 export interface SharedWorkStatus {
   /** "on", "off" or "disk" (chosen external worktree disk is unplugged). */
@@ -105,6 +105,7 @@ export const kindName = (kind: WorkKind) => (kind === "test" ? "Testy" : "Kompil
 
 export function reasonText(reason: WorkReason, tr: Tr): string {
   if (reason.why === "full") return fill(tr("zajęte {used} z {limit}"), { used: reason.used, limit: reason.limit });
+  if (reason.why === "project") return tr("testy tego projektu już trwają");
   return tr(reason.why === "power" ? "moc dla Ciebie" : reason.why === "memory" ? "mało pamięci" : "za gorąco");
 }
 

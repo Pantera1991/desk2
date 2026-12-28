@@ -1671,8 +1671,10 @@ fn start_terminal(
     let (with_flags, permission_env) = agents::with_permission(agent, &command, perm_default);
     // After the permissions: a word of a task must not pass for a permission flag that the owner wrote.
     command = agents::with_arguments(with_flags, extra);
+    let run_token = shells::new_run_token();
     let env = [
         ("DESK_SLUG", slug.clone()),
+        (shells::RUN_MARK, run_token.clone()),
         ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
         // desk's --settings replaces the status line; the wrapper runs this one.
         (
@@ -1688,6 +1690,10 @@ fn start_terminal(
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    let smooth = layout::load(&app.layout_path).smooth;
+    if let Some(pair) = heavy::vitest_env(&smooth, &env) {
+        env.push(pair);
+    }
     permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
@@ -1737,6 +1743,7 @@ fn start_terminal(
         }
         return Err(e);
     }
+    shells::here().session_started(slug, run_token);
     shells::here().look_soon();
     Ok(())
 }
@@ -4093,13 +4100,14 @@ impl mcp::McpHost for DesktopMcpHost {
         // A conversation to go on with may be open in the very session asked for, but never in one that sleeps.
         let open = if req.resume.is_none() { live() } else { Vec::new() };
         let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
-        let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        let project_dir = Path::new(&req.project_path);
+        let mut extra = req.task.as_deref().map(|task| agents::task_args_for(&req.agent, task, Some(project_dir))).transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
             Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
                 .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
-                .then(|| agents::task_text(task)),
+                .then(|| agents::task_text_for(task, Some(project_dir))),
             None => None,
         };
         // A task must start an agent of its own, never land in a tile that is already there.
@@ -4255,8 +4263,8 @@ impl mcp::McpHost for DesktopMcpHost {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
-        own_child(&self.app, parent, slug)?;
-        phone_host::assign(&self.app, slug, &agents::task_text(task))
+        let child = own_child(&self.app, parent, slug)?;
+        phone_host::assign(&self.app, slug, &agents::task_text_for(task, Some(&child)))
     }
 
     fn create_worktree(

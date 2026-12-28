@@ -1090,14 +1090,88 @@ fn install_command_only(agent: &str) -> Result<String, String> {
     Ok(if cfg!(windows) { ps } else { sh }.to_string())
 }
 
+pub(crate) const DELEGATED_TASK_RULE_PREFIX_PL: &str = "Zasada Deska:";
+pub(crate) const DELEGATED_TASK_RULE_PREFIX_EN: &str = "Desk rule:";
+
+const DELEGATED_TASK_RULE_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś (pojedyncze pliki testów); całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; nowy test zostaw tylko wtedy, gdy łapie realny, poważny błąd, którego nie złapią typy ani istniejące testy; przed końcem zatrzymaj swoje procesy.";
+const DELEGATED_TASK_RULE_EN: &str = "Desk rule: while working, test only what you changed (single test files); do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
+const DELEGATED_TASK_RULE_VITEST_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś (vitest related --run <pliki> albo pojedyncze pliki testów); całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; nowy test zostaw tylko wtedy, gdy łapie realny, poważny błąd, którego nie złapią typy ani istniejące testy; przed końcem zatrzymaj swoje procesy.";
+const DELEGATED_TASK_RULE_VITEST_EN: &str = "Desk rule: while working, test only what you changed (vitest related --run <files> or single test files); do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
+
+/// Whether `dir` (or a direct workspace package under it) actually uses Vitest,
+/// so delegated prompts never mention commands for tools the project does not have.
+fn project_uses_vitest(dir: &Path) -> bool {
+    fn dir_has_vitest(path: &Path) -> bool {
+        const CONFIGS: &[&str] = &[
+            "vitest.config.ts",
+            "vitest.config.mts",
+            "vitest.config.cts",
+            "vitest.config.js",
+            "vitest.config.mjs",
+            "vitest.config.cjs",
+        ];
+        if CONFIGS.iter().any(|name| path.join(name).is_file()) {
+            return true;
+        }
+        let pkg = path.join("package.json");
+        std::fs::read_to_string(pkg).ok().is_some_and(|text| {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                return false;
+            };
+            let has_dep = |section: &str| v.get(section).and_then(|o| o.as_object()).is_some_and(|m| m.contains_key("vitest"));
+            let in_scripts = v.get("scripts").and_then(|o| o.as_object()).is_some_and(|m| {
+                m.values().filter_map(|s| s.as_str()).any(|s| s.contains("vitest"))
+            });
+            has_dep("devDependencies") || has_dep("dependencies") || in_scripts
+        })
+    }
+    if dir_has_vitest(dir) {
+        return true;
+    }
+    for container in ["apps", "packages"] {
+        let Ok(entries) = std::fs::read_dir(dir.join(container)) else { continue };
+        for entry in entries.flatten().take(32) {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) && dir_has_vitest(&entry.path()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The header also keeps a task that starts with a dash or a slash from being read as a flag or a command.
+/// Every delegated task (`open_session` with `task` and `send_task`) carries Desk's short rule for all agents.
+#[cfg(test)]
 pub(crate) fn task_text(task: &str) -> String {
-    format!("{}\n{task}", tr!("Zadanie od sesji głównej:", "Task from the main session:"))
+    task_text_for(task, None)
+}
+
+pub(crate) fn task_text_for(task: &str, project: Option<&Path>) -> String {
+    let has_vitest = project.is_some_and(project_uses_vitest);
+    task_text_in(task, crate::i18n::english(), has_vitest)
+}
+
+fn task_text_in(task: &str, english: bool, has_vitest: bool) -> String {
+    let (head, rule) = match (english, has_vitest) {
+        (false, true) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_VITEST_PL),
+        (false, false) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_PL),
+        (true, true) => ("Task from the main session:", DELEGATED_TASK_RULE_VITEST_EN),
+        (true, false) => ("Task from the main session:", DELEGATED_TASK_RULE_EN),
+    };
+    if task.contains(DELEGATED_TASK_RULE_PREFIX_PL) || task.contains(DELEGATED_TASK_RULE_PREFIX_EN) {
+        format!("{head}\n{task}")
+    } else {
+        format!("{head}\n{task}\n\n{rule}")
+    }
 }
 
 /// How each agent takes its first message in a terminal and stays open afterwards.
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
-    prompt_args(agent, task_text(task))
+    task_args_for(agent, task, None)
+}
+
+pub(crate) fn task_args_for(agent: &str, task: &str, project: Option<&Path>) -> Result<Vec<String>, String> {
+    prompt_args(agent, task_text_for(task, project))
 }
 
 /// The same for the person's own words.
@@ -1105,9 +1179,9 @@ pub(crate) fn prompt_args(agent: &str, text: String) -> Result<Vec<String>, Stri
     // It must not be taken for an option.
     let text = if text.starts_with('-') { format!(" {text}") } else { text };
     Ok(match agent {
-        "claude" | "codex" | "mistral-vibe" => vec![text],
-        "gemini" | "antigravity" => vec!["-i".into(), text],
-        "opencode" => vec!["--prompt".into(), text],
+        "claude" | "codex" | "mistral-vibe" | "vibe" => vec![text],
+        "gemini" | "antigravity" | "agy" => vec!["-i".into(), text],
+        "opencode" | "opencode2" => vec!["--prompt".into(), text],
         _ => return Err(format!("agent '{agent}' cannot be given a task on start")),
     })
 }
@@ -1173,5 +1247,70 @@ mod selected_tests{
 
   // Antigravity account agent id ("agy") resolves its catalog installer.
   assert!(install_command_only("agy").unwrap().contains("antigravity.google"));
+ }
+
+ #[test]
+ fn delegated_task_carries_light_testing_rule_for_all_agents_in_pl_and_en() {
+  let pl = task_text_in("Popraw formularz", false, false);
+  assert!(pl.starts_with("Zadanie od sesji głównej:\nPopraw formularz\n\n"));
+  assert!(pl.contains(DELEGATED_TASK_RULE_PL));
+  assert!(!pl.contains("vitest"), "non-vitest project must not mention vitest: {pl}");
+  assert!(pl.contains("nowy test zostaw tylko wtedy"));
+
+  let pl_vitest = task_text_in("Popraw formularz", false, true);
+  assert!(pl_vitest.contains("vitest related --run <pliki>"));
+  assert!(pl_vitest.contains("nowy test zostaw tylko wtedy"));
+
+  let en = task_text_in("Fix the form", true, false);
+  assert!(en.starts_with("Task from the main session:\nFix the form\n\n"));
+  assert!(en.contains(DELEGATED_TASK_RULE_EN));
+  assert!(!en.contains("vitest"), "non-vitest project must not mention vitest: {en}");
+
+  let en_vitest = task_text_in("Fix the form", true, true);
+  assert!(en_vitest.contains("vitest related --run <files>"));
+  assert!(en_vitest.contains("keep a new test only when it catches a real, serious bug"));
+
+  // Repeating the rule does not duplicate it.
+  assert_eq!(task_text_in(&format!("Popraw\n\n{DELEGATED_TASK_RULE_PL}"), false, true).matches(DELEGATED_TASK_RULE_PREFIX_PL).count(), 1);
+
+  // Project detection: only projects that actually have Vitest get the vitest command hint.
+  let tmp = tempfile::tempdir().unwrap();
+  let rust_only = tmp.path().join("rust-app");
+  std::fs::create_dir_all(&rust_only).unwrap();
+  std::fs::write(rust_only.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+  assert!(!project_uses_vitest(&rust_only));
+  assert!(!task_text_for("Popraw", Some(&rust_only)).contains("vitest"));
+
+  let monorepo = tmp.path().join("shop");
+  std::fs::create_dir_all(monorepo.join("apps/web")).unwrap();
+  std::fs::write(monorepo.join("apps/web/package.json"), r#"{"devDependencies":{"vitest":"^3.0.0"}}"#).unwrap();
+  assert!(project_uses_vitest(&monorepo));
+  assert!(task_text_for("Popraw", Some(&monorepo)).contains("vitest related --run"));
+
+  // Every supported delegated agent receives the task with the rule.
+  for (agent, expected_flag) in [
+   ("claude", None),
+   ("codex", None),
+   ("antigravity", Some("-i")),
+   ("agy", Some("-i")),
+   ("gemini", Some("-i")),
+   ("opencode", Some("--prompt")),
+   ("opencode2", Some("--prompt")),
+   ("mistral-vibe", None),
+   ("vibe", None),
+  ] {
+   let args = task_args_for(agent, "Popraw test", Some(&monorepo)).unwrap();
+   match expected_flag {
+    Some(flag) => {
+     assert_eq!(args.len(), 2, "{agent}: {args:?}");
+     assert_eq!(args[0], flag, "{agent}");
+     assert!(args[1].contains("Popraw test") && args[1].contains("vitest related --run"), "{agent}: {args:?}");
+    }
+    None => {
+     assert_eq!(args.len(), 1, "{agent}: {args:?}");
+     assert!(args[0].contains("Popraw test") && args[0].contains("vitest related --run"), "{agent}: {args:?}");
+    }
+   }
+  }
  }
 }

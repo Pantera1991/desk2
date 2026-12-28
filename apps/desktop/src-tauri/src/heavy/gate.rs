@@ -181,12 +181,14 @@ pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
     let time = if secs < 60 { format!("{secs} s") } else { format!("{} min", (secs + 30) / 60) };
     let because = match reason {
         Reason::Full { used, limit } => format!("{used} of {limit} {} were already running on this computer", if kind == Kind::Test { "test suites" } else { "builds" }),
+        Reason::Project => "another full test suite was already running in this project".into(),
         Reason::Power => "the owner needed the full power of the computer".into(),
         Reason::Hot => "the processor was too hot".into(),
         Reason::Memory => "little memory was left on this computer".into(),
     };
     let short = match reason {
         Reason::Full { used, limit } => tr!(format!("zajęte {used} z {limit}"), format!("{used} of {limit} taken")),
+        Reason::Project => tr!("testy tego projektu już trwają", "tests of this project are already running").into(),
         Reason::Power => tr!("moc dla Ciebie", "power for you").into(),
         Reason::Hot => tr!("za gorąco", "too hot").into(),
         Reason::Memory => tr!("mało pamięci", "little memory").into(),
