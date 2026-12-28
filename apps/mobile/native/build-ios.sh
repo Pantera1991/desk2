@@ -3,6 +3,8 @@
 # modules/desk-iroh/ios/DeskIroh.xcframework (a build product, not committed).
 # Set CARGO_TARGET_DIR to keep build output outside the repo.
 set -eu
+# A release never uses the incremental cache that a worktree may have turned on.
+export CARGO_INCREMENTAL=0
 cd "$(dirname "$0")/desk-iroh"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 OUT="$(cd ../.. && pwd)/modules/desk-iroh/ios/DeskIroh.xcframework"
