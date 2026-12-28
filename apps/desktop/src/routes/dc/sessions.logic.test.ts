@@ -3,6 +3,7 @@ import { Component } from "./sessions.logic";
 import { buildSesModel } from "../sessionsModel";
 import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { setAcpAgents } from "@/lib/tileChat";
+import { focusQuietly } from "@/lib/quietFocus";
 import { makeTr } from "@/i18n/tpl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
@@ -238,6 +239,32 @@ describe("sessions.logic controller regressions", () => {
     row.nodes[0].close();
     expect(closeWorktree).toHaveBeenCalledWith("/w/gone", "gone");
     expect(row.canRemove).toBe(true);
+  });
+
+  it("keeps the tree still when Desk picks another session, and scrolls to the one a person goes to", () => {
+    const { c } = makeController();
+    const [first] = c.props.model.sessions;
+    const list = (...ids: string[]) => ({ ...c.props.model, sessions: ids.map((id) => ({ ...first, id, slug: id })) });
+    const scrollIntoView = vi.fn();
+    const row = { scrollIntoView, closest: () => null };
+    c.rootEl = { querySelector: () => ({ querySelector: () => row, querySelectorAll: () => [] }) };
+    const show = (activeSlug: string | null, model = c.props.model) => {
+      scrollIntoView.mockClear();
+      c.props = { ...c.props, activeSlug, model };
+      c.renderVals();
+      c.revealFocused();
+      return scrollIntoView.mock.calls.length;
+    };
+
+    expect(show("s3", list("s1", "s2", "s3"))).toBe(1);
+    // ⌘⇧Q: the focused session leaves the list before anything else says which one comes next.
+    expect(show("s3", list("s1", "s2"))).toBe(0);
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    focusQuietly("s1");
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    expect(show("s1")).toBe(1);
   });
 
   it("leaves out a branch whose sessions all stand under the one that gave them work", () => {

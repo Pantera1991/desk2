@@ -14,6 +14,7 @@ import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
 import { isMoving, whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
+import { focusQuietly } from "@/lib/quietFocus";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
@@ -223,6 +224,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       const nextAwake =
         desk.sessions.find((s) => !sleptNow.has(s.slug) && rootPathOf(s.path, projects) === root) ??
         desk.sessions.find((s) => !sleptNow.has(s.slug));
+      focusQuietly(nextAwake?.slug);
       if (nextAwake) desk.setActiveSlug?.(nextAwake.slug);
     }
     toast(req.kind === "project" ? t("close.sleptProject", { name, n: own.length }) : t("close.sleptSession", { name }));
@@ -232,7 +234,8 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
 
   const show = async (r: ClosedRecord, slugs: string[]) => {
     const active = r.active && slugs.includes(r.active) ? r.active : slugs[0];
-    if (slugs.length) await desk.restoreSessionTiles([active, ...slugs.filter((s) => s !== active)]);
+    focusQuietly(active);
+    if (slugs.length) await desk.restoreSessionTiles([active,...slugs.filter((s) => s !== active)]);
   };
 
   const bringBack = async (r: ClosedRecord) => {

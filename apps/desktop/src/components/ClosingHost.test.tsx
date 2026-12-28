@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { ChildReports, isReport, SETTLE_MS } from "@/lib/childReports";
 import { askClose, clearClose, restoreClosed, type CloseRequest } from "@/lib/closing";
+import { isQuietFocus } from "@/lib/quietFocus";
 import { ClosedRecords, closedRecords } from "@/lib/closedProjects";
 import { forgetTileChat, KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
@@ -237,6 +238,8 @@ describe("the question before closing", () => {
     await act(async () => fake.toast.mock.calls.at(-1)![2]());
     await settle();
     expect(fake.desk.restoreSessionTiles).toHaveBeenCalledWith(["kid", "lead", "idle"]);
+    // „Cofnij” selects one of them without scrolling the screen to it.
+    expect(isQuietFocus("kid")).toBe(true);
     expect(api.reopenSession).not.toHaveBeenCalled();
     expect(closedRecords.list()).toEqual([]);
   });

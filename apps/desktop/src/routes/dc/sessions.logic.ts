@@ -15,7 +15,8 @@ import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, 
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { allNestedElsewhere, answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
-import { cloudBanner, cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
+import { focusQuietly, forgetQuietFocus, isQuietFocus } from "@/lib/quietFocus";
+import { cloudBanner,cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
 
 const IC_CLOUD = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z';
 const IC_SHIELD = 'M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01';
@@ -255,14 +256,15 @@ export class Component extends DCLogic {
     this.revealFocused();
   }
 
-  /** Scrolls the work tree to a session that has just become active, with its project row when both fit. */
+  /** Scrolls the work tree to a session the person has just gone to, with its project row when both fit. */
   revealFocused() {
     const tree = this.rootEl?.querySelector('.se-tree');
     const id = tree ? this.state.focusedSess : null;
     if (id === this.revealed) return;
+    forgetQuietFocus(this.revealed);
     this.revealed = id;
     const sess = this.state.sessions.find((x) => x.id === id);
-    if (!sess) return;
+    if (!sess || isQuietFocus(sess.slug)) return;
     // What is folded has no row of its own: then the row that holds it.
     const project = [...tree.querySelectorAll('.se-proj')].find((el) => el.dataset.ctxId === sess.projId);
     const own = tree.querySelector('.se-item[aria-current=true],.se-work[aria-current=true],.se-under[data-holds=true]');
@@ -338,6 +340,8 @@ export class Component extends DCLogic {
     const awake = last?.slept && prevS.has(last.id) && !prevS.get(last.id).slept
       ? sessions.find((x) => !x.slept && x.projId === last.projId) || sessions.find((x) => !x.slept) : null;
     const fs = (externalFocus && requested) || awake || last || requested || sessions[0];
+    // Not the person's choice: the focused session is gone or asleep and Desk takes another.
+    if (this.state.focusedSess && !(externalFocus && requested) && fs && (awake || !last)) focusQuietly(fs.slug);
     const live = projects.find((p) => p.inGrid && !p.empty);
     if (externalFocus && requested) {
       const target = projects.find((p) => p.id === requested.projId);

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
+- Closing, sleeping, hiding or removing a session or a project no longer scrolls the Sessions sidebar to the top, also after Undo. Desk now moves to the neighbouring session; a jump you make yourself still scrolls to it.
 
 ## [2.0.17] - 2026-12-28
 
