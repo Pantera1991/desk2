@@ -323,16 +323,34 @@ pub fn seed_for_dir(cwd: &Path) {
     if !enabled || support.is_none() {
         return;
     }
-    let Some((crate_dir, worktree_root)) = find_crate_and_worktree(cwd) else { return };
-    if crate_dir.join("target").exists() {
+    let stores = stores_for(support.as_deref());
+    if let Some((crate_dir, worktree_root)) = find_crate_and_worktree(cwd) {
+        if crate_dir.join("target").exists() {
+            return;
+        }
+        let Some(project) = main_worktree(&worktree_root) else { return };
+        let Ok(rel) = crate_dir.strip_prefix(&worktree_root) else { return };
+        let peers = peer_worktrees(&project, &worktree_root);
+        if seed_one_crate(&project, &worktree_root, rel, &peers, &stores, limit_gb, MIN_FREE_BYTES) {
+            record_reuse();
+            invalidate_usage();
+        }
+        return;
+    }
+    // Monorepo root (such as Desk itself, where `Cargo.toml` sits under `apps/desktop/src-tauri`):
+    // seed every standalone Rust crate in the worktree whose `target/` is still missing.
+    let Ok(top) = crate::orchestrator::git(cwd, &["rev-parse", "--show-toplevel"]) else { return };
+    let worktree_root = PathBuf::from(top.trim());
+    if !worktree_root.is_dir() {
         return;
     }
     let Some(project) = main_worktree(&worktree_root) else { return };
-    let Ok(rel) = crate_dir.strip_prefix(&worktree_root) else { return };
-    let stores = stores_for(support.as_deref());
     let peers = peer_worktrees(&project, &worktree_root);
-    if seed_one_crate(&project, &worktree_root, rel, &peers, &stores, limit_gb, MIN_FREE_BYTES) {
-        record_reuse();
+    let cloned = seed_worktree_with(&project, &worktree_root, &peers, &stores, limit_gb, MIN_FREE_BYTES);
+    if cloned > 0 {
+        for _ in 0..cloned {
+            record_reuse();
+        }
         invalidate_usage();
     }
 }
@@ -517,6 +535,17 @@ pub fn clone_target(src_target: &Path, dst_target: &Path, min_free: u64) -> Clon
     let _ = std::fs::remove_dir_all(&tmp);
     let mut cmd = crate::background::command("/bin/cp");
     cmd.args(["-cRp"]).arg(src_target).arg(&tmp);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `setpriority` is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, super::compilers::WORK_NICE);
+                Ok(())
+            });
+        }
+    }
     match crate::within::output(&mut cmd, CLONE_TIMEOUT) {
         Ok(out) if out.status.success() => match std::fs::rename(&tmp, dst_target) {
             Ok(()) => CloneOutcome::Cloned,
@@ -825,7 +854,24 @@ impl TargetLock {
         use std::os::fd::AsRawFd;
         let mut held = Vec::new();
         let names = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
-        for path in ["", "debug", "release"].iter().flat_map(|dir| names.map(|name| target.join(dir).join(name))) {
+        let mut dirs = vec![target.to_path_buf(), target.join("debug"), target.join("release")];
+        // Also check target-triple profiles (e.g. `target/aarch64-apple-darwin/release` during a Mac release build).
+        if let Ok(entries) = std::fs::read_dir(target) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(s) = name.to_str() else { continue };
+                if matches!(s, "debug" | "release" | "doc" | "tmp") || s.starts_with('.') {
+                    continue;
+                }
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    let sub = entry.path();
+                    dirs.push(sub.clone());
+                    dirs.push(sub.join("debug"));
+                    dirs.push(sub.join("release"));
+                }
+            }
+        }
+        for path in dirs.iter().flat_map(|dir| names.map(|name| dir.join(name))) {
             let Ok(file) = std::fs::File::open(&path) else { continue };
             // SAFETY: non-blocking shared flock on a valid file descriptor we own.
             let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
@@ -947,6 +993,18 @@ mod tests {
         assert_eq!(cloned, 1);
         assert_eq!(std::fs::read_to_string(fresh.join("target/debug/deps/libfoo.rlib")).unwrap(), "from-clean");
         drop(lock_file);
+
+        // A target-triple release lock (e.g. `aarch64-apple-darwin/release/.cargo-lock`) also reports Busy without blocking.
+        let release_triple = busy.join("target/aarch64-apple-darwin/release");
+        std::fs::create_dir_all(&release_triple).unwrap();
+        let triple_lock_path = release_triple.join(".cargo-lock");
+        std::fs::write(&triple_lock_path, "").unwrap();
+        let triple_lock = std::fs::OpenOptions::new().read(true).write(true).open(&triple_lock_path).unwrap();
+        assert_eq!(unsafe { libc::flock(triple_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let fresh2 = dir.path().join("wt-new-2");
+        fake_crate(&fresh2, "same-lock", false);
+        assert_eq!(clone_target(&busy.join("target"), &fresh2.join("target"), 1), CloneOutcome::Busy);
+        drop(triple_lock);
     }
 
     #[cfg(target_os = "macos")]

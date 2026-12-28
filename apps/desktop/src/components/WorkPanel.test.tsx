@@ -203,6 +203,7 @@ describe("Options → Płynna praca", () => {
 
   it("changes the mode and the limits", async () => {
     await open(calm);
+    expect(host.textContent).toContain("ok. 1/4 rdzeni");
     const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].slice(0, 2).map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));

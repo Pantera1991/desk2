@@ -84,6 +84,7 @@ export const workEn: Record<string, string> = {
   "Od {limit}°C Desk zwalnia programy w sesjach. Progi i wiatraki zostają tam, gdzie dotąd.": "From {limit}°C Desk slows the programs in the sessions. The limits and the fans stay where they were.",
   "Desk nie zwalnia sesji przy przegrzaniu. Zmienisz to w ustawieniach temperatury.": "Desk does not slow the sessions when it is too hot. You can change that in the temperature settings.",
   "Desk zwalnia tylko to, co działa w jego sesjach. Przeglądarki i innych programów nie rusza.": "Desk slows only what runs in its sessions. It leaves browsers and other programs alone.",
+  "Kompilacje i testy w sesjach działają z niższym priorytetem, a domyślny limit kompilatorów Rusta to ok. 1/4 rdzeni. Własne limity i tryb Pełna moc mają pierwszeństwo.": "Builds and tests in sessions run at a lower priority, and the default Rust compiler limit is about 1/4 of the cores. Custom limits and Full power mode take precedence.",
   "Kolejka kompilacji obejmuje cały komputer, także pracę poza Deskiem.": "The queue of builds covers the whole computer, also work outside Desk.",
   "Przed startem czekają polecenia Claude. Codex i inni agenci zaczynają od razu, a ich kompilacje pilnuje kolejka.": "Commands of Claude wait before they start. Codex and the other agents start at once, and the queue takes care of their builds.",
   "mniej": "less",
