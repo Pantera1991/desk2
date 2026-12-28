@@ -162,6 +162,7 @@ export function SystemBar() {
         hear(ev as Parameters<typeof hear>[0]);
       }),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
+      ...(api.onVoiceBargeIn ? [api.onVoiceBargeIn(() => speech.hush())] : []),
       api.onVoiceError((ev) => speech.handleError(ev)),
     ];
     read();

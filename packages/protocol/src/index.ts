@@ -1452,6 +1452,16 @@ export interface VoiceAgentEvent {
   captureId?: number;
 }
 
+/** Payload of voice://barge-in: the human interrupted Desk's speech; clear TTS queues. */
+export interface VoiceBargeInEvent {
+  owner?: MicOwner | null;
+  captureId?: number;
+  /** Milliseconds from the human's first loud speech block to silencing Desk. */
+  leadMs: number;
+  /** True when confirmed immediately by an explicit interruption word ("stop", "czekaj"). */
+  byWord?: boolean;
+}
+
 /** Owner of the active microphone capture for transcript routing. */
 export type MicOwner = "call" | "live" | "hold" | "wake" | "chat";
 
@@ -1464,6 +1474,7 @@ export interface VoiceEvents {
   /** Final utterance with its leading "Desk," or "Desk " removed. */
   "voice://agent": VoiceAgentEvent;
   "voice://speaking": VoiceSpeakingEvent;
+  "voice://barge-in": VoiceBargeInEvent;
   "voice://output-level": VoiceOutputLevelEvent;
   "voice://engine": VoiceEngineStatus;
   /** `held`: a hold-to-talk session (Fn or the shortcut kept down). */
@@ -2588,6 +2599,7 @@ export const VOICE_FINAL_EVENT = "voice://final";
 export const VOICE_STATE_EVENT = "voice://state";
 export const VOICE_DOWNLOAD_EVENT = "voice://download";
 export const VOICE_SPEAKING_EVENT = "voice://speaking";
+export const VOICE_BARGE_IN_EVENT = "voice://barge-in";
 export const VOICE_OUTPUT_LEVEL_EVENT = "voice://output-level";
 export const VOICE_LIVE_EVENT = "voice://live";
 export const CALL_INCOMING_EVENT = "call://incoming";

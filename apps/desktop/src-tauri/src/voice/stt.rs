@@ -15,7 +15,7 @@ use std::{
     process::{Child, ChildStdin, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc,
     },
     thread,
@@ -1031,6 +1031,92 @@ fn run_tiny_audio(
     })
 }
 
+/// Lock-free feedback from the STT worker back to `DesktopEchoGate` on the mic capture thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BargeOutcome {
+    FalseAlarmNoise,
+    FalseAlarmEcho,
+    Confirmed,
+}
+
+#[derive(Default)]
+pub(super) struct BargeFeedback(AtomicU8);
+
+impl BargeFeedback {
+    const NONE: u8 = 0;
+    const FALSE_ALARM_NOISE: u8 = 1;
+    const FALSE_ALARM_ECHO: u8 = 2;
+    const CONFIRMED: u8 = 3;
+
+    pub(super) fn report(&self, outcome: BargeOutcome) {
+        let code = match outcome {
+            BargeOutcome::FalseAlarmNoise => Self::FALSE_ALARM_NOISE,
+            BargeOutcome::FalseAlarmEcho => Self::FALSE_ALARM_ECHO,
+            BargeOutcome::Confirmed => Self::CONFIRMED,
+        };
+        self.0.store(code, Ordering::Release);
+    }
+
+    pub(super) fn take(&self) -> Option<BargeOutcome> {
+        match self.0.swap(Self::NONE, Ordering::AcqRel) {
+            Self::FALSE_ALARM_ECHO => Some(BargeOutcome::FalseAlarmEcho),
+            Self::FALSE_ALARM_NOISE => Some(BargeOutcome::FalseAlarmNoise),
+            Self::CONFIRMED => Some(BargeOutcome::Confirmed),
+            _ => None,
+        }
+    }
+}
+
+/// Metadata attached when an utterance started while Desk was speaking on desktop speakers/headphones.
+#[derive(Clone)]
+pub(super) struct BargeCheck {
+    pub alike: f32,
+    pub lead_ms: u32,
+    pub tentative: bool,
+    pub feedback: Arc<BargeFeedback>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BargeVerdict {
+    Publish { confirm_barge: bool, by_word: bool },
+    ResumeMurmur,
+    ResumeEcho,
+}
+
+fn evaluate_barge_transcript(
+    text: &str,
+    alike: f32,
+    tentative: bool,
+    is_own_echo: bool,
+) -> BargeVerdict {
+    let trimmed = text.trim();
+    if crate::remote_audio_codex::is_interrupt_word(trimmed) {
+        return BargeVerdict::Publish {
+            confirm_barge: tentative,
+            by_word: true,
+        };
+    }
+    if !crate::remote_audio::talk::has_words(trimmed)
+        || crate::remote_audio::talk::is_murmur(trimmed)
+    {
+        return if tentative || alike > 0.0 || crate::remote_audio::talk::is_murmur(trimmed) {
+            BargeVerdict::ResumeMurmur
+        } else {
+            BargeVerdict::Publish {
+                confirm_barge: false,
+                by_word: false,
+            }
+        };
+    }
+    if is_own_echo {
+        return BargeVerdict::ResumeEcho;
+    }
+    BargeVerdict::Publish {
+        confirm_barge: tentative,
+        by_word: false,
+    }
+}
+
 struct DictJob {
     app: AppHandle,
     session: Session,
@@ -1039,6 +1125,9 @@ struct DictJob {
     partial: bool,
     /// `Vad::spoken` at a pause or at the end.
     spoken: Option<usize>,
+    /// Set when this utterance overlapped Desk's TTS so STT can reject self-echo / "mhm"
+    /// or confirm an explicit interruption word ("stop", "czekaj") immediately.
+    barge: Option<BargeCheck>,
 }
 
 /// What was heard in the last pause. When nothing was said after it, that is the whole sentence: the person who lets
@@ -1121,6 +1210,56 @@ impl DictJob {
                 if self.stale() {
                     return;
                 }
+                if let Some(barge) = &self.barge {
+                    if self.partial {
+                        if barge.tentative
+                            && crate::remote_audio_codex::is_interrupt_word(&recognized)
+                        {
+                            self.app.state::<super::tts::Tts>().stop();
+                            super::barge_in(&self.app, &self.session, barge.lead_ms, true);
+                            barge.feedback.report(BargeOutcome::Confirmed);
+                        }
+                    } else {
+                        let tts = self.app.state::<super::tts::Tts>();
+                        let own_echo = tts.is_own_echo(&recognized, barge.alike);
+                        match evaluate_barge_transcript(
+                            &recognized,
+                            barge.alike,
+                            barge.tentative,
+                            own_echo,
+                        ) {
+                            BargeVerdict::ResumeMurmur => {
+                                if barge.tentative {
+                                    tts.hush(false);
+                                    barge.feedback.report(BargeOutcome::FalseAlarmNoise);
+                                }
+                                return;
+                            }
+                            BargeVerdict::ResumeEcho => {
+                                if barge.tentative {
+                                    tts.hush(false);
+                                }
+                                barge.feedback.report(BargeOutcome::FalseAlarmEcho);
+                                return;
+                            }
+                            BargeVerdict::Publish {
+                                confirm_barge,
+                                by_word,
+                            } => {
+                                if confirm_barge {
+                                    tts.stop();
+                                    super::barge_in(
+                                        &self.app,
+                                        &self.session,
+                                        barge.lead_ms,
+                                        by_word,
+                                    );
+                                    barge.feedback.report(BargeOutcome::Confirmed);
+                                }
+                            }
+                        }
+                    }
+                }
                 if !self.partial && !recognized.is_empty() {
                     *last_recording.lock().unwrap() = None;
                 }
@@ -1137,8 +1276,10 @@ impl DictJob {
                     );
                 }
                 // Kept also when the key was let go meanwhile: the last sentence comes next.
-                // Never cache an empty pause so the final pass can still run RETRY.
-                if let (true, Some(spoken)) = (self.partial, self.spoken)
+                // Never cache an empty pause or a barge-in utterance so the final pass runs
+                // RETRY and barge-in verification cleanly.
+                if self.barge.is_none()
+                    && let (true, Some(spoken)) = (self.partial, self.spoken)
                     && !recognized.is_empty()
                 {
                     pause.keep(self.session.id, spoken, &recognized);
@@ -1161,8 +1302,6 @@ impl DictJob {
     fn stale(&self) -> bool {
         self.session.stale(self.partial)
             || self.app.state::<crate::lock::Lock>().is_locked()
-            || (self.session.owner.is_some_and(MicOwner::deaf_to_desk)
-                && self.app.state::<super::tts::Tts>().is_speaking())
     }
 }
 
@@ -1571,6 +1710,18 @@ impl Stt {
         partial: bool,
         spoken: Option<usize>,
     ) -> Result<(), String> {
+        self.submit_with_barge(app, session, samples, partial, spoken, None)
+    }
+
+    pub(super) fn submit_with_barge(
+        &self,
+        app: &AppHandle,
+        session: &Session,
+        samples: Vec<f32>,
+        partial: bool,
+        spoken: Option<usize>,
+        barge: Option<BargeCheck>,
+    ) -> Result<(), String> {
         // A pause comes once, so it waits its turn behind the words being shown.
         let passing = partial && spoken.is_none();
         if passing && self.partial_pending.swap(true, Ordering::AcqRel) {
@@ -1582,6 +1733,7 @@ impl Stt {
             samples,
             partial,
             spoken,
+            barge,
         });
         if let Err(e) = self.queue.try_send(job) {
             if passing {
@@ -2158,5 +2310,41 @@ mod tests {
                 "dev word {dev_word:?} leaked into command hints"
             );
         }
+    }
+
+    #[test]
+    fn barge_transcript_verdict_filters_murmurs_and_echo_but_always_accepts_stop_and_czekaj() {
+        // Brief "mhm" / "aha" / cough (empty) never interrupt Desk or emit commands.
+        for sound in ["", "...", "mhm", "Mhm.", "aha", "Ekhm!"] {
+            assert_eq!(
+                evaluate_barge_transcript(sound, 0.3, true, false),
+                BargeVerdict::ResumeMurmur,
+                "{sound:?}"
+            );
+        }
+        // Desk's own echoed words resume playback and teach CutIn.
+        assert_eq!(
+            evaluate_barge_transcript("otwieram ustawienia", 0.9, true, true),
+            BargeVerdict::ResumeEcho
+        );
+        // "Stop" and "Czekaj" ALWAYS confirm barge-in immediately, even with high echo likeness.
+        for word in ["Stop.", "Czekaj!", "Przerwij", "Anuluj."] {
+            assert_eq!(
+                evaluate_barge_transcript(word, 0.99, true, true),
+                BargeVerdict::Publish {
+                    confirm_barge: true,
+                    by_word: true,
+                },
+                "{word:?}"
+            );
+        }
+        // Real human request confirms barge-in and publishes.
+        assert_eq!(
+            evaluate_barge_transcript("Otwórz przeglądarkę.", 0.5, true, false),
+            BargeVerdict::Publish {
+                confirm_barge: true,
+                by_word: false,
+            }
+        );
     }
 }

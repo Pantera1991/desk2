@@ -49,7 +49,8 @@ pub enum MicOwner {
 }
 
 impl MicOwner {
-    /// Does not listen while Desk itself speaks.
+    /// Protected against Desk's own speaker output via `CutIn` barge-in (bypassed on headphones).
+    /// Hold-to-talk (`Hold`) is never gated.
     fn deaf_to_desk(self) -> bool {
         self != Self::Hold
     }
@@ -294,6 +295,20 @@ fn listening(
 /// The recording has ended by itself after a sentence, and the sentence is on its way.
 fn sentence_over(app: &AppHandle, capture_id: u64, owner: Option<MicOwner>) {
     crate::freefall::emit_ui(app, "voice://state", over(capture_id, owner));
+}
+
+/// Emitted on `voice://barge-in` when the user interrupts Desk's speech so every window
+/// clears its TTS queue and stops waiting on the interrupted reply.
+pub(super) fn barge_in(app: &AppHandle, session: &Session, lead_ms: u32, by_word: bool) {
+    let mut payload = serde_json::json!({
+        "leadMs": lead_ms,
+        "captureId": session.id,
+        "owner": session.owner,
+    });
+    if by_word {
+        payload["byWord"] = serde_json::json!(true);
+    }
+    crate::freefall::emit_ui(app, "voice://barge-in", payload);
 }
 
 fn over(capture_id: u64, owner: Option<MicOwner>) -> serde_json::Value {

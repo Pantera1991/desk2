@@ -61,6 +61,7 @@ import {
   VOICE_STATE_EVENT,
   LIVE_STOP_EVENT,
   VOICE_SPEAKING_EVENT,
+  VOICE_BARGE_IN_EVENT,
   VOICE_LIVE_EVENT,
   VOICE_OUTPUT_LEVEL_EVENT,
   CALL_INCOMING_EVENT,
@@ -245,6 +246,7 @@ import type {
   VoicePartialEvent,
   VoiceShortcut,
   VoiceSpeakingEvent,
+  VoiceBargeInEvent,
   VoiceStartOptions,
   VoiceStopOptions,
   IncomingCallEvent,
@@ -2952,6 +2954,8 @@ export const api = {
     isTauriRuntime()
       ? listenLocal<VoiceSpeakingEvent>(VOICE_SPEAKING_EVENT, cb)
       : voiceFixtureListenSpeaking(cb),
+  onVoiceBargeIn: async (cb: (e: VoiceBargeInEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<VoiceBargeInEvent>(VOICE_BARGE_IN_EVENT, cb) : () => {},
   onCallIncoming: async (cb: (e: IncomingCallEvent) => void): Promise<() => void> =>
     isTauriRuntime()
       ? listen<IncomingCallEvent>(CALL_INCOMING_EVENT, (ev) => cb(ev.payload))

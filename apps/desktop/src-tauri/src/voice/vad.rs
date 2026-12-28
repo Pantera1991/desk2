@@ -175,6 +175,17 @@ impl Vad {
         self.segment = Some(Segment { audio: blocks.into_iter().flatten().collect(), speech: loud * N, quiet: 0 });
     }
 
+    /// Seeds the pre-roll ring buffer without starting a segment (used when Desk finishes
+    /// speaking so a sentence that began in the last 450 ms of Desk's speech keeps its start).
+    pub fn seed_pre(&mut self, blocks: Vec<Block>) {
+        self.pre.clear();
+        let skip = blocks.len().saturating_sub(self.pre_roll);
+        for block in blocks.into_iter().skip(skip) {
+            self.pre.push_back(block);
+        }
+        self.hot = 0;
+    }
+
     /// Someone is making a sound now: a sentence has begun and has not ended.
     pub fn hearing(&self) -> bool {
         self.segment.is_some()

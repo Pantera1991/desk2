@@ -1,14 +1,17 @@
 use super::{
     Session,
-    stt::{RATE, Stt},
+    playback::output_is_headphones,
+    stt::{BargeCheck, BargeFeedback, BargeOutcome, RATE, Stt},
     transcription_flow::{AudioFrame, CaptureGate},
     vad::{Block, N, Vad},
 };
+use crate::remote_audio::cut_in::{self, CutIn, ECHO_TAIL, Played};
 use cpal::{
     FromSample, SampleFormat, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::{
+    collections::VecDeque,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -128,36 +131,348 @@ pub(super) fn open_input_stream(
     Ok((stream, rate))
 }
 
-/// Acoustic decay window after desktop TTS finishes so Mac speaker reverb never enters VAD/STT.
-const POST_SPEECH_ECHO_TAIL: Duration = Duration::from_millis(450);
+/// Sustained loud 64 ms blocks after initial `CutIn` hush (~192 ms) before permanently
+/// cancelling Desk (~448 ms total speech, so brief "mhm" / coughs wait for STT verification
+/// while Desk is already hushed within <= 0.3 s).
+const TENTATIVE_SUSTAINED_BLOCKS: u8 = 4;
+/// Maximum time a tentative hush stays active without speech before resuming Desk playback.
+const TENTATIVE_SILENCE_RESUME: Duration = Duration::from_millis(650);
+/// Safety timeout while waiting for STT to judge a short tentative utterance ("stop" vs "mhm").
+const TENTATIVE_STT_WAIT: Duration = Duration::from_millis(2500);
+/// Sustained speech duration (ms) on headphones before confirming barge-in directly.
+const HEADPHONES_CONFIRM_MS: usize = 420;
 
-/// Returns `true` while Desk's speakers are active or still decaying acoustically and this
-/// microphone owner must stay deaf to Desk (no hardware AEC on desktop speakers).
-fn should_drop_for_tts_echo(
-    speaking: bool,
-    deaf_to_desk: bool,
-    now: Instant,
-    speaking_ended_at: &mut Option<Instant>,
-    was_speaking: &mut bool,
-) -> bool {
-    if !deaf_to_desk {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GatePhase {
+    Idle,
+    Monitoring,
+    Tentative {
+        detected_at: Instant,
+        submitted_at: Option<Instant>,
+        lead_ms: u32,
+        alike: f32,
+        loud_blocks: u8,
+    },
+    Confirmed {
+        alike: f32,
+        lead_ms: u32,
+    },
+}
+
+#[derive(Debug, PartialEq)]
+enum GateStep {
+    /// Forward block directly to `Vad`.
+    Forward,
+    /// Desk finished speaking cleanly: seed `Vad` pre-roll with recent audio (preserving speech
+    /// started in the final ~450 ms of Desk's speech) and forward the current block.
+    SeedAndForward(Vec<Block>),
+    /// Desk's own speaker echo — keep buffered for onset recovery, do not feed to `Vad`.
+    Suppress,
+    /// Human speech detected over Desk: hush speakers immediately (<= 0.3 s) and begin `Vad`
+    /// with the full onset buffer (`None` on headphones because `Vad` already heard every block).
+    TentativeHush {
+        begin_blocks: Option<Vec<Block>>,
+        loud: usize,
+        lead_ms: u32,
+        alike: f32,
+    },
+    /// Sustained speech confirmed: stop Desk TTS permanently and emit `voice://barge-in`.
+    ConfirmBargeIn { lead_ms: u32, alike: f32 },
+    /// Short non-speech burst (knock/click) during tentative hush: resume Desk playback.
+    ResumeFalseAlarm,
+}
+
+/// Desktop barge-in and echo gate shared by `Live`, `Wake`, `Call`, and `Chat`.
+///
+/// - On headphones (`headphones == true`): zero mic muting; `Vad` receives every block directly
+///   while tentative hush / confirmation stops Desk when the user talks.
+/// - On loudspeakers (`headphones == false`): uses `CutIn` against `playback.rs`'s real-time
+///   `Played` envelope to suppress self-echo while letting the human interrupt in <= 0.3 s with
+///   their entire first syllable preserved.
+struct DesktopEchoGate {
+    rate: u32,
+    ear: CutIn,
+    cut_in_buf: Vec<f32>,
+    raw_kept: VecDeque<Block>,
+    raw_cap: usize,
+    phase: GatePhase,
+    was_speaking: bool,
+    speaking_ended_at: Option<Instant>,
+}
+
+impl DesktopEchoGate {
+    fn new(rate: u32) -> Self {
+        let rate_nz = rate.max(1) as usize;
+        let raw_cap = (rate_nz * 1500 / (1000 * N)).max(24);
+        Self {
+            rate,
+            ear: CutIn::new(),
+            cut_in_buf: Vec::with_capacity(cut_in::N * 2),
+            raw_kept: VecDeque::with_capacity(raw_cap),
+            raw_cap,
+            phase: GatePhase::Idle,
+            was_speaking: false,
+            speaking_ended_at: None,
+        }
     }
-    if speaking {
-        *was_speaking = true;
-        *speaking_ended_at = None;
-        return true;
+
+    fn apply_feedback(&mut self, outcome: BargeOutcome) {
+        match outcome {
+            BargeOutcome::Confirmed => {
+                self.phase = GatePhase::Idle;
+            }
+            BargeOutcome::FalseAlarmEcho | BargeOutcome::FalseAlarmNoise => {
+                self.ear.nobody(outcome == BargeOutcome::FalseAlarmEcho);
+                if matches!(self.phase, GatePhase::Tentative { .. }) {
+                    self.phase = if self.was_speaking {
+                        GatePhase::Monitoring
+                    } else {
+                        GatePhase::Idle
+                    };
+                }
+            }
+        }
     }
-    if *was_speaking {
-        *was_speaking = false;
-        *speaking_ended_at = Some(now);
-        return true;
+
+    fn barge_context(&self, feedback: &Arc<BargeFeedback>) -> Option<BargeCheck> {
+        match self.phase {
+            GatePhase::Tentative { alike, lead_ms, .. } => Some(BargeCheck {
+                alike,
+                lead_ms,
+                tentative: true,
+                feedback: Arc::clone(feedback),
+            }),
+            GatePhase::Confirmed { alike, lead_ms } => Some(BargeCheck {
+                alike,
+                lead_ms,
+                tentative: false,
+                feedback: Arc::clone(feedback),
+            }),
+            _ => None,
+        }
     }
-    if speaking_ended_at.is_some_and(|at| now.saturating_duration_since(at) < POST_SPEECH_ECHO_TAIL) {
-        return true;
+
+    fn on_utterance_submitted(&mut self, now: Instant, still_speaking: bool) {
+        match &mut self.phase {
+            GatePhase::Confirmed { .. } => {
+                self.phase = if still_speaking {
+                    GatePhase::Monitoring
+                } else {
+                    GatePhase::Idle
+                };
+            }
+            GatePhase::Tentative { submitted_at, .. } => {
+                *submitted_at = Some(now);
+            }
+            _ => {}
+        }
     }
-    *speaking_ended_at = None;
-    false
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        block: Block,
+        speaking: bool,
+        deaf_to_desk: bool,
+        headphones: bool,
+        played: &Played,
+        now: Instant,
+        vad_hearing: bool,
+        vad_spoken_ms: usize,
+    ) -> GateStep {
+        if !deaf_to_desk {
+            return GateStep::Forward;
+        }
+        let echo_active = if speaking {
+            self.was_speaking = true;
+            self.speaking_ended_at = None;
+            true
+        } else if self.was_speaking {
+            self.was_speaking = false;
+            self.speaking_ended_at = Some(now);
+            true
+        } else if self
+            .speaking_ended_at
+            .is_some_and(|at| now.saturating_duration_since(at) < ECHO_TAIL)
+        {
+            true
+        } else {
+            self.speaking_ended_at = None;
+            false
+        };
+
+        // Headphones: zero acoustic echo, zero mic muting.
+        if headphones {
+            match self.phase {
+                GatePhase::Idle | GatePhase::Monitoring => {
+                    self.phase = GatePhase::Idle;
+                    if speaking && vad_hearing {
+                        self.phase = GatePhase::Tentative {
+                            detected_at: now,
+                            submitted_at: None,
+                            lead_ms: 64,
+                            alike: 0.0,
+                            loud_blocks: 0,
+                        };
+                        return GateStep::TentativeHush {
+                            begin_blocks: None,
+                            loud: 0,
+                            lead_ms: 64,
+                            alike: 0.0,
+                        };
+                    }
+                    return GateStep::Forward;
+                }
+                GatePhase::Tentative {
+                    detected_at,
+                    submitted_at,
+                    lead_ms,
+                    alike,
+                    ..
+                } => {
+                    if vad_spoken_ms >= HEADPHONES_CONFIRM_MS {
+                        self.phase = GatePhase::Confirmed { alike, lead_ms };
+                        return GateStep::ConfirmBargeIn { lead_ms, alike };
+                    }
+                    let timed_out = match submitted_at {
+                        Some(at) => now.saturating_duration_since(at) >= TENTATIVE_STT_WAIT,
+                        None => {
+                            !vad_hearing
+                                && now.saturating_duration_since(detected_at)
+                                    >= TENTATIVE_SILENCE_RESUME
+                        }
+                    };
+                    if timed_out {
+                        self.phase = GatePhase::Idle;
+                        return GateStep::ResumeFalseAlarm;
+                    }
+                    return GateStep::Forward;
+                }
+                GatePhase::Confirmed { .. } => {
+                    if !speaking && !vad_hearing {
+                        self.phase = GatePhase::Idle;
+                    }
+                    return GateStep::Forward;
+                }
+            }
+        }
+
+        // Loudspeakers: keep raw-rate ring buffer + 16 kHz CutIn stream in lockstep.
+        if self.raw_kept.len() == self.raw_cap {
+            self.raw_kept.pop_front();
+        }
+        self.raw_kept.push_back(block);
+        let resampled = resample(&block, self.rate);
+        self.cut_in_buf.extend_from_slice(&resampled);
+
+        let mut blocks_16k: Vec<cut_in::Block> = Vec::new();
+        while self.cut_in_buf.len() >= cut_in::N {
+            let mut b16 = [0.0f32; cut_in::N];
+            b16.copy_from_slice(&self.cut_in_buf[..cut_in::N]);
+            self.cut_in_buf.drain(..cut_in::N);
+            blocks_16k.push(b16);
+        }
+
+        match self.phase {
+            GatePhase::Confirmed { .. } => {
+                for b16 in &blocks_16k {
+                    self.ear.quiet(b16);
+                }
+                if !echo_active && !vad_hearing {
+                    self.phase = GatePhase::Idle;
+                }
+                GateStep::Forward
+            }
+            GatePhase::Tentative {
+                detected_at,
+                submitted_at,
+                lead_ms,
+                alike,
+                mut loud_blocks,
+            } => {
+                for b16 in &blocks_16k {
+                    if self.ear.continues(b16) {
+                        loud_blocks = loud_blocks.saturating_add(1);
+                    }
+                }
+                if submitted_at.is_none() && loud_blocks >= TENTATIVE_SUSTAINED_BLOCKS {
+                    self.phase = GatePhase::Confirmed { alike, lead_ms };
+                    return GateStep::ConfirmBargeIn { lead_ms, alike };
+                }
+                self.phase = GatePhase::Tentative {
+                    detected_at,
+                    submitted_at,
+                    lead_ms,
+                    alike,
+                    loud_blocks,
+                };
+                let timed_out = match submitted_at {
+                    Some(at) => now.saturating_duration_since(at) >= TENTATIVE_STT_WAIT,
+                    None => {
+                        !vad_hearing
+                            && now.saturating_duration_since(detected_at)
+                                >= TENTATIVE_SILENCE_RESUME
+                    }
+                };
+                if timed_out {
+                    self.ear.nobody(false);
+                    self.phase = if echo_active {
+                        GatePhase::Monitoring
+                    } else {
+                        GatePhase::Idle
+                    };
+                    return GateStep::ResumeFalseAlarm;
+                }
+                GateStep::Forward
+            }
+            GatePhase::Idle | GatePhase::Monitoring => {
+                if echo_active {
+                    self.phase = GatePhase::Monitoring;
+                    for b16 in blocks_16k {
+                        if let Some(found) = self.ear.hear(b16, played, now) {
+                            let _ = self.ear.take();
+                            let need_ms = (found.lead_ms as usize) + 320;
+                            let need_blocks =
+                                ((self.rate as usize * need_ms) / (1000 * N)).max(6);
+                            let skip = self.raw_kept.len().saturating_sub(need_blocks);
+                            let mut begin_blocks: Vec<Block> =
+                                self.raw_kept.drain(..).skip(skip).collect();
+                            // Exclude the current block because the caller pushes it into `Vad` next.
+                            begin_blocks.pop();
+                            self.phase = GatePhase::Tentative {
+                                detected_at: now,
+                                submitted_at: None,
+                                lead_ms: found.lead_ms,
+                                alike: found.alike,
+                                loud_blocks: 0,
+                            };
+                            return GateStep::TentativeHush {
+                                begin_blocks: Some(begin_blocks),
+                                loud: 2,
+                                lead_ms: found.lead_ms,
+                                alike: found.alike,
+                            };
+                        }
+                    }
+                    GateStep::Suppress
+                } else {
+                    for b16 in &blocks_16k {
+                        self.ear.quiet(b16);
+                    }
+                    if self.phase == GatePhase::Monitoring {
+                        let _ = self.ear.rest();
+                        let keep_blocks = ((self.rate as usize * 550) / (1000 * N)).max(12);
+                        let skip = self.raw_kept.len().saturating_sub(keep_blocks);
+                        let mut seed: Vec<Block> = self.raw_kept.drain(..).skip(skip).collect();
+                        seed.pop();
+                        self.phase = GatePhase::Idle;
+                        return GateStep::SeedAndForward(seed);
+                    }
+                    GateStep::Forward
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> {
@@ -199,10 +514,16 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         _ => Vad::new(rate),
     };
     let mut vad = new_vad();
+    let mut gate = DesktopEchoGate::new(rate);
+    let feedback = Arc::new(BargeFeedback::default());
+    let mut headphones = output_is_headphones();
+    let mut prev_speaking = false;
     let mut next_level = Instant::now();
-    let mut was_speaking = false;
-    let mut speaking_ended_at: Option<Instant> = None;
-    let mut in_echo_guard = false;
+    let mut last_ext_push = Instant::now();
+    let tts = app.state::<super::tts::Tts>();
+    let played_ref = tts.played();
+    let deaf = session.owner.is_some_and(super::MicOwner::deaf_to_desk);
+
     while session.running() {
         let block = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(b) => b?.data,
@@ -212,38 +533,109 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         if !session.running() {
             break;
         }
-        let speaking = app.state::<super::tts::Tts>().is_speaking();
-        let deaf = session.owner.is_some_and(super::MicOwner::deaf_to_desk);
-        if should_drop_for_tts_echo(speaking, deaf, Instant::now(), &mut speaking_ended_at, &mut was_speaking) {
-            if !in_echo_guard {
-                vad = new_vad();
-                if let Some(gate) = &session.wake {
-                    gate.lock().unwrap().reset();
-                }
-                in_echo_guard = true;
+        let now = Instant::now();
+        if let Some(outcome) = feedback.take() {
+            gate.apply_feedback(outcome);
+        }
+        let speaking = tts.is_speaking();
+        // Refresh headphone detection once at the start of each Desk utterance (0 ms overhead in silence).
+        if speaking && !prev_speaking {
+            headphones = output_is_headphones();
+        }
+        prev_speaking = speaking;
+
+        // Fallback OS TTS (`say` / PowerShell / `espeak-ng`) bypasses `playback.rs`, so feed a
+        // steady reference envelope while the external process speaks so `CutIn` still adapts gain.
+        if speaking
+            && !headphones
+            && tts.is_external_speaking()
+            && now.saturating_duration_since(last_ext_push) >= Duration::from_millis(20)
+        {
+            last_ext_push = now;
+            if let Ok(mut guard) = played_ref.try_lock() {
+                guard.push(now + Duration::from_millis(20), Duration::from_millis(20), 0.14);
             }
-            if session.owner != Some(super::MicOwner::Wake) {
-                let now = Instant::now();
-                if now >= next_level {
-                    crate::freefall::emit_ui(app, "voice://level", super::vad::Level::silent().event());
+        }
+
+        let vad_spoken_ms = vad.spoken() * 1000 / (rate.max(1) as usize);
+        let step = {
+            let played = played_ref.lock().unwrap();
+            gate.push(
+                block,
+                speaking,
+                deaf,
+                headphones,
+                &played,
+                now,
+                vad.hearing(),
+                vad_spoken_ms,
+            )
+        };
+
+        match step {
+            GateStep::Suppress => {
+                if session.owner != Some(super::MicOwner::Wake) && now >= next_level {
+                    crate::freefall::emit_ui(
+                        app,
+                        "voice://level",
+                        super::vad::Level::silent().event(),
+                    );
                     next_level = now + Duration::from_nanos(1_000_000_000 / 15);
                 }
+                continue;
             }
-            continue;
+            GateStep::TentativeHush {
+                begin_blocks,
+                loud,
+                ..
+            } => {
+                tts.hush(true);
+                if let Some(blocks) = begin_blocks {
+                    vad.begin(blocks, loud);
+                }
+            }
+            GateStep::ConfirmBargeIn { lead_ms, .. } => {
+                tts.stop();
+                super::barge_in(app, session, lead_ms, false);
+            }
+            GateStep::ResumeFalseAlarm => {
+                tts.hush(false);
+            }
+            GateStep::SeedAndForward(seed) => {
+                if !vad.hearing() {
+                    vad.seed_pre(seed);
+                }
+            }
+            GateStep::Forward => {}
         }
-        in_echo_guard = false;
+
         let (level, speech) = vad.push(block);
-        let now = Instant::now();
         if now >= next_level {
             crate::freefall::emit_ui(app, "voice://level", level.event());
             next_level = now + Duration::from_nanos(1_000_000_000 / 15);
         }
         if !session.cancelled() && !session.displaced() {
+            let barge = gate.barge_context(&feedback);
             if let Some(audio) = speech {
-                stt.submit(app, session, prepare_stt_audio(&audio, rate), false, None)?;
+                gate.on_utterance_submitted(now, tts.is_speaking());
+                stt.submit_with_barge(
+                    app,
+                    session,
+                    prepare_stt_audio(&audio, rate),
+                    false,
+                    None,
+                    barge,
+                )?;
             } else if let Some(audio) = vad.paused().filter(|_| live) {
                 // Probably all of it: recognized now, it is there when the key is let go.
-                stt.submit(app, session, with_rest(prepare_stt_audio(audio, rate)), true, Some(vad.spoken()))?;
+                stt.submit_with_barge(
+                    app,
+                    session,
+                    with_rest(prepare_stt_audio(audio, rate)),
+                    true,
+                    Some(vad.spoken()),
+                    barge,
+                )?;
             } else if session.wake.is_none() {
                 let partial_audio = if session.owner.is_some_and(super::MicOwner::shows_words) {
                     vad.partial_fast()
@@ -251,18 +643,33 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
                     vad.partial()
                 };
                 if let Some(audio) = partial_audio {
-                    stt.submit(app, session, prepare_stt_audio(audio, rate), true, None)?;
+                    stt.submit_with_barge(
+                        app,
+                        session,
+                        prepare_stt_audio(audio, rate),
+                        true,
+                        None,
+                        barge,
+                    )?;
                 }
             }
         }
     }
     let spoken = vad.spoken();
+    let final_barge = gate.barge_context(&feedback);
     // The sentence first: closing the device takes its time, and somebody waits.
     let sent = match vad.finish() {
         _ if session.cancelled() || session.displaced() => Ok(()),
         Some(audio) => {
             let audio = prepare_stt_audio(&audio, rate);
-            stt.submit(app, session, if live { with_rest(audio) } else { audio }, false, Some(spoken))
+            stt.submit_with_barge(
+                app,
+                session,
+                if live { with_rest(audio) } else { audio },
+                false,
+                Some(spoken),
+                final_barge,
+            )
         }
         None if live => stt.submit(app, session, Vec::new(), false, None),
         None => Ok(()),
@@ -334,22 +741,329 @@ fn resampler_length() {
     }
 }
 
-#[test]
-fn desktop_mic_stays_deaf_during_tts_and_post_speech_reverb_tail() {
-    let t0 = Instant::now();
-    let mut ended = None;
-    let mut was = false;
-    // Before speech: open.
-    assert!(!should_drop_for_tts_echo(false, true, t0, &mut ended, &mut was));
-    // During TTS playback: dropped.
-    assert!(should_drop_for_tts_echo(true, true, t0 + Duration::from_millis(50), &mut ended, &mut was));
-    // Immediately after TTS finishes and inside the 450 ms speaker decay tail: still dropped.
-    let end_t = t0 + Duration::from_millis(500);
-    assert!(should_drop_for_tts_echo(false, true, end_t, &mut ended, &mut was));
-    assert!(should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(200), &mut ended, &mut was));
-    assert!(should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(449), &mut ended, &mut was));
-    // After the 450 ms tail: microphone reopens for the user.
-    assert!(!should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(450), &mut ended, &mut was));
-    // Hold-to-talk (deaf_to_desk = false) is never blocked.
-    assert!(!should_drop_for_tts_echo(true, false, end_t, &mut ended, &mut was));
+#[cfg(test)]
+mod barge_tests {
+    use super::*;
+    use crate::remote_audio::cut_in::tests::voice;
+
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    /// Feeds 20 ms playback frames incrementally (matching `playback.rs`), avoiding overflow of
+    /// `Played`'s 2.56 s ring buffer on multi-second clips.
+    fn feed_played_until(
+        played: &mut Played,
+        desk: &[f32],
+        start: Instant,
+        fed_frames: &mut usize,
+        up_to: Instant,
+    ) {
+        while *fed_frames * 320 < desk.len() {
+            let ends = start + Duration::from_millis(20 * (*fed_frames as u64 + 1));
+            if ends > up_to {
+                break;
+            }
+            let end_sample = ((*fed_frames + 1) * 320).min(desk.len());
+            let frame = &desk[*fed_frames * 320..end_sample];
+            played.push(ends, Duration::from_millis(20), rms(frame));
+            *fed_frames += 1;
+        }
+    }
+
+    /// Replaces the old `desktop_mic_stays_deaf_during_tts_and_post_speech_reverb_tail` test:
+    /// verifies human barge-in works during Desk's speech across echo gains 0.1..0.6, silences Desk
+    /// quickly (~<= 0.3 s), and preserves the first syllable for `Vad`. (Fails on the old deaf gate.)
+    #[test]
+    fn human_barges_in_over_desk_speech_with_echo_0_1_to_0_6_and_keeps_beginning() {
+        let start = Instant::now() + Duration::from_secs(5);
+        let delay_samples = (0.040 * RATE as f32) as usize;
+        let at_sample = (3.0 * RATE as f32) as usize;
+
+        for echo_gain in [0.10f32, 0.25, 0.40, 0.60] {
+            let mut hushes = Vec::new();
+            let mut confirmed_count = 0usize;
+            let mut kept_ok = 0usize;
+
+            for seed in 1u64..=10 {
+                let desk = voice(seed * 7919, 0.11, 7.0);
+                let human = voice(seed * 131, 0.22, 2.0);
+                let mut played = Played::default();
+                let mut fed = 0usize;
+                let mut gate = DesktopEchoGate::new(RATE);
+                let mut vad = Vad::for_commands(RATE, 950);
+                let mut hushed_at_ms: Option<f32> = None;
+                let mut confirmed = false;
+                let mut kept_begin_samples = 0usize;
+
+                for n in 0..(6 * RATE as usize) / N {
+                    let now = start + Duration::from_secs_f32(((n + 1) * N) as f32 / RATE as f32);
+                    feed_played_until(
+                        &mut played,
+                        &desk,
+                        start,
+                        &mut fed,
+                        now + Duration::from_millis(20),
+                    );
+                    let block: Block = std::array::from_fn(|j| {
+                        let idx = n * N + j;
+                        let e = if hushed_at_ms.is_some() {
+                            0.0
+                        } else {
+                            idx.checked_sub(delay_samples)
+                                .and_then(|k| desk.get(k))
+                                .copied()
+                                .unwrap_or(0.0)
+                                * echo_gain
+                        };
+                        let h = idx
+                            .checked_sub(at_sample)
+                            .and_then(|k| human.get(k))
+                            .copied()
+                            .unwrap_or(0.0);
+                        e + h
+                    });
+                    let step = gate.push(
+                        block,
+                        hushed_at_ms.is_none(),
+                        true,
+                        false,
+                        &played,
+                        now,
+                        vad.hearing(),
+                        vad.spoken() * 1000 / RATE as usize,
+                    );
+                    match step {
+                        GateStep::TentativeHush {
+                            begin_blocks, loud, ..
+                        } => {
+                            let elapsed_ms = ((n + 1) * N) as f32 * 1000.0 / RATE as f32
+                                - (at_sample as f32 * 1000.0 / RATE as f32);
+                            if elapsed_ms <= 0.0 {
+                                // Learning-window false alarm corrected by STT own-echo check.
+                                gate.apply_feedback(BargeOutcome::FalseAlarmEcho);
+                                continue;
+                            }
+                            hushed_at_ms = Some(elapsed_ms);
+                            if let Some(blocks) = begin_blocks {
+                                kept_begin_samples = (blocks.len() + 1) * N;
+                                vad.begin(blocks, loud);
+                            }
+                            let _ = vad.push(block);
+                        }
+                        GateStep::ConfirmBargeIn { .. } => {
+                            confirmed = true;
+                            let _ = vad.push(block);
+                            break;
+                        }
+                        GateStep::Forward => {
+                            let _ = vad.push(block);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(hush_ms) = hushed_at_ms {
+                    hushes.push(hush_ms);
+                    let kept_ms = kept_begin_samples as f32 * 1000.0 / RATE as f32;
+                    if kept_ms >= hush_ms {
+                        kept_ok += 1;
+                    }
+                }
+                if confirmed {
+                    confirmed_count += 1;
+                }
+            }
+            assert_eq!(
+                hushes.len(),
+                10,
+                "human barge-in missed at echo={echo_gain}: detected {}/10",
+                hushes.len()
+            );
+            assert!(
+                confirmed_count >= 9,
+                "sustained human speech must confirm barge-in at echo={echo_gain} ({confirmed_count}/10)"
+            );
+            assert!(
+                kept_ok >= 9,
+                "onset buffer must keep first syllable at echo={echo_gain} ({kept_ok}/10)"
+            );
+            hushes.sort_by(f32::total_cmp);
+            let median_ms = hushes[hushes.len() / 2];
+            let max_median = if echo_gain <= 0.40 { 300.0 } else { 360.0 };
+            assert!(
+                median_ms <= max_median,
+                "echo={echo_gain}: Desk silenced too slowly (median {median_ms:.0} ms > {max_median:.0} ms)"
+            );
+        }
+    }
+
+    #[test]
+    fn pure_desk_echo_without_human_does_not_confirm_barge_in() {
+        let desk = voice(303, 0.11, 10.0);
+        let start = Instant::now() + Duration::from_secs(5);
+        let delay_samples = (0.040 * RATE as f32) as usize;
+
+        for echo_gain in [0.10f32, 0.30, 0.50, 0.60] {
+            let mut played = Played::default();
+            let mut fed = 0usize;
+            let mut gate = DesktopEchoGate::new(RATE);
+            let mut tentative = 0usize;
+            let mut confirmed = 0usize;
+            for n in 0..(9 * RATE as usize) / N {
+                let now = start + Duration::from_secs_f32(((n + 1) * N) as f32 / RATE as f32);
+                feed_played_until(
+                    &mut played,
+                    &desk,
+                    start,
+                    &mut fed,
+                    now + Duration::from_millis(20),
+                );
+                let block: Block = std::array::from_fn(|j| {
+                    let idx = n * N + j;
+                    idx.checked_sub(delay_samples)
+                        .and_then(|k| desk.get(k))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * echo_gain
+                });
+                match gate.push(block, true, true, false, &played, now, false, 0) {
+                    GateStep::TentativeHush { .. } => {
+                        tentative += 1;
+                        gate.apply_feedback(BargeOutcome::FalseAlarmEcho);
+                    }
+                    GateStep::ConfirmBargeIn { .. } => confirmed += 1,
+                    _ => {}
+                }
+            }
+            assert_eq!(tentative, 0, "echo={echo_gain} falsely hushed Desk");
+            assert_eq!(confirmed, 0, "echo={echo_gain} falsely confirmed barge-in");
+        }
+    }
+
+    /// Speech starting in the final 450 ms of Desk's speech must arrive whole (never wiped by a
+    /// post-speech deaf tail or VAD reset). (Fails on the old 450 ms `POST_SPEECH_ECHO_TAIL`.)
+    #[test]
+    fn utterance_starting_in_last_450ms_of_desk_speech_arrives_whole() {
+        let desk_secs = 4.0f32;
+        let desk = voice(404, 0.11, desk_secs);
+        let human = voice(505, 0.14, 1.2);
+        let start = Instant::now() + Duration::from_secs(5);
+        let mut played = Played::default();
+        let mut fed = 0usize;
+        let delay_samples = (0.040 * RATE as f32) as usize;
+        // Human starts 250 ms before Desk finishes speaking (inside the last 450 ms).
+        let at_sample = ((desk_secs - 0.25) * RATE as f32) as usize;
+        let desk_end_sample = (desk_secs * RATE as f32) as usize;
+
+        let mut gate = DesktopEchoGate::new(RATE);
+        let mut vad = Vad::for_commands(RATE, 950);
+        let mut captured_segment: Option<Vec<f32>> = None;
+
+        for n in 0..(7 * RATE as usize) / N {
+            let now = start + Duration::from_secs_f32(((n + 1) * N) as f32 / RATE as f32);
+            feed_played_until(
+                &mut played,
+                &desk,
+                start,
+                &mut fed,
+                now + Duration::from_millis(20),
+            );
+            let speaking = n * N < desk_end_sample;
+            let block: Block = std::array::from_fn(|j| {
+                let idx = n * N + j;
+                let e = idx
+                    .checked_sub(delay_samples)
+                    .and_then(|k| desk.get(k))
+                    .copied()
+                    .unwrap_or(0.0)
+                    * 0.25;
+                let h = idx
+                    .checked_sub(at_sample)
+                    .and_then(|k| human.get(k))
+                    .copied()
+                    .unwrap_or(0.0);
+                e + h
+            });
+            let step = gate.push(
+                block,
+                speaking,
+                true,
+                false,
+                &played,
+                now,
+                vad.hearing(),
+                vad.spoken() * 1000 / RATE as usize,
+            );
+            match step {
+                GateStep::Suppress => continue,
+                GateStep::TentativeHush {
+                    begin_blocks, loud, ..
+                } => {
+                    if let Some(blocks) = begin_blocks {
+                        vad.begin(blocks, loud);
+                    }
+                }
+                GateStep::SeedAndForward(seed) => {
+                    if !vad.hearing() {
+                        vad.seed_pre(seed);
+                    }
+                }
+                _ => {}
+            }
+            if let (_, Some(seg)) = vad.push(block) {
+                captured_segment = Some(seg);
+                break;
+            }
+        }
+        let seg = captured_segment.expect("utterance started in last 450 ms of Desk speech was lost");
+        assert!(
+            seg.len() >= human.len(),
+            "captured segment ({}) shorter than full human utterance ({})",
+            seg.len(),
+            human.len()
+        );
+    }
+
+    #[test]
+    fn headphones_never_suppress_mic_and_single_knock_does_not_barge_in() {
+        let start = Instant::now() + Duration::from_secs(5);
+        let played = Played::default();
+        let mut gate = DesktopEchoGate::new(RATE);
+        let mut vad = Vad::for_commands(RATE, 950);
+
+        // Headphones: even during Desk TTS, every block is forwarded with zero suppression.
+        let step = gate.push([0.05; N], true, true, true, &played, start, false, 0);
+        assert_eq!(step, GateStep::Forward);
+        let _ = vad.push([0.05; N]);
+        let _ = vad.push([0.05; N]);
+        let step2 = gate.push(
+            [0.05; N],
+            true,
+            true,
+            true,
+            &played,
+            start + Duration::from_millis(128),
+            vad.hearing(),
+            vad.spoken() * 1000 / RATE as usize,
+        );
+        assert!(matches!(
+            step2,
+            GateStep::TentativeHush {
+                begin_blocks: None,
+                ..
+            }
+        ));
+
+        // Loudspeakers: single-block knock during Desk speech is ignored.
+        let mut spk = DesktopEchoGate::new(RATE);
+        for n in 0..16 {
+            let now = start + Duration::from_millis(64 * (n + 1));
+            let blk = if n == 12 { [0.35; N] } else { [0.001; N] };
+            let s = spk.push(blk, true, true, false, &played, now, false, 0);
+            assert!(
+                !matches!(s, GateStep::TentativeHush { .. } | GateStep::ConfirmBargeIn { .. }),
+                "single knock at block {n} must not interrupt Desk"
+            );
+        }
+    }
 }
