@@ -176,13 +176,17 @@ function StepStateIcon({ status, wasRunning }: { status: ToolStatus; wasRunning:
   return null;
 }
 
+/** The state of a tool in the head of its card: a sign and a word. */
+const Pill = ({ sign, bad, children }: { sign?: ReactNode; bad?: boolean; children: ReactNode }) => (
+  <span className={bad ? "cx-bad" : "cx-ok"}>{sign || <Icon d={bad ? D.failed : D.passed} size={14} />}{children}</span>
+);
+
 function State({ status, tr, time, motionActive, wasRunning = false }: { status: ToolStatus; tr: Tr; time?: string; motionActive?: boolean; wasRunning?: boolean }) {
-  if (status === "running") return <StepStateIcon status="running" wasRunning />;
-  if (status === "error") return <span className="cx-bad">{[tr("błąd"), time].filter(Boolean).join(" · ")}</span>;
+  if (status === "running") return <Pill sign={<StepStateIcon status="running" wasRunning />}>{tr("pracuje")}</Pill>;
+  if (status === "error") return <Pill bad>{[tr("błąd"), time].filter(Boolean).join(" · ")}</Pill>;
   return (
     <>
-      {motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}
-      {time ? <span className="cx-ok">{time}</span> : null}
+      {time ? <Pill sign={motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}>{time}</Pill> : motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}
     </>
   );
 }
@@ -382,7 +386,7 @@ export const OwnerShellCard = memo(function OwnerShellCard({
       <span className="grow" />
       {running ? (
         <>
-          <StepStateIcon status="running" wasRunning />
+          <Pill sign={<StepStateIcon status="running" wasRunning />}>{tr("pracuje")}</Pill>
           {onStop && (
             <button type="button" className="sbtn cx-head-act" onClick={onStop}>
               {tr("Zatrzymaj")}
@@ -390,10 +394,7 @@ export const OwnerShellCard = memo(function OwnerShellCard({
           )}
         </>
       ) : (
-        <>
-          {status === "ok" && motionActive && everRanRef.current && <StepStateIcon status="ok" wasRunning />}
-          <span className={status === "ok" ? "cx-ok" : "cx-bad"}>{statusLabel}</span>
-        </>
+        <Pill bad={status !== "ok"} sign={status === "ok" && motionActive && everRanRef.current && <StepStateIcon status="ok" wasRunning />}>{statusLabel}</Pill>
       )}
     </>
   );
