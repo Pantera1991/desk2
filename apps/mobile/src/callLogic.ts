@@ -147,9 +147,9 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       }
       return s;
     case 'answer':
-      if (s.phase === 'ringing') return { ...s, phase: 'connecting', error: null, failure: null };
+      if (s.phase === 'ringing') return { ...s, phase: 'connecting', error: null, failure: null, voiceRoute: null };
       if (s.phase === 'ended' && s.failure === 'openai_consent' && s.ring) {
-        return { ...s, phase: 'connecting', error: null, failure: null };
+        return { ...s, phase: 'connecting', error: null, failure: null, voiceRoute: null };
       }
       return s;
     case 'connected': {

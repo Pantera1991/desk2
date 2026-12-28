@@ -1719,4 +1719,36 @@ describe('single-accept incoming call, double-tap safety, cleanup, and voice lev
     expect(seen).toEqual([0.77]);
     off();
   });
+
+  it('does not carry an old Codex rate-limit fallback reason into the next call once limit returns', async () => {
+    let audioEvent!: (ev: any) => void;
+    let callSeq = 0;
+    const { view } = mount(client({
+      callStart: async () => ({ callId: `c-${++callSeq}`, greeting: null, can: ['progress', 'audio', 'codex'] }),
+      openCallAudio: async (_callId: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: ok };
+      },
+    }));
+
+    // Call 1: Codex limit exhausted -> shows local + rate_limited + resetAt.
+    view().open();
+    await flush();
+    audioEvent({ kind: 'voice', engine: 'local', reason: 'rate_limited', resetAt: 1700000600 });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'local', reason: 'rate_limited', resetAt: 1700000600 });
+
+    view().end();
+    view().close();
+    await flush();
+    expect(view().state.voiceRoute).toBeNull();
+
+    // Call 2: limit returned -> starts with no stale reason and switches cleanly to codex_active.
+    view().open();
+    await flush();
+    expect(view().state.voiceRoute).toBeNull();
+    audioEvent({ kind: 'voice', engine: 'codex', reason: 'codex_active' });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'codex', reason: 'codex_active', resetAt: null });
+  });
 });

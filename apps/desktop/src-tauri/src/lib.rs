@@ -841,6 +841,16 @@ impl remote::Bridge for AppBridge {
             }
             return local;
         }
+        // On a new call, if the previous cached probe reported an exhausted Codex rate limit,
+        // re-probe fresh so the call immediately returns to live voice once the limit resets.
+        let program = self.call_codex_program();
+        if let Some((account_id, _)) = resolve_codex_call_account()
+            && let Some(cached) =
+                remote_audio_codex::cached_codex_probe(program.as_deref(), &account_id)
+            && !cached.has_free_limit
+        {
+            remote_audio_codex::invalidate_probe_cache();
+        }
         self.call_voice_decision()
     }
 
