@@ -20,7 +20,8 @@ vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
   const kept = { open: () => true, tileNames: () => new Map(), revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
-  return { useChats: () => ({ store, threads: chats.threads.map((t) => ({ meta: {}, ...t })), kept }) };
+  const useQuietChats = () => ({ store, threads: chats.threads.map((t) => ({ meta: {}, ...t })), kept });
+  return { useChats: useQuietChats, useQuietChats, useChatThread: () => undefined };
 });
 vi.mock("@/lib/sessionOverrides", () => ({ sessionOverrides: (threads: any[]) => new Map(threads.map((t) => [t.slug, t])) }));
 vi.mock("./flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));

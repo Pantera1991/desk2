@@ -55,7 +55,7 @@
 <sc-if value="{{entry.still}}" hint-placeholder-val="{{true}}">
 <button class="se-item" onClick="{{entry.pick}}" onDoubleClick="{{entry.rename}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
 <span class="se-face"><desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar><sc-if value="{{entry.manager}}" hint-placeholder-val="{{false}}"><span class="se-crown" role="img" aria-label="Kierownik" title="Kierownik"><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14"/></svg></span></sc-if></span>
-<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><sc-if value="{{entry.isCloud}}" hint-placeholder-val="{{false}}"><span class="ch-mark" title="Pracuje w chmurze, nie na tym Macu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span class="sr-only">chmura</span></span></sc-if><span class="cut">{{entry.model}}</span><sc-slot value="{{entry.price}}"></sc-slot><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
+<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><sc-if value="{{entry.isCloud}}" hint-placeholder-val="{{false}}"><span class="ch-mark" title="Pracuje w chmurze, nie na tym Macu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span class="sr-only">chmura</span></span></sc-if><span class="cut">{{entry.model}}</span><sc-slot value="{{entry.price}}"></sc-slot><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-slot value="{{entry.cacheTimer}}"></sc-slot></span></span>
 <sc-if value="{{entry.muted}}" hint-placeholder-val="{{false}}"><span class="nz-muted" role="img" aria-label="Powiadomienia wyciszone" title="Powiadomienia wyciszone"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742M2 2l20 20M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/></svg></span></sc-if>
 <sc-if value="{{entry.lead}}" hint-placeholder-val="{{false}}"><span class="badge">główna</span></sc-if>
 <span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}" title="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
@@ -296,7 +296,7 @@
 <button type="button" class="badge bt-chip" data-alert="{{pane.bg.alert}}" onClick="{{pane.bg.toggle}}" aria-haspopup="dialog" aria-expanded="{{pane.bg.open}}" title="{{pane.bg.tip}}" aria-label="{{pane.bg.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M12 19h7"/></svg>{{pane.bg.text}}</button>
 </sc-if>
 <sc-if value="{{pane.showAccount}}" hint-placeholder-val="{{false}}"><button type="button" class="se-tool cut" onClick="{{pane.switchAccount}}" title="{{pane.accountTitle}}" aria-label="{{pane.accountTitle}} · {{pane.accountName}}">{{pane.accountName}}</button></sc-if>
-<sc-if value="{{pane.working}}" hint-placeholder-val="{{true}}"><span class="se-tick thinking">{{pane.timer}}</span></sc-if>
+<sc-if value="{{pane.working}}" hint-placeholder-val="{{true}}"><span class="se-tick thinking"><sc-slot value="{{pane.timer}}"></sc-slot></span></sc-if>
 </div>
 <sc-if value="{{pane.worker}}" hint-placeholder-val="{{false}}">
 <div class="se-assignment surface">
@@ -310,7 +310,7 @@
 </sc-if>
 <sc-if value="{{pane.terminal}}" hint-placeholder-val="{{true}}">
 <div class="term se-term">
-<div class="term-out se-xterm" data-xterm="{{pane.slug}}" onMouseUp="{{copySelection}}" onContextMenu="{{rightClick}}" aria-label="Terminal {{pane.name}}"></div>
+<div class="term-out se-xterm" data-xterm="{{pane.slug}}" ref="{{pane.termRef}}" onMouseUp="{{copySelection}}" onContextMenu="{{rightClick}}" aria-label="Terminal {{pane.name}}"></div>
 </div>
 </sc-if>
 <sc-if value="{{pane.isCloud}}" hint-placeholder-val="{{false}}">
@@ -331,14 +331,14 @@
 </div>
 </sc-if>
 <sc-if value="{{pane.chat}}" hint-placeholder-val="{{false}}">
-<div class="se-chat se-chat-host" data-chat="{{pane.slug}}"></div>
+<div class="se-chat se-chat-host" data-chat="{{pane.slug}}" ref="{{pane.chatRef}}"></div>
 </sc-if>
 </section>
 </sc-if>
 </sc-for>
 </div>
 <sc-if value="{{frame.frontOpen}}" hint-placeholder-val="{{false}}">
-<div class="frame-body grow se-front-body" data-front-proj="{{frame.path}}"></div>
+<div class="frame-body grow se-front-body" data-front-proj="{{frame.path}}" ref="{{frame.frontRef}}"></div>
 </sc-if>
 <sc-if value="{{frame.approval}}" hint-placeholder-val="{{true}}">
 <div class="approve-bar amber-glow stack">

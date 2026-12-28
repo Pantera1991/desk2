@@ -16,7 +16,7 @@ import { hasRunningShell } from "@/lib/ownerShell";
 import { isMoving, whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
 import { focusQuietly } from "@/lib/quietFocus";
-import { useChats } from "@/state/chats";
+import { useQuietChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
 import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
@@ -43,7 +43,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   const programs = useProgramStatuses();
   const desk = useDesk();
   const { layout, projects, sessions, hiddenSessions, states } = desk;
-  const { store, queue, kept } = useChats();
+  const { store, queue, kept } = useQuietChats();
   const [asked, setAsked] = useState<CloseRequest | null>(null);
   const restoring = useRef(false);
 

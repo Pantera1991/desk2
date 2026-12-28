@@ -19,7 +19,7 @@ import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
-import { useChats } from "./chats";
+import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 import {
   CLICK_MODEL_OPTIONS,
@@ -122,7 +122,7 @@ const Ctx = createContext<ScreenLiveValue | null>(null);
 
 /** Ekran na żywo and the hold-Fn question, app-wide: they must keep running when the person leaves Głos. */
 export function LiveProvider({ children }: { children: React.ReactNode }) {
-  const { store: chats } = useChats();
+  const { store: chats } = useChatsCore();
   const { layout, agents, updateLayout } = useDesk();
   const toast = useToast();
   const computerVoice = useMemo(() => new ComputerVoice(computer.request), []);

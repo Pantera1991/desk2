@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; /** Until when the prompt cache of an idle Claude lasts, Unix ms; only when the person wants to see it. */ cacheExpiresMs?: number; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -224,10 +224,8 @@ const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 const CACHE_SHOWN_MS = 10 * 60 * 1000;
 
-/** The last 10 minutes of Claude's prompt cache (`M:SS`) while Claude is idle/waiting, or "". */
-export function claudeCacheCountdown(enabled: boolean | undefined, agent: string, status: TabStatus, expiresMs: number | null | undefined, now: number): string {
-  if (!enabled || agent !== "claude" || (status !== "idle" && status !== "waiting")) return "";
-  if (!expiresMs) return "";
+/** The last 10 minutes of Claude's prompt cache (`M:SS`), or "". */
+export function claudeCacheCountdown(expiresMs: number, now: number): string {
   const leftMs = expiresMs - now;
   if (leftMs <= 0 || leftMs > CACHE_SHOWN_MS) return "";
   const totalSec = Math.ceil(leftMs / 1000);
@@ -412,7 +410,7 @@ export function buildSesModel(input: SesInput): SesModel {
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
       title, named: !!customTitle, status, orphan: s.orphan, age: asleep ? tr("uśpiona") : s.orphan ? tr("bez terminala") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
-      cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
+      cacheExpiresMs: !asleep && i.layout.promptCacheTimer && effectiveAgent === "claude" && (status === "idle" || status === "waiting") ? st?.cacheExpiresMs ?? undefined : undefined,
       elapsed: status === "working" && since > 0 ? Math.max(0, Math.round((i.now - since) / 1000)) : 0,
       readAt: i.now,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
@@ -450,7 +448,6 @@ export function buildSesModel(input: SesInput): SesModel {
       named: true,
       status: cloudRunStatus(run),
       age: timeText(run.elapsedSecs),
-      cacheCountdown: "",
       elapsed: run.elapsedSecs,
       readAt: i.now,
       pinned: pinned.has(run.slug),

@@ -20,18 +20,17 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  return {
-    useChats: () => ({
-      store,
-      threads: chatsMock.threads,
-      kept: {
-        open: () => true,
-        carry: () => () => {},
-        tileNames: () => new Map(),
-        loose: () => chatsMock.looseRecords,
-      },
-    }),
-  };
+  const useQuietChats = () => ({
+    store,
+    threads: chatsMock.threads,
+    kept: {
+      open: () => true,
+      carry: () => () => {},
+      tileNames: () => new Map(),
+      loose: () => chatsMock.looseRecords,
+    },
+  });
+  return { useChats: useQuietChats, useQuietChats, useChatThread: () => undefined };
 });
 vi.mock("./flow/flowData", async (load) => ({ ...(await load<object>()), useFlowRuns: () => ({ data: [] }) }));
 vi.mock("@/lib/programStatus", () => ({ useProgramStatuses: () => ({}) }));
