@@ -2643,8 +2643,9 @@ export interface CallVoiceStatus {
 }
 
 export type CallTimingRoute = "codex" | "codex_stt" | "phone" | "whisper";
+export type CallTimingKind = "barge_in";
 
-/** Local-only voice call reply timing (durations & metadata only, never speech text or audio). */
+/** Local-only voice call reply timing or cut-in trace (durations & metadata only, never speech text or audio). */
 export interface CallTimingEntry {
   ts: number;
   route: CallTimingRoute;
@@ -2654,6 +2655,7 @@ export interface CallTimingEntry {
   agentMs?: number;
   ttsMs?: number;
   totalMs: number;
+  kind?: CallTimingKind;
 }
 
 export interface VoiceLiveEngineStatus {

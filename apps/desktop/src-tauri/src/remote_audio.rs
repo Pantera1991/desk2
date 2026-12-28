@@ -8,11 +8,11 @@
 //! 4x smaller than raw 16-bit PCM). Audio is never written to persistent storage or logged.
 
 #[cfg_attr(not(feature = "voice"), allow(dead_code))]
-mod cut_in;
+pub(crate) mod cut_in;
 #[cfg(feature = "voice")]
 mod ears;
 mod speech;
-mod talk;
+pub(crate) mod talk;
 #[cfg(all(test, feature = "voice"))]
 mod talk_tests;
 
@@ -310,23 +310,6 @@ fn send_event(tx: &mpsc::Sender<OutFrame>, mut value: serde_json::Value) {
     let _ = tx.try_send(OutFrame { tag: TAG_EVENT, payload });
 }
 
-/// Elevated barge-in detector used on AEC-cleaned phone uplink while ChatGPT Realtime streams audio.
-pub(crate) fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8) -> bool {
-    const GRACE: Duration = Duration::from_millis(350);
-    const RMS_THR: f32 = 0.045;
-    const MIN_BLOCKS: u8 = 4;
-    if speaking_for < GRACE || !rms.is_finite() || rms < RMS_THR {
-        *hot_blocks = 0;
-        return false;
-    }
-    *hot_blocks = hot_blocks.saturating_add(1);
-    if *hot_blocks >= MIN_BLOCKS {
-        *hot_blocks = 0;
-        true
-    } else {
-        false
-    }
-}
 /// Extracts complete sentences for streaming TTS while `call_say` is still generating.
 fn completed_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -586,6 +569,8 @@ pub async fn serve_stream<R, W>(
     // The sentence now being said began while Desk talked, and was so much like Desk.
     #[cfg(feature = "voice")]
     let mut over_desk: Option<f32> = None;
+    #[cfg(feature = "voice")]
+    let mut cut_in_quiet_ms: Option<u32> = None;
 
     #[cfg(feature = "voice")]
     let mut recovered = Vec::new();
@@ -616,7 +601,7 @@ pub async fn serve_stream<R, W>(
     #[cfg(feature = "voice")]
     for audio in recovered {
         if sentences.try_send(talk::Sentence {
-            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None, ended_at: Instant::now(),
+            audio, over_desk: None, cut_in_quiet_ms: None, stt_cancel: stt_cancel.clone(), heard: None, ended_at: Instant::now(),
         }).is_err() {
             talk.voice.recognized();
             talk.cannot_hear();
@@ -645,6 +630,7 @@ pub async fn serve_stream<R, W>(
                     ears.forget();
                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                     over_desk = None;
+                    cut_in_quiet_ms = None;
                     talk.voice.hear(false);
                 }
                 // Never re-enable a previous stream on a coalesced revoke/allow.
@@ -755,7 +741,7 @@ pub async fn serve_stream<R, W>(
                                         ears.forget();
                                         talk.voice.hear(false);
                                     } else if let Some(found) = found {
-                                        eprintln!("call: someone talks while Desk does ({found})");
+                                        let detected = Instant::now();
                                         let kept = ear.take();
                                         ears.gap(kept.len());
                                         vad.begin(kept, cut_in::LOUD);
@@ -763,6 +749,11 @@ pub async fn serve_stream<R, W>(
                                         over_desk = Some(found.alike);
                                         // Quiet at once. Whether the answer ends here, its words decide.
                                         talk.voice.hear(true);
+                                        let quiet_ms = found.lead_ms.saturating_add(
+                                            detected.elapsed().as_millis().min(u32::MAX as u128) as u32,
+                                        );
+                                        cut_in_quiet_ms = Some(quiet_ms);
+                                        eprintln!("call: someone talks while Desk does ({found}, quiet {quiet_ms} ms)");
                                     } else {
                                         ears.gap(0);
                                     }
@@ -784,6 +775,7 @@ pub async fn serve_stream<R, W>(
                                         .try_send(talk::Sentence {
                                             audio,
                                             over_desk,
+                                            cut_in_quiet_ms: cut_in_quiet_ms.take(),
                                             stt_cancel: stt_cancel.clone(),
                                             heard,
                                             ended_at: Instant::now(),
@@ -797,6 +789,7 @@ pub async fn serve_stream<R, W>(
                                 }
                                 if !vad.hearing() {
                                     over_desk = None;
+                                    cut_in_quiet_ms = None;
                                 }
                                 talk.voice.hear(vad.hearing());
                             }

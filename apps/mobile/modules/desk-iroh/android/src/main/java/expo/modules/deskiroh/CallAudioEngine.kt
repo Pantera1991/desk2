@@ -317,7 +317,6 @@ internal class CallAudioEngine(
     try {
       track?.pause()
       track?.flush()
-      track?.play()
     } catch (_: Throwable) {}
   }
 
@@ -397,28 +396,49 @@ internal class CallAudioEngine(
         TAG_AUDIO_DOWN -> {
           if (frame.size <= 9) continue
           val gen = ByteBuffer.wrap(frame, 1, 4).order(ByteOrder.BIG_ENDIAN).int
-          val cur = activeGen.get()
-          if (gen < cur) continue
-          if (gen > cur) {
-            activeGen.set(gen)
-            flushTrack()
+          var accepted = false
+          var flushed = false
+          while (true) {
+            val cur = activeGen.get()
+            if (gen < cur) break
+            if (gen == cur) {
+              accepted = true
+              break
+            }
+            if (activeGen.compareAndSet(cur, gen)) {
+              accepted = true
+              flushed = true
+              break
+            }
           }
+          if (!accepted) continue
+          if (flushed) flushTrack()
           val pcm = decodeAdpcm(frame, 9, frame.size - 9)
           if (pcm.isNotEmpty()) {
+            var sumSq = 0.0
+            for (i in pcm.indices) {
+              val v = pcm[i] / 32768.0
+              sumSq += v * v
+            }
+            val rms = sqrt(sumSq / pcm.size)
+            val tr = track
+            // Pure-zero hush frame only flushes the buffer — keep track paused until real speech.
+            if (rms == 0.0 && tr?.playState != AudioTrack.PLAYSTATE_PLAYING) {
+              onLevel(0.0, "agent")
+              continue
+            }
             val now = System.currentTimeMillis()
             if (now - lastDownLevelAt >= 80) {
               lastDownLevelAt = now
-              var sumSq = 0.0
-              for (i in pcm.indices) {
-                val v = pcm[i] / 32768.0
-                sumSq += v * v
-              }
-              val rms = sqrt(sumSq / pcm.size)
               onLevel(min(1.0, rms / 0.08), "agent")
             }
-            val tr = track
-            if (tr != null && running.get()) {
-              try { tr.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING) } catch (_: Throwable) {}
+            if (tr != null && running.get() && activeGen.get() == gen) {
+              try {
+                if (tr.playState != AudioTrack.PLAYSTATE_PLAYING) tr.play()
+                if (activeGen.get() == gen) {
+                  tr.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                }
+              } catch (_: Throwable) {}
             }
           }
         }
@@ -428,8 +448,14 @@ internal class CallAudioEngine(
             val obj = JSONObject(jsonStr)
             if (ears?.takes(obj) == true) continue
             if (obj.optString("kind") == "barge_in") {
-              activeGen.incrementAndGet()
+              val evGen = obj.optInt("gen", 0)
+              while (true) {
+                val cur = activeGen.get()
+                val next = if (evGen > cur + 1) evGen else cur + 1
+                if (activeGen.compareAndSet(cur, next)) break
+              }
               flushTrack()
+              onLevel(0.0, "agent")
             }
           } catch (_: Throwable) {}
           onEvent(jsonStr)

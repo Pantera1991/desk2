@@ -170,8 +170,10 @@ final class CallAudioEngine {
   }
 
   func bargeIn() {
-    lock.withLock { activeGen &+= 1 }
-    flushPlayer()
+    lock.withLock {
+      activeGen &+= 1
+      flushPlayer()
+    }
     onLevel(0, "agent")
     _ = sendFrame(tag: Self.tagBargeIn, data: Data())
   }
@@ -266,7 +268,6 @@ final class CallAudioEngine {
 
   private func flushPlayer() {
     player.stop()
-    if engine.isRunning { player.play() }
   }
 
   private func sendFrame(tag: UInt8, data: Data) -> Bool {
@@ -307,34 +308,52 @@ final class CallAudioEngine {
         let gen = (UInt32(buf[0]) << 24) | (UInt32(buf[1]) << 16) | (UInt32(buf[2]) << 8) | UInt32(buf[3])
         let decision: Int = lock.withLock {
           if gen < activeGen { return -1 }
-          if gen > activeGen { activeGen = gen; return 1 }
+          if gen > activeGen {
+            activeGen = gen
+            flushPlayer()
+            return 1
+          }
           return 0
         }
         if decision < 0 { continue }
-        if decision > 0 { flushPlayer() }
         let samples = buf.withUnsafeBufferPointer { ptr in
           Self.decodeAdpcm(ptr.baseAddress!.advanced(by: 8), count: len - 8)
         }
         guard !samples.isEmpty, let pcm = AVAudioPCMBuffer(pcmFormat: pcmFormat16k, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
+        var sumSq: Float = 0
+        for s in samples { sumSq += s * s }
+        let rms = Double(sqrt(sumSq / Float(samples.count)))
+        if rms == 0 && lock.withLock({ !player.isPlaying }) {
+          onLevel(0, "agent")
+          continue
+        }
         let now = Date().timeIntervalSince1970
         if now - lastDownLevelAt >= 0.08 {
           lastDownLevelAt = now
-          var sumSq: Float = 0
-          for s in samples { sumSq += s * s }
-          let rms = Double(sqrt(sumSq / Float(samples.count)))
           onLevel(min(1.0, rms / 0.08), "agent")
         }
         pcm.frameLength = AVAudioFrameCount(samples.count)
         if let ch = pcm.floatChannelData?[0] {
           for i in 0..<samples.count { ch[i] = samples[i] }
-          player.scheduleBuffer(pcm, completionHandler: nil)
+          lock.withLock {
+            guard running, gen == activeGen else { return }
+            if !player.isPlaying && engine.isRunning { player.play() }
+            player.scheduleBuffer(pcm, completionHandler: nil)
+          }
         }
       case Self.tagEvent:
         let jsonStr = String(decoding: buf.prefix(len), as: UTF8.self)
         if ears?.takes(jsonStr) == true { continue }
-        if jsonStr.contains("\"barge_in\"") {
-          lock.withLock { activeGen &+= 1 }
-          flushPlayer()
+        if let data = jsonStr.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           obj["kind"] as? String == "barge_in" {
+          let evGen = (obj["gen"] as? NSNumber)?.uint32Value ?? 0
+          lock.withLock {
+            let next = activeGen &+ 1
+            activeGen = evGen > next ? evGen : next
+            flushPlayer()
+          }
+          onLevel(0, "agent")
         }
         onEvent(jsonStr)
       case Self.tagPong:
