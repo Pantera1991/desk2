@@ -374,6 +374,8 @@ button.li:hover, a.li:hover { background: var(--elevated-2); }
 a.btn-primary, a.btn-ghost { text-decoration: none; display: inline-flex; align-items: center; }
 .toast-stack { position: absolute; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast-stack .toast { display: flex; align-items: center; gap: 12px; }
+/* Leave the bottom edge free for the chat composer's microphone and send buttons. */
+body:has(.dc-talk) .toast-stack { bottom: auto; top: var(--space-8); right: 50%; transform: translateX(50%); max-width: min(560px, calc(100% - 32px)); }
 
 /* sessions grid (Sesje) */
 .lanes { flex: 1; display: flex; gap: var(--space-2\.5); padding: var(--space-2\.5); min-height: 0; }

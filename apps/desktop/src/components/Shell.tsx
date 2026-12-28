@@ -10,6 +10,7 @@ import { isMac } from "@/lib/platform";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
+import { showBot } from "@/lib/showBot";
 import { agentName } from "@/lib/projectView";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import { useDesk } from "@/state/deskContext";
@@ -753,7 +754,14 @@ function ShellInner() {
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay
-          onReply={() => go("rozmowa")}
+          onReply={(bot) => {
+            if (bot) {
+              showBot(bot.id, bot.runId);
+              go("boty");
+            } else {
+              go("rozmowa");
+            }
+          }}
           onBus={() => go("workflow")}
           toast={toast}
         />

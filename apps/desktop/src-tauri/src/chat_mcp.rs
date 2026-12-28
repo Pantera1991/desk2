@@ -4,7 +4,7 @@
 
 use crate::discovery::Project;
 use crate::mcp::{HandoffRequest, HandoffResult};
-use crate::phone_host::Opener;
+use crate::phone_host::{Opener, StartChoice};
 use crate::phone_window::Miss;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -79,11 +79,52 @@ fn register_folder(app: &AppHandle, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn agent_id(agent: crate::chat::Agent) -> &'static str {
+    match agent {
+        crate::chat::Agent::Claude => "claude",
+        crate::chat::Agent::Codex => "codex",
+        crate::chat::Agent::Gemini => "gemini",
+        crate::chat::Agent::Opencode => "opencode",
+        crate::chat::Agent::Acp => "",
+    }
+}
+
+fn source_selection(app: &AppHandle, from_chat: &str, target_agent: &str) -> StartChoice {
+    if let Some((agent, model, effort)) = app.state::<crate::chat::Chats>().model_selection(from_chat) {
+        if agent_id(agent) == target_agent {
+            return StartChoice { model, effort: None, usual_effort: effort };
+        }
+        return StartChoice::default();
+    }
+    let state = app.state::<crate::App>();
+    let term = state.sessions.list().into_iter().find(|s| s.slug == from_chat);
+    if let Some(session) = term && session.agent == target_agent {
+        let (mut model, effort) = app
+            .try_state::<crate::restore::Saver>()
+            .map(|saver| saver.selection(from_chat))
+            .unwrap_or((None, None));
+        if model.is_none() && target_agent == "claude" {
+            model = crate::hooks::last_model(&state.hooks.state_dir, from_chat);
+        }
+        return StartChoice { model, effort: None, usual_effort: effort };
+    }
+    StartChoice::default()
+}
+
 pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<HandoffResult, String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err("desk is locked".into());
     }
-    hand_over(app, req, |record| {
+    let from_session = req.from_chat.starts_with("seschat:")
+        || req.from_chat.starts_with("tile:")
+        || app.state::<crate::App>().sessions.has(&req.from_chat);
+    let inherited = source_selection(app, &req.from_chat, &req.agent);
+    let choice = StartChoice {
+        model: req.model.clone().or(inherited.model),
+        effort: req.effort.clone(),
+        usual_effort: if req.effort.is_some() { None } else { inherited.usual_effort },
+    };
+    hand_over(app, req, from_session, choice, |record| {
         save_handoff(app, record)?;
         let _ = app.emit_to("main", HANDOFF_EVENT, record.clone());
         Ok(())
@@ -91,25 +132,34 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
 }
 
 /// `keep` notes where the conversation went, before the window turns to the new session and asks for it.
-fn hand_over(desk: &impl Opener, req: HandoffRequest, keep: impl FnOnce(&HandoffRecord) -> Result<(), String>) -> Result<HandoffResult, String> {
+fn hand_over(
+    desk: &impl Opener,
+    req: HandoffRequest,
+    from_session: bool,
+    choice: StartChoice,
+    keep: impl FnOnce(&HandoffRecord) -> Result<(), String>,
+) -> Result<HandoffResult, String> {
     // Without the window that is not known: the conversation in the terminal under an empty chat would look lost.
     let in_chat = desk.starts_in_chat(&req.agent).map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?;
     let dir = PathBuf::from(&req.project_path).join(".desk");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // The first message names this file, so it is there before the session.
     let transcript_path = dir.join(format!("handoff-{}.md", chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
-    let body = if req.transcript.trim().is_empty() {
-        req.summary.clone()
-    } else {
+    let has_transcript = !req.transcript.trim().is_empty();
+    let body = if has_transcript {
         req.transcript.clone()
+    } else {
+        req.summary.clone()
     };
     std::fs::write(&transcript_path, body).map_err(|e| e.to_string())?;
-    let prompt = crate::mcp::build_handoff_prompt(
+    let prompt = crate::mcp::build_handoff_prompt_for(
         &req.summary,
         &req.last_messages,
         &transcript_path.display().to_string(),
+        from_session,
+        has_transcript,
     );
-    let (slug, missed) = crate::phone_host::open_and_tell(desk, in_chat, &req.project_path, &req.agent, Some(prompt.clone()), None, |slug| {
+    let (slug, missed) = crate::phone_host::open_and_tell(desk, in_chat, &req.project_path, &req.agent, Some(prompt.clone()), None, choice, |slug| {
         keep(&HandoffRecord {
             slug: slug.to_string(),
             project_path: req.project_path.clone(),
@@ -290,8 +340,14 @@ mod tests {
         fn starts_in_chat(&self, _: &str) -> Result<bool, Miss> {
             self.chat.clone()
         }
-        fn open(&self, _: &str, agent: &str, _: Option<String>, extra: &[String]) -> Result<String, String> {
-            self.note(format!("open {}", extra.concat()));
+        fn open(&self, _: &str, agent: &str, _: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String> {
+            let sel = match (model, effort) {
+                (Some(m), Some(e)) => format!(" [{m}/{e}]"),
+                (Some(m), None) => format!(" [{m}]"),
+                (None, Some(e)) => format!(" [/{e}]"),
+                (None, None) => String::new(),
+            };
+            self.note(format!("open{sel} {}", extra.concat()));
             Ok(format!("sklep-{agent}-1"))
         }
         fn paste(&self, _: &str, text: String) {
@@ -300,8 +356,14 @@ mod tests {
         fn focus(&self, _: &str, _: &str) {
             self.note("focus".into());
         }
-        fn begin(&self, _: &str, text: &str) -> Result<(), Miss> {
-            self.note(format!("chat {text}"));
+        fn begin(&self, _: &str, text: &str, choice: &StartChoice) -> Result<(), Miss> {
+            let sel = match (&choice.model, &choice.effort, &choice.usual_effort) {
+                (Some(m), Some(e), _) | (Some(m), None, Some(e)) => format!(" [{m}/{e}]"),
+                (Some(m), None, None) => format!(" [{m}]"),
+                (None, Some(e), _) | (None, None, Some(e)) => format!(" [/{e}]"),
+                (None, None, None) => String::new(),
+            };
+            self.note(format!("chat{sel} {text}"));
             self.begin.clone()
         }
     }
@@ -314,11 +376,40 @@ mod tests {
             last_messages: vec!["ostatnia wiadomość".into()],
             transcript: "pełny zapis".into(),
             from_chat: "loose-1".into(),
+            model: None,
+            effort: None,
         };
-        hand_over(desk, req, |record| {
+        hand_over(desk, req, false, StartChoice::default(), |record| {
             desk.note(format!("keep {}", record.slug));
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_handoff_from_a_project_session_without_transcript_speaks_honestly_and_inherits_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = FakeDesk::new(Ok(true), Ok(()));
+        let req = HandoffRequest {
+            project_path: dir.display().to_string(),
+            agent: "claude".into(),
+            summary: "Tylko streszczenie".into(),
+            last_messages: vec![],
+            transcript: String::new(),
+            from_chat: "seschat:sklep-claude-1".into(),
+            model: None,
+            effort: None,
+        };
+        let choice = StartChoice {
+            model: Some("claude-haiku-5-5".into()),
+            effort: None,
+            usual_effort: Some("low".into()),
+        };
+        let out = hand_over(&desk, req, true, choice, |_| Ok(())).unwrap();
+        assert!(out.prompt.contains("poprzedniej sesji projektu"), "{}", out.prompt);
+        assert!(!out.prompt.contains("luźnej rozmowy"), "{}", out.prompt);
+        assert!(out.prompt.contains("Zapisane streszczenie rozmowy:"), "{}", out.prompt);
+        assert!(!out.prompt.contains("Pełny zapis rozmowy:"), "{}", out.prompt);
+        assert!(desk.did.borrow().iter().any(|line| line.starts_with("chat [claude-haiku-5-5/low] ")), "{:?}", desk.did.borrow());
     }
 
     /// The window turns to the chat of the new session, so work given to the terminal under it stays unseen.

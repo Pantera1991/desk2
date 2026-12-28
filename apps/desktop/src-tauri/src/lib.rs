@@ -4406,6 +4406,7 @@ impl mcp::McpHost for DesktopMcpHost {
             name: bot.spec.name.chars().take(80).collect(),
             agent: bot.spec.agent.clone(),
             project: bot.spec.project_path.clone(),
+            run_id: None,
         };
         let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
         let dest_name = match dest {
