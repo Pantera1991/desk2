@@ -947,7 +947,7 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     }
     let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
     let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
-    let slug = open_new(&app, &project, agent, None, None, None, &[], lock::Permit::Unlocked)?;
+    let slug = open_new(&app, &project, agent, None, None, None, &[], None, false, lock::Permit::Unlocked)?;
     let text = tr!(
         format!("W pliku .desk/workflows/{id}.json jest workflow „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
         format!("The file .desk/workflows/{id}.json holds the workflow \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)

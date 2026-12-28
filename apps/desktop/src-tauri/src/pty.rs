@@ -42,9 +42,10 @@ pub struct PtyExit {
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
+    // Keep a usable minimum so hidden or grid-shrunk tiles never crush a tmux pane to 2 rows (N-12).
     PtySize {
-        rows: rows.max(2),
-        cols: cols.max(10),
+        rows: rows.max(12),
+        cols: cols.max(40),
         pixel_width: 0,
         pixel_height: 0,
     }

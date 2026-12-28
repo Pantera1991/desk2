@@ -163,6 +163,10 @@ export const swarmEn: Record<string, string> = {
   pyta: "asks",
   zgoda: "approval",
   stoi: "stopped",
+  "nie przyjął zadania": "did not accept the task",
+  "Sesja nie przyjęła jeszcze zadania. Otwórz ją i sprawdź, na czym stoi.": "The session has not accepted its task yet. Open it and see where it is stuck.",
+  "Nie przyjął jeszcze zadania": "Has not accepted the task yet",
+  "Sesja otwiera się zbyt długo — otwórz ją i sprawdź, co w niej widać.": "The session is taking too long to start — open it and see what is on screen.",
 
   // The picked agent
   "Wybrany agent": "The picked agent",

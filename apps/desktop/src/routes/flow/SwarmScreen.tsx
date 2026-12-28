@@ -106,8 +106,8 @@ function Trouble({ trouble: t, agent, busy, onAnswer, onOwn, onPick, onOpen }: {
       <span className="ui-strong rj-cut">{agent?.name ?? tr("Jedna zmiana")}</span>
       <SwarmStatus tone={t.tone === "bad" ? "bad" : "wait"} text={t.badge} />
       {!t.question && agent && (
-        <button type="button" className="btn-ghost btn-sm" onClick={() => (t.kind === "approval" && agent.slug ? onOpen(agent.slug) : onPick())}>
-          {t.kind === "approval" ? tr("Otwórz sesję") : tr("Pokaż")}
+        <button type="button" className="btn-ghost btn-sm" onClick={() => ((t.kind === "approval" || t.kind === "opening") && agent.slug ? onOpen(agent.slug) : onPick())}>
+          {t.kind === "approval" || t.kind === "opening" ? tr("Otwórz sesję") : tr("Pokaż")}
         </button>
       )}
     </header>

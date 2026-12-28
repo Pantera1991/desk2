@@ -62,7 +62,7 @@ export interface SwarmLane {
 
 export interface SwarmTrouble {
   key: string;
-  kind: "question" | "approval" | "test" | "limit";
+  kind: "question" | "approval" | "opening" | "test" | "limit";
   tone: "wait" | "bad" | "idle";
   /** Id of the agent; null when it is about the whole. */
   who: string | null;
@@ -261,7 +261,7 @@ export function swarmBars(run: FlowRun, id: string, end: number): SwarmBar[] {
 // ── How an agent stands ──────────────────────────────────────────────────────
 
 type Is =
-  | "work" | "repair" | "test" | "conflict" | "ask" | "approval" | "limit" | "sleep" | "handing"
+  | "work" | "repair" | "test" | "conflict" | "ask" | "approval" | "stalled" | "limit" | "sleep" | "handing"
   | "handed" | "checked" | "merging" | "joined" | "waits" | "queued" | "stopped" | "left" | "lost";
 interface Moment {
   is: Is;
@@ -312,11 +312,17 @@ function partAt(book: Book, job: FlowJob, t: number): Moment {
   return { is: check && (check.to == null || check.to > t) ? "checked" : "handed", since: own.from, text: "" };
 }
 
+/** How long a session may stay in `opening`/`sending` without accepting its task before the screen says so (N-12). */
+const TASK_ACCEPT_WAIT_MS = 30_000;
+
 const needsApproval = (r?: FlowRun["roles"][string]): boolean =>
   r?.phase === "approval" || r?.phase === "opening" && r.turn === "approval";
 
+const openingStalled = (r: FlowRun["roles"][string] | undefined, now: number): boolean =>
+  Boolean(r && (r.phase === "opening" || r.phase === "sending") && r.turn !== "working" && !needsApproval(r) && !r.stopped && r.sinceMs > 0 && now - r.sinceMs >= TASK_ACCEPT_WAIT_MS);
+
 /** The part as it stands now. */
-function partNow(run: FlowRun, book: Book, cast: Cast, job: FlowJob): Moment {
+function partNow(run: FlowRun, book: Book, cast: Cast, job: FlowJob, now: number): Moment {
   const mine = cast.makers.some((r) => r.id === baseRole(job.role));
   const live = run.roles[keyOf(job)];
   const last = job.part && book.parts.get(job.part.no)?.at(-1);
@@ -331,6 +337,7 @@ function partNow(run: FlowRun, book: Book, cast: Cast, job: FlowJob): Moment {
   if (live?.stopped || (run.state === "paused" && live?.job != null)) return { is: "stopped", since: null, text: "" };
   if (job.state === "merging") return { is: "merging", since, text: "" };
   if (needsApproval(live)) return { is: "approval", since: live?.sinceMs ?? since, text: "" };
+  if (mine && openingStalled(live, now)) return { is: "stalled", since: live!.sinceMs, text: "" };
   if (!mine) return { is: live && OPENING.has(live.phase) ? "checked" : "handed", since: null, text: "" };
   if (live?.wakeMs) return { is: "sleep", since: live.sinceMs, text: "", wake: live.wakeMs };
   if (live?.phase === "handing") return { is: "handing", since: live.sinceMs, text: "" };
@@ -434,6 +441,8 @@ function lookOf(m: Moment, w: SwarmWords, t: number, x: { title: string; worked:
       return { tone: "wait", text: long(tr("pyta Ciebie")), doing: tr("Czeka na Twoją odpowiedź") };
     case "approval":
       return { tone: "wait", text: long(tr("pyta o zgodę")), doing: tr("Czeka na Twoją zgodę w swojej sesji") };
+    case "stalled":
+      return { tone: "wait", text: long(tr("nie przyjął zadania")), doing: tr("Sesja nie przyjęła jeszcze zadania. Otwórz ją i sprawdź, na czym stoi.") };
     case "limit":
       return { tone: "wait", text: x.from ? swarmFill(tr("przejmuje od {n}"), firstWord(x.from)) : tr("zmienia konto"), doing: doing || tr("Następne konto przejmuje pracę od miejsca, w którym stanęła") };
     case "handing":
@@ -500,7 +509,7 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
   );
 
   const parts = book.jobs.map((job): SwarmAgent => {
-    const moment = at == null || over && (job.abandoned || job.version?.state === "lost") ? partNow(run, book, cast, job)
+    const moment = at == null || over && (job.abandoned || job.version?.state === "lost") ? partNow(run, book, cast, job, now)
       : over && job.part?.commit ? ({ is: "joined", since: null, text: "" } as Moment) : partAt(book, job, t);
     const maker = cast.makers.find((r) => r.id === baseRole(job.part?.role ?? job.role)) ?? cast.makers[0];
     const keys = job.part ? cast.makers.map((r) => `${r.id}~${job.part!.no}`) : [];
@@ -515,7 +524,7 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
     const role = keys.find((k) => run.roles[k]?.job != null) ?? keys.find((k) => run.roles[k]) ?? null;
     return {
       id: jobId(job), kind: "part", name: names.get(job.id)!, ...held, ...look, role, since: moment.since, worked, task: item?.detail || maker?.task || "", files: job.files ?? [],
-      started: moment.is !== "waits" && moment.is !== "queued", stopped: moment.is === "stopped", asks: moment.is === "ask" || moment.is === "approval", joined: moment.is === "joined",
+      started: moment.is !== "waits" && moment.is !== "queued", stopped: moment.is === "stopped", asks: moment.is === "ask" || moment.is === "approval" || moment.is === "stalled", joined: moment.is === "joined",
     };
   });
   // The plan is known, the engine has not made cases of it yet.
@@ -542,13 +551,14 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
       : question ? lookOf({ is: "ask", since: question.askedMs, text: "" }, w, t, NOTHING)
         : at == null && live?.stopped ? lookOf({ is: "stopped", since: null, text: "" }, w, t, NOTHING)
           : at == null && needsApproval(live) ? lookOf({ is: "approval", since: live?.sinceMs ?? null, text: "" }, w, t, NOTHING)
+            : at == null && openingStalled(live, now) ? lookOf({ is: "stalled", since: live?.sinceMs ?? null, text: "" }, w, t, NOTHING)
             : at == null && live?.wakeMs ? lookOf({ is: "sleep", since: null, text: "", wake: live.wakeMs }, w, t, NOTHING)
               : busy ? { ...lookOf({ is: "work", since, text: span?.mark.text ?? "" }, w, t, NOTHING), doing: lines(span?.mark.text ?? "") || tr("Dzieli zadanie na części") }
                 : parts.length || live?.done ? done
                   : { tone: "idle", text: tr("w kolejce"), doing: tr("Czeka na wolne miejsce") };
     lead = {
       id: "lead", kind: "lead", name: role.name, ...held, ...look, role: live ? role.id : null, since, worked, task: role.task, files: [],
-      started: Boolean(span ?? live), stopped: Boolean(at == null && live?.stopped), asks: Boolean(question) || (at == null && needsApproval(live)), joined: false,
+      started: Boolean(span ?? live), stopped: Boolean(at == null && live?.stopped), asks: Boolean(question) || (at == null && (needsApproval(live) || openingStalled(live, now))), joined: false,
     };
     agents.push(lead);
   }
@@ -561,6 +571,7 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
     const since = busyChecks.length ? Math.max(...spans.filter((s) => busyChecks.includes(s.mark.role!)).map((s) => s.from), busyChecks.length && at == null ? run.roles[busyChecks[0]].sinceMs : 0) : null;
     const question = at == null ? run.questions.find((q) => q.answer == null && cast.checks.some((r) => r.id === baseRole(q.role)) ) : undefined;
     const approval = at == null ? busyChecks.find((k) => needsApproval(run.roles[k])) : undefined;
+    const stalled = at == null ? busyChecks.find((k) => openingStalled(run.roles[k], now)) : undefined;
     const halted = at == null && checkKeys.some((k) => run.roles[k]?.stopped);
     const what = about.length > 1 ? partsText(about.length, tr) : (about[0]?.name ?? tr("całość"));
     const look: Look = over || (allIn && !busyChecks.length)
@@ -568,13 +579,14 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
       : question ? lookOf({ is: "ask", since: question.askedMs, text: "" }, w, t, NOTHING)
         : halted || (stopped && busyChecks.length > 0) ? lookOf({ is: "stopped", since: null, text: "" }, w, t, NOTHING)
           : approval ? lookOf({ is: "approval", since, text: "" }, w, t, NOTHING)
+            : stalled ? lookOf({ is: "stalled", since: run.roles[stalled]?.sinceMs ?? since, text: "" }, w, t, NOTHING)
           : busyChecks.length ? { tone: "work", text: what, doing: swarmFill(tr("Sprawdza: {n}"), what) }
             : { tone: "idle", text: tr("czeka na część"), doing: joined ? tr("Czeka na następną gotową część") : tr("Czeka na pierwszą gotową część") };
-    const role = approval ?? busyChecks[0] ?? checkKeys.find((k) => run.roles[k]?.stopped) ?? null;
+    const role = approval ?? stalled ?? busyChecks[0] ?? checkKeys.find((k) => run.roles[k]?.stopped) ?? null;
     check = {
-      id: "check", kind: "check", name: cast.checks.length > 1 ? tr("Sprawdzają") : checkRole.name, ...checkHeld, ...look, slug: approval ? run.roles[approval].slug : checkHeld.slug, role: at == null ? role : null,
+      id: "check", kind: "check", name: cast.checks.length > 1 ? tr("Sprawdzają") : checkRole.name, ...checkHeld, ...look, slug: approval ? run.roles[approval].slug : stalled ? run.roles[stalled].slug : checkHeld.slug, role: at == null ? role : null,
       since: since || null, worked: workedIn(spans, t), task: checkRole.task, files: [], started: spans.length > 0 || Boolean(busyChecks.length),
-      stopped: look.tone === "idle" && (halted || stopped) && look.text === tr("zatrzymany"), asks: Boolean(question || approval), joined: false,
+      stopped: look.tone === "idle" && (halted || stopped) && look.text === tr("zatrzymany"), asks: Boolean(question || approval || stalled), joined: false,
     };
     agents.push(check);
   }
@@ -666,15 +678,17 @@ export function swarmTroubles(run: FlowRun, swarm: Swarm, w: SwarmWords): SwarmT
     .filter((q) => q.answer == null)
     .map((q) => ({ key: `q${q.id}`, kind: "question", tone: "wait", who: agentOf(run, q.role, q.job), badge: tr("czeka na Ciebie"), title: q.text, text: q.why ?? "", question: q }));
   for (const a of swarm.agents) {
-    if (a.role && needsApproval(run.roles[a.role]) && !a.stopped) {
+    const live = a.role ? run.roles[a.role] : undefined;
+    if (a.role && needsApproval(live) && !a.stopped) {
       list.push({ key: `ok${a.id}`, kind: "approval", tone: "wait", who: a.id, badge: tr("czeka na Ciebie"), title: tr("Prosi o zgodę w swojej sesji"), text: tr("Reszta pracuje dalej."), question: null });
+    } else if (a.role && !a.stopped && a.tone === "wait" && live && (live.phase === "opening" || live.phase === "sending") && !list.some((x) => x.kind === "question" && x.who === a.id)) {
+      list.push({ key: `open${a.id}`, kind: "opening", tone: "wait", who: a.id, badge: tr("czeka na Ciebie"), title: tr("Nie przyjął jeszcze zadania"), text: tr("Sesja otwiera się zbyt długo — otwórz ją i sprawdź, co w niej widać."), question: null });
     }
     const job = bookOf(run).jobs.find((j) => jobId(j) === a.id);
     if (a.tone === "bad" && job?.trouble) {
       const tries = job.trouble.max > 1 ? swarmFill(tr("Agent poprawia, próba {n} z {m}."), job.trouble.try, job.trouble.max) : tr("Agent poprawia.");
       list.push({ key: `t${a.id}`, kind: "test", tone: "bad", who: a.id, badge: tr("poprawia"), title: tr("Test nie przeszedł"), text: [sentence(lines(job.trouble.text)), tries].filter(Boolean).join(" "), question: null });
     }
-    const live = a.role ? run.roles[a.role] : undefined;
     const spans = job?.part ? bookOf(run).parts.get(job.part.no) : undefined;
     const moving = a.tone === "wait" && (live?.phase === "handing" || (spans?.at(-1)?.mark.tone === "limit" && spans.at(-1)!.to == null));
     if (live?.wakeMs && !a.stopped) {

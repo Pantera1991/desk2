@@ -156,14 +156,21 @@ function ensureWebgl(live: LiveTerminal): void {
   );
 }
 
+const MIN_PTY_COLS = 40;
+const MIN_PTY_ROWS = 12;
+
 function fitAndResize(live: LiveTerminal): void {
-  if (live.disposed || !live.host) return;
+  if (live.disposed || !live.host || !live.surface.isVisible) return;
+  // Hidden or grid-collapsed tiles report tiny boxes; never shrink the tmux pane to e.g. 79x2 (N-12).
+  if (live.host.clientWidth < 120 || live.host.clientHeight < 60) return;
   live.fit.fit();
   if (live.ptyId !== null && live.term.cols > 1 && live.term.rows > 1) {
-    const size = `${live.ptyId}:${live.term.cols}x${live.term.rows}`;
+    const cols = Math.max(live.term.cols, MIN_PTY_COLS);
+    const rows = Math.max(live.term.rows, MIN_PTY_ROWS);
+    const size = `${live.ptyId}:${cols}x${rows}`;
     if (size === live.sentSize) return;
     live.sentSize = size;
-    void api.ptyResize(live.ptyId, live.term.cols, live.term.rows);
+    void api.ptyResize(live.ptyId, cols, rows);
   }
 }
 
@@ -239,7 +246,7 @@ function attachPty(live: LiveTerminal): void {
     lensOutput(live, bytes);
   };
   void api
-    .ptyAttach(live.slug, Math.max(live.term.cols, 40), Math.max(live.term.rows, 12), ch)
+    .ptyAttach(live.slug, Math.max(live.term.cols, MIN_PTY_COLS), Math.max(live.term.rows, MIN_PTY_ROWS), ch)
     .then((id) => {
       live.attaching = false;
       if (live.disposed) {

@@ -28,6 +28,21 @@ describe("a swarm at work", () => {
     expect(swarmTroubles(run, swarm, w)).toContainEqual(expect.objectContaining({ kind: "approval", who: "lead" }));
   });
 
+  it("flags a session stuck in opening/sending instead of claiming it is working", () => {
+    const run = swarmDemoRun("large", "work", NOW);
+    const part = see(run).parts.find((p) => p.role && p.tone === "work")!;
+    const role = run.roles[part.role!];
+    role.phase = "opening";
+    role.turn = "starting";
+    role.sinceMs = NOW - 60_000;
+    const swarm = see(run);
+    const shown = swarm.parts.find((p) => p.id === part.id)!;
+    expect(shown.tone).toBe("wait");
+    expect(shown.text).toContain("nie przyjął zadania");
+    expect(swarmTroubles(run, swarm, w)).toContainEqual(expect.objectContaining({ kind: "opening", who: part.id }));
+    expect(swarmRow(run, swarm, w, NOW).tone).toBe("wait");
+  });
+
   it("never shows a green done badge for a finished run whose required tests did not run", () => {
     const run = swarmDemoRun("large", "done", NOW);
     run.def.tests = ["./test.sh"];
