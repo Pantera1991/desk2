@@ -711,7 +711,7 @@ impl ScreenPlatform for WindowsPlatform {
             if node.offscreen || node.rect.w <= 0.0 || node.rect.h <= 0.0 || node.password {
                 continue;
             }
-            let Some(role) = map_uia_role(node.control_type) else {
+            let Some(role) = map_uia_role(node.control_type).filter(|role| *role != "AXTabGroup") else {
                 continue;
             };
             elements.push(Element {

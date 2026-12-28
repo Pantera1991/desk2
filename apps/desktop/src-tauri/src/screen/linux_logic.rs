@@ -243,9 +243,15 @@ pub(crate) fn build_view(
         focused: None,
         complete,
     };
-    let mut index_map: Vec<Option<usize>> = vec![None; raw.len()];
+    // For each node the nearest thing it lies in, itself when it is one, and whether it is part of a page.
+    let mut nearest: Vec<Option<usize>> = vec![None; raw.len()];
+    let mut in_page = vec![false; raw.len()];
 
     for (raw_idx, node) in raw.iter().enumerate() {
+        let parent = node.parent.and_then(|p| nearest.get(p).copied().flatten());
+        nearest[raw_idx] = parent;
+        // A page names its fields as it likes, so what it calls "Search" proves nothing about Return.
+        in_page[raw_idx] = node.role == AtspiRole::DocumentWeb || node.parent.is_some_and(|p| in_page.get(p) == Some(&true));
         if !node.showing || node.rect.w <= 0.0 || node.rect.h <= 0.0 {
             continue;
         }
@@ -267,13 +273,10 @@ pub(crate) fn build_view(
         let value = if secure {
             Value::None
         } else if is_field {
+            // Hash 0 means that the field does not tell what stands in it. An empty one does tell.
             match node.text_value.as_deref() {
-                Some(text) if text.is_empty() => Value::Field { hash: 0, len: 0 },
-                Some(text) => Value::Field {
-                    hash: hash_text(text),
-                    len: text.encode_utf16().count(),
-                },
-                None => Value::Field { hash: 0, len: 0 },
+                Some(text) => Value::Field { hash: hash_text(text), len: text.encode_utf16().count() },
+                None => Value::Field { hash: 0, len: 1 },
             }
         } else if is_chosen || role == "AXRow" {
             let state = if node.indeterminate {
@@ -288,9 +291,8 @@ pub(crate) fn build_view(
             Value::None
         };
 
-        let parent = node.parent.and_then(|p| index_map.get(p).copied().flatten());
         let out_idx = view.things.len();
-        index_map[raw_idx] = Some(out_idx);
+        nearest[raw_idx] = Some(out_idx);
         if node.focused {
             view.focused = Some(out_idx);
         }
@@ -309,7 +311,7 @@ pub(crate) fn build_view(
             secure,
             window: 0,
             parent,
-            web: node.role == AtspiRole::DocumentWeb,
+            web: in_page[raw_idx],
         });
     }
     view
@@ -535,6 +537,13 @@ mod tests {
         assert_eq!(focused(&nodes[..1], true).0, Focus::Field);
         (nodes[1].focused, nodes[1].password) = (true, true);
         assert_eq!(focused(&nodes, true), (Focus::Secret, Some(2)));
+
+        // An empty field is read; without that no risky step in its window could ever be agreed to.
+        let mut form = [node(1, AtspiRole::DocumentWeb, "", 0.0, 0.0), node(2, AtspiRole::Other, "", 0.0, 0.0), node(3, AtspiRole::Entry, "Szukaj", 0.0, 0.0)];
+        (form[1].parent, form[2].parent, form[2].text_value) = (Some(0), Some(1), Some(String::new()));
+        let page = build_view(1, "Sklep".into(), false, &form, true);
+        assert!(judge::asked(&page, 0).is_some());
+        assert!(page.things[1].web && page.things[1].parent == Some(0));
 
         assert_eq!(view.things.len(), 3);
         assert!(view.things[1].secure);

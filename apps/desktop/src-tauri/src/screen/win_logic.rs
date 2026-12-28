@@ -18,6 +18,7 @@ pub(crate) const UIA_LIST_ITEM: i32 = 50007;
 pub(crate) const UIA_MENU_ITEM: i32 = 50011;
 pub(crate) const UIA_RADIO_BUTTON: i32 = 50013;
 pub(crate) const UIA_SLIDER: i32 = 50015;
+pub(crate) const UIA_TAB: i32 = 50018;
 pub(crate) const UIA_TAB_ITEM: i32 = 50019;
 pub(crate) const UIA_TEXT: i32 = 50020;
 pub(crate) const UIA_DATA_ITEM: i32 = 50029;
@@ -52,6 +53,7 @@ pub(crate) fn map_uia_role(control_type: i32) -> Option<&'static str> {
         UIA_CHECKBOX => Some("AXCheckBox"),
         UIA_RADIO_BUTTON => Some("AXRadioButton"),
         UIA_TAB_ITEM => Some("AXTab"),
+        UIA_TAB => Some("AXTabGroup"),
         UIA_EDIT => Some("AXTextField"),
         UIA_DOCUMENT => Some("AXTextArea"),
         UIA_COMBOBOX => Some("AXComboBox"),
@@ -89,9 +91,15 @@ pub(crate) fn build_view(
         focused: None,
         complete,
     };
-    let mut index_map: Vec<Option<usize>> = vec![None; raw.len()];
+    // For each node the nearest thing it lies in, itself when it is one, and whether it is part of a page.
+    let mut nearest: Vec<Option<usize>> = vec![None; raw.len()];
+    let mut in_page = vec![false; raw.len()];
 
     for (raw_idx, node) in raw.iter().enumerate() {
+        let parent = node.parent.and_then(|p| nearest.get(p).copied().flatten());
+        nearest[raw_idx] = parent;
+        // A page names its fields as it likes, so what it calls "Search" proves nothing about Return.
+        in_page[raw_idx] = node.control_type == UIA_DOCUMENT || node.parent.is_some_and(|p| in_page.get(p) == Some(&true));
         if node.offscreen || node.rect.w <= 0.0 || node.rect.h <= 0.0 {
             continue;
         }
@@ -116,13 +124,10 @@ pub(crate) fn build_view(
             // Password contents are never read, hashed or stored.
             Value::None
         } else if is_field {
+            // Hash 0 means that the field does not tell what stands in it. An empty one does tell.
             match node.text_value.as_deref() {
-                Some(text) if text.is_empty() => Value::Field { hash: 0, len: 0 },
-                Some(text) => Value::Field {
-                    hash: hash_text(text),
-                    len: text.encode_utf16().count(),
-                },
-                None => Value::Field { hash: 0, len: 0 },
+                Some(text) => Value::Field { hash: hash_text(text), len: text.encode_utf16().count() },
+                None => Value::Field { hash: 0, len: 1 },
             }
         } else if is_chosen || role == "AXRow" {
             node.state.map_or(Value::None, Value::State)
@@ -130,9 +135,8 @@ pub(crate) fn build_view(
             Value::None
         };
 
-        let parent = node.parent.and_then(|p| index_map.get(p).copied().flatten());
         let out_idx = view.things.len();
-        index_map[raw_idx] = Some(out_idx);
+        nearest[raw_idx] = Some(out_idx);
         if node.focused {
             view.focused = Some(out_idx);
         }
@@ -147,7 +151,7 @@ pub(crate) fn build_view(
             secure,
             window: 0,
             parent,
-            web: false,
+            web: in_page[raw_idx],
         });
     }
     view
