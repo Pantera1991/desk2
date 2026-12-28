@@ -35,7 +35,7 @@ internal class CallAudioEngine(
   /** False: the person switched it off, so Desk gets no offer and the computer listens. */
   phoneEars: Boolean,
   private val onEvent: (String) -> Unit,
-  private val onLevel: (Double) -> Unit,
+  private val onLevel: (Double, String) -> Unit,
 ) {
   companion object {
     const val SAMPLE_RATE = 16_000
@@ -193,7 +193,7 @@ internal class CallAudioEngine(
     if (on) {
       closeRecorder()
       ears?.muted()
-      onLevel(0.0)
+      onLevel(0.0, "user")
     } else {
       openRecorder()
     }
@@ -203,11 +203,14 @@ internal class CallAudioEngine(
     if (!running.get()) return
     activeGen.incrementAndGet()
     flushTrack()
+    onLevel(0.0, "agent")
     sendFrame(TAG_BARGE_IN, ByteArray(0))
   }
 
   fun stop() {
     if (!running.getAndSet(false)) return
+    onLevel(0.0, "user")
+    onLevel(0.0, "agent")
     closeStreamOnce()
     ears?.close()
     closeRecorder()
@@ -361,7 +364,7 @@ internal class CallAudioEngine(
           sumSq += v * v
         }
         val rms = sqrt(sumSq / read)
-        onLevel(min(1.0, rms / 0.08))
+        onLevel(min(1.0, rms / 0.08), "user")
       }
       ears?.hear(seq, pcm, read)
       val adpcm = encodeAdpcm(pcm, read, step)
@@ -376,6 +379,7 @@ internal class CallAudioEngine(
   }
 
   private fun recvLoop() {
+    var lastDownLevelAt = 0L
     while (running.get()) {
       val frame = try {
         NativeBridge.audioRecv(streamPtr)
@@ -401,6 +405,17 @@ internal class CallAudioEngine(
           }
           val pcm = decodeAdpcm(frame, 9, frame.size - 9)
           if (pcm.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            if (now - lastDownLevelAt >= 80) {
+              lastDownLevelAt = now
+              var sumSq = 0.0
+              for (i in pcm.indices) {
+                val v = pcm[i] / 32768.0
+                sumSq += v * v
+              }
+              val rms = sqrt(sumSq / pcm.size)
+              onLevel(min(1.0, rms / 0.08), "agent")
+            }
             val tr = track
             if (tr != null && running.get()) {
               try { tr.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING) } catch (_: Throwable) {}
@@ -435,7 +450,7 @@ internal class CallAudioEngine(
           }
         }
         TAG_SPEECH_END -> {
-          // Handled via following `listening` event.
+          onLevel(0.0, "agent")
         }
       }
     }

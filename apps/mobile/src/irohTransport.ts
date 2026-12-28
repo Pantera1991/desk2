@@ -43,7 +43,7 @@ export interface IrohNative {
   bargeInCallAudio?(): void;
   stopCallAudio?(): Promise<void>;
   addListener?(eventName: 'onCallAudioEvent', listener: (ev: { json: string }) => void): { remove(): void };
-  addListener?(eventName: 'onCallAudioLevel', listener: (ev: { level: number }) => void): { remove(): void };
+  addListener?(eventName: 'onCallAudioLevel', listener: (ev: { level: number; source?: 'user' | 'agent' }) => void): { remove(): void };
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -294,7 +294,7 @@ export class IrohTransport implements DeskTransport {
 
   async openCallAudio(
     callId: string,
-    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number, source?: 'user' | 'agent'): void },
   ): Promise<CallAudioHandle> {
     if (typeof this.native.startCallAudio !== 'function') {
       throw new DeskRemoteError('unsupported', 'native call audio is not available');
@@ -315,8 +315,8 @@ export class IrohTransport implements DeskTransport {
         }),
       );
       subs.push(
-        this.native.addListener('onCallAudioLevel', ({ level }) => {
-          if (typeof level === 'number' && Number.isFinite(level)) opts.onLevel(level);
+        this.native.addListener('onCallAudioLevel', ({ level, source }) => {
+          if (typeof level === 'number' && Number.isFinite(level)) opts.onLevel(level, source);
         }),
       );
     }

@@ -73,7 +73,7 @@ export interface DeskTransport {
   openCallAudio?(
     callId: string,
     /** `phoneEars`: this phone may turn the words into text; without it only the computer does. */
-    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number, source?: 'user' | 'agent'): void },
   ): Promise<CallAudioHandle>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;

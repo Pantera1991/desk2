@@ -106,7 +106,7 @@ final class CallAudioEngine {
   private let sendLock = NSLock()
   private var stream: OpaquePointer?
   private let onEvent: (String) -> Void
-  private let onLevel: (Double) -> Void
+  private let onLevel: (Double, String) -> Void
   private var running = true
   private var muted = false
   private var speaker: Bool
@@ -116,6 +116,7 @@ final class CallAudioEngine {
   private var pcmBuffer: [Int16] = []
   private var encoderStep = 0
   private var lastLevelAt: TimeInterval = 0
+  private var lastDownLevelAt: TimeInterval = 0
   /// Nil: the person switched it off, so Desk gets no offer and the computer listens.
   private var ears: PhoneEars?
 
@@ -123,7 +124,7 @@ final class CallAudioEngine {
   private let player = AVAudioPlayerNode()
   private let pcmFormat16k = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
 
-  init(stream: OpaquePointer, speaker: Bool, phoneEars: Bool, onEvent: @escaping (String) -> Void, onLevel: @escaping (Double) -> Void) {
+  init(stream: OpaquePointer, speaker: Bool, phoneEars: Bool, onEvent: @escaping (String) -> Void, onLevel: @escaping (Double, String) -> Void) {
     self.stream = stream
     self.speaker = speaker
     self.onEvent = onEvent
@@ -162,7 +163,7 @@ final class CallAudioEngine {
     if on {
       engine.inputNode.removeTap(onBus: 0)
       ears?.muted()
-      onLevel(0)
+      onLevel(0, "user")
     } else {
       installInputTap()
     }
@@ -171,6 +172,7 @@ final class CallAudioEngine {
   func bargeIn() {
     lock.withLock { activeGen &+= 1 }
     flushPlayer()
+    onLevel(0, "agent")
     _ = sendFrame(tag: Self.tagBargeIn, data: Data())
   }
 
@@ -182,6 +184,8 @@ final class CallAudioEngine {
       stream = nil
       return s
     }
+    onLevel(0, "user")
+    onLevel(0, "agent")
     ears?.close()
     engine.inputNode.removeTap(onBus: 0)
     player.stop()
@@ -234,7 +238,7 @@ final class CallAudioEngine {
       if now - self.lastLevelAt >= 0.08 {
         self.lastLevelAt = now
         let rms = Double(sqrt(sumSq / Float(count)))
-        self.onLevel(min(1.0, rms / 0.08))
+        self.onLevel(min(1.0, rms / 0.08), "user")
       }
       self.pcmBuffer.append(contentsOf: chunk)
       while self.pcmBuffer.count >= Self.frameSamples {
@@ -312,6 +316,14 @@ final class CallAudioEngine {
           Self.decodeAdpcm(ptr.baseAddress!.advanced(by: 8), count: len - 8)
         }
         guard !samples.isEmpty, let pcm = AVAudioPCMBuffer(pcmFormat: pcmFormat16k, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
+        let now = Date().timeIntervalSince1970
+        if now - lastDownLevelAt >= 0.08 {
+          lastDownLevelAt = now
+          var sumSq: Float = 0
+          for s in samples { sumSq += s * s }
+          let rms = Double(sqrt(sumSq / Float(samples.count)))
+          onLevel(min(1.0, rms / 0.08), "agent")
+        }
         pcm.frameLength = AVAudioFrameCount(samples.count)
         if let ch = pcm.floatChannelData?[0] {
           for i in 0..<samples.count { ch[i] = samples[i] }
@@ -342,6 +354,8 @@ final class CallAudioEngine {
             highRttCount = 0
           }
         }
+      case Self.tagSpeechEnd:
+        onLevel(0, "agent")
       default:
         break
       }
