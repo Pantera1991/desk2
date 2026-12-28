@@ -70,6 +70,7 @@ pub(crate) trait ScreenPlatform: Sync {
     /// Tries to activate a control through its native accessibility pattern
     /// (e.g. Windows UIA Invoke/Toggle/SelectionItem or Linux AT-SPI Action).
     /// Returns `Ok(true)` if invoked, `Ok(false)` to fall back to a pointer click.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn invoke_control(
         &self,
         _app: &AppHandle,
