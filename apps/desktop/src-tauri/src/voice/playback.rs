@@ -140,11 +140,19 @@ impl Playback {
 
     pub(super) fn push_pcm16_le(&self, bytes: &[u8], src_rate: u32) {
         let samples = decode_pcm16_le(bytes);
-        let samples = resample(&samples, src_rate, self.rate);
+        self.push_f32(&samples, src_rate);
+    }
+
+    /// Streams mono `f32` PCM samples directly into the active output device (resampling if needed).
+    pub(super) fn push_f32(&self, samples: &[f32], src_rate: u32) {
+        if samples.is_empty() || src_rate == 0 {
+            return;
+        }
+        let samples = resample(samples, src_rate, self.rate);
         let mut queue = self.queue.lock().unwrap();
         queue.samples.extend(samples);
-        // Keep the existing latency bound for streamed speech.
-        let excess = queue.samples.len().saturating_sub(self.rate as usize * 8);
+        // Keep a bounded latency buffer for streamed speech.
+        let excess = queue.samples.len().saturating_sub(self.rate as usize * 12);
         queue.samples.drain(..excess);
     }
 
@@ -155,7 +163,7 @@ impl Playback {
         queue.last_sample_end = None;
     }
 
-    fn wait_until_played(&self, current: impl Fn() -> bool) -> Result<(), String> {
+    pub(super) fn wait_until_played(&self, current: impl Fn() -> bool) -> Result<(), String> {
         while current() {
             if self.failed.load(Ordering::Acquire) {
                 return Err("Odtwarzanie głosu zostało przerwane przez urządzenie audio".into());
@@ -340,10 +348,10 @@ impl CallResampler {
 
     pub(crate) fn push_wav(&mut self, path: &Path) -> Result<Vec<f32>, String> {
         let (samples, rate) = decode_wav(path)?;
-        Ok(self.push(&samples, rate))
+        Ok(self.push_f32(&samples, rate))
     }
 
-    fn push(&mut self, samples: &[f32], rate: u32) -> Vec<f32> {
+    pub(crate) fn push_f32(&mut self, samples: &[f32], rate: u32) -> Vec<f32> {
         let mut out = Vec::new();
         if rate != self.rate {
             out = self.finish();
@@ -463,7 +471,7 @@ mod tests {
         let tone = |hz: f32| -> Vec<f32> { (0..24_000).map(|i| (i as f32 / 24_000.0 * hz * std::f32::consts::TAU).sin() * 0.5).collect() };
         let whole = |input: &[f32], piece: usize| -> Vec<f32> {
             let mut r = CallResampler::new();
-            let mut out: Vec<f32> = input.chunks(piece).flat_map(|p| r.push(p, 24_000)).collect();
+            let mut out: Vec<f32> = input.chunks(piece).flat_map(|p| r.push_f32(p, 24_000)).collect();
             out.extend(r.finish());
             out
         };

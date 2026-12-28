@@ -25,6 +25,7 @@ pub mod tts;
 pub(crate) mod vad;
 mod wake;
 pub(crate) mod zonos3_model;
+pub(crate) mod zonos3_session;
 
 use model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel};
 use std::{
