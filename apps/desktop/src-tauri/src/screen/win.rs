@@ -566,6 +566,7 @@ fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bo
     };
 
     let until = Instant::now() + limit;
+    let stopped = super::guard::stops_from_now();
     let mut raw = Vec::new();
     let mut queue: VecDeque<(IUIAutomationElement, Option<usize>)> = VecDeque::new();
     queue.push_back((root, None));
@@ -574,7 +575,7 @@ fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bo
 
     while let Some((el, parent)) = queue.pop_front() {
         visited += 1;
-        if visited > MAX_NODES || Instant::now() > until || super::guard::is_stopped() {
+        if visited > MAX_NODES || Instant::now() > until || stopped() {
             complete = false;
             break;
         }

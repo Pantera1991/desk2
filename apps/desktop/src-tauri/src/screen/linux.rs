@@ -11,7 +11,7 @@ use super::{
     keys,
     linux_logic::{
         AtspiRole, LinuxSession, RawAtspiNode, allowed_linux_pid, build_view, char_to_keysym,
-        check_password, detect_session, permissions_for_linux, select_stream_point,
+        detect_session, focused, permissions_for_linux, select_stream_point,
         wayland_unsupported_reason, x11_keysym,
     },
     platform::{Check, ScreenPlatform, WindowRead},
@@ -34,6 +34,7 @@ use atspi::{
 };
 use std::{
     collections::{HashMap, VecDeque},
+    future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
@@ -108,6 +109,24 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Asks other programs over D-Bus, which has no limit of its own: a program that hangs would hold Desk's hand for ever.
+/// None: no answer in time. The work runs on its own runtime, so this may be called from any thread, also of Tauri's.
+fn within<T: Send + 'static>(limit: Duration, work: impl Future<Output = T> + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let job = runtime().spawn(async move {
+        let _ = tx.send(work.await);
+    });
+    let answer = rx.recv_timeout(limit).ok();
+    if answer.is_none() {
+        job.abort();
+    }
+    answer
+}
+
+fn no_answer() -> String {
+    tr!("Program nie odpowiada. Nic nie wykonano.", "The program does not respond. Nothing was done.").into()
+}
+
 fn current_session() -> LinuxSession {
     detect_session(
         std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
@@ -155,6 +174,7 @@ fn map_role(role: Role) -> AtspiRole {
         Role::CheckBox => AtspiRole::CheckBox,
         Role::RadioButton => AtspiRole::RadioButton,
         Role::PageTab => AtspiRole::PageTab,
+        Role::PageTabList => AtspiRole::PageTabList,
         Role::Entry => AtspiRole::Entry,
         Role::PasswordText => AtspiRole::PasswordText,
         Role::SpinButton => AtspiRole::SpinButton,
@@ -229,9 +249,43 @@ struct ActiveAtspiWindow {
     pid: u32,
 }
 
+/// The window with the mark "active" of one program.
+async fn active_window_of(conn: &zbus::Connection, app_ref: &atspi::ObjectRefOwned, pid: u32) -> Option<ActiveAtspiWindow> {
+    let bus = app_ref.name_as_str()?.to_owned();
+    let app = app_ref.as_accessible_proxy(conn).await.ok()?;
+    let app_name = app.name().await.ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| process_name(pid));
+    for win_ref in app.get_children().await.ok()? {
+        if win_ref.is_null() {
+            continue;
+        }
+        let Ok(win) = win_ref.as_accessible_proxy(conn).await else {
+            continue;
+        };
+        let Ok(states) = win.get_state().await else {
+            continue;
+        };
+        if !states.contains(State::Active) {
+            continue;
+        }
+        let bus = win_ref.name_as_str().unwrap_or(&bus).to_string();
+        let path = win_ref.path_as_str().to_string();
+        return Some(ActiveAtspiWindow {
+            app_name,
+            window_title: win.name().await.unwrap_or_default(),
+            window_key: node_key(&bus, &path),
+            modal: states.contains(State::Modal),
+            bus,
+            path,
+            pid,
+        });
+    }
+    None
+}
+
+/// `front`: the process with the active window as X11 tells it; nobody else's window will do then.
 async fn find_active_atspi_window(
     a11y: &AccessibilityConnection,
-    preferred_pid: Option<u32>,
+    front: Option<u32>,
 ) -> Result<Option<ActiveAtspiWindow>, String> {
     let conn = a11y.connection();
     let root = a11y
@@ -243,275 +297,260 @@ async fn find_active_atspi_window(
         .await
         .map_err(|e| format!("AT-SPI get_children failed: {e}"))?;
     let self_pid = std::process::id();
-
     for app_ref in apps {
-        if super::guard::is_stopped() {
-            return Ok(None);
-        }
-        if app_ref.is_null() {
-            continue;
-        }
-        let Some(bus) = app_ref.name_as_str().map(ToOwned::to_owned) else {
+        let Some(bus) = app_ref.name_as_str().filter(|_| !app_ref.is_null()) else {
             continue;
         };
-        let pid = bus_pid(conn, &bus).await.unwrap_or(0);
-        if pid == self_pid {
-            continue;
-        }
-        if let Some(want) = preferred_pid
-            && pid != 0
-            && pid != want
-        {
-            continue;
-        }
-        let Ok(app_proxy) = app_ref.as_accessible_proxy(conn).await else {
+        // A window whose process nobody knows belongs to nobody that Desk may touch.
+        let Some(pid) = bus_pid(conn, bus).await.filter(|pid| *pid != 0 && *pid != self_pid) else {
             continue;
         };
-        let app_name = app_proxy
-            .name()
-            .await
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| process_name(pid));
-        let Ok(windows) = app_proxy.get_children().await else {
+        if front.is_some_and(|front| front != pid) {
             continue;
-        };
-        for win_ref in windows {
-            if win_ref.is_null() {
-                continue;
-            }
-            let Ok(win_proxy) = win_ref.as_accessible_proxy(conn).await else {
-                continue;
-            };
-            let Ok(states) = win_proxy.get_state().await else {
-                continue;
-            };
-            if !states.contains(State::Active) {
-                continue;
-            }
-            let title = win_proxy.name().await.unwrap_or_default();
-            let modal = states.contains(State::Modal);
-            let win_bus = win_ref.name_as_str().unwrap_or(&bus).to_string();
-            let win_path = win_ref.path_as_str().to_string();
-            let key = node_key(&win_bus, &win_path);
-            return Ok(Some(ActiveAtspiWindow {
-                app_name,
-                window_title: title,
-                window_key: key,
-                modal,
-                bus: win_bus,
-                path: win_path,
-                pid,
-            }));
+        }
+        if let Ok(Some(window)) = tokio::time::timeout(ONE_PROGRAM, active_window_of(conn, &app_ref, pid)).await {
+            return Ok(Some(window));
         }
     }
     Ok(None)
+}
+
+async fn accessible<'a>(conn: &'a zbus::Connection, bus: &str, path: &str) -> zbus::Result<AccessibleProxy<'a>> {
+    AccessibleProxy::builder(conn)
+        .destination(bus.to_string())?
+        .path(path.to_string())?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+}
+
+async fn extents(conn: &zbus::Connection, bus: &str, path: &str) -> zbus::Result<(i32, i32, i32, i32)> {
+    ComponentProxy::builder(conn)
+        .destination(bus.to_string())?
+        .path(path.to_string())?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?
+        .get_extents(CoordType::Screen)
+        .await
+}
+
+/// What stands in a field, only to compare it later.
+async fn field_text(conn: &zbus::Connection, bus: &str, path: &str) -> zbus::Result<String> {
+    const MOST: i32 = 4096;
+    let field = TextProxy::builder(conn)
+        .destination(bus.to_string())?
+        .path(path.to_string())?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let count = field.character_count().await?;
+    let text = if count > 0 { field.get_text(0, count.min(MOST)).await? } else { String::new() };
+    // Of a longer text at least the length has to be the same.
+    Ok(if count > MOST { format!("{text}\0{count}") } else { text })
+}
+
+/// One control and what lies in it. None when it did not say what it is: then the window was not read to the end.
+async fn read_node(conn: &zbus::Connection, bus: &str, path: &str, parent: Option<usize>) -> Option<(RawAtspiNode, Vec<(String, String)>)> {
+    let proxy = accessible(conn, bus, path).await.ok()?;
+    let (role, states, interfaces, name, description, help) = tokio::join!(
+        proxy.get_role(),
+        proxy.get_state(),
+        proxy.get_interfaces(),
+        proxy.name(),
+        proxy.description(),
+        proxy.help_text(),
+    );
+    let (role, states) = (map_role(role.ok()?), states.ok()?);
+    let interfaces = interfaces.unwrap_or_default();
+    let password = role == AtspiRole::PasswordText;
+    let showing = states.contains(State::Showing);
+    let (x, y, w, h) = if showing && interfaces.contains(Interface::Component) {
+        extents(conn, bus, path).await.unwrap_or_default()
+    } else {
+        (0, 0, 0, 0)
+    };
+    // Never inspect text content of password fields.
+    let holds_text = matches!(role, AtspiRole::Entry | AtspiRole::Text | AtspiRole::SpinButton);
+    let text_value = if !password && showing && holds_text && interfaces.contains(Interface::Text) {
+        field_text(conn, bus, path).await.ok()
+    } else {
+        None
+    };
+    // Pages of tabs and menus that are not on the screen are left out with all that is in them.
+    let children = if password || !showing {
+        Vec::new()
+    } else {
+        proxy
+            .get_children()
+            .await
+            .ok()?
+            .iter()
+            .filter(|child| !child.is_null())
+            .filter_map(|child| Some((child.name_as_str()?.to_string(), child.path_as_str().to_string())))
+            .collect()
+    };
+    let node = RawAtspiNode {
+        key: node_key(bus, path),
+        role,
+        name: name.unwrap_or_default(),
+        description: description.unwrap_or_default(),
+        help: help.unwrap_or_default(),
+        rect: Rect { x: f64::from(x), y: f64::from(y), w: f64::from(w), h: f64::from(h) },
+        enabled: states.contains(State::Enabled) && states.contains(State::Sensitive),
+        showing,
+        focused: states.contains(State::Focused),
+        checked: states.contains(State::Checked),
+        selected: states.contains(State::Selected),
+        indeterminate: states.contains(State::Indeterminate),
+        password,
+        parent,
+        text_value,
+    };
+    Some((node, children))
 }
 
 async fn read_atspi_window_nodes(
     a11y: &AccessibilityConnection,
     win: &ActiveAtspiWindow,
     limit: Duration,
-) -> Result<(Vec<RawAtspiNode>, bool, HashMap<u64, (String, String)>), String> {
+) -> (Vec<RawAtspiNode>, bool, HashMap<u64, (String, String)>) {
     let conn = a11y.connection();
     let until = Instant::now() + limit;
+    let stopped = super::guard::stops_from_now();
     let mut raw = Vec::new();
-    let mut ref_map = HashMap::new();
+    let mut places = HashMap::new();
     let mut queue: VecDeque<(String, String, Option<usize>)> = VecDeque::new();
     queue.push_back((win.bus.clone(), win.path.clone(), None));
-    let mut visited = 0usize;
     let mut complete = true;
-
     while let Some((bus, path, parent)) = queue.pop_front() {
-        visited += 1;
-        if visited > MAX_NODES || Instant::now() > until || super::guard::is_stopped() {
+        let left = until.saturating_duration_since(Instant::now());
+        if raw.len() >= MAX_NODES || left.is_zero() || stopped() {
             complete = false;
             break;
         }
-        let Ok(dest) = zbus::names::BusName::try_from(bus.as_str()) else {
+        let Ok(Some((node, children))) = tokio::time::timeout(left.min(ONE_CONTROL), read_node(conn, &bus, &path, parent)).await else {
+            complete = false;
             continue;
         };
-        let Ok(obj_path) = zbus::zvariant::ObjectPath::try_from(path.as_str()) else {
-            continue;
-        };
-        let Ok(proxy) = AccessibleProxy::builder(conn)
-            .destination(dest.clone())
-            .and_then(|b| b.path(obj_path.clone()))
-            .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
-            .map_err(|e| e.to_string())?
-            .build()
-            .await
-        else {
-            continue;
-        };
-
-        let role_raw = proxy.get_role().await.unwrap_or(Role::Invalid);
-        let role = map_role(role_raw);
-        let password = role == AtspiRole::PasswordText;
-        let states = proxy.get_state().await.unwrap_or_default();
-        let name = proxy.name().await.unwrap_or_default();
-        let description = proxy.description().await.unwrap_or_default();
-        let help = proxy.help_text().await.unwrap_or_default();
-        let interfaces = proxy.get_interfaces().await.unwrap_or_default();
-
-        let rect = if interfaces.contains(Interface::Component) {
-            ComponentProxy::builder(conn)
-                .destination(dest.clone())
-                .and_then(|b| b.path(obj_path.clone()))
-                .ok()
-                .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
-                .and_then(|b| Some(b))
-                .map(|b| async move {
-                    let comp = b.build().await.ok()?;
-                    comp.get_extents(CoordType::Screen).await.ok()
-                })
-        } else {
-            None
-        };
-        let rect = match rect {
-            Some(fut) => match fut.await {
-                Some((x, y, w, h)) => Rect {
-                    x: f64::from(x),
-                    y: f64::from(y),
-                    w: f64::from(w),
-                    h: f64::from(h),
-                },
-                None => Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
-            },
-            None => Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
-        };
-
-        // Never inspect text content of password fields.
-        let text_value = if !password
-            && matches!(role, AtspiRole::Entry | AtspiRole::Text | AtspiRole::SpinButton)
-            && interfaces.contains(Interface::Text)
-        {
-            if let Ok(builder) = TextProxy::builder(conn)
-                .destination(dest)
-                .and_then(|b| b.path(obj_path))
-            {
-                if let Ok(tp) = builder
-                    .cache_properties(zbus::proxy::CacheProperties::No)
-                    .build()
-                    .await
-                {
-                    let count = tp.character_count().await.unwrap_or(0).clamp(0, 4096);
-                    if count == 0 {
-                        Some(String::new())
-                    } else {
-                        tp.get_text(0, count).await.ok()
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let key = node_key(&bus, &path);
-        let my_idx = raw.len();
-        ref_map.insert(key, (bus.clone(), path.clone()));
-        raw.push(RawAtspiNode {
-            key,
-            role,
-            name,
-            description,
-            help,
-            rect,
-            enabled: states.contains(State::Enabled) && states.contains(State::Sensitive),
-            visible: states.contains(State::Visible),
-            showing: states.contains(State::Showing),
-            focused: states.contains(State::Focused),
-            checked: states.contains(State::Checked),
-            selected: states.contains(State::Selected),
-            indeterminate: states.contains(State::Indeterminate),
-            password,
-            parent,
-            text_value,
-        });
-
-        if password {
-            continue;
-        }
-        if let Ok(children) = proxy.get_children().await {
-            for child in children {
-                if child.is_null() {
-                    continue;
-                }
-                if let Some(cbus) = child.name_as_str() {
-                    queue.push_back((cbus.to_string(), child.path_as_str().to_string(), Some(my_idx)));
-                }
-            }
-        }
+        let index = raw.len();
+        queue.extend(children.into_iter().map(|(bus, path)| (bus, path, Some(index))));
+        places.insert(node.key, (bus, path));
+        raw.push(node);
     }
-    Ok((raw, complete, ref_map))
+    (raw, complete, places)
 }
 
-async fn atspi_focused_is_password() -> Result<bool, String> {
-    let Ok(a11y) = AccessibilityConnection::new().await else {
-        return Ok(false);
-    };
-    let Some(win) = find_active_atspi_window(&a11y, None).await? else {
-        return Ok(false);
-    };
-    let (raw, _, _) = read_atspi_window_nodes(&a11y, &win, Duration::from_millis(450)).await?;
-    Ok(raw.iter().any(|n| n.focused && (n.password || n.role == AtspiRole::PasswordText)))
+/// Where a control lives: its bus name and path.
+type Place = (String, String);
+
+/// What has the keyboard in the window in front. `known`: where it was a moment ago, so that the window need not be read
+/// again for every few letters.
+fn focus(front: Option<u32>, known: &mut Option<Place>) -> keys::Focus {
+    let was = known.take();
+    let found = within(FOCUS_LIMIT + FIND, async move {
+        let a11y = AccessibilityConnection::new().await.ok()?;
+        if let Some((bus, path)) = was
+            && let Ok(proxy) = accessible(a11y.connection(), &bus, &path).await
+            && let (Ok(role), Ok(states)) = tokio::join!(proxy.get_role(), proxy.get_state())
+            && states.contains(State::Focused)
+        {
+            let focus = if map_role(role) == AtspiRole::PasswordText { keys::Focus::Secret } else { keys::Focus::Field };
+            return Some((focus, Some((bus, path))));
+        }
+        let win = find_active_atspi_window(&a11y, front).await.ok()??;
+        let (raw, complete, mut places) = read_atspi_window_nodes(&a11y, &win, FOCUS_LIMIT).await;
+        let (focus, at) = focused(&raw, complete);
+        Some((focus, at.and_then(|key| places.remove(&key))))
+    });
+    let (focus, place) = found.flatten().unwrap_or((keys::Focus::Unknown, None));
+    *known = place;
+    focus
 }
+
+/// Names of the first action that mean a press, as GTK, Qt, Firefox and Chromium give them.
+const PRESSES: &[&str] = &["click", "press", "activate", "jump", "toggle", "check", "uncheck", "select", "open", "dodefault", "do default"];
 
 async fn atspi_invoke(key: u64) -> Result<bool, String> {
-    let Some((bus, path)) = node_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned()
-    else {
+    let known = node_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    let Some((bus, path)) = known else {
         return Ok(false);
     };
     let Ok(a11y) = AccessibilityConnection::new().await else {
         return Ok(false);
     };
     let conn = a11y.connection();
-    let Ok(dest) = zbus::names::BusName::try_from(bus.as_str()) else {
+    let Ok(control) = accessible(conn, &bus, &path).await else {
         return Ok(false);
     };
-    let Ok(obj_path) = zbus::zvariant::ObjectPath::try_from(path.as_str()) else {
+    let (role, states, interfaces) = tokio::join!(control.get_role(), control.get_state(), control.get_interfaces());
+    let (Ok(role), Ok(states), Ok(interfaces)) = (role, states, interfaces) else {
         return Ok(false);
     };
-    let Ok(acc) = AccessibleProxy::builder(conn)
-        .destination(dest.clone())
-        .and_then(|b| b.path(obj_path.clone()))
-        .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
-        .map_err(|e| e.to_string())?
-        .build()
-        .await
-    else {
-        return Ok(false);
-    };
-    if acc.get_role().await.ok() == Some(Role::PasswordText) {
-        return check_password(true).map(|()| false);
+    if role == Role::PasswordText {
+        return keys::refuse_unless_field(keys::Focus::Secret).map(|()| false);
     }
-    let states = acc.get_state().await.unwrap_or_default();
-    if !states.contains(State::Enabled) {
+    if !states.contains(State::Enabled) || !states.contains(State::Showing) || !interfaces.contains(Interface::Action) {
         return Ok(false);
     }
-    let interfaces = acc.get_interfaces().await.unwrap_or_default();
-    if !interfaces.contains(Interface::Action) {
-        return Ok(false);
-    }
-    let Ok(act) = ActionProxy::builder(conn)
-        .destination(dest)
-        .and_then(|b| b.path(obj_path))
-        .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
-        .map_err(|e| e.to_string())?
-        .build()
-        .await
-    else {
+    let action = async {
+        ActionProxy::builder(conn)
+            .destination(bus)?
+            .path(path)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+    };
+    let Ok(action) = action.await else {
         return Ok(false);
     };
-    Ok(act.do_action(0).await.unwrap_or(false))
+    // The first action of some controls only shows a menu or moves the keyboard there.
+    let name = action.get_name(0).await.unwrap_or_default().to_lowercase();
+    if !PRESSES.contains(&name.as_str()) {
+        return Ok(false);
+    }
+    // An error may come after the press, so only a plain "no" lets a real click follow.
+    Ok(action.do_action(0).await.unwrap_or(true))
+}
+
+/// The screen is locked by the system: what is typed would go to the field for the password. False when nobody tells.
+async fn session_locked() -> bool {
+    async fn asked(conn: &zbus::Connection, name: &str, path: &str) -> Option<bool> {
+        let message = conn.call_method(Some(name), path, Some(name), "GetActive", &()).await.ok()?;
+        message.body().deserialize::<bool>().ok()
+    }
+    if let Ok(session) = zbus::Connection::session().await
+        && let Ok(bus) = zbus::fdo::DBusProxy::new(&session).await
+    {
+        for (name, path) in [
+            ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"),
+            ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+            ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"),
+            ("org.mate.ScreenSaver", "/org/mate/ScreenSaver"),
+            ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver"),
+        ] {
+            // Asking a service that does not run would start it.
+            let Ok(own) = zbus::names::BusName::try_from(name) else { continue };
+            if bus.name_has_owner(own).await.unwrap_or(false) && asked(&session, name, path).await == Some(true) {
+                return true;
+            }
+        }
+    }
+    let hint = async {
+        let system = zbus::Connection::system().await?;
+        zbus::Proxy::new(&system, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session")
+            .await?
+            .get_property::<bool>("LockedHint")
+            .await
+    };
+    hint.await.unwrap_or(false)
+}
+
+fn require_unlocked_screen() -> Result<(), String> {
+    if within(STATUS_LIMIT, session_locked()).unwrap_or(false) {
+        return Err(tr!("Ekran jest zablokowany. Desk nic nie wykonał.", "The screen is locked. Desk did nothing.").into());
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -754,6 +793,7 @@ mod x11 {
         agreed: Option<i64>,
         check: Check,
     ) -> Result<(), String> {
+        require_unlocked_screen()?;
         let (conn, root, area) = connect()?;
         let at = match (x, y) {
             (Some(x), Some(y)) => frame::on_desktop(x, y, &[area])?,
@@ -887,9 +927,11 @@ mod x11 {
         if text.chars().count() > MAX_TYPED {
             return Err("Text is too long".into());
         }
+        require_unlocked_screen()?;
         let (conn, root, _) = connect()?;
         let (win, pid, _) = front_window_raw()?;
         let pid = may_touch(pid)?;
+        let mut place = None;
         for part in keys::parts(text) {
             check()?;
             let (now_win, now_pid, _) = front_window_raw()?;
@@ -900,7 +942,7 @@ mod x11 {
                 )
                 .into());
             }
-            check_password(runtime().block_on(atspi_focused_is_password())?)?;
+            keys::refuse_unless_field(focus(Some(pid), &mut place))?;
             for ch in part.chars() {
                 send_keysym(&conn, root, char_to_keysym(ch))?;
             }
@@ -917,6 +959,7 @@ mod x11 {
         let name = keys::key_name(combo);
         keys::refuse_stop_key(&name)?;
         let sym = x11_keysym(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
+        require_unlocked_screen()?;
         let (conn, root, _) = connect()?;
         let (win, pid, _) = front_window_raw()?;
         let pid = may_touch(pid)?;
@@ -931,7 +974,7 @@ mod x11 {
         }
         let writes_paste = mods.ctrl && name == "v";
         if keys::writes(code, mods) || writes_paste {
-            check_password(runtime().block_on(atspi_focused_is_password())?)?;
+            keys::refuse_unless_field(focus(Some(pid), &mut None))?;
         }
 
         let min_kc = conn.setup().min_keycode;
@@ -1166,11 +1209,11 @@ mod wayland {
         Ok(())
     }
 
-    async fn send_combo_portal(mod_syms: &[u32], sym: u32) -> Result<(), String> {
+    async fn send_combo_portal(mod_syms: Vec<u32>, sym: u32) -> Result<(), String> {
         ensure_portal().await?;
         let guard = portal_slot().lock().await;
         let state = guard.as_ref().ok_or_else(|| wayland_unsupported_reason("key"))?;
-        for &m in mod_syms {
+        for &m in &mod_syms {
             state
                 .rd
                 .notify_keyboard_keysym(&state.session, m as i32, KeyState::Pressed, Default::default())
@@ -1198,7 +1241,7 @@ mod wayland {
 
     pub(super) fn move_to(x: f64, y: f64, check: Check) -> Result<(), String> {
         check()?;
-        runtime().block_on(move_abs(x, y))
+        within(PORTAL_LIMIT, move_abs(x, y)).unwrap_or_else(|| Err(no_answer()))
     }
 
     pub(super) fn click(
@@ -1222,12 +1265,12 @@ mod wayland {
             }
         }
         if let (Some(x), Some(y)) = (x, y) {
-            runtime().block_on(move_abs(x, y))?;
+            within(PORTAL_LIMIT, move_abs(x, y)).unwrap_or_else(|| Err(no_answer()))?;
             check()?;
         } else if x.is_some() || y.is_some() {
             return Err("Specify both x and y, or neither".into());
         }
-        runtime().block_on(press_button(button, double))
+        within(PORTAL_LIMIT, press_button(button, double)).unwrap_or_else(|| Err(no_answer()))
     }
 
     pub(super) fn type_text(text: &str, check: Check) -> Result<(), String> {
@@ -1235,6 +1278,7 @@ mod wayland {
             return Err("Text is too long".into());
         }
         let initial = super::front_via_atspi()?;
+        let mut place = None;
         for part in keys::parts(text) {
             check()?;
             let now = super::front_via_atspi()?;
@@ -1245,9 +1289,9 @@ mod wayland {
                 )
                 .into());
             }
-            check_password(runtime().block_on(atspi_focused_is_password())?)?;
+            keys::refuse_unless_field(focus(None, &mut place))?;
             for ch in part.chars() {
-                runtime().block_on(send_keysym_portal(char_to_keysym(ch)))?;
+                within(PORTAL_LIMIT, send_keysym_portal(char_to_keysym(ch))).unwrap_or_else(|| Err(no_answer()))?;
             }
             if part.ends_with(['\t', '\n', '\r']) {
                 sleep(MOVES_ON);
@@ -1274,7 +1318,7 @@ mod wayland {
         }
         let writes_paste = mods.ctrl && name == "v";
         if keys::writes(code, mods) || writes_paste {
-            check_password(runtime().block_on(atspi_focused_is_password())?)?;
+            keys::refuse_unless_field(focus(None, &mut None))?;
         }
         let mut mod_syms = Vec::new();
         if mods.ctrl {
@@ -1291,7 +1335,7 @@ mod wayland {
 }
 
 fn front_via_atspi() -> Result<Front, String> {
-    runtime().block_on(async {
+    within(FIND, async {
         let a11y = AccessibilityConnection::new().await.map_err(|_| {
             tr!(
                 "Ułatwienia dostępu AT-SPI są wyłączone — Desk nie widzi aktywnego okna.",
@@ -1315,6 +1359,7 @@ fn front_via_atspi() -> Result<Front, String> {
             id: Some(win.window_key as i64),
         })
     })
+    .unwrap_or_else(|| Err(no_answer()))
 }
 
 impl ScreenPlatform for LinuxPlatform {
@@ -1324,9 +1369,9 @@ impl ScreenPlatform for LinuxPlatform {
 
     fn permissions(&self) -> Permissions {
         let session = current_session();
-        let atspi_ok = runtime().block_on(atspi_is_enabled());
+        let atspi_ok = within(STATUS_LIMIT, atspi_is_enabled()).unwrap_or(false);
         let xtest_ok = session == LinuxSession::X11 && x11::xtest_available();
-        let portal_ok = session.is_wayland() && runtime().block_on(portal_is_available());
+        let portal_ok = session.is_wayland() && within(STATUS_LIMIT, portal_is_available()).unwrap_or(false);
         let has_token = load_portal_token().is_some();
         permissions_for_linux(session, atspi_ok, xtest_ok, portal_ok, has_token)
     }
@@ -1347,7 +1392,7 @@ impl ScreenPlatform for LinuxPlatform {
 
     fn front(&self) -> Result<Front, String> {
         match current_session() {
-            LinuxSession::X11 => x11::front().or_else(|_| front_via_atspi()),
+            LinuxSession::X11 => x11::front(),
             s if s.is_wayland() => front_via_atspi(),
             _ => Err(wayland_unsupported_reason("front")),
         }
@@ -1366,42 +1411,53 @@ impl ScreenPlatform for LinuxPlatform {
         limit: Duration,
         skip_app: Option<&str>,
     ) -> Result<Option<WindowRead>, String> {
-        let preferred_pid = if current_session() == LinuxSession::X11 {
+        let x11 = current_session() == LinuxSession::X11;
+        let front = if x11 {
             match x11::front_window_raw() {
-                Ok((_, pid, _)) if pid == std::process::id() => return Ok(None),
-                Ok((_, pid, _)) if pid != 0 => Some(pid),
-                _ => None,
+                Ok((window, pid, _)) if pid != 0 && pid != std::process::id() => Some((window, pid)),
+                _ => return Ok(None),
             }
         } else {
             None
         };
-
-        runtime().block_on(async {
+        let skip = skip_app.map(str::to_owned);
+        let read = within(FIND + limit, async move {
             let Ok(a11y) = AccessibilityConnection::new().await else {
                 return Err(tr!(
                     "Ułatwienia dostępu AT-SPI są wyłączone, więc Desk nie może odczytać przycisków okna.",
                     "AT-SPI accessibility is disabled, so Desk cannot read window controls."
                 )
-                .into());
+                .to_string());
             };
-            let Some(win) = find_active_atspi_window(&a11y, preferred_pid).await? else {
+            let Some(mut win) = find_active_atspi_window(&a11y, front.map(|(_, pid)| pid)).await? else {
                 return Ok(None);
             };
             // A program may call itself anything, so the name of its file counts too.
             if programs::closed(&win.app_name) || programs::closed(&process_name(win.pid)) {
                 return Ok(None);
             }
-            if skip_app == Some(win.app_name.as_str()) {
+            if skip.as_deref() == Some(win.app_name.as_str()) {
                 return Ok(None);
             }
-            let (raw, complete, ref_map) = read_atspi_window_nodes(&a11y, &win, limit).await?;
-            *node_cache().lock().unwrap_or_else(|e| e.into_inner()) = ref_map;
-            let view = build_view(win.window_key, win.window_title, win.modal, &raw, complete);
-            Ok(Some(WindowRead {
-                app: win.app_name,
-                view,
-            }))
-        })
+            // A click is bound to the number that X11 gives the window, so the plan has to know that one.
+            if let Some((window, _)) = front {
+                win.window_key = u64::from(window);
+            }
+            let (raw, complete, places) = read_atspi_window_nodes(&a11y, &win, limit).await;
+            Ok(Some((win, raw, complete, places)))
+        });
+        let Some((win, raw, complete, places)) = read.unwrap_or_else(|| Err(no_answer()))? else {
+            return Ok(None);
+        };
+        // Another window has come to the front meanwhile.
+        if front.is_some_and(|(window, _)| x11::front_window_raw().map(|now| now.0) != Ok(window)) {
+            return Ok(None);
+        }
+        *node_cache().lock().unwrap_or_else(|e| e.into_inner()) = places;
+        Ok(Some(WindowRead {
+            app: win.app_name,
+            view: build_view(win.window_key, win.window_title, win.modal, &raw, complete),
+        }))
     }
 
     fn ax_snapshot(&self) -> Result<Snapshot, String> {
@@ -1422,7 +1478,7 @@ impl ScreenPlatform for LinuxPlatform {
             .view
             .things
             .iter()
-            .filter(|t| !t.secure && t.rect.w > 0.0 && t.rect.h > 0.0)
+            .filter(|t| !t.secure && t.role != "AXTabGroup" && t.rect.w > 0.0 && t.rect.h > 0.0)
             .take(MAX_AX_ELEMENTS)
             .enumerate()
             .map(|(i, t)| Element {
@@ -1474,8 +1530,15 @@ impl ScreenPlatform for LinuxPlatform {
         _center: (f64, f64),
         check: Check,
     ) -> Result<bool, String> {
+        // Without the number of the window the click itself has to find out who gets it.
+        if current_session() != LinuxSession::X11 {
+            return Ok(false);
+        }
+        require_unlocked_screen()?;
+        x11::front()?;
         check()?;
-        runtime().block_on(atspi_invoke(key))
+        // After a press nobody answered: it may have worked, so it is not repeated.
+        within(PRESS_LIMIT, atspi_invoke(key)).unwrap_or(Ok(true))
     }
 
     fn type_text(&self, text: &str, check: Check) -> Result<(), String> {
@@ -1497,16 +1560,12 @@ impl ScreenPlatform for LinuxPlatform {
     fn desk_is_frontmost(&self) -> bool {
         match current_session() {
             LinuxSession::X11 => x11::desk_is_frontmost(),
-            s if s.is_wayland() => runtime().block_on(async {
-                let Ok(a11y) = AccessibilityConnection::new().await else {
-                    return false;
-                };
-                find_active_atspi_window(&a11y, None)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_none()
-            }),
+            s if s.is_wayland() => within(FIND, async {
+                let a11y = AccessibilityConnection::new().await.ok()?;
+                find_active_atspi_window(&a11y, None).await.ok()
+            })
+            .flatten()
+            .is_some_and(|window| window.is_none()),
             _ => false,
         }
     }

@@ -4,6 +4,7 @@
 use super::{
     Capabilities, Permissions,
     frame::Rect,
+    keys::Focus,
     quick::judge::{Thing, Value, View, Window},
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -232,6 +233,7 @@ pub(crate) enum AtspiRole {
     CheckBox,
     RadioButton,
     PageTab,
+    PageTabList,
     Entry,
     PasswordText,
     SpinButton,
@@ -261,7 +263,7 @@ pub(crate) struct RawAtspiNode {
     pub help: String,
     pub rect: Rect,
     pub enabled: bool,
-    pub visible: bool,
+    /// On the screen now. A control on another page of a tab is "visible" and still not there.
     pub showing: bool,
     pub focused: bool,
     pub checked: bool,
@@ -283,6 +285,7 @@ pub(crate) fn map_atspi_role(role: AtspiRole) -> Option<&'static str> {
         AtspiRole::CheckBox => Some("AXCheckBox"),
         AtspiRole::RadioButton => Some("AXRadioButton"),
         AtspiRole::PageTab => Some("AXTab"),
+        AtspiRole::PageTabList => Some("AXTabGroup"),
         AtspiRole::Entry | AtspiRole::PasswordText | AtspiRole::SpinButton => Some("AXTextField"),
         AtspiRole::Text | AtspiRole::DocumentWeb | AtspiRole::DocumentText => Some("AXTextArea"),
         AtspiRole::ComboBox => Some("AXComboBox"),
@@ -323,7 +326,7 @@ pub(crate) fn build_view(
     let mut index_map: Vec<Option<usize>> = vec![None; raw.len()];
 
     for (raw_idx, node) in raw.iter().enumerate() {
-        if !(node.visible || node.showing) || node.rect.w <= 0.0 || node.rect.h <= 0.0 {
+        if !node.showing || node.rect.w <= 0.0 || node.rect.h <= 0.0 {
             continue;
         }
         let Some(role) = map_atspi_role(node.role) else {
@@ -392,16 +395,17 @@ pub(crate) fn build_view(
     view
 }
 
-/// Refuses typing when the focused AT-SPI element is a password field.
-pub(crate) fn check_password(is_password: bool) -> Result<(), String> {
-    if is_password {
-        return Err(tr!(
-            "To pole hasła. Desk nic w nim nie wpisuje.",
-            "This is a password field. Desk types nothing into it."
-        )
-        .into());
+/// What has the keyboard, and its key. A window that was read only in part may have it where nobody looked.
+pub(crate) fn focused(raw: &[RawAtspiNode], complete: bool) -> (Focus, Option<u64>) {
+    let with: Vec<&RawAtspiNode> = raw.iter().filter(|node| node.focused).collect();
+    if let Some(secret) = with.iter().find(|node| node.password) {
+        return (Focus::Secret, Some(secret.key));
     }
-    Ok(())
+    let field = |node: &&&RawAtspiNode| matches!(node.role, AtspiRole::Entry | AtspiRole::Text | AtspiRole::SpinButton | AtspiRole::ComboBox);
+    match with.iter().find(field).or(with.last().filter(|_| complete)) {
+        Some(node) => (Focus::Field, Some(node.key)),
+        None => (Focus::Unknown, None),
+    }
 }
 
 /// Ensures Desk never clicks or types into its own Linux process.
@@ -538,7 +542,6 @@ mod tests {
             help: String::new(),
             rect: Rect { x, y, w: 100.0, h: 32.0 },
             enabled: true,
-            visible: true,
             showing: true,
             focused: false,
             checked: false,
@@ -595,7 +598,6 @@ mod tests {
         pwd.focused = true;
 
         let mut hidden = node(3, AtspiRole::Button, "Ukryty", 10.0, 120.0);
-        hidden.visible = false;
         hidden.showing = false;
 
         let view = build_view(
@@ -610,6 +612,13 @@ mod tests {
             ],
             true,
         );
+
+        let mut nodes = [node(1, AtspiRole::DocumentWeb, "", 0.0, 0.0), node(2, AtspiRole::PasswordText, "", 0.0, 0.0)];
+        nodes[0].focused = true;
+        assert_eq!(focused(&nodes[..1], false).0, Focus::Unknown, "the field inside the page was not reached");
+        assert_eq!(focused(&nodes[..1], true).0, Focus::Field);
+        (nodes[1].focused, nodes[1].password) = (true, true);
+        assert_eq!(focused(&nodes, true), (Focus::Secret, Some(2)));
 
         assert_eq!(view.things.len(), 3);
         assert!(view.things[1].secure);

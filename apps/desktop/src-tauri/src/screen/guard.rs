@@ -97,11 +97,13 @@ pub(crate) fn stop_live() {
     LIVE.lock().unwrap().stopped = true;
 }
 
-/// True once the user stopped the active session (e.g. Esc Esc) so long OS tree
-/// reads can abort immediately.
+/// Tells a long reading that the person has stopped it. A stop holds until their next task, and a command is read before
+/// that task begins: one from earlier must not cut short every reading that follows.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn is_stopped() -> bool {
-    LIVE.lock().unwrap_or_else(|e| e.into_inner()).stopped
+pub(crate) fn stops_from_now() -> impl Fn() -> bool {
+    let stopped = || LIVE.lock().unwrap_or_else(|e| e.into_inner()).stopped;
+    let before = stopped();
+    move || !before && stopped()
 }
 
 fn live() -> Live {
