@@ -92,8 +92,10 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   };
   const nameOf = (req: CloseRequest) => (req.kind === "project" ? req.name : view(ownOf(req)[0] ?? sleptOf(req).map(sleptInfo)[0] ?? ({ slug: req.slug, path: "", agent: "", instance: 0 })).title);
 
-  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean, asleep: SleptSession[] = []): ClosedRecord => ({
-    id: crypto.randomUUID(),
+  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean, asleep: SleptSession[] = []): ClosedRecord => {
+    const id = crypto.randomUUID();
+    return {
+    id,
     at: Date.now(),
     kind: req.kind,
     name: nameOf(req),
@@ -110,13 +112,14 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
         children: all.filter((c) => c.parent === s.slug).map(refOf),
         ...(lead && { lead: refOf(lead) }),
         command: layout?.runs[storedSessionKey(s)],
-        chat: hidden ? null : kept.pack(s.slug),
+        chat: hidden ? null : kept.snapshotForClose(s.slug, id),
         queue: hidden ? [] : waitingIn(s.slug),
       };
     }),
-    ...(!hidden && { slept: asleep.map((item): ClosedSlept => ({ item, title: view(sleptInfo(item)).title, chat: kept.pack(item.slug), queue: waitingIn(item.slug) })) }),
+    ...(!hidden && { slept: asleep.map((item): ClosedSlept => ({ item, title: view(sleptInfo(item)).title, chat: kept.snapshotForClose(item.slug, id), queue: waitingIn(item.slug) })) }),
     layout: layout && !hidden ? layoutOf(layout, [...own, ...asleep.map(sleptInfo)], req.kind === "project" && req.remove ? req.path : null) : {},
-  });
+  };
+  };
   const undo = (id: string): [string, () => void] => [t("close.undo"), () => void latest.current.restore(id)];
 
   const end = async (req: CloseRequest) => {
@@ -192,6 +195,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   const sleep = async (req: CloseRequest) => {
     const own = ownOf(req);
     if (!layout || !own.length) return;
+    await kept.flush();
     const name = nameOf(req);
     // Managers first, so that none of them is woken by the end of its sessions.
     const views = own.map(view);

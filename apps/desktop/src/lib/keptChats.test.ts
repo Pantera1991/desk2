@@ -410,7 +410,7 @@ describe("what is kept of a conversation", () => {
 
     const [long] = keptTurns([answer("1", [edit("a", 10, { output: "y".repeat(5_000) })])]) as AgentTurn[];
     expect((long.blocks[0] as ToolBlock).output).toHaveLength(4_002);
-    expect(keptTurns(Array.from({ length: 70 }, (_, i) => answer(String(i), []))).map((t) => t.id)).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 10)));
+    expect(keptTurns(Array.from({ length: 70 }, (_, i) => answer(String(i), []))).map((t) => t.id)).toEqual(Array.from({ length: 70 }, (_, i) => String(i)));
   });
 
   it("opens again with nothing at work", () => {

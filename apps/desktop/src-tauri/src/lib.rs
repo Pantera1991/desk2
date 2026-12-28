@@ -20,6 +20,7 @@ pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+pub mod chat_history;
 pub mod check_changed;
 pub mod chatgpt_dot;
 pub mod ci_return;
@@ -2853,6 +2854,9 @@ fn delete_bot<R: tauri::Runtime>(handle: &AppHandle<R>, a: State<automations::Ap
     let chat = format!("bot:{id}");
     inbox::forget(handle, |c| c == chat);
     evening::forget(handle, |c| c == chat);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.delete(&chat);
+    }
     Ok(())
 }
 
@@ -4930,6 +4934,7 @@ pub fn run() {
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::load(&support));
+            app.manage(chat_history::ChatHistory::new(&support));
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -5524,6 +5529,13 @@ pub fn run() {
             chat::mcp_control::chat_mcp_live,
             chat::owner_shell::chat_shell_run,
             chat::owner_shell::chat_shell_stop,
+            chat_history::chat_history_list,
+            chat_history::chat_history_read,
+            chat_history::chat_history_write,
+            chat_history::chat_history_patch_meta,
+            chat_history::chat_history_copy,
+            chat_history::chat_history_delete,
+            chat_history::chat_history_stats,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -6223,6 +6235,13 @@ mod acl_tests {
             "chat_warm",
             "chat_shell_run",
             "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6417,6 +6436,13 @@ mod acl_tests {
             "chat_mcp_live",
             "chat_shell_run",
             "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6497,6 +6523,58 @@ mod acl_tests {
             r#"{"kind":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
             r#"{"kind":"chat_shell_stop","runId":"sh-1"}"#,
             r#"{"kind":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_history_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = [
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+        ];
+        let defs = crate::mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+            assert!(
+                !call("session-chat-1", LOCAL, cmd).is_err_and(|e| e.contains("not allowed")),
+                "session-* window must be allowed to call {cmd}"
+            );
+        }
+        for payload in [
+            r#"{"type":"chat_history_read","id":"c1"}"#,
+            r#"{"type":"chatHistoryRead","id":"c1"}"#,
+            r#"{"type":"chat_history_list"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_history_read","id":"c1"}"#,
+            r#"{"kind":"chatHistoryRead","id":"c1"}"#,
+            r#"{"kind":"chat_history_list"}"#,
         ] {
             assert!(
                 serde_json::from_str::<crate::phone::Action>(payload).is_err(),

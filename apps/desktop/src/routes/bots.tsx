@@ -54,7 +54,7 @@ import { buildBotSystemContext, parseBotMemory } from "@/lib/botMemory";
 import { botsWorkingInChat, buildHandoffMessage } from "@/lib/botTeam";
 import { addRoutine, removeRoutine as withoutRoutine } from "@/lib/botRoutines";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS, type QuickBotPreset } from "@/lib/botPresets";
-import { botThreadId, botThreadSettings, manageByMessage, markSavedBotSwitched, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, deleteBotHistory, manageByMessage, markSavedBotSwitched, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
 import { threadModel } from "@/lib/tileChat";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { botSession } from "@/lib/nativeBrowser";
@@ -1086,6 +1086,7 @@ export function BotsView() {
   /** Only for the yes in `askDelete`: a bin asks, it never removes. */
   const removeBot = async (bot: Bot) => {
     await api.automationsDelete(bot.id);
+    deleteBotHistory(bot.id);
     void store.close(`bot:${bot.id}`);
     void store.close(`bot-team:${bot.id}`);
     await qc.invalidateQueries({ queryKey: ["automations"] });

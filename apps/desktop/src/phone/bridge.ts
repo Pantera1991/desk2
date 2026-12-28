@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { botThreadId, botThreadSettings, configureChat, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, configureChat, deleteBotHistory, ensureBotLoaded, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
@@ -202,6 +202,7 @@ export class PhoneBridge {
       case "saveBot": return this.saveBot(ask);
       case "deleteBot": {
         await api.automationsDelete(ask.id);
+        deleteBotHistory(ask.id);
         void this.p.store.close(botThreadId(ask.id));
         void this.p.store.close(`bot-team:${ask.id}`);
         return this.botsChanged();
@@ -415,6 +416,10 @@ ${said}` : said;
     if (slug === "team:") return teamChat(team.list(), team.busy(), tr("Kanał zespołu"), after);
     if (slug.startsWith("dot:")) return this.dot(slug.slice(4), after);
     const id = await this.thread(slug);
+    if (id) {
+      if (id.startsWith("bot:")) await ensureBotLoaded(id.slice(4));
+      else await this.p.kept.ensureLoaded(id);
+    }
     const thread = id && store.get(id);
     if (!thread) return null;
     const row = desk().model()?.sessions.find((s) => s.slug === slug);

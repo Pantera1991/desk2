@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-history-write"
+description = "Enables the chat_history_write command without any pre-configured scope."
+commands.allow = ["chat_history_write"]
+
+[[permission]]
+identifier = "deny-chat-history-write"
+description = "Denies the chat_history_write command without any pre-configured scope."
+commands.deny = ["chat_history_write"]
