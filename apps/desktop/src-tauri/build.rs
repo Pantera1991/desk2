@@ -259,6 +259,7 @@ const COMMANDS: &[&str] = &[
     "chat_history_delete",
     "chat_history_stats",
     "chat_history_recover",
+    "chat_history_flushed",
     "chat_shared_mcp",
     "routing_resolve",
     "routing_limited",

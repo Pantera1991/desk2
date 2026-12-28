@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeFakeHistoryBackend } from "./chatHistory.test";
 import { readLocalIndex } from "./chatHistory";
 import { migrateLegacyChatStorage } from "./chatHistoryMigration";
+import { emptyChat } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
 import { ClosedRecords } from "./closedProjects";
 import { KeptChats } from "./keptChats";
@@ -278,7 +279,7 @@ describe("migrateLegacyChatStorage", () => {
     // Seed thread with only the brand-new turn #13 (e.g. before legacy key was migrated) and flush.
     store.seed(
       { id: "c-live", title: "Aktywna", modelIdx: 0, effort: 1, perm: "ask", cwd: "/p", projectPath: null, projectName: "", createdAt: 1000, started: false, tile: null, mirror: false, disabledMcp: [] },
-      { turns: [{ id: "u12", role: "user", text: "Nowa tura #13", attachments: [], at: 6000 }], busy: false, sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824", usage: null, pending: null, question: null },
+      { ...emptyChat(), turns: [{ id: "u12", role: "user", text: "Nowa tura #13", attachments: [], at: 6000 }], sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824" },
     );
     await kept.flush();
 

@@ -202,17 +202,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [main, locked, kept]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let offFlush: (() => void) | undefined;
+    let dead = false;
     const flushNow = () => {
       void flushAllChatHistory();
     };
     const onVis = () => {
       if (document.hidden) void flushAllChatHistory();
     };
+    void api
+      .onChatHistoryFlush(() => void flushAllChatHistory().finally(() => void api.chatHistoryFlushed().catch(() => {})))
+      .then((fn) => (dead ? fn() : (offFlush = fn)));
     window.addEventListener("desk-goodbye", flushNow);
     window.addEventListener("beforeunload", flushNow);
     window.addEventListener("pagehide", flushNow);
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      dead = true;
+      offFlush?.();
       window.removeEventListener("desk-goodbye", flushNow);
       window.removeEventListener("beforeunload", flushNow);
       window.removeEventListener("pagehide", flushNow);

@@ -29,13 +29,16 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::State;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const FOLDER: &str = "chat-history";
 const INDEX_FILE: &str = "index.json";
 const META_FILE: &str = "meta.json";
+const FLUSH_EVENT: &str = "chat-history://flush";
+const FLUSH_WAIT: Duration = Duration::from_secs(2);
+const FLUSH_DEDUP_WINDOW: Duration = Duration::from_secs(5);
 const SCHEMA_VERSION: u32 = 2;
 const CHUNK_SIZE: usize = 200;
 const MAX_ID_BYTES: usize = 256;
@@ -1060,7 +1063,7 @@ impl ChatHistory {
         load_recovery_env: F,
     ) -> Result<(ChatHistoryIndexEntry, WriteMetrics), String>
     where
-        F: FnOnce() -> Option<(Vec<Account>, PathBuf)>,
+        F: Fn() -> Option<(Vec<Account>, PathBuf)>,
     {
         validate_id(&record.id)?;
         if is_temporary_meta(&record.meta) {
@@ -1208,6 +1211,10 @@ impl ChatHistory {
                     }
 
                     // Merge race: live conversation wrote newer turn(s) before migration ran.
+                    let incoming_meta = ConversationMeta::from_record(&record);
+                    let keep_live_meta = meta.updated_at >= record.updated_at;
+                    let incoming_session_id = record.session_id.clone();
+                    let chat_id = record.id.clone();
                     let existing_turns = self.read_all_chunks_or_quarantine(&chat_dir, &meta, &mut metrics);
                     let merged = match existing_turns {
                         Ok(old_turns) => {
@@ -1218,19 +1225,18 @@ impl ChatHistory {
                             }
                         }
                         Err(_) => {
-                            metrics.quarantined = self.quarantine_corrupt(&record.id);
+                            metrics.quarantined = self.quarantine_corrupt(&chat_id);
                             record.turns
                         }
                     };
-                    let keep_live_meta = meta.updated_at >= record.updated_at;
                     let mut next_meta = if keep_live_meta {
                         let mut m = meta.clone();
                         if m.session_id.is_none() {
-                            m.session_id = record.session_id.clone();
+                            m.session_id = incoming_session_id;
                         }
                         m
                     } else {
-                        let mut m = ConversationMeta::from_record(&record);
+                        let mut m = incoming_meta;
                         m.next_chunk_id = meta.next_chunk_id;
                         m.chunks = meta.chunks;
                         if m.recovered.is_none()
@@ -1241,7 +1247,7 @@ impl ChatHistory {
                         }
                         m
                     };
-                    let meta_bytes = self.write_all_chunks(&record.id, &mut next_meta, &merged, &mut metrics)?;
+                    let meta_bytes = self.write_all_chunks(&chat_id, &mut next_meta, &merged, &mut metrics)?;
                     (index_entry_of_meta(&next_meta, meta_bytes), next_meta)
                 } else {
                     // Normal sharded write: locate anchor in tail chunks so chunks 0..anchor are NEVER touched!
@@ -1636,9 +1642,10 @@ impl ChatHistory {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
             Err(e) => return Err(e.to_string()),
         };
+        let was_dirty = state.index_dirty;
         let index = self.ensure_index_loaded(&mut state)?;
         let removed_idx = index.entries.remove(id).is_some();
-        if removed_idx || state.index_dirty {
+        if removed_idx || was_dirty {
             self.save_index_file(index)?;
             state.index_dirty = false;
         }
@@ -1963,6 +1970,112 @@ fn guard_webview(webview: &tauri::Webview) -> Result<(), String> {
 
 fn guard_window_and_lock(webview: &tauri::Webview, lock: &lock::Lock) -> Result<(), String> {
     check_read_access(webview.label(), lock)
+}
+
+#[derive(Default)]
+struct FlushState {
+    pending: HashSet<String>,
+    last_completed: Option<Instant>,
+}
+
+/// Coordinates flushing dirty conversation writers across all open Desk webviews (`main` and `session-*`)
+/// before normal quit, Dock quit, or update restart, bounded by `FLUSH_WAIT` (2 s).
+pub struct ChatHistoryFlush {
+    inner: Mutex<FlushState>,
+    done: Condvar,
+}
+
+impl Default for ChatHistoryFlush {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(FlushState::default()),
+            done: Condvar::new(),
+        }
+    }
+}
+
+impl ChatHistoryFlush {
+    fn begin(&self, labels: &[String]) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending.clear();
+        for label in labels {
+            state.pending.insert(label.clone());
+        }
+    }
+
+    fn ack(&self, label: &str) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending.remove(label);
+        if state.pending.is_empty() {
+            self.done.notify_all();
+        }
+    }
+
+    fn wait(&self, timeout: Duration) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut guard, result) = self
+            .done
+            .wait_timeout_while(guard, timeout, |s| !s.pending.is_empty())
+            .unwrap_or_else(|e| e.into_inner());
+        guard.pending.clear();
+        guard.last_completed = Some(Instant::now());
+        !result.timed_out()
+    }
+
+    fn mark_done(&self) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending.clear();
+        state.last_completed = Some(Instant::now());
+    }
+
+    fn recently_flushed(&self) -> bool {
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .last_completed
+            .is_some_and(|t| t.elapsed() < FLUSH_DEDUP_WINDOW)
+    }
+}
+
+/// Returns true if `flush_on_exit` already completed within the last few seconds (prevents waiting twice).
+pub fn recently_flushed(app: &AppHandle) -> bool {
+    app.try_state::<ChatHistoryFlush>()
+        .is_some_and(|f| f.recently_flushed())
+}
+
+/// Asks every open Desk webview (`main` and `session-*`) to flush its dirty chat history writers
+/// to disk and waits up to 2 seconds for completion, then syncs `index.json`.
+pub fn flush_on_exit(app: &AppHandle) {
+    if let Some(flush) = app.try_state::<ChatHistoryFlush>() {
+        let labels: Vec<String> = app
+            .webview_windows()
+            .into_keys()
+            .filter(|label| allowed_webview(label))
+            .collect();
+        if labels.is_empty() {
+            flush.mark_done();
+        } else {
+            flush.begin(&labels);
+            for label in &labels {
+                let _ = app.emit_to(label.as_str(), FLUSH_EVENT, ());
+            }
+            let _ = flush.wait(FLUSH_WAIT);
+        }
+    }
+    if let Some(history) = app.try_state::<ChatHistory>() {
+        let _ = history.flush_index();
+    }
+}
+
+/// Acknowledges that a Desk webview finished flushing its pending chat history writes before exit.
+/// Allowed while Desk is locked (only from `main` / `session-*`).
+#[tauri::command(async)]
+pub fn chat_history_flushed(
+    webview: tauri::Webview,
+    flush: State<ChatHistoryFlush>,
+) -> Result<(), String> {
+    guard_webview(&webview)?;
+    flush.ack(webview.label());
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -2397,7 +2510,7 @@ mod tests {
         assert!(check_write_access("preview").is_err());
         assert!(check_read_access("main", &lock).is_ok());
 
-        lock.lock();
+        lock.set_locked_for_test(true);
         // Active agents keep writing while Desk is locked.
         assert!(check_write_access("main").is_ok());
         assert!(check_write_access("session-a").is_ok());
@@ -2425,5 +2538,24 @@ mod tests {
         assert_eq!(st.older_than_180d_count, 1);
         assert_eq!(st.older_than_30d_count, 1);
         assert!(store.chat_dir("old").exists());
+    }
+
+    #[test]
+    fn flush_coordinator_waits_for_all_windows_and_honors_timeout() {
+        let coord = std::sync::Arc::new(ChatHistoryFlush::default());
+        assert!(!coord.recently_flushed());
+        let labels = vec!["main".to_string(), "session-1".to_string()];
+        coord.begin(&labels);
+        let worker = std::sync::Arc::clone(&coord);
+        std::thread::spawn(move || {
+            worker.ack("main");
+            worker.ack("session-1");
+        });
+        assert!(coord.wait(Duration::from_secs(1)));
+        assert!(coord.recently_flushed());
+
+        // When a window does not respond, wait returns cleanly once the deadline expires.
+        coord.begin(&["main".to_string()]);
+        assert!(!coord.wait(Duration::from_millis(20)));
     }
 }

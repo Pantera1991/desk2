@@ -24,6 +24,7 @@ static REQUEST: Mutex<QuitRequest> = Mutex::new(QuitRequest {
     pending: None,
     retry_until: None,
     restarting: false,
+    flushing: false,
 });
 
 #[derive(Clone, Copy)]
@@ -37,6 +38,7 @@ struct QuitRequest {
     pending: Option<Pending>,
     retry_until: Option<Instant>,
     restarting: bool,
+    flushing: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -65,7 +67,7 @@ impl QuitRequest {
         if self.restarting {
             return Decision::Cancel;
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.flushing {
             return Decision::Waiting;
         }
         match lock {
@@ -143,7 +145,10 @@ pub(crate) fn install(app: &AppHandle) {
 }
 
 unsafe extern "C-unwind" fn terminate(native: &NSApplication, _: Sel, sender: *mut AnyObject) {
-    let waits = REQUEST.lock().unwrap().pending.is_some();
+    let waits = {
+        let req = REQUEST.lock().unwrap();
+        req.pending.is_some() || req.flushing
+    };
     if waits {
         if let Some(window) = APP.get().and_then(crate::main_window) {
             let _ = window.show();
@@ -175,7 +180,7 @@ unsafe extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &NSApplic
         if request.restarting {
             return Reply::TerminateCancel;
         }
-        if request.pending.is_some() {
+        if request.pending.is_some() || request.flushing {
             return Reply::TerminateLater;
         }
     }
@@ -202,7 +207,23 @@ unsafe extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &NSApplic
             .request(Instant::now(), lock, needs_dialog, window.is_some());
 
     match decision {
-        Decision::Quit => Reply::TerminateNow,
+        Decision::Quit => {
+            if crate::chat_history::recently_flushed(app) {
+                return Reply::TerminateNow;
+            }
+            REQUEST.lock().unwrap().flushing = true;
+            let app = app.clone();
+            std::thread::spawn(move || {
+                crate::chat_history::flush_on_exit(&app);
+                let _ = app.run_on_main_thread(move || {
+                    REQUEST.lock().unwrap().flushing = false;
+                    if let Some(main) = MainThreadMarker::new() {
+                        NSApplication::sharedApplication(main).replyToApplicationShouldTerminate(true);
+                    }
+                });
+            });
+            Reply::TerminateLater
+        }
         Decision::Cancel => Reply::TerminateCancel,
         Decision::Waiting => Reply::TerminateLater,
         Decision::Ask(id) => {
@@ -295,6 +316,7 @@ mod tests {
             pending: None,
             retry_until: None,
             restarting: false,
+            flushing: false,
         }
     }
 
@@ -352,5 +374,15 @@ mod tests {
         assert_eq!(state.request(now, LockState::Locked, false, true), Decision::Cancel);
         assert_eq!(state.request(now, LockState::LockedAtSessionEnd, false, true), Decision::Quit);
         assert_eq!(state.request(now, LockState::LockedAtSessionEnd, true, true), Decision::Cancel);
+    }
+
+    #[test]
+    fn quit_waits_while_history_flush_is_in_progress() {
+        let now = Instant::now();
+        let mut state = request();
+        state.flushing = true;
+        assert_eq!(state.request(now, LockState::Open, false, true), Decision::Waiting);
+        state.flushing = false;
+        assert_eq!(state.request(now, LockState::Open, false, true), Decision::Quit);
     }
 }

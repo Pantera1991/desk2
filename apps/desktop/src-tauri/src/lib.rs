@@ -4829,6 +4829,9 @@ pub(crate) fn end_work(handle: &AppHandle) {
     handle.state::<thermal::Guard>().shutdown(&sessions);
     // Fallback checkpoint for any still-running chats before shutting them down.
     after_update::record_running_on_exit(handle);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.flush_index();
+    }
     handle.state::<chat::Chats>().shutdown();
     // One last snapshot while tmux still answers, then detach every
     // tile; tmux sessions keep running, native ones end.
@@ -4935,6 +4938,7 @@ pub fn run() {
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::load(&support));
             app.manage(chat_history::ChatHistory::new(&support));
+            app.manage(chat_history::ChatHistoryFlush::default());
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -5537,6 +5541,7 @@ pub fn run() {
             chat_history::chat_history_delete,
             chat_history::chat_history_stats,
             chat_history::chat_history_recover,
+            chat_history::chat_history_flushed,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -5799,12 +5804,27 @@ pub fn run() {
             if let RunEvent::Ready = event {
                 mac_quit::install(handle);
             }
-            if let RunEvent::ExitRequested { api, code, .. } = &event
-                && *code != Some(tauri::RESTART_EXIT_CODE)
-                && handle.state::<lock::Lock>().is_locked()
-            {
-                api.prevent_exit();
-                one_copy::stays();
+            if let RunEvent::ExitRequested { api, code, .. } = &event {
+                static EXIT_FLUSHING: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && handle.state::<lock::Lock>().is_locked()
+                {
+                    api.prevent_exit();
+                    one_copy::stays();
+                } else if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && !chat_history::recently_flushed(handle)
+                    && !EXIT_FLUSHING.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    let exit_code = code.unwrap_or(0);
+                    std::thread::spawn(move || {
+                        chat_history::flush_on_exit(&app);
+                        EXIT_FLUSHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        app.exit(exit_code);
+                    });
+                }
             }
             if let RunEvent::Exit = event {
                 end_work(handle);
@@ -6244,6 +6264,7 @@ mod acl_tests {
             "chat_history_delete",
             "chat_history_stats",
             "chat_history_recover",
+            "chat_history_flushed",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6446,6 +6467,7 @@ mod acl_tests {
             "chat_history_delete",
             "chat_history_stats",
             "chat_history_recover",
+            "chat_history_flushed",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6545,6 +6567,7 @@ mod acl_tests {
             "chat_history_delete",
             "chat_history_stats",
             "chat_history_recover",
+            "chat_history_flushed",
         ];
         let defs = crate::mcp::tool_definitions(true);
         let names: Vec<&str> = defs

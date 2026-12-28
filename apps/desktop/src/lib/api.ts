@@ -1838,6 +1838,7 @@ export const api = {
         },
   /** An update or restart is about to close Desk: `cb` writes down what works now. */
   onUpdateLeaving: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("update://leaving", cb) : () => {}),
+  onChatHistoryFlush: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("chat-history://flush", cb) : () => {}),
   updateResumeSave: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> => invoke("update_resume_save", { ...plan }),
   updateResumeCheckpoint: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> =>
     isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
@@ -1904,6 +1905,8 @@ export const api = {
     request: import("./chatHistory").RecoverRequest,
   ): Promise<import("./chatHistory").RecoverResult | null> =>
     isTauriRuntime() ? invoke("chat_history_recover", { request }) : Promise.resolve(null),
+  chatHistoryFlushed: (): Promise<void> =>
+    isTauriRuntime() ? invoke("chat_history_flushed") : Promise.resolve(),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
