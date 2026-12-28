@@ -123,15 +123,12 @@ figure.cx-card { margin:0 }
 .cx-ctx-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px }
 .cx-ctx-head b { font-size:14px; font-weight:600 }
 .cx-ctx-head span { font:12px var(--font-mono); color:var(--fg-muted) }
-.cx-ctx-bar { display:flex; gap:1px; height:8px; border-radius:9999px; overflow:hidden; background:var(--elevated-2) }
-.cx-ctx-bar i { display:block; height:100% }
-.cx-ctx-rows { display:flex; flex-direction:column; gap:var(--space-1); margin:0 }
-.cx-ctx-rows div { display:flex; align-items:center; gap:var(--space-2); line-height:18px }
-.cx-ctx-rows dt { flex:1; min-width:0; color:var(--fg-muted) }
-.cx-ctx-rows dd { margin:0; font:12px var(--font-mono); font-variant-numeric:tabular-nums }
-.cx-ctx-rows dd + dd { width:46px; text-align:right; color:var(--fg-muted) }
-.cx-ctx-rows .cx-sw { flex:none; width:8px; height:8px; border-radius:4px; box-shadow:inset 0 0 0 1px var(--hairline-strong) }
-.cx-ctx hr { width:100%; height:1px; margin:0; border:0; background:var(--hairline) }
+.cx-ctx-rest { display:flex; flex-direction:column; gap:var(--space-2); width:100% }
+.cx-ctx-rest dl { margin:0 }
+.cx-ctx-rest dl + :is(dl, small) { padding-top:var(--space-2); border-top:1px solid var(--hairline) }
+.cx-ctx-rest dl > div { display:flex; gap:var(--space-2); font-size:12px; line-height:20px }
+.cx-ctx-rest dt { flex:1; min-width:0; color:var(--fg-muted) }
+.cx-ctx-rest dd { margin:0; font-variant-numeric:tabular-nums }
 .cx-ctx small { font-size:12px; line-height:17px; color:var(--fg-muted) }
 .cx-ctx .sbtn { justify-content:center; height:32px }
 
