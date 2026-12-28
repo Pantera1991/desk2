@@ -141,7 +141,7 @@ const drawn = () => {
 const b64 = (value: string) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
 
 /** What the scene asks for before the app starts. */
-export const state = { swarm: 'trouble' as 'work' | 'trouble' | 'done', ring: false, offline: false, rights: { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true } };
+export const state = { swarm: 'trouble' as 'work' | 'trouble' | 'done', ring: false, offline: false, /** The request is too long to be seen whole. */ long: false, rights: { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true } };
 
 let evening: any = { night: null, lid: false, lidAsks: false };
 let awake = true;
@@ -171,12 +171,15 @@ function say(slug: string, value: string) {
 const front = demoFrontSnapshot('pl');
 const frontState = { seq: 1, epoch: 'e', root: SHOP.path, dir: '', label: 'React + Vite', allowed: true, run: front.run, views: front.views, problems: front.problems, autoFix: false, preexistingOpenProblems: 0 };
 
+const LONG = Array.from({ length: 24 }, (_, i) => `cp build/strona-${i + 1}.html podglad/`).concat('rm -rf podglad/stare').join('\n');
+const asking = <T,>(one: T): T => (state.long && one === (ASK_DEPLOY as unknown) ? { ...one, text: LONG } : one);
+
 /** One answer to one action, or nothing when the made-up computer has nothing to say. */
 function act(a: any): unknown {
   switch (a.kind) {
     case 'computer': return { name: 'Komputer domowy', os: 'macos', locked: false, screenLocked: false, battery: { percent: 82, charging: false }, celsius: null, awake, evening, seesScreen: true, controls: true, network: [{ mac: 'aa', ip: '192.0.2.5', broadcast: '192.0.2.255' }], rights: state.rights };
-    case 'overview': return { sessions, places: [project(SHOP, ['main', 'filtry']), project(WEATHER, ['main', 'widzet']), project(RECIPES, ['main'])], permission: 'ask', accounts: true };
-    case 'chat': { const c = chats[a.slug] ?? chat(a.slug, 'claude', 'idle', []); return a.after === c.rev ? { rev: c.rev, same: true, state: c.state } : c; }
+    case 'overview': return { sessions: sessions.map((s) => ({ ...s, ask: asking(s.ask) })), places: [project(SHOP, ['main', 'filtry']), project(WEATHER, ['main', 'widzet']), project(RECIPES, ['main'])], permission: 'ask', accounts: true };
+    case 'chat': { const c = chats[a.slug] ?? chat(a.slug, 'claude', 'idle', []); return a.after === c.rev ? { rev: c.rev, same: true, state: c.state } : { ...c, pending: asking(c.pending) }; }
     case 'answer': answered(a.slug, a.allow, a.answers); return {};
     case 'say': say(a.slug, a.text); return {};
     case 'interrupt': { const c = chats[a.slug]; if (c) chats[a.slug] = { ...c, state: 'idle', rev: `${c.rev}s` }; sessions = sessions.map((s) => (s.slug === a.slug ? { ...s, state: 'idle' } : s)); return {}; }
@@ -199,6 +202,7 @@ function act(a: any): unknown {
     case 'mockups': return { mockups: [
       { id: 'm1', title: 'Koszyk na telefonie: dwa układy', project: 'kwiaciarnia', agent: 'claude', slug: 'koszyk', at: start - 25 * MIN, versions: [{ n: 1, at: start - 60 * MIN }, { n: 2, at: start - 25 * MIN }], verdict: null, note: '' },
       { id: 'm2', title: 'Wykres opadów', project: 'pogoda', agent: 'claude', slug: 'opady', at: start - 300 * MIN, versions: [{ n: 1, at: start - 300 * MIN }], verdict: 'accepted', note: '' },
+      { id: 'm3', title: 'Druga wersja menu', project: 'przepisy', agent: 'codex', slug: 'import', at: start - 900 * MIN, versions: [{ n: 1, at: start - 900 * MIN }], verdict: 'cancelled', note: 'Zostaje obecne menu.' },
     ] };
     case 'mockup': return { data: mockupPage, next: null, size: mockupPage.length };
     case 'choices': return { projects: [SHOP, WEATHER, RECIPES].map((p) => ({ path: p.path, name: p.name, git: true, active: 1, account: 'claude-1' })), agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'gemini', name: 'Gemini' }, { id: 'shell', name: 'Terminal' }] };

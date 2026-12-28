@@ -66,9 +66,10 @@ const plain = (n) => n.replace(/^(kwiaciarnia|pogoda|przepisy), .*, (czeka|pracu
 const swapped = [], gone = [], fresh = [], small = [], weak = [], out2 = []; let count = 0;
 for (const [id, one] of Object.entries(got)) for (const phone of ["android", "iphone-maly"]) {
   const { dzis, po } = one[phone], left = po.press.map((b) => plain(b.name));
-  // With the keyboard open, what is not seen whole cannot be allowed: its button first shows all of it.
-  const other = (n) => (/klawiatura|pisze/.test(id) && /^(Zezwól|Zawsze\. |Odpowiedz)/.test(n) && left.includes("Pokaż całość") ? "Pokaż całość" : n);
-  for (const b of dzis.press) { count++; const n = other(plain(b.name)), i = left.indexOf(n); if (n === "Pokaż całość") { swapped.push(`${one.name} (${phone}): ${b.name}`); if (i >= 0) left.splice(i, 1); continue; } if (i < 0) gone.push(`${one.name} (${phone}): ${b.name}`); else left.splice(i, 1); }
+  // What is not seen whole cannot be allowed: its button first shows the rest. Only in the scenes of a conversation, whose card has it.
+  const more = left.find((n) => /^Pokaż (dalej|całość)$/.test(n));
+  const other = (n) => (more && /^(czat|zgoda)/.test(id) && /^(Zezwól|Zawsze\. |Odpowiedz)/.test(n) ? more : n);
+  for (const b of dzis.press) { count++; const n = other(plain(b.name)), i = left.indexOf(n); if (more && n === more) { swapped.push(`${one.name} (${phone}): ${b.name}`); if (i >= 0) left.splice(i, 1); continue; } if (i < 0) gone.push(`${one.name} (${phone}): ${b.name}`); else left.splice(i, 1); }
   for (const n of left) fresh.push(`${one.name} (${phone}): ${n}`);
   const need = phone === "android" ? 48 : 44;
   for (const v of ["dzis", "po"]) for (const b of one[phone][v].press) if ((b.w < need || b.h < need) && !/^(text|header)$/.test(b.role)) small.push(`${v} | ${one.name} (${phone}): ${b.name.slice(0, 50)} ${b.w}x${b.h}`);
@@ -79,5 +80,5 @@ const of = (list, v) => [...new Set(list.filter((x) => x.startsWith(v + " |")).m
 fs.writeFileSync(out, JSON.stringify({ count, swapped, gone, fresh, small: { dzis: of(small, "dzis"), po: of(small, "po") }, weak: { dzis: of(weak, "dzis"), po: of(weak, "po") }, out: out2, missed, got }, null, 1));
 const say = (name, list, n = 14) => console.log(`${name}: ${list.length}${list.length ? "\n  " + list.slice(0, n).join("\n  ") : ""}`);
 console.log(`ekranów i arkuszy: ${all.length}, przycisków dziś: ${count}`);
-say("ZNIKŁO", gone, 40); say("zamiast tego Pokaż całość", swapped); say("doszło", [...new Set(fresh)], 30); say("za małe pole dziś", of(small, "dzis"), 4); say("za małe pole po", of(small, "po"), 40); say("słaby kontrast dziś", of(weak, "dzis"), 4); say("słaby kontrast po", of(weak, "po"), 30); say("wystaje po", out2); say("nie doszło", missed, 30);
+say("ZNIKŁO", gone, 40); say("najpierw Pokaż dalej", swapped); say("doszło", [...new Set(fresh)], 30); say("za małe pole dziś", of(small, "dzis"), 4); say("za małe pole po", of(small, "po"), 40); say("słaby kontrast dziś", of(weak, "dzis"), 4); say("słaby kontrast po", of(weak, "po"), 30); say("wystaje po", out2); say("nie doszło", missed, 30);
 process.exitCode = gone.length || missed.length ? 1 : 0;

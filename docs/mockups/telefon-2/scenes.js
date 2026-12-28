@@ -52,4 +52,6 @@ window.CHECKS = [
   ["pliki", "Pliki", ["Więcej", "~Pliki i podgląd"]], ["przeglad", "Przegląd i git", ["Więcej", "~Przegląd i git"]], ["makieta", "Jedna makieta", ["Makiety*", "~Koszyk na telefonie: dwa"]],
   ["sterowanie", "Sterowanie ekranem", ["Więcej", "~Komputer domowy", { any: ["~Steruj ekranem", "~Otwórz ekran"] }]], ["schowek", "Schowek", ["Więcej", "~Komputer domowy", "Schowek"]],
   ["rozlacz", "Pytanie przed rozłączeniem", ["Więcej", "~Zdalnie i telefon", "Rozłącz"]], ["wklej", "Parowanie: link", ["Wklej link"], true],
-].map(([id, name, steps, alone]) => ({ id, name, steps, alone }));
+  ["makieta-anulowana", "Anulowana makieta", ["Makiety*", "~Druga wersja menu"]],
+  ["zgoda-dluga", "Czat: długa prośba o zgodę", session("~Koszyk na telefonie"), false, { long: true }], ["start-dluga", "Start: długa prośba o zgodę", [], false, { long: true }],
+].map(([id, name, steps, alone, state]) => ({ id, name, steps, alone, state }));

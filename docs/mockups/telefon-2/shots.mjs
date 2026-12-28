@@ -1,11 +1,12 @@
 // node shots.mjs <folder with dzis.js and po.js> <folder for pictures> [regex of scenes] [dzis,po] [android,iphone] [obsidian,light] [letters]
-// A last word makes one picture of all of them, `<word>.png`.
+// A last word makes one picture of all of them, `<word>.png`. LOCALE=en: the main screens in English.
 // Draws the scenes one next to another, for looking at them before they go to the page. Says what did not work.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { PHONES, SCENES, pageOf, sceneOf } from "./html.mjs";
+import { CHECKS, PHONES, SCENES as MAIN, pageOf, sceneOf } from "./html.mjs";
+const SCENES = [...MAIN, ...CHECKS];
 const pw = createRequire(path.resolve(import.meta.dirname, "../../../packages/front-shots/package.json"))("playwright-core");
 const [dir, out, rx = ".", versions = "dzis,po", phones = "android", looks = "obsidian", letters = "1", sheet = ""] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
