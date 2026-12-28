@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushFileDrafts } from "@/lib/fileDrafts";
 import { Component as Files } from "./files.logic";
 import { Component as Sessions } from "./sessions.logic";
 
@@ -33,6 +34,8 @@ const openFiles = async (projectPath = "/p") => {
 const edit = (view: any, value: string) => view.renderVals().editText({ target: { value } });
 
 beforeEach(() => {
+  // What the test before still had to write.
+  flushFileDrafts();
   localStorage.clear();
   vi.resetModules();
   disk.clear();
@@ -147,12 +150,19 @@ describe("the drafts of files", () => {
     const before = await import("@/lib/fileDrafts");
     before.keepFileDraft("/p", "a.md", "mine", "base");
     before.keepFileDraft("/p", "app/.env.local", "KEY=1", "KEY=");
+    const secrets = [".git-credentials", "config\\.env", "prod.env", "infra/prod.tfvars", "certs/server.key.bak", "keys/id_ed25519_work", "service-account-prod.json",
+      "credentials.json", "secrets/app.yml", "auth.json", ".aws/config", "vault.kdbx"];
+    for (const rel of secrets) before.keepFileDraft("/p", rel, "KEY=1", "KEY=");
     before.flushFileDrafts();
+    for (const rel of secrets) expect(before.fileDraft("/p", rel), rel).toMatchObject({ kept: false });
+    // One written before its name was known as secret goes away.
+    localStorage.setItem("desk.fileDraft.v1:/p\0old.pem", JSON.stringify({ project: "/p", rel: "old.pem", source: "KEY", base: "", at: 1 }));
     expect(before.fileDraft("/p", "app/.env.local")).toMatchObject({ source: "KEY=1", kept: false });
     expect(JSON.stringify({ ...localStorage })).not.toContain("KEY=1");
     vi.resetModules();
     const after = await import("@/lib/fileDrafts");
     expect(after.fileDraftsIn("/p")).toMatchObject([{ rel: "a.md", source: "mine", base: "base", kept: true }]);
+    expect(JSON.stringify({ ...localStorage })).not.toContain("KEY");
     after.keepFileDraft("/p", "a.md", "base\r\n", "base\n");
     after.flushFileDrafts();
     expect(localStorage.length).toBe(0);

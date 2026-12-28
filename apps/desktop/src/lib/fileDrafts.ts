@@ -19,8 +19,15 @@ export interface FileDraft {
 
 const PREFIX = "desk.fileDraft.v1:";
 const WRITE_AFTER_MS = 300;
-/** Files with keys and passwords: their texts stay in the memory only. */
-const SECRET = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|id_[a-z0-9]+|[^/]+\.(pem|key|p8|p12|pfx))$/i;
+
+/** Hidden names that hold no secrets, as in phone.rs. */
+const OPEN_HIDDEN = new Set([".github", ".gitignore", ".gitattributes", ".editorconfig", ".nvmrc", ".worktrees"]);
+const SECRET_NAME = /^(id_|credentials|secrets?\b|service[-_]?account|passwords?\b|auth\.json$)|\.(env|pem|key|p8|p12|pfx|jks|keystore|kdbx|tfvars|mobileprovision)(\.|$)/;
+
+/** Files that can hold keys and passwords, and everything in a hidden folder: their texts stay in the memory only. */
+function secretFile(rel: string): boolean {
+  return rel.toLowerCase().split(/[\\/]/).some((part) => (/^\.[^.]/.test(part) && !OPEN_HIDDEN.has(part)) || SECRET_NAME.test(part));
+}
 
 const keyOf = (project: string, rel: string) => `${PREFIX}${project}\0${rel}`;
 const flat = (text: string) => text.replace(/\r\n?/g, "\n");
@@ -46,10 +53,10 @@ function all(): Map<string, FileDraft> {
   if (drafts) return drafts;
   drafts = new Map();
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      const draft = key?.startsWith(PREFIX) ? parse(localStorage.getItem(key)) : null;
-      if (key && draft) drafts.set(key, draft);
+    for (const key of Object.keys(localStorage).filter((k) => k.startsWith(PREFIX))) {
+      const draft = parse(localStorage.getItem(key));
+      if (draft && !secretFile(draft.rel)) drafts.set(key, draft);
+      else localStorage.removeItem(key);
     }
   } catch {
     // Without a storage the drafts live as long as the window.
@@ -76,7 +83,7 @@ export function flushFileDrafts(): void {
     const draft = all().get(key);
     let kept = false;
     try {
-      if (draft && !SECRET.test(draft.rel)) {
+      if (draft && !secretFile(draft.rel)) {
         localStorage.setItem(key, JSON.stringify(draft));
         kept = true;
       } else {
@@ -117,7 +124,7 @@ export function keepFileDraft(project: string, rel: string, source: string, base
   const key = keyOf(project, rel);
   const old = all().get(key);
   if (old && old.source === source && old.base === base) return;
-  all().set(key, { project, rel, source, base, at: Date.now(), kept: old?.kept ?? !SECRET.test(rel) });
+  all().set(key, { project, rel, source, base, at: Date.now(), kept: old?.kept ?? !secretFile(rel) });
   write(key);
   changed();
 }
