@@ -2297,7 +2297,7 @@ export const api = {
     if (isTauriRuntime()) await invoke<void>("automations_save_memory", { id, memory });
   },
   automationsWorkspace: async (id: string): Promise<string> =>
-    isTauriRuntime() ? invoke<string>("automations_workspace", { id }) : "",
+    isTauriRuntime() ? invoke<string>("automations_workspace", { id }) : `/Users/adam/Library/Application Support/desk/automations/${id}/workspace`,
   automationsWebhook: async (id: string): Promise<{ url: string; secret: string }> => invoke("automations_webhook", { id }),
   automationsTemplates: async (): Promise<BotTemplate[]> =>
     isTauriRuntime() ? invoke<BotTemplate[]>("automations_templates") : [],

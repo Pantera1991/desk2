@@ -2877,6 +2877,9 @@ struct BotListItem {
     /// How it sleeps, for a bot that things can wake.
     #[serde(skip_serializing_if = "Option::is_none")]
     wakes: Option<automations::wakes::View>,
+    /// What it still uses in the folder of Rozmowy, or why it still works there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_note: Option<String>,
 }
 
 #[tauri::command]
@@ -2889,7 +2892,8 @@ fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotList
         .map(|bot| {
             let webhook_url = a.0.webhook_url(&bot.id);
             let wakes = a.0.wake_view(&bot);
-            BotListItem { bot, webhook_url, wakes }
+            let folder_note = a.0.folder_note(&bot);
+            BotListItem { bot, webhook_url, wakes, folder_note }
         })
         .collect())
 }

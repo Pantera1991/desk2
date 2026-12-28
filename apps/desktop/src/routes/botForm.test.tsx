@@ -67,7 +67,7 @@ beforeEach(() => {
   env.lang = "pl";
   env.permDefault = "ask";
   vi.spyOn(api, "automationsList").mockResolvedValue([news]);
-  update = vi.spyOn(api, "automationsUpdate").mockResolvedValue(undefined as never) as never;
+  update = vi.spyOn(api, "automationsUpdate").mockImplementation(async (id, spec) => ({ ...spec, id, createdMs: 0 })) as never;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });

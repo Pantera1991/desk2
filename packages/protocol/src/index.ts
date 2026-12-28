@@ -1383,6 +1383,8 @@ export interface Bot extends BotSpec {
   /** Current live loopback webhook URL (no secret), when listening. */
   webhookUrl?: string | null;
   wakes?: BotSleep;
+  /** What it still uses in the folder of Rozmowy, or why it still works there. In words. */
+  folderNote?: string;
 }
 
 export type BotRunStatus = "running" | "ok" | "failed" | "skipped";

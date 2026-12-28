@@ -89,7 +89,7 @@ export class TeamChannel {
     const id = `bot-team:${bot.id}`;
     const [memory, workspace] = await Promise.all([
       api.automationsMemory(bot.id).catch(() => ""),
-      api.automationsWorkspace(bot.id).catch(() => ""),
+      api.automationsWorkspace(bot.id),
     ]);
     const { projectPath, projectName, ...settings } = botThreadSettings(bot, workspace, world);
     const botContext = buildBotSystemContext({ bot, memory, workspaceDir: settings.cwd, teammates: world.bots });

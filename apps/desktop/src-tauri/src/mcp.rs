@@ -1473,11 +1473,11 @@ pub fn tool_definitions(include_chat: bool) -> Value {
             "description": "Create a new bot/automation in Desk (requires owner approval). Like every new bot it gets full access and works without asking; you cannot choose its permissions, only the owner changes them in Desk.",
             "inputSchema": {
                 "type": "object",
-                "required": ["name", "prompt", "projectPath"],
+                "required": ["name", "prompt"],
                 "properties": {
                     "name": { "type": "string", "minLength": 1, "maxLength": 120 },
                     "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
-                    "projectPath": { "type": "string", "description": "Absolute path to a known project." },
+                    "projectPath": { "type": "string", "description": "Absolute path to a known project, only for a bot that works on that project. Leave it out otherwise: Desk gives the bot a folder of its own. Never the folder of Conversations." },
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID", "default": "claude" },
                     "avatar": { "type": "string", "maxLength": 40 },
                     "triggers": { "type": "array", "items": { "type": "object" }, "description": TRIGGERS },
@@ -3673,6 +3673,15 @@ impl McpEngine {
         Ok(norm)
     }
 
+    /// The project of a bot. Empty: a folder of its own, also in place of the folder of Rozmowy, from which an agent asks
+    /// for a bot without having a project.
+    fn bot_project(&self, raw: &str) -> Result<String, String> {
+        if automations::own_folder::is_reserved(&crate::env::support_dir(), raw.trim()) {
+            return Ok(String::new());
+        }
+        self.resolve_known_project(raw)
+    }
+
     /// What lies in a watched folder is read by a bot that asks nobody. Who puts files there only the owner can say, so
     /// an agent can choose a folder of a known project, or leave a trigger that the owner has made as it is.
     fn refuse_foreign_folders(&self, triggers: &[Trigger], before: &[Trigger]) -> Result<(), String> {
@@ -3771,7 +3780,10 @@ impl McpEngine {
                 )?;
                 let name = required_str(obj, "name", 120)?;
                 let prompt = required_str(obj, "prompt", 8000)?;
-                let project_path = self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
+                let project_path = match optional_str(obj, "projectPath", 1024)? {
+                    Some(p) => self.bot_project(&p)?,
+                    None => String::new(),
+                };
                 let agent = optional_str(obj, "agent", 40)?
                     .unwrap_or_else(|| "claude".to_string());
                 if !REGISTERED_AGENTS.contains(&agent.as_str()) && !(agent.starts_with("api:") && self.host.is_agent_installed(&agent)) {
@@ -3825,7 +3837,7 @@ impl McpEngine {
                     "Create bot: {}\nagent: {}\nproject: {}\npermissions: yolo (full access, works without asking)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
                     line(&name),
                     line(&agent),
-                    line(&project_path),
+                    if project_path.is_empty() { "none, the bot gets a folder of its own".into() } else { line(&project_path) },
                     daily_limit.map_or("unlimited".into(), |n| n.to_string()),
                     line(&serde_json::to_string(&spec.replies).unwrap_or_default()),
                     line(&spec.avatar),
@@ -3862,7 +3874,7 @@ impl McpEngine {
                 let name = optional_str(obj, "name", 120)?;
                 let prompt = optional_str(obj, "prompt", 8000)?;
                 let project_path = match optional_str(obj, "projectPath", 1024)? {
-                    Some(p) => Some(self.resolve_known_project(&p)?),
+                    Some(p) => Some(self.bot_project(&p)?),
                     None => None,
                 };
                 let agent = optional_str(obj, "agent", 40)?;

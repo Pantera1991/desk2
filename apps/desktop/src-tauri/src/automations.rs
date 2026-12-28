@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 mod events;
 pub mod folder;
+pub mod own_folder;
 pub mod wakes;
 pub mod channels;
 pub mod smtp;
@@ -253,6 +254,8 @@ struct Store {
     /// A file from before has no such field, a new one needs no change.
     #[serde(default)]
     full_access_given: bool,
+    /// The bots that had worked in the folder of Rozmowy, and how their move went.
+    moves: BTreeMap<String, own_folder::Move>,
 }
 
 impl Default for Store {
@@ -267,6 +270,7 @@ impl Default for Store {
             daily_counts: BTreeMap::new(),
             wakes: BTreeMap::new(),
             full_access_given: true,
+            moves: BTreeMap::new(),
         }
     }
 }
@@ -1262,7 +1266,9 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
             args.splice(at..at, computer.arguments());
         }
         let folder = if s.project_path.is_empty() {
-            fallback_workspace_dir(&env::support_dir(), &req.bot.id)?
+            let own = fallback_workspace_dir(&env::support_dir(), &req.bot.id)?;
+            own_folder::trust(&s.agent, &mut args, &own);
+            own
         } else {
             PathBuf::from(&s.project_path)
         };
@@ -2447,7 +2453,8 @@ impl Automations {
         runs
     }
 
-    pub fn create(&self, spec: BotSpec) -> Result<Bot, String> {
+    pub fn create(&self, mut spec: BotSpec) -> Result<Bot, String> {
+        own_folder::settle(self.support(), &mut spec, None);
         validate(&spec)?;
         let bot = Bot { id: self.id("bot-"), created_ms: now_ms(), spec };
         self.with_store(|s| {
@@ -2460,15 +2467,7 @@ impl Automations {
     }
 
     pub fn update(&self, id: &str, spec: BotSpec) -> Result<Bot, String> {
-        validate(&spec)?;
-        self.with_store(|s| {
-            let bot = s.bots.iter_mut().find(|b| b.id == id).ok_or("no such bot")?;
-            bot.spec = spec;
-            let updated = bot.clone();
-            webhook::update_secret(s, id, &updated.spec);
-            wakes::forget_paused(s);
-            Ok(updated)
-        })
+        self.update_with(id, |_| Ok(spec))
     }
 
     /// Atomically transform an existing bot's spec under the store lock.
@@ -2479,7 +2478,8 @@ impl Automations {
     ) -> Result<Bot, String> {
         self.with_store(|s| {
             let bot = s.bots.iter_mut().find(|b| b.id == id).ok_or("no such bot")?;
-            let next = f(&bot.spec)?;
+            let mut next = f(&bot.spec)?;
+            own_folder::settle(self.support(), &mut next, Some(&bot.spec));
             validate(&next)?;
             bot.spec = next;
             let updated = bot.clone();
@@ -2504,6 +2504,7 @@ impl Automations {
         next.daily_counts.remove(id);
         next.wakes.remove(id);
         next.webhook_secrets.remove(id);
+        next.moves.remove(id);
         let memory = self.memory_path(&state.data, id)?;
         let workspace = self.workspace_path(&state.data, id)?;
         save_store(&self.path, &next)?;
@@ -3142,13 +3143,10 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
 }
 
 /// A card that stays until the owner has read it, as the one about the conversations after an update.
-fn tell_full_access<R: tauri::Runtime>(app: &AppHandle<R>, names: &[String]) {
-    if names.is_empty() {
-        return;
-    }
+fn tell_change<R: tauri::Runtime>(app: &AppHandle<R>, about: &str, words: (String, String)) {
     let at = crate::remote::now();
-    let mut entry = crate::inbox::Entry::new(format!("update:bots:{at}"), "update:bots".into(), crate::owner_events::What::Finished, at);
-    (entry.name, entry.text) = full_access_words(names);
+    let mut entry = crate::inbox::Entry::new(format!("{about}:{at}"), about.into(), crate::owner_events::What::Finished, at);
+    (entry.name, entry.text) = words;
     crate::inbox::add(app, entry, false);
 }
 
@@ -3181,6 +3179,8 @@ pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automation
         make_notify(app.clone()),
     ));
     let full_access = engine.settle_permissions(layout);
+    // Before anything here can start a bot.
+    let moved = engine.move_out_of_loose(&env::home(), &|from, to| std::fs::copy(from, to));
     if let Some(err) = engine.init_error() {
         let _ = app.emit_to("main", "automations://error", err);
     }
@@ -3206,7 +3206,12 @@ pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automation
             .init_error()
             .map(|err| format!("automations store is unavailable: {err}"));
         e.tell_interrupted();
-        tell_full_access(&err_handle, &full_access);
+        if !full_access.is_empty() {
+            tell_change(&err_handle, "update:bots", full_access_words(&full_access));
+        }
+        if !moved.is_empty() {
+            tell_change(&err_handle, "update:bot-folders", own_folder::words(&moved));
+        }
         // The first tick runs at once: that is where missed fires are caught up.
         loop {
             match e.try_due(now_ms()) {

@@ -241,7 +241,7 @@ export class PhoneBridge {
     if (!bot) throw new Error(this.p.desk().tr("Tego bota już nie ma."));
     const existing = store.get(thread);
     if (!existing) return readyBotThread(store, bot, world);
-    const workspace = bot.projectPath ? "" : await api.automationsWorkspace(bot.id).catch(() => "");
+    const workspace = bot.projectPath ? "" : await api.automationsWorkspace(bot.id);
     const wanted = botThreadSettings(bot, workspace, world);
     const cur = existing.meta;
     const curModel = threadModel(cur);
@@ -1005,10 +1005,11 @@ ${said}` : said;
   }
 
   private async world(): Promise<BotWorld> {
-    const { projects, home, agents } = this.p.desk();
+    const { projects, agents } = this.p.desk();
     const [bots, cleanDir] = await Promise.all([this.allBots(), this.cleanDir()]);
     const catalog = readCachedCatalog("", undefined);
-    return { bots: bots.filter(isPersonalBot), projects: projects.filter((p) => !p.worktreeOf), catalog, geminiProgram: detectGeminiProgram(agents, catalog), cleanDir, home };
+    // Claude Code lists the folder of Rozmowy among its projects, and no bot works there.
+    return { bots: bots.filter(isPersonalBot), projects: projects.filter((p) => !p.worktreeOf && p.path !== cleanDir), catalog, geminiProgram: detectGeminiProgram(agents, catalog) };
   }
 
   private async bot(id: string): Promise<string> {
@@ -1064,7 +1065,9 @@ ${said}` : said;
     const saved = before ? await api.automationsUpdate(before.id, spec) : await api.automationsCreate(spec);
     await this.botsChanged();
     const workspace = await api.automationsWorkspace(saved.id).catch(() => "");
-    const nextSettings = botThreadSettings(spec, workspace, await this.world());
+    // As saved: Desk decides about the folder.
+    const nextSettings = botThreadSettings(saved, workspace, await this.world());
+    if (!nextSettings.cwd) return { id: saved.id, form: formOf(saved, catalog) };
     if (store.get(botThreadId(saved.id))) {
       await store.configure(botThreadId(saved.id), nextSettings);
       store.rename(botThreadId(saved.id), spec.name);
@@ -1075,7 +1078,7 @@ ${said}` : said;
         owner: { agent: m.agent, program: nextSettings.selectedModel?.program, account: nextSettings.account },
       });
     }
-    return { id: saved.id, form: formOf(spec, catalog) };
+    return { id: saved.id, form: formOf(saved, catalog) };
   }
 
   // ---- ChatGPT's Dot -----------------------------------------------------------------------------------------

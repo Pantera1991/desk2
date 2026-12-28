@@ -464,6 +464,7 @@ export function BotInspector({
                   {bot.projectPath ? baseName(bot.projectPath) : tr("Prywatny folder bota")}
                 </span>
               </div>
+              {bot.folderNote && <span className="muted" style={{ fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>{bot.folderNote}</span>}
             </div>
           </div>
 

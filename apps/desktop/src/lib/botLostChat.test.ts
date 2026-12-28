@@ -8,7 +8,7 @@ const BOT = {
   agent: "claude", model: "opus", effort: "low", accountId: "claude-default", tokenBudget: 0, autoFailover: true,
   projectPath: "", triggers: [], permissions: { mode: "yolo", allowedTools: [] }, replies: [], paused: false,
 } as unknown as Bot;
-const WORLD = { bots: [BOT], projects: [], cleanDir: "/clean", home: "/home" };
+const WORLD = { bots: [BOT], projects: [] };
 const ID = `bot:${BOT.id}`;
 const KEY = `desk2.bot.chat.${BOT.id}`;
 const IDENTITY = "[Tożsamość bota]";
@@ -63,6 +63,13 @@ const saved = (over: object = {}) => {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+// 2026-12-28: the Bots screen opened the chat before it knew the bot's folder, and the bot worked in the folder of Rozmowy.
+it("has no chat until its own folder is known", () => {
+  const { store } = start();
+  expect(openBotThread(store, BOT, IDENTITY, "", WORLD)).toBe(false);
+  expect(store.get(ID)).toBeUndefined();
+});
 
 describe("a bot whose conversation the agent does not have", () => {
   // 2026-12-23: a limit moved the bot to Antigravity, Desk restarted, and Claude got Antigravity's session.

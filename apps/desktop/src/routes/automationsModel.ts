@@ -317,7 +317,7 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
 }
 
 export function specOf(bot: Bot): BotSpec {
-  const { id: _id, createdMs: _c, webhookUrl: _w, wakes: _s, ...spec } = bot;
+  const { id: _id, createdMs: _c, webhookUrl: _w, wakes: _s, folderNote: _f, ...spec } = bot;
   return spec;
 }
 

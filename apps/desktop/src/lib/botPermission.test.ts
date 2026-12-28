@@ -38,7 +38,7 @@ function start(...bots: Bot[]) {
     answer: vi.fn(async () => {}), close: vi.fn(async () => {}),
   };
   const store = new ChatStore(backend, () => 1000);
-  for (const b of bots) openBotThread(store, b, "[Bot]", "/work", { bots, projects: [], cleanDir: "/clean", home: "/home" });
+  for (const b of bots) openBotThread(store, b, "[Bot]", "/work", { bots, projects: [] });
   const qc = new QueryClient();
   return { store, qc, backend, stop: followBots(store, qc), perm: (id: string) => store.get(`bot:${id}`)?.meta.perm, saved: (id: string) => desk.bots.find((b) => b.id === id)?.permissions };
 }

@@ -39,16 +39,17 @@ export interface BotWorld {
   projects: readonly Project[];
   catalog?: Catalog;
   geminiProgram?: string;
-  cleanDir: string;
-  home: string;
 }
 
-/** The settings of a chat from the bot's own. `workspace`: the bot's private folder. */
-export function botThreadSettings(bot: BotSpec, workspace: string, { catalog, geminiProgram, projects, cleanDir, home }: BotWorld) {
+/**
+ * The settings of a chat from the bot's own. `workspace`: the bot's private folder. While that is not known, `cwd` is
+ * empty and there is no chat yet: a bot never works in the folder of Rozmowy.
+ */
+export function botThreadSettings(bot: BotSpec, workspace: string, { catalog, geminiProgram, projects }: BotWorld) {
   const project = projects.find((p) => p.path === bot.projectPath);
   return {
     ...resolveBotThreadModel(bot, catalog, geminiProgram),
-    cwd: bot.projectPath || workspace || cleanDir || home,
+    cwd: bot.projectPath || workspace,
     projectPath: bot.projectPath || null,
     projectName: project?.name ?? (bot.projectPath ? baseName(bot.projectPath) : ""),
     autoFailover: bot.autoFailover ?? true,

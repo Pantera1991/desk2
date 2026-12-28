@@ -701,7 +701,8 @@ export function BotsView() {
   const { data: activeWorkspace = "" } = useQuery({
     queryKey: ["automation-workspace", activeBot?.id, activeBot?.projectPath],
     queryFn: () => (activeBot ? api.automationsWorkspace(activeBot.id) : Promise.resolve("")),
-    enabled: Boolean(activeBot),
+    // A locked Desk does not tell it, and the chat of the bot waits for it.
+    enabled: Boolean(activeBot) && !locked,
     staleTime: 60_000,
   });
 
@@ -871,8 +872,8 @@ export function BotsView() {
   }, [activeBot, activeBotContext, activeThread, store]);
 
   const world = useMemo(
-    () => ({ bots, projects: roots, catalog, geminiProgram, cleanDir, home }),
-    [bots, roots, catalog, geminiProgram, cleanDir, home],
+    () => ({ bots, projects: roots, catalog, geminiProgram }),
+    [bots, roots, catalog, geminiProgram],
   );
   useEffect(() => {
     if (activeBot && !activeThread) openBotThread(store, activeBot, activeBotContext, activeWorkspace, world);
@@ -1056,9 +1057,12 @@ export function BotsView() {
     setError("");
     try {
       if (editing) {
-        await api.automationsUpdate(editing.id, baseSpec);
-        const nextSettings = botThreadSettings(baseSpec, activeWorkspace, world);
-        if (store.get(botThreadId(editing.id))) {
+        // As saved: Desk decides about the folder.
+        const saved = await api.automationsUpdate(editing.id, baseSpec);
+        const nextSettings = botThreadSettings(saved, await api.automationsWorkspace(editing.id).catch(() => ""), world);
+        if (!nextSettings.cwd) {
+          // The chat goes on as it is, and opens in the new folder the next time.
+        } else if (store.get(botThreadId(editing.id))) {
           void store.configure(botThreadId(editing.id), nextSettings);
         } else {
           const m = threadModel(nextSettings);
@@ -1779,7 +1783,7 @@ export function BotsView() {
                 <div className="row" style={{ gap: 8 }}>
                   <select className="nb-select grow" value={projectPath} onChange={(e) => setProjectPath(e.target.value)} aria-label={tr("Projekt")}>
                     <option value="">{tr("Prywatny folder bota (bez projektu)")}</option>
-                    {roots.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
+                    {roots.filter((p) => p.path !== cleanDir).map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
                   </select>
                   <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")}>
                     <X size={14} />
