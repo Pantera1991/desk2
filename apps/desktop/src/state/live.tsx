@@ -271,7 +271,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       const answer = consent ? spokenAnswer(text, consent.text, "Kliknij", "Odrzuć") : null;
       const late = consent?.at !== undefined && (from === null || from < consent.at);
       if (consent && answer) {
-        if (late) return;
+        if (late) return answer === "instead" ? session.say(text) : undefined; // "nie, w Brave" approves nothing and must not get lost
         if (answer === "no" || answer === "instead") session.deny(consent.frame);
         if (answer === "instead") session.say(text);
         return;

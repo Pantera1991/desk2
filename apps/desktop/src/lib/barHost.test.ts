@@ -657,6 +657,18 @@ describe("the bar and what stands behind it", () => {
     expect(t.done).toEqual(["click Kup teraz"]);
   });
 
+  it("a correction begun before the question approves nothing and still reaches the agent", async () => {
+    const t = await opened(true);
+    t.replies.push(click("Kup teraz"), answer("Dobrze"));
+    await t.hear("kup to");
+    expect(t.bar().mode).toBe("consent");
+    await t.pass(100);
+    t.mic.handleFinal({ text: "nie, w Brave", durationMs: 900, language: null, owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.done).toEqual([]);
+    expect(t.told.at(-1)).toContain("nie, w Brave");
+  });
+
   it("hushes Desk speech as soon as the person starts speaking in hands-free mode, and keeps on-demand mic closed while speaking", async () => {
     const handsFree = await opened(true);
     handsFree.replies.push(answer("Bardzo długa odpowiedź do przeczytania na głos."));

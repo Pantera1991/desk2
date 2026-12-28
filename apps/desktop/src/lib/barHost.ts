@@ -433,7 +433,7 @@ export class BarHost {
       const answer = spokenAnswer(text, this.view.text, this.view.yes, this.view.no);
       const late = consent.at !== undefined && (from === null || from < consent.at);
       if (answer) {
-        if (late) return;
+        if (late) return answer === "instead" ? session.say(text) : undefined; // "nie, w Brave" approves nothing and must not get lost
         if (answer === "yes" || answer === "always") this.allow(answer === "always", consent.frame);
         else session.deny(consent.frame);
         if (answer === "instead") session.say(text);
