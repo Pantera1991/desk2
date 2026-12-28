@@ -71,6 +71,8 @@ export interface ChatPaneProps {
   persistentOpen?: boolean;
   persistentStatus?: PersistentState;
   persistentBar?: ReactNode;
+  /** Why the assistant of the live conversation here does not see the screen. */
+  liveNotice?: ReactNode;
   /** The card of a workflow put together in this conversation. */
   flowCard?: (draft: FlowDraft) => ReactNode;
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
@@ -1515,6 +1517,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hasOpenAccounts: Boolean(actions.openAccounts),
       openAccounts: () => actions.openAccounts?.(),
       persistentBar: this.props.persistentBar ?? null,
+      liveNotice: this.props.liveNotice ?? null,
       hasPersistentToggle: !meta.mirror && Boolean(actions.togglePersistent),
       persistentActive,
       togglePersistent: () => actions.togglePersistent?.(),

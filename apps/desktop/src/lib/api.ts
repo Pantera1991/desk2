@@ -9,7 +9,7 @@ import type { UpdateProgress } from "./updateProgress";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
-import { getLiveModel } from "./voiceDefaults";
+import { getLiveModel, getLiveScreen } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -2810,6 +2810,7 @@ export const api = {
           ...(provider ? { provider } : {}),
           ...(cwd ? { cwd } : {}),
           ...(provider === "claude" ? { model: getLiveModel() } : {}),
+          screen: getLiveScreen(),
         })
       : voiceFixtureLiveStart(),
   voiceLiveStop: async (): Promise<void> => {

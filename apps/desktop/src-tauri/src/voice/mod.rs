@@ -4,6 +4,7 @@ pub(crate) mod claude_live;
 pub mod engine;
 pub mod keys;
 pub mod live;
+mod live_start;
 mod diarize;
 mod mic;
 pub mod native_dictate;

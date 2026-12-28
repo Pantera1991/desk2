@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Live conversation: ChatGPT (Codex) and Antigravity see the whole screen and every application on it, as Claude does, without a question about consent for looking. Before, only Claude had the tool, and the others said they saw only windows or only Desk. "Sees the screen and suggests clicks" now works for every assistant, wherever the conversation starts, and Desk remembers it. When macOS has not allowed Screen Recording, the conversation says so on the screen, with a button to System Settings, and the assistant says it too; the Local one no longer answers silently without a picture.
+- Live conversation with Antigravity: the key to Desk's tools is no longer written into the settings that all its sessions read.
 - "Watch live" and "See the run" on the card of a swarm in a chat open the screen of the swarm. Before, the click also chose the tile of the chat, which closed that screen at once.
 - An agent of a swarm no longer stays on the question about trusting the folder after you ticked "I trust the project and its working copies". When Claude drops the first key, Desk sends it again, only while the same question about the same folder is on the screen, and confirms only with "Yes" selected.
 - Desk servers (Remote & phone): adding a server works in the installed app. No version so far carried the server program, so it always ended with an error; now Desk has it inside, for Linux and macOS on Intel and ARM.

@@ -29,6 +29,8 @@ export interface CallState {
   bargeInEnabled: boolean;
   /** Freefall mode: automatically captures the screen on every spoken turn. */
   screenVision: boolean;
+  /** Why the last picture of the screen was refused: the assistant answers without it. */
+  screenProblem: string | null;
   startedAt: number | null;
   endedAt: number | null;
   elapsedSec: number;
@@ -50,6 +52,7 @@ export type CallAction =
   | { type: "toggle_mute" }
   | { type: "toggle_screen_vision" }
   | { type: "set_screen_vision"; enabled: boolean }
+  | { type: "set_screen_problem"; reason: string | null }
   | { type: "set_muted"; muted: boolean }
   | { type: "set_listening"; listening: boolean }
   | { type: "set_speaking"; speaking: boolean }
@@ -76,6 +79,7 @@ export const initialCallState = (): CallState => ({
   micLevel: 0,
   bargeInEnabled: true,
   screenVision: false,
+  screenProblem: null,
   startedAt: null,
   endedAt: null,
   elapsedSec: 0,
@@ -168,10 +172,13 @@ export function callReducer(state: CallState, action: CallAction): CallState {
     }
 
     case "toggle_screen_vision":
-      return { ...state, screenVision: !state.screenVision };
+      return { ...state, screenVision: !state.screenVision, screenProblem: null };
 
     case "set_screen_vision":
-      return state.screenVision === action.enabled ? state : { ...state, screenVision: action.enabled };
+      return state.screenVision === action.enabled ? state : { ...state, screenVision: action.enabled, screenProblem: null };
+
+    case "set_screen_problem":
+      return state.screenProblem === action.reason ? state : { ...state, screenProblem: action.reason };
 
     case "set_muted":
       return {

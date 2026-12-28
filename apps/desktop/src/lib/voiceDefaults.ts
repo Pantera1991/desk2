@@ -387,6 +387,17 @@ export function setLiveModel(model: string): void {
   writeStorage(LIVE_MODEL_STORAGE_KEY, model);
 }
 
+/** "Widzi ekran i proponuje kliknięcia" in Głos: for every live conversation, wherever it starts. On until switched off. */
+export const LIVE_SCREEN_STORAGE_KEY = "desk2.voice.liveScreen";
+
+export function getLiveScreen(): boolean {
+  return readStorage(LIVE_SCREEN_STORAGE_KEY) !== "0";
+}
+
+export function setLiveScreen(on: boolean): void {
+  writeStorage(LIVE_SCREEN_STORAGE_KEY, on ? "1" : "0");
+}
+
 /** How a live conversation looks over the window (livePaint.ts). */
 export type LiveLook = "zorza" | "kula" | "fala";
 export const LIVE_LOOK_STORAGE_KEY = "desk2.voice.liveLook";

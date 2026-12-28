@@ -102,6 +102,10 @@ const ECHO_GUARD_WINDOW_MS = 5500;
 const VOICE_DEDUPE_WINDOW_MS = 8000;
 const WORKING = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
 
+/** For the assistant, before the words of the person: without a picture it must not guess. */
+const blindNote = (why: string) =>
+  `[Desk: nie widzisz teraz ekranu użytkownika. Powód: ${why} Nie zgaduj, co na nim jest, a gdy o to pyta, powiedz to wprost.]`;
+
 const WHISPER_NOISE_PATTERNS = [
   "napisy stworzone przez",
   "napisy przygotowane przez",
@@ -734,16 +738,10 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: true });
       try {
         if (!this.backend.localChat) throw new Error("Wbudowany serwer lokalny Desk nie jest dostępny.");
-        let imagePath: string | null = null;
-        if (this.state.screenVision && this.backend.captureScreen) {
-          try {
-            const cap = await this.backend.captureScreen();
-            if (cap?.path) imagePath = cap.path;
-          } catch {
-            // Continue with voice-only turn if screen capture isn't permitted.
-          }
-        }
-        const reply = await this.backend.localChat(history, text, imagePath);
+        const { shot, refused, news } = await this.lookAtScreen();
+        const answered = await this.backend.localChat(history, refused ? `${blindNote(refused)}\n${text}` : text, shot?.path || null);
+        // The small model may forget to say it, so Desk says it once itself.
+        const reply = answered && news ? `Nie widzę ekranu. ${refused} ${answered}` : answered;
         this.dispatch({ type: "set_thinking", thinking: false });
         if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
           this.dispatch({ type: "append_line", role: "a", text: reply, at: this.now() });
@@ -794,17 +792,13 @@ export class CallEngine {
     this.dropReply = false;
     let wireText = text;
     const attachments: ChatAttachment[] = [];
-    if (this.state.screenVision && this.backend.captureScreen) {
-      try {
-        const cap = await this.backend.captureScreen();
-        if (cap?.path) {
-          attachments.push({ path: cap.path, external: true, image: cap.pngBase64 || null });
-        }
-        const ctx = [cap.targetApp, cap.targetWindow].filter(Boolean).join(" — ");
-        wireText = `[Freefall · aktywny podgląd ekranu${ctx ? `: ${ctx}` : ""}]\n${wireText}`;
-      } catch {
-        // Screen Recording not granted yet — continue this turn voice-only without nagging.
-      }
+    const { shot, refused } = await this.lookAtScreen();
+    if (shot) {
+      if (shot.path) attachments.push({ path: shot.path, external: true, image: shot.pngBase64 || null });
+      const ctx = [shot.targetApp, shot.targetWindow].filter(Boolean).join(" — ");
+      wireText = `[Freefall · aktywny podgląd ekranu${ctx ? `: ${ctx}` : ""}]\n${wireText}`;
+    } else if (refused) {
+      wireText = `${blindNote(refused)}\n${wireText}`;
     }
     if (this.state.phase !== "active" || this.state.chatId !== chatId || this.state.call !== call) return;
     const sendPromise = attachments.length || !speakReply || botCall
@@ -814,6 +808,21 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: false });
       this.reportError(e);
     });
+  }
+
+  /** The picture for this turn, or why there is none. `news`: the person has not been told about it in this call yet. */
+  private async lookAtScreen(): Promise<{ shot?: ScreenCapture; refused?: string; news?: boolean }> {
+    if (!this.state.screenVision || !this.backend.captureScreen) return {};
+    const known = this.state.screenProblem;
+    try {
+      const shot = await this.backend.captureScreen();
+      this.dispatch({ type: "set_screen_problem", reason: null });
+      return { shot };
+    } catch (e) {
+      const refused = e instanceof Error ? e.message : String(e);
+      this.dispatch({ type: "set_screen_problem", reason: refused });
+      return { refused, news: refused !== known };
+    }
   }
 
   /** Gives the words to the session that called and waits as long as it works. After hanging up it calls back itself. */

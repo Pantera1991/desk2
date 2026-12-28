@@ -26,7 +26,7 @@ import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
-import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, getLiveScreen } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
@@ -36,6 +36,7 @@ import { DiskPauseBar } from "./DiskPauseBar";
 import { ToolsOffBar } from "./ToolsOffBar";
 import { GoneFolderBar, goneText } from "./GoneFolderBar";
 import { PersistentBar } from "./PersistentBar";
+import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
@@ -101,6 +102,7 @@ export function ChatPane({
     state: "listening" | "thinking" | "speaking" | "muted";
     text: string;
   } | null>(null);
+  const [blind, setBlind] = useState<string | null>(null);
   const nativeOwnedHereRef = useRef(false);
   const [localCallId, setLocalCallId] = useState<string | null>(null);
 
@@ -125,6 +127,9 @@ export function ChatPane({
             state: mode,
             text: raw.text || defaultStartText,
           });
+          setBlind(null);
+        } else if (raw.kind === "blind") {
+          setBlind(raw.text ?? null);
         } else if (raw.kind === "status" && isNativeEngine) {
           const mode = raw.mode === "listening" || raw.mode === "speaking" || raw.mode === "muted" ? raw.mode : "thinking";
           setNativeLive((prev) => ({
@@ -195,6 +200,14 @@ export function ChatPane({
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
   );
+  const localCall = callCtx?.state;
+  const localHere = localCall?.phase === "active" && localCallId !== null && localCall.call?.id === localCallId;
+  const blindText = nativeLive ? blind : localHere ? localCall.screenProblem : null;
+  const blindWanted = !nativeLive && localHere && localCall.screenVision;
+  const liveNotice = useMemo(
+    () => (blindText || blindWanted ? createElement(ScreenBlindNotice, { text: blindText, wanted: blindWanted }) : null),
+    [blindText, blindWanted],
+  );
   const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
@@ -234,6 +247,7 @@ export function ChatPane({
       persistentOpen,
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
+      liveNotice,
       flowCard,
       artifactCard,
       artifacts,
@@ -405,6 +419,7 @@ export function ChatPane({
             undefined,
             {
               inline: true,
+              screenVision: getLiveScreen(),
               greeting: "Słucham.",
             },
           );
@@ -498,7 +513,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

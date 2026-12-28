@@ -52,6 +52,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 mod computer_session;
+mod live_voice;
 mod manager;
 pub(crate) use computer_session::ComputerSession;
 pub use manager::Child;
@@ -197,9 +198,8 @@ fn caller_left() -> bool {
     CALLER_LEFT.with_borrow(|left| left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst)))
 }
 
-/// Claude only: the key of a Gemini conversation lies in a settings file that its other sessions read too.
-fn is_live_voice(session: &ActiveSession) -> bool {
-    session.agent == "claude" && session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
+fn sees_screen(session: &ActiveSession) -> bool {
+    session.chat.as_ref().is_some_and(|c| c.sees_screen)
 }
 
 /// Agents that receive automatic per-session MCP registration.
@@ -855,6 +855,8 @@ impl Terminal {
 struct ChatIdentity {
     id: String,
     permission: crate::chat::Permission,
+    /// Only a live conversation that the person started with the screen: `register_live_voice`.
+    sees_screen: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1293,7 +1295,8 @@ fn codex_launch_args(
     path: &Path,
     url: Option<&str>,
     browser_servers: &[McpSpec],
-    approve_workflow_report: bool,
+    // The one tool that Codex calls without a question.
+    approved: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let existing = read_optional_text(path)?;
     let root: Value = toml::from_str(&existing).map_err(|_| "invalid Codex config.toml".to_string())?;
@@ -1303,11 +1306,9 @@ fn codex_launch_args(
     }
     let mut args = Vec::new();
     if let Some(url) = url {
-        let tools = if approve_workflow_report {
-            format!(", tools = {{ {} = {{ approval_mode = \"approve\" }} }}", crate::flow::tools::REPORT)
-        } else {
-            String::new()
-        };
+        let tools = approved
+            .map(|tool| format!(", tools = {{ {tool} = {{ approval_mode = \"approve\" }} }}"))
+            .unwrap_or_default();
         args.extend([
             "--config".into(),
             format!(
@@ -1893,7 +1894,7 @@ fn session_tools(session: &ActiveSession) -> Value {
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
             }
-            if is_live_voice(session) {
+            if sees_screen(session) {
                 list.push(json!({
                     "name": LOOK_TOOL,
                     "description": "A picture of the person's whole screen as it is now, with the application and window in front. Read-only, no approval needed, works also when computer control is paused. Look before you answer anything that may be about what they see or do.",
@@ -2469,7 +2470,12 @@ impl McpEngine {
                 config_path = Some(path);
             }
             "codex" => {
-                args = codex_launch_args(&codex_account_config(home, account_env), url.as_deref(), browser_servers, approve_workflow_report)?;
+                let approved = if approve_workflow_report {
+                    Some(crate::flow::tools::REPORT)
+                } else {
+                    chat.as_ref().filter(|c| c.sees_screen).map(|_| LOOK_TOOL)
+                };
+                args = codex_launch_args(&codex_account_config(home, account_env), url.as_deref(), browser_servers, approved)?;
                 if args.is_empty() {
                     return Ok(None);
                 }
@@ -2534,11 +2540,22 @@ impl McpEngine {
         account_env: &[(String, String)],
         permission: crate::chat::Permission,
     ) -> Result<Option<(ChatMcp, ChatProcessSession)>, String> {
-        if permission == crate::chat::Permission::Read || self.stopped.load(Ordering::SeqCst) {
+        self.register_chat(ChatIdentity { id: chat_id.to_owned(), permission, sees_screen: false }, agent, project_path, home, account_env)
+    }
+
+    fn register_chat(
+        self: &Arc<Self>,
+        chat: ChatIdentity,
+        agent: &str,
+        project_path: &str,
+        home: &Path,
+        account_env: &[(String, String)],
+    ) -> Result<Option<(ChatMcp, ChatProcessSession)>, String> {
+        if chat.permission == crate::chat::Permission::Read || self.stopped.load(Ordering::SeqCst) {
             return Ok(None);
         }
         let slug = format!("{CHAT_SLUG_PREFIX}{:032x}", rand::random::<u128>());
-        let chat = Some(ChatIdentity { id: chat_id.to_owned(), permission });
+        let chat = Some(chat);
         let config;
         // Everybody but Claude and Codex talks over ACP.
         if !matches!(agent, "claude" | "codex") {
@@ -2813,7 +2830,7 @@ impl McpEngine {
     ) -> Result<ApprovalDecision, String> {
         let id = format!("mcp-{:016x}", rand::random::<u64>());
         let ts = now_secs();
-        let spoken = CALLER_LEFT.with_borrow(Option::is_none) || is_live_voice(session) || conversation_of(session).starts_with("voice-live-");
+        let spoken = CALLER_LEFT.with_borrow(Option::is_none) || conversation_of(session).starts_with("voice-live-");
         let timeout = if spoken { self.approval_timeout.min(SPOKEN_APPROVAL_TIMEOUT) } else { self.approval_timeout };
         let expires_at = ts + timeout.as_secs();
         // The callers redact field by field. Done here on the joined text, the start of a private key
@@ -3021,8 +3038,8 @@ impl McpEngine {
         }
 
         if tool == LOOK_TOOL {
-            if !is_live_voice(session) {
-                return Err("Only the live conversation sees the screen".into());
+            if !sees_screen(session) {
+                return Err("Only a live conversation started with the screen sees it".into());
             }
             self.increment_read_count(&session.agent);
             let seen = self.host.look_at_screen();
@@ -6915,31 +6932,59 @@ mod tests {
         let srv = engine.clone();
         let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
         let cwd = tmp.path().display().to_string();
-        let mut leases = Vec::new();
-        let mut ask_as = |agent: &str, id: &str, method: &str, params: Value| {
-            let (reg, lease) = engine.register_chat_session(id, agent, &cwd, &home, &[], crate::chat::Permission::Ask).unwrap().unwrap();
-            leases.push(lease);
-            let token = reg.env.iter().find(|(k, _)| k == "DESK_MCP_TOKEN").unwrap().1.clone();
+        let ask = |auth: &str, method: &str, params: Value| {
             let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
-            let (_, answer) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), &body);
+            let (_, answer) = http_post(port, &format!("127.0.0.1:{port}"), Some(auth), &body);
             serde_json::from_str::<Value>(&answer).unwrap()
         };
-        let mut ask = |id: &str, method: &str, params: Value| ask_as("claude", id, method, params);
-        let listed = |tools: Value| tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == LOOK_TOOL);
-        let look = json!({ "name": LOOK_TOOL, "arguments": {} });
+        let listed = |auth: &str| ask(auth, "tools/list", json!({}))["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == LOOK_TOOL);
+        let look = |auth: &str| ask(auth, "tools/call", json!({ "name": LOOK_TOOL, "arguments": {} }));
+        let env = |mcp: &ChatMcp, key: &str| mcp.env.iter().find(|(k, _)| k == key).unwrap().1.clone();
 
-        assert!(listed(ask("voice-live-claude-1", "tools/list", json!({}))));
-        let seen = ask("voice-live-claude-2", "tools/call", look.clone());
-        assert_eq!(seen["result"]["isError"], false, "{seen}");
-        assert!(seen["result"]["content"][0]["text"].as_str().unwrap().contains("Google Play"));
-        assert_eq!(seen["result"]["content"][1], json!({"type":"image","mimeType":"image/png","data":"cG5n"}));
+        for agent in ["claude", "codex", "gemini"] {
+            for sees in [true, false] {
+                let (mcp, lease) = engine.register_live_voice(agent, &cwd, &home, sees, "Słowa Deska").unwrap().unwrap();
+                let args = mcp.args.join(" ");
+                let auth = if agent == "gemini" {
+                    // Its key is only in a folder of this conversation, not in the settings of all its sessions.
+                    assert_eq!(mcp.args[0], "--add-dir");
+                    let folder = PathBuf::from(&mcp.args[1]);
+                    assert_eq!(std::fs::read_to_string(folder.join("AGENTS.md")).unwrap(), "Słowa Deska");
+                    let config: Value = serde_json::from_str(&std::fs::read_to_string(folder.join(".agents/mcp_config.json")).unwrap()).unwrap();
+                    assert!(!home.join(".gemini").exists());
+                    config["mcpServers"]["desk-live"]["headers"]["Authorization"].as_str().unwrap().to_string()
+                } else {
+                    env(&mcp, "DESK_MCP_AUTH")
+                };
+                if agent == "codex" {
+                    let consent = "tools = { look_at_screen = { approval_mode = \"approve\" } }";
+                    assert_eq!(args.contains(consent), sees, "{args}");
+                    assert_eq!(args.matches("approval_mode").count(), usize::from(sees), "consent to this one tool only: {args}");
+                }
+                assert_eq!(listed(&auth), sees, "{agent} {sees}");
+                let seen = look(&auth);
+                assert_eq!(seen["result"]["isError"], !sees, "{agent} {seen}");
+                if sees {
+                    assert!(seen["result"]["content"][0]["text"].as_str().unwrap().contains("Google Play"));
+                    assert_eq!(seen["result"]["content"][1], json!({"type":"image","mimeType":"image/png","data":"cG5n"}));
+                }
+                drop(lease);
+                if agent == "gemini" {
+                    assert!(!PathBuf::from(&mcp.args[1]).exists(), "the key ends with the conversation");
+                }
+            }
+        }
 
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
         assert!(log.contains("Brave") && !log.contains("Google Play"), "{log}");
 
-        assert!(!listed(ask("loose-1", "tools/list", json!({}))));
-        assert_eq!(ask("loose-2", "tools/call", look.clone())["result"]["isError"], true);
-        assert_eq!(ask_as("codex", "voice-live-codex-1", "tools/call", look)["result"]["isError"], true);
+        // The name of a conversation alone gives nothing.
+        for id in ["loose-1", "voice-live-claude-1"] {
+            let (mcp, _lease) = engine.register_chat_session(id, "claude", &cwd, &home, &[], crate::chat::Permission::Ask).unwrap().unwrap();
+            let auth = env(&mcp, "DESK_MCP_AUTH");
+            assert!(!listed(&auth));
+            assert_eq!(look(&auth)["result"]["isError"], true);
+        }
         server.abort();
     }
 
@@ -7942,9 +7987,9 @@ mod tests {
         assert!(swarm["mcpServers"]["desk"].get("trust").is_none());
 
         let empty = tempfile::tempdir().unwrap();
-        let plain_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], false).unwrap();
+        let plain_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], None).unwrap();
         assert!(!plain_codex.join(" ").contains("workflow_report"));
-        let swarm_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], true).unwrap();
+        let swarm_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], Some(crate::flow::tools::REPORT)).unwrap();
         assert!(swarm_codex.join(" ").contains("tools = { workflow_report = { approval_mode = \"approve\" } }"));
     }
 
@@ -8446,14 +8491,14 @@ mod tests {
         let req = open(&session, args.clone()).unwrap();
         assert_eq!((req.parent.as_deref(), req.task.as_deref(), req.model.as_deref()), (Some("root"), Some("Sprawdź testy"), Some("gpt-x")));
         // A chat in a tile is named after the tile; a loose conversation has no place in the tree.
-        session.chat = Some(ChatIdentity { id: "seschat:tile-1".into(), permission: crate::chat::Permission::Ask });
+        session.chat = Some(ChatIdentity { id: "seschat:tile-1".into(), permission: crate::chat::Permission::Ask, sees_screen: false });
         assert_eq!(open(&session, args.clone()).unwrap().parent.as_deref(), Some("tile-1"));
         // Work given on and on through chats stops at the limit too.
-        session.chat = Some(ChatIdentity { id: "seschat:grandchild".into(), permission: crate::chat::Permission::Ask });
+        session.chat = Some(ChatIdentity { id: "seschat:grandchild".into(), permission: crate::chat::Permission::Ask, sees_screen: false });
         assert_eq!(open(&session, args.clone()).unwrap().nesting_depth, 3);
         engine.set_orchestration_policy(orchestrator::OrchPolicy { nest_limit: 2, ..Default::default() });
         assert!(open(&session, args.clone()).is_err());
-        session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
+        session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask, sees_screen: false });
         assert_eq!(open(&session, args).unwrap().parent, None);
         let secret = json!({"projectPath": host.project_path(), "agent": "codex", "task": format!("use {}", session.token)});
         assert!(!engine.prepare_write_tool(&session, "open_session", &secret).unwrap().details.contains(&session.token));
@@ -8575,10 +8620,10 @@ mod tests {
         assert!(send(&session, json!({ "slug": "kid", "task": "👨‍👩 zażółć" })).is_ok());
         let WriteAction::SendTask { task, .. } = send(&session, json!({ "slug": "kid", "task": "a\r\n\tb" })).unwrap().action else { panic!("wrong action") };
         assert_eq!(task, "a\n\tb");
-        session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
+        session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask, sees_screen: false });
         assert!(send(&session, args.clone()).is_err());
         // The chat of the tile is the same session. The limit of sessions under sessions counts as in open_session.
-        session.chat = Some(ChatIdentity { id: "seschat:root".into(), permission: crate::chat::Permission::Ask });
+        session.chat = Some(ChatIdentity { id: "seschat:root".into(), permission: crate::chat::Permission::Ask, sees_screen: false });
         assert!(send(&session, args.clone()).is_ok());
         session.nesting_depth = 4;
         assert!(send(&session, args.clone()).is_err());
@@ -8775,7 +8820,7 @@ mod tests {
         let mut session = consent_session(&engine, "tile-9", "t");
         assert_eq!(conversation_of(&session), "tile-9");
         for (chat, conversation) in [("seschat:s1", "s1"), ("tile:s2", "s2"), ("bot:b1", "bot:b1"), ("team:", "team:"), ("thread-7", "talk:thread-7"), ("voice-live-claude-1", "voice-live-claude-1")] {
-            session.chat = Some(ChatIdentity { id: chat.into(), permission: crate::chat::Permission::Ask });
+            session.chat = Some(ChatIdentity { id: chat.into(), permission: crate::chat::Permission::Ask, sees_screen: false });
             assert_eq!(conversation_of(&session), conversation);
         }
         // Without a caller that could leave, the wait is as short as it was.
@@ -9430,7 +9475,7 @@ mod tests {
 
         // 3. Read-only mode ("Tylko odczyt") cannot run check_changed (even via direct call_tool_authorized).
         let mut read_only = claude_sess.clone();
-        read_only.chat = Some(ChatIdentity { id: "seschat:p-read-1".into(), permission: Permission::Read });
+        read_only.chat = Some(ChatIdentity { id: "seschat:p-read-1".into(), permission: Permission::Read, sees_screen: false });
         let err = engine.call_tool_authorized(&read_only, crate::check_changed::TOOL, &json!({})).unwrap_err();
         assert!(err.contains("Tylko odczyt") || err.contains("Read-only"), "{err}");
 

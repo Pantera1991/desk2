@@ -69,6 +69,32 @@ describe("CallEngine stops the phone ringing", () => {
   });
 });
 
+describe("a refused picture of the screen", () => {
+  const why = "Włącz Nagrywanie ekranu dla Desk.";
+  const captureScreen = () => Promise.reject(why);
+
+  it("is said by the local assistant once, stays on the screen, and the model does not have to guess", async () => {
+    const localChat = vi.fn(async (_history: unknown, _text: string, _image?: string | null) => "Dobrze.");
+    const a = make({ backend: { captureScreen, localChat } });
+    await a.engine.startLive(incoming({ agent: "local" }), undefined, { screenVision: true });
+    await a.engine.sendUserMessage("Co jest źle?");
+    expect(a.engine.getSnapshot()).toMatchObject({ screenProblem: why, error: null });
+    expect(a.engine.getSnapshot().lines.at(-1)?.text).toBe(`Nie widzę ekranu. ${why} Dobrze.`);
+    expect(localChat.mock.lastCall?.[1]).toContain(why);
+    expect(localChat.mock.lastCall?.[2]).toBeNull();
+    await a.engine.sendUserMessage("A teraz?");
+    expect(a.engine.getSnapshot().lines.at(-1)?.text).toBe("Dobrze.");
+  });
+
+  it("goes to every other assistant together with the words", async () => {
+    const a = make({ backend: { captureScreen } });
+    await a.engine.startLive(incoming(), undefined, { screenVision: true, chatId: "chat-1" });
+    await a.engine.sendUserMessage("Co jest źle?");
+    expect(a.sent[0]).toMatch(/nie widzisz teraz ekranu[^]*Nagrywanie ekranu[^]*\nCo jest źle\?$/);
+    expect(a.engine.getSnapshot().screenProblem).toBe(why);
+  });
+});
+
 describe("what is for Desk itself", () => {
   const backend: Partial<CallBackend> = {
     evening: (text) => (text === "Kończę na dziś" ? Promise.resolve("Cisza do 7:00.") : null),
