@@ -758,20 +758,41 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
 
 /// Opens a session in this folder and gives it the task, in its chat or its terminal.
 pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Option<String>, account: Option<String>) -> Result<Value, String> {
-    let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    // An agent whose tile opens as a chat gets the task in that chat. A window that does not answer cannot give it one.
-    let (for_chat, task) = if starts_in_chat(app, &agent, false).unwrap_or_default() { (task, None) } else { (None, task) };
-    // These two take the first message as an argument, so it cannot get lost while they start.
-    let (extra, later) = match (agent.as_str(), task) {
-        ("claude" | "codex", Some(t)) if !t.starts_with('-') => (vec![t], None),
-        (_, t) => (Vec::new(), t),
-    };
-    let instance = chat_mcp::next_instance(app, &path, &agent);
-    let slug = crate::open_session_selected(
-        app, path.clone(), agent, instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, &extra, None, lock::Permit::Unlocked,
-    )?;
-    if let Some(text) = later {
-        let (app, slug) = (app.clone(), slug.clone());
+    // A window that does not answer cannot give the task to a chat.
+    let in_chat = app.starts_in_chat(&agent).unwrap_or_default();
+    let (slug, missed) = open_and_tell(app, in_chat, &path, &agent, task, account, |_| Ok(()))?;
+    if let Some(miss) = missed {
+        let why = String::from(miss);
+        return Err(format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:")));
+    }
+    Ok(json!({ "slug": slug }))
+}
+
+/// What `open_and_tell` needs from Desk and its window. The tests have a window of their own.
+pub(crate) trait Opener {
+    fn starts_in_chat(&self, agent: &str) -> Result<bool, phone_window::Miss>;
+    /// `extra`: arguments for the agent in the terminal.
+    fn open(&self, path: &str, agent: &str, account: Option<String>, extra: &[String]) -> Result<String, String>;
+    /// Types the text in the terminal once the agent there takes it.
+    fn paste(&self, slug: &str, text: String);
+    fn focus(&self, slug: &str, path: &str);
+    fn begin(&self, slug: &str, text: &str) -> Result<(), phone_window::Miss>;
+}
+
+impl Opener for AppHandle {
+    fn starts_in_chat(&self, agent: &str) -> Result<bool, phone_window::Miss> {
+        starts_in_chat(self, agent, false)
+    }
+
+    fn open(&self, path: &str, agent: &str, account: Option<String>, extra: &[String]) -> Result<String, String> {
+        let instance = chat_mcp::next_instance(self, path, agent);
+        crate::open_session_selected(
+            self, path.into(), agent.into(), instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, extra, None, lock::Permit::Unlocked,
+        )
+    }
+
+    fn paste(&self, slug: &str, text: String) {
+        let (app, slug) = (self.clone(), slug.to_string());
         std::thread::spawn(move || {
             // The agent draws its prompt some time after its process starts.
             for _ in 0..20 {
@@ -782,14 +803,40 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
             }
         });
     }
-    let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
-    if let Some(text) = for_chat {
-        begin(app, &slug, &text, None, None, None, None, None).map_err(|miss| {
-            let why = String::from(miss);
-            format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:"))
-        })?;
+
+    fn focus(&self, slug: &str, path: &str) {
+        let _ = chat_mcp::focus_session(self, slug, path, "", "");
     }
-    Ok(json!({ "slug": slug }))
+
+    fn begin(&self, slug: &str, text: &str) -> Result<(), phone_window::Miss> {
+        begin(self, slug, text, None, None, None, None, None)
+    }
+}
+
+/// tmux takes at most 16 KB for a whole command; a longer first message is typed in.
+const ARGUMENT_BYTES: usize = 8 * 1024;
+
+/// Opens a session, brings it to the front and gives it its first message where its tile works: in the chat or in the
+/// terminal. `opened` runs before the window turns to the session. Returns its slug, and what kept the message from
+/// its chat.
+pub(crate) fn open_and_tell(
+    desk: &impl Opener, in_chat: bool, path: &str, agent: &str, task: Option<String>, account: Option<String>, opened: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(String, Option<phone_window::Miss>), String> {
+    let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let (for_chat, task) = if in_chat { (task, None) } else { (None, task) };
+    // These two take the first message as an argument, so it cannot get lost while they start.
+    let (extra, later) = match (agent, task) {
+        ("claude" | "codex", Some(t)) if !t.starts_with('-') && t.len() <= ARGUMENT_BYTES => (vec![t], None),
+        (_, t) => (Vec::new(), t),
+    };
+    let slug = desk.open(path, agent, account, &extra)?;
+    if let Some(text) = later {
+        desk.paste(&slug, text);
+    }
+    opened(&slug)?;
+    desk.focus(&slug, path);
+    let missed = for_chat.and_then(|text| desk.begin(&slug, &text).err());
+    Ok((slug, missed))
 }
 
 // ------------------------------------------------------------------ usage ----

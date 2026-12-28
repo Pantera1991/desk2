@@ -4,9 +4,10 @@
 
 use crate::discovery::Project;
 use crate::mcp::{HandoffRequest, HandoffResult};
+use crate::phone_host::Opener;
+use crate::phone_window::Miss;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const FOCUS_EVENT: &str = "desk://focus-session";
@@ -82,22 +83,21 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err("desk is locked".into());
     }
-    let instance = next_instance(app, &req.project_path, &req.agent);
-    let slug = crate::open_session_inner(
-        app,
-        req.project_path.clone(),
-        req.agent.clone(),
-        instance,
-        None,
-        None,
-        false,
-        None,
-        0,
-        crate::tiles::View::Term,
-    )?;
+    hand_over(app, req, |record| {
+        save_handoff(app, record)?;
+        let _ = app.emit_to("main", HANDOFF_EVENT, record.clone());
+        Ok(())
+    })
+}
+
+/// `keep` notes where the conversation went, before the window turns to the new session and asks for it.
+fn hand_over(desk: &impl Opener, req: HandoffRequest, keep: impl FnOnce(&HandoffRecord) -> Result<(), String>) -> Result<HandoffResult, String> {
+    // Without the window that is not known: the conversation in the terminal under an empty chat would look lost.
+    let in_chat = desk.starts_in_chat(&req.agent).map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?;
     let dir = PathBuf::from(&req.project_path).join(".desk");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let transcript_path = dir.join(format!("handoff-{slug}.md"));
+    // The first message names this file, so it is there before the session.
+    let transcript_path = dir.join(format!("handoff-{}.md", chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
     let body = if req.transcript.trim().is_empty() {
         req.summary.clone()
     } else {
@@ -109,27 +109,24 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
         &req.last_messages,
         &transcript_path.display().to_string(),
     );
-    paste_when_ready(app, &slug, &prompt);
-    let project_name = Path::new(&req.project_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| req.project_path.clone());
-    let record = HandoffRecord {
-        slug: slug.clone(),
-        project_path: req.project_path.clone(),
-        project_name: project_name.clone(),
-        from_chat: req.from_chat.clone(),
-        title: req.summary.chars().take(80).collect(),
-    };
-    save_handoff(app, &record)?;
-    let _ = app.emit_to("main", HANDOFF_EVENT, record.clone());
-    focus_session(
-        app,
-        &slug,
-        &req.project_path,
-        &req.from_chat,
-        &project_name,
-    )?;
+    let (slug, missed) = crate::phone_host::open_and_tell(desk, in_chat, &req.project_path, &req.agent, Some(prompt.clone()), None, |slug| {
+        keep(&HandoffRecord {
+            slug: slug.to_string(),
+            project_path: req.project_path.clone(),
+            project_name: Path::new(&req.project_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| req.project_path.clone()),
+            from_chat: req.from_chat.clone(),
+            title: req.summary.chars().take(80).collect(),
+        })
+    })?;
+    match missed {
+        None => {}
+        // The chat may have it: a second handoff would start the work twice.
+        Some(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the conversation; check it with read_conversation before you hand over again")),
+        Some(Miss::Failed(why)) => return Err(format!("session {slug} is open, but the conversation did not reach it: {why}. Its text is in {}", transcript_path.display())),
+    }
     Ok(HandoffResult {
         slug,
         prompt,
@@ -156,16 +153,6 @@ pub(crate) fn free_instance(live: &[crate::tmux::SessionInfo], layout: &crate::l
 
 pub(crate) fn instance_taken(live: &[crate::tmux::SessionInfo], layout: &crate::layout::Layout, path: &str, agent: &str, instance: u32) -> bool {
     layout.sleeps(path, agent, instance) || live.iter().any(|s| s.path == path && s.agent == agent && s.instance == instance)
-}
-
-fn paste_when_ready(app: &AppHandle, slug: &str, prompt: &str) {
-    let sessions = &app.state::<crate::App>().sessions;
-    for _ in 0..25 {
-        if sessions.paste_text(slug, prompt).is_ok() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(120));
-    }
 }
 
 pub fn focus_session(
@@ -280,7 +267,102 @@ pub fn handoff_for_session_cmd(handle: AppHandle, slug: String) -> Option<Handof
 mod tests {
     use super::*;
     use crate::mcp::McpEngine;
+    use std::cell::RefCell;
     use std::time::Duration;
+
+    /// Desk with a window that answers `chat` and `begin`, and notes what happens in order.
+    struct FakeDesk {
+        chat: Result<bool, Miss>,
+        begin: Result<(), Miss>,
+        did: RefCell<Vec<String>>,
+    }
+
+    impl FakeDesk {
+        fn new(chat: Result<bool, Miss>, begin: Result<(), Miss>) -> Self {
+            Self { chat, begin, did: RefCell::default() }
+        }
+        fn note(&self, what: String) {
+            self.did.borrow_mut().push(what);
+        }
+    }
+
+    impl Opener for FakeDesk {
+        fn starts_in_chat(&self, _: &str) -> Result<bool, Miss> {
+            self.chat.clone()
+        }
+        fn open(&self, _: &str, agent: &str, _: Option<String>, extra: &[String]) -> Result<String, String> {
+            self.note(format!("open {}", extra.concat()));
+            Ok(format!("sklep-{agent}-1"))
+        }
+        fn paste(&self, _: &str, text: String) {
+            self.note(format!("paste {text}"));
+        }
+        fn focus(&self, _: &str, _: &str) {
+            self.note("focus".into());
+        }
+        fn begin(&self, _: &str, text: &str) -> Result<(), Miss> {
+            self.note(format!("chat {text}"));
+            self.begin.clone()
+        }
+    }
+
+    fn hand(desk: &FakeDesk, dir: &Path, agent: &str, summary: &str) -> Result<HandoffResult, String> {
+        let req = HandoffRequest {
+            project_path: dir.display().to_string(),
+            agent: agent.into(),
+            summary: summary.into(),
+            last_messages: vec!["ostatnia wiadomość".into()],
+            transcript: "pełny zapis".into(),
+            from_chat: "loose-1".into(),
+        };
+        hand_over(desk, req, |record| {
+            desk.note(format!("keep {}", record.slug));
+            Ok(())
+        })
+    }
+
+    /// The window turns to the chat of the new session, so work given to the terminal under it stays unseen.
+    #[test]
+    fn a_handoff_goes_on_in_the_chat_that_the_window_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = FakeDesk::new(Ok(true), Ok(()));
+        let out = hand(&desk, dir.path(), "claude", "Ustalenia").unwrap();
+        assert_eq!(*desk.did.borrow(), ["open ".to_string(), "keep sklep-claude-1".into(), "focus".into(), format!("chat {}", out.prompt.trim())]);
+        assert!(out.prompt.contains(&out.transcript_path));
+        assert_eq!(std::fs::read_to_string(&out.transcript_path).unwrap(), "pełny zapis");
+    }
+
+    #[test]
+    fn a_handoff_to_an_agent_in_the_terminal_goes_to_the_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = |agent: &str, summary: &str| {
+            let desk = FakeDesk::new(Ok(false), Ok(()));
+            let prompt = hand(&desk, dir.path(), agent, summary).unwrap().prompt;
+            let did = desk.did.into_inner();
+            assert!(!did.iter().any(|d| d.starts_with("chat ")), "{did:?}");
+            (did, prompt.trim().to_string())
+        };
+        let (did, prompt) = first("claude", "Ustalenia");
+        assert_eq!(did[0], format!("open {prompt}"));
+        let (did, prompt) = first("gemini", "Ustalenia");
+        assert_eq!(did[..2], ["open ".to_string(), format!("paste {prompt}")]);
+        // Too long for the command of a new tmux session.
+        let (did, prompt) = first("claude", &"ż".repeat(8000));
+        assert_eq!(did[..2], ["open ".to_string(), format!("paste {prompt}")]);
+    }
+
+    #[test]
+    fn a_handoff_says_when_the_window_did_not_take_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let quiet = FakeDesk::new(Err(Miss::Silent), Ok(()));
+        assert!(hand(&quiet, dir.path(), "claude", "S").unwrap_err().contains("nothing was opened"));
+        assert!(quiet.did.borrow().is_empty());
+
+        let late = hand(&FakeDesk::new(Ok(true), Err(Miss::Silent)), dir.path(), "claude", "S").unwrap_err();
+        assert!(late.contains("sklep-claude-1") && late.contains("read_conversation"), "{late}");
+        let failed = hand(&FakeDesk::new(Ok(true), Err(Miss::Failed("no tile".into()))), dir.path(), "claude", "S").unwrap_err();
+        assert!(failed.contains("sklep-claude-1") && failed.contains("no tile"), "{failed}");
+    }
 
     #[test]
     fn loose_chat_registration_issues_a_desk_mcp_token_and_claude_config() {

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- A conversation that an agent hands over to a new session (`handoff_conversation`) goes on in the chat of that session, where you see the agent write. It used to go to the terminal behind an empty chat. An agent that you set to open in the terminal still gets it there, also when the text is long. When Desk's window does not answer, nothing opens and the agent is told so.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

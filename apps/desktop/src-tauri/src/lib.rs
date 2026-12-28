@@ -1423,21 +1423,6 @@ fn session_transcript(lock: State<lock::Lock>, agent: String, account: String, i
 }
 
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn open_session_inner(
-    handle: &AppHandle,
-    path: String,
-    agent: String,
-    instance: u32,
-    command: Option<String>,
-    resume: Option<String>,
-    restore: bool,
-    account: Option<String>,
-    nesting_depth: u32,
-    view: tiles::View,
-) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
-}
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
