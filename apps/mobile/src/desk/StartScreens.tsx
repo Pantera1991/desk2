@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { BackHandler, Image, Keyboard as RNKeyboard, ScrollView, TextInput, View } from 'react-native';
 import type { PhoneRights } from '@desk2/protocol';
 import logo from '../../assets/logo.png';
@@ -15,7 +15,7 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
 }) {
   const [link, setLink] = useState<string | null>(null);
   const pasting = link !== null;
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const toBottom = () => scroll.current?.scrollToEnd({ animated: true });
   useEffect(() => {
     if (!pasting) return;
