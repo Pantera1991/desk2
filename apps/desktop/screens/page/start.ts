@@ -8,6 +8,9 @@ import { kept } from "./seed";
 
 type Json = null | string | number | boolean | Json[] | { [key: string]: Json };
 
+/** What a scene changes in the start of the application: its sessions, their states (`ago`: seconds) and the layout. */
+interface Boot { sessions?: Json[]; states?: { ago: number; [key: string]: Json }[]; layout?: Record<string, Json> }
+
 const handle = {
   api: api as unknown as Record<string, unknown>,
   get chats() { return kept.store; },
@@ -27,9 +30,15 @@ const handle = {
   ring: (call: Json) => (handle.api.voiceCallStart as (call: Json) => unknown)(call),
   /** Parts of the window that no screen uses yet, by themselves: `[{ name, props, acts }]`. Again, to change what they are given. */
   async parts(list: Shown[]) { (await import("./parts")).show(list); },
-  async start({ answers = {}, chats = true, parts }: { answers?: Record<string, Json>; chats?: boolean; parts?: Shown[] } = {}) {
+  async start({ answers = {}, chats = true, parts, boot }: { answers?: Record<string, Json>; chats?: boolean; parts?: Shown[]; boot?: Boot } = {}) {
     kept.seeded = chats;
     handle.answer(answers);
+    if (boot) {
+      const own = await api.bootstrap();
+      const now = Math.floor(Date.now() / 1000);
+      const states = (boot.states ?? []).map(({ ago, ...state }) => ({ event: "", message: null, sessionId: null, ...state, ts: now - ago }));
+      handle.answer({ bootstrap: { ...own, sessions: boot.sessions ?? own.sessions, states, layout: { ...own.layout, ...boot.layout } } as unknown as Json, ...(boot.sessions && { listSessions: boot.sessions }) });
+    }
     await document.fonts.ready;
     await Promise.all([...document.fonts].map((font) => font.load().catch(() => null)));
     if (parts) return handle.parts(parts);

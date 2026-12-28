@@ -26,7 +26,7 @@ export const PATHS = [
   ]),
   path("zgoda na polecenie", "rozmowa", `/rozmowa${N}`, [
     ["rozmowa czeka na zgodę", click("Kolejka webhooków")],
-    ["zgoda dana", click("Zatwierdź")],
+    ["zgoda dana", click("Zezwól")],
   ]),
   path("zatrzymanie agenta", "rozmowa", `/rozmowa${N}`, [
     ["agent pracuje", click("Filtry zamówień"), type(FIELD, "Dodaj test"), key("Enter", { wait: 1200 })],
@@ -42,13 +42,13 @@ export const PATHS = [
     ["po usunięciu", hover("css:.conv-main >> Filtry zamówień"), click("Usuń rozmowę Filtry zamówień")],
   ]),
   path("otwarcie i zamknięcie sesji", "sesje", `/sessions${N}`, [
-    ["druga sesja", click("acme-crm · main · Codex #2")],
+    ["druga sesja", click("css:[data-ctx-slug='acme-crm-wt-codex-1'] .se-item")],
     ["pytanie o zamknięcie", click("css:button[aria-label^='Zamknij i zakończ']", { nth: 1 })],
     ["zamknięta", pass(9000)],
   ]),
   path("przejście po projektach", "sesje", `/sessions${N}`, [
-    ["desk_2.0", click("desk_2.0 · main · Claude Code #2")],
-    ["shop-frontend", click("shop-frontend · main · shell #2")],
+    ["desk_2.0", click("css:[data-ctx-slug='desk_2.0-claude-1'] .se-item")],
+    ["shop-frontend", click("css:[data-ctx-slug='shop-frontend-shell-1'] .se-item")],
     ["siatka", click("Wróć do siatki")],
   ]),
   path("zwijanie drzewa", "sesje", `/sessions${N}`, [

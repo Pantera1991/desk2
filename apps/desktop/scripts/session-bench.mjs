@@ -82,7 +82,7 @@ function count() {
   };
 }
 
-/** Ten sessions; the first two have long chats, the third works all the time. */
+/** Ten sessions; the first two have long chats, the third works all the time, the last one waits for the owner. */
 async function seed(turns) {
   const { api } = window.__desk;
   const boot = await api.bootstrap();
@@ -90,7 +90,7 @@ async function seed(turns) {
   const sessions = Array.from({ length: 10 }, (_, i) => ({ slug: `bench-${i}`, path: project, agent: "claude", instance: i, view: "chat" }));
   boot.layout = { ...boot.layout, promptCacheTimer: true, slept: [], hiddenSessionSlugs: [], titles: {}, autostart: [] };
   boot.sessions = sessions;
-  boot.states = sessions.map((s) => ({ slug: s.slug, state: "idle", ts: Math.floor(Date.now() / 1000), cacheExpiresMs: Date.now() + 8 * 60_000 }));
+  boot.states = sessions.map((s, i) => ({ slug: s.slug, state: i === 9 ? "waiting" : "idle", ts: Math.floor(Date.now() / 1000), cacheExpiresMs: Date.now() + 8 * 60_000 }));
   window.__desk.answer({ bootstrap: boot, listSessions: sessions });
   const ready = window.__desk.start({ chats: false });
   await ready;

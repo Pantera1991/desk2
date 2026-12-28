@@ -16,6 +16,16 @@ const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
 
+/** Many sessions with long names; five of them wait, one in a folded project, one under the session that gave it work. */
+const ROOT = "/Users/adam/Documents/projects";
+const NAMES = ["Filtr zamówień pamięta wybór razem z sortowaniem i numerem strony", "Import cennika", "Przeniesienie płatności na nową wersję biblioteki bez przerwy w sprzedaży", "Testy koszyka", "Bardzodługanazwabezżadnejspacjiktóramusisięgdzieśuciąć", "Faktury PDF", "Nowy ekran logowania", "Porządki w stylach"];
+const MANY = Array.from({ length: 24 }, (_, i) => ({
+  slug: `many-${i}`, path: `${ROOT}/${["acme-crm", "desk_2.0", "shop-frontend"][Math.floor(i / 8)]}`, agent: ["claude", "codex", "claude", "opencode"][i % 4], instance: i, view: "term", title: NAMES[i % 8],
+  ...(i > 0 && i < 4 && { parent: `many-${i - 1}` }),
+}));
+const WAITING = { "many-2": ["Który cennik ma być domyślny?", 1500], "many-4": ["Zezwolić na polecenie: pnpm migrate:staging", 660], "many-9": [null, 240], "many-13": ["Usunąć nieużywane pliki?", 90], "many-17": ["Czy opublikować wersję testową?", 7300] };
+const manyStates = MANY.map((s, i) => ({ slug: s.slug, state: WAITING[s.slug] ? "waiting" : i % 3 ? "idle" : "working", message: WAITING[s.slug]?.[0] ?? null, ago: WAITING[s.slug]?.[1] ?? 60 * (i + 1) }));
+
 export const SCREENS = [
   { id: "start", screen: "start", tall: true, at: `/${QUIET}`, states: one("główny") },
   { id: "start: czekają pytania", screen: "start", tall: true, at: "/?notices=all", states: one("główny") },
@@ -26,6 +36,14 @@ export const SCREENS = [
   { id: "sesje", screen: "sesje", at: `/sessions${QUIET}`, weight: 3, states: [{ name: "terminal albo czat" }, { name: "siatka", steps: [click("Wróć do siatki")] }] },
   { id: "sesje: czat", screen: "sesje", at: `/sessions${QUIET}&view=chat`, states: one("główny") },
   { id: "sesje: karty powiadomień", screen: "sesje", at: "/sessions?notices=all", states: one("główny") },
+  { id: "sesje: dużo sesji", screen: "sesje", at: `/sessions${QUIET}`, weight: 4, chain: true, setup: { boot: { sessions: MANY, states: manyStates, layout: { slept: [], hiddenSessionSlugs: [], titles: {} } } }, states: [
+    { name: "pięć czeka" },
+    { name: "wszyscy, którzy czekają", steps: [click("css:.kw-rest")] },
+    { name: "projekt zwinięty", steps: [click("css:.se-project", { nth: 2 })] },
+    { name: "otwarta sesja z listy", steps: [click("css:.kw-waiting .kw-row")] },
+    { name: "lista ukryta", steps: [click("Ukryj drzewo pracy")] },
+    { name: "lista znowu widoczna", steps: [click("css:.se-open-tree")] },
+  ] },
   empty("sesje: bez sesji", "sesje", "/sessions", NO_SESSIONS, { tall: false }),
 
   { id: "rozmowa", screen: "rozmowa", at: `/rozmowa${QUIET}`, weight: 2, states: [
