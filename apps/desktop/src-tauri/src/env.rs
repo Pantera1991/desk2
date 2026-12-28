@@ -117,10 +117,18 @@ pub fn claude_bin() -> &'static str {
 /// UTF-8 locale is set.
 pub fn init() {
     let inherited = inherited_session_vars(std::env::vars().map(|(k, _)| k));
+    let desk_zdot = std::env::var("ZDOTDIR").ok().is_some_and(|v| v.ends_with("/queue-zdotdir"));
+    let orig_zdot = std::env::var(crate::heavy::shims::ORIG_ZDOTDIR_ENV).ok().filter(|v| !v.is_empty());
     // SAFETY: called once at startup before any other thread is spawned.
     unsafe {
         for k in inherited {
             std::env::remove_var(k);
+        }
+        if desk_zdot {
+            match orig_zdot {
+                Some(orig) => std::env::set_var("ZDOTDIR", orig),
+                None => std::env::remove_var("ZDOTDIR"),
+            }
         }
     }
     if cfg!(windows) {
@@ -164,10 +172,18 @@ pub fn init() {
 /// terminal/Claude session can never receive `SIGTTIN` (`zsh: suspended (tty input)`).
 pub fn init_cli() {
     let inherited = inherited_session_vars(std::env::vars().map(|(k, _)| k));
+    let desk_zdot = std::env::var("ZDOTDIR").ok().is_some_and(|v| v.ends_with("/queue-zdotdir"));
+    let orig_zdot = std::env::var(crate::heavy::shims::ORIG_ZDOTDIR_ENV).ok().filter(|v| !v.is_empty());
     // SAFETY: called once at startup before any other thread is spawned.
     unsafe {
         for k in inherited {
             std::env::remove_var(k);
+        }
+        if desk_zdot {
+            match orig_zdot {
+                Some(orig) => std::env::set_var("ZDOTDIR", orig),
+                None => std::env::remove_var("ZDOTDIR"),
+            }
         }
     }
     let h = home();
@@ -240,7 +256,11 @@ pub fn inherited_session_vars(names: impl Iterator<Item = String>) -> Vec<String
                 || k == "AI_AGENT";
             let from_script = k.starts_with("npm_")
                 || matches!(k.as_str(), "PNPM_SCRIPT_SRC_DIR" | "NODE_PATH" | "INIT_CWD");
-            (claude && from_claude) || (script && from_script) || k == "COREPACK_ROOT"
+            let from_queue = matches!(
+                k.as_str(),
+                "DESK_QUEUE_BIN" | "DESK_QUEUE_ZDOTDIR" | "DESK_ORIG_ZDOTDIR" | "DESK_QUEUE_IN" | "DESK_BOT_OWNER"
+            );
+            (claude && from_claude) || (script && from_script) || k == "COREPACK_ROOT" || from_queue
         })
         .collect()
 }

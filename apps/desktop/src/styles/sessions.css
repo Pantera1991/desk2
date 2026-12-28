@@ -37,8 +37,10 @@
 .se .se-hosts+.se-hosts{margin-top:12px}
 .se .se-project{height:30px;font-weight:600;font-size:13px;gap:6px;padding:0 var(--space-1\.5)}
 .se .se-empty-project{display:flex;align-items:center;gap:var(--space-1);margin-left:var(--space-5)}
-.se .se-remove-project{opacity:0}
+.se .se-remove-project{opacity:0;position:relative}
 .se .se-empty-project:hover .se-remove-project,.se .se-empty-project:focus-within .se-remove-project{opacity:1}
+/* Render the remove hint as part of the button so removing the row dismisses it immediately on WebKit. */
+.se .se-remove-project[data-tip]:hover::after,.se .se-remove-project[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 4px);z-index:20;width:max-content;max-width:210px;white-space:normal;text-align:left;padding:4px 8px;border-radius:var(--radius-md);background:var(--elevated);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-lg);color:var(--fg);font:11px/15px var(--font-sans);pointer-events:none}
 .se .se-proj{margin:var(--space-1) 0 0 var(--space-2);gap:0}
 .se .se-work{padding:var(--space-1) var(--space-2);gap:6px;color:var(--fg-muted);font:11px/15px var(--font-mono)}
 .se .se-work .badge{padding:0;border:0;background:none;color:var(--fg-muted);font:10px/15px var(--font-sans)}
@@ -327,6 +329,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se button.switch[aria-checked=true]::after{background:var(--accent);box-shadow:none}
 .se .se-confirm button.btn-primary{color:var(--rose);background:var(--diff-remove-bg);border:1px solid var(--rose)}
 .se .se-toast{position:absolute;z-index:75;right:16px;bottom:30px;max-width:90%;padding:var(--space-2) var(--space-3);overflow-wrap:anywhere;box-shadow:var(--shadow-window);display:flex}
+/* Leave the bottom-right chat composer buttons uncovered while a chat tile is visible. */
+.se:has(.dc-talk) .se-toast{bottom:auto;top:var(--space-8);right:50%;transform:translateX(50%);max-width:min(560px,calc(100% - 32px))}
 .lens-host{position:relative;height:100%;width:100%;min-height:0}
 .lens-panel{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--terminal-bg,var(--background));color:var(--terminal-fg,var(--fg));overflow:hidden}
 .lens-bar{background:var(--elevated);color:var(--fg);display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--hairline);flex:none}
@@ -369,7 +373,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
-  .se .se-open-tree,.se .se-bar .se-open-tree[data-hidden="true"]{display:flex}
+  .se .se-open-tree,.se :is(.se-bar,.rj) .se-open-tree[data-hidden="true"]{display:flex}
 }
 @container deskBoard (max-width:765px){
   .se .lanes{flex-direction:column}

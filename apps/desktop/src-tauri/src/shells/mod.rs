@@ -167,6 +167,13 @@ fn spared(args: &[String]) -> bool {
     args.first().is_some_and(|first| matches!(base(first).trim_start_matches('-').split(':').next(), Some("tmux" | "desk" | "desk2" | "Desk 2")))
 }
 
+/// Runs for as long as its agent does, or waits with it, and is no work of it:
+/// the watcher of files that Claude keeps for git, and the hook that holds a heavy command in the queue
+/// (the row of the session already says that it waits).
+fn helper(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "fsmonitor--daemon") || (is_shell(args) && args.get(1).is_some_and(|script| base(script) == "desk-queue.sh"))
+}
+
 fn is_shell(args: &[String]) -> bool {
     args.first().is_some_and(|first| matches!(base(first).trim_start_matches('-'), "sh" | "bash" | "zsh" | "dash" | "fish"))
 }
@@ -426,6 +433,7 @@ impl State {
                 if let Some(host) = self.hosts.get(&top.parent) {
                     if group.known && host.told { continue; }
                     if !group.known {
+                        if read.args(top.id.pid).is_some_and(|args| helper(&args)) { continue; }
                         // It talks with the agent through its input: a server of tools, a part of the agent.
                         if read.fed(top.id.pid) && !read.args(top.id.pid).is_some_and(|args| is_shell(&args)) { continue; }
                         wait = ODD;
@@ -467,7 +475,7 @@ impl State {
             if now.saturating_sub(p.id.start) < ODD { continue; }
             let of_group = self.hosts.values().find(|host| host.group == p.group).map(|host| (host.owner.clone(), None));
             let guess = of_group.or_else(|| self.guesses.entry(p.id).or_insert_with(|| {
-                if read.args(pid).is_none_or(|args| spared(&args)) { return None; }
+                if read.args(pid).is_none_or(|args| spared(&args) || helper(&args)) { return None; }
                 let folder = read.folder(pid);
                 let terminal = read.session(pid).and_then(|session| sessions.get(&session)).map(ToString::to_string);
                 match terminal.or_else(|| read.mark(pid)) {
@@ -710,7 +718,7 @@ impl State {
         if let Some(token) = run_token.filter(|t| !t.is_empty()) {
             for p in table {
                 let pid = p.id.pid;
-                if candidates.contains_key(&pid) || is_protected(p) { continue; }
+                if is_protected(p) { continue; }
                 if !kill_root && p.parent != 1 && !self.groups.get(&p.group).is_some_and(|g| g.owner == owner && g.known) {
                     continue;
                 }

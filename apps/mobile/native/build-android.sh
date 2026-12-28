@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds Rust static archives consumed by the Android CMake JNI bridge.
 set -euo pipefail
+# A release never uses the incremental cache that a worktree may have turned on.
+export CARGO_INCREMENTAL=0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE/desk-iroh"
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to NDK 27.1.12297006}"

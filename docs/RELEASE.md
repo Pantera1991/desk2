@@ -4,6 +4,8 @@
 
 Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właściciela. Desk sam sprawdza, czy jest nowa wersja, i pokazuje dymek (decyzja właściciela z 23.12.2026), ale nigdy nie podmienia się sam w trakcie pracy.
 
+Na zwykłych commitach i PR-ach `.github/workflows/ci.yml` uruchamia tylko zadania zależne od zmienionych plików (z paczkami zależnymi), z Rustem równolegle do testów JS na Linuksie i Windowsie. Push commita wydania na `main` (podniesiona wersja w manifestach) oraz ręczne uruchomienie CI (`workflow_dispatch`) zawsze uruchamiają pełny zestaw sprawdzeń na Linuksie, Windowsie i macOS oraz budowanie APK Androida, spięte końcowym zadaniem `Check`.
+
 ## Jak wydać wersję
 
 1. Podnieś wersję w **wszystkich 6 plikach** (SemVer 2.0.0, np. `2.0.0-alpha.2` lub `2.0.0`) i dopisz sekcję tej wersji w `CHANGELOG.md`:

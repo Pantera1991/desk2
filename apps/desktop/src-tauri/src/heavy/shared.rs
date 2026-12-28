@@ -34,8 +34,13 @@ const CLONE_TIMEOUT: Duration = Duration::from_secs(30);
 const USAGE_TTL: Duration = Duration::from_secs(30);
 const STORE_SUBDIR: &str = "shared-targets";
 const EXTERNAL_SUBDIR: &str = ".desk-shared-targets";
+/// Hidden folder beside `.desk-shared-targets` / `shared-targets` holding per-worktree Rust build targets
+/// (`<key>.noindex`), skipped by macOS Spotlight without changing worktree paths.
+const WORKTREE_TARGETS_SUBDIR: &str = ".desk-targets";
 const META_FILE: &str = "meta.json";
 const MAX_SCAN_DEPTH: usize = 3;
+#[cfg(unix)]
+const GIT_EXCLUDE_COMMENT: &str = "# Desk: Spotlight-excluded Rust target symlink";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +77,13 @@ struct TemplateMeta {
     used_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorktreeTargetMeta {
+    worktree: String,
+    rel: String,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct DailyStats {
@@ -80,7 +92,10 @@ struct DailyStats {
 }
 
 struct Hub {
+    /// APFS CoW template cloning enabled (Smooth work on + sharedBuild on + macOS).
     enabled: bool,
+    /// Spotlight-excluded hidden target symlinks enabled (Smooth work on + macOS).
+    spotlight_targets: bool,
     limit_gb: u32,
     support_dir: Option<PathBuf>,
     stats: DailyStats,
@@ -92,6 +107,7 @@ impl Default for Hub {
     fn default() -> Self {
         Self {
             enabled: false,
+            spotlight_targets: false,
             limit_gb: DEFAULT_LIMIT_GB,
             support_dir: None,
             stats: DailyStats::default(),
@@ -137,22 +153,24 @@ fn save_stats(support: &Path, stats: &DailyStats) {
 }
 
 /// Initializes the shared-compilation hub at Desk start.
-pub fn init(support_dir: &Path, enabled: bool, limit_gb: u32) {
+pub fn init(support_dir: &Path, spotlight_targets: bool, enabled: bool, limit_gb: u32) {
     let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
     g.support_dir = Some(support_dir.to_path_buf());
-    g.enabled = SUPPORTED && enabled;
+    g.spotlight_targets = SUPPORTED && spotlight_targets;
+    g.enabled = SUPPORTED && spotlight_targets && enabled;
     g.limit_gb = normalize_limit(limit_gb);
     g.stats = load_stats(support_dir);
     g.usage = None;
 }
 
 /// Updates settings when Options or standby changes.
-pub fn configure(enabled: bool, limit_gb: u32) {
+pub fn configure(spotlight_targets: bool, enabled: bool, limit_gb: u32) {
     let limit_gb = normalize_limit(limit_gb);
     let prune_stores = {
         let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
         let lowered = limit_gb < g.limit_gb;
-        g.enabled = SUPPORTED && enabled;
+        g.spotlight_targets = SUPPORTED && spotlight_targets;
+        g.enabled = SUPPORTED && spotlight_targets && enabled;
         g.limit_gb = limit_gb;
         (lowered && g.support_dir.is_some()).then(|| stores_for(g.support_dir.as_deref()))
     };
@@ -198,6 +216,16 @@ fn stores_for(support: Option<&Path>) -> Vec<PathBuf> {
         out.push(dir.join(STORE_SUBDIR));
     }
     out
+}
+
+/// Hidden worktree-target directory sibling to `store` (e.g. `<mount>/.desk-targets` beside `.desk-shared-targets`,
+/// or `<support>/.desk-targets` beside `shared-targets`).
+fn target_dir_for_store(store: &Path) -> Option<PathBuf> {
+    Some(store.parent()?.join(WORKTREE_TARGETS_SUBDIR))
+}
+
+fn target_dirs_for(support: Option<&Path>) -> Vec<PathBuf> {
+    stores_for(support).into_iter().filter_map(|s| target_dir_for_store(&s)).collect()
 }
 
 /// Store directory on the same volume as `dst_parent`, if any.
@@ -251,6 +279,9 @@ pub fn view(enabled: bool, limit_gb: u32) -> SharedView {
                 let (b, c) = store_usage(store);
                 bytes = bytes.saturating_add(b);
                 count = count.saturating_add(c);
+                if let Some(tdir) = target_dir_for_store(store) {
+                    bytes = bytes.saturating_add(worktree_targets_usage(&tdir));
+                }
             }
             if let Ok(mut g) = hub().lock() {
                 g.usage = Some((Instant::now(), bytes, count));
@@ -267,14 +298,19 @@ pub fn view(enabled: bool, limit_gb: u32) -> SharedView {
     }
 }
 
-/// Clears Desk's template stores (never touches project or worktree `target/` folders). Returns freed bytes.
+/// Clears Desk's template stores and orphaned hidden worktree target folders (never touches active project or
+/// worktree targets). Returns freed bytes.
 pub fn clear() -> u64 {
     let support = hub().lock().unwrap_or_else(|e| e.into_inner()).support_dir.clone();
     let stores = stores_for(support.as_deref());
-    let freed: u64 = stores.iter().map(|s| clear_store(s)).sum();
-    if let Ok(mut g) = hub().lock() {
-        g.usage = Some((Instant::now(), 0, 0));
+    let mut freed = 0u64;
+    for s in &stores {
+        freed = freed.saturating_add(clear_store(s));
+        if let Some(tdir) = target_dir_for_store(s) {
+            freed = freed.saturating_add(prune_orphaned_worktree_targets(&tdir));
+        }
     }
+    invalidate_usage();
     freed
 }
 
@@ -287,22 +323,24 @@ fn clear_store(store: &Path) -> u64 {
     before
 }
 
-/// Seeds Rust `target/` folders in a freshly created worktree using APFS CoW from compatible clean sources.
+/// Seeds Rust `target/` folders in a freshly created worktree using APFS CoW from compatible clean sources,
+/// and places each worktree's `target` in a hidden `.noindex` folder beside Desk's target store so macOS Spotlight
+/// skips indexing builds without changing worktree paths.
 /// Never fails worktree creation: any incompatibility or busy source simply falls back to a normal build.
 pub fn seed_worktree(project: &Path, worktree: &Path) {
     if !SUPPORTED {
         return;
     }
-    let (enabled, limit_gb, support) = {
+    let (spotlight, enabled, limit_gb, support) = {
         let g = hub().lock().unwrap_or_else(|e| e.into_inner());
-        (g.enabled, g.limit_gb, g.support_dir.clone())
+        (g.spotlight_targets, g.enabled, g.limit_gb, g.support_dir.clone())
     };
-    if !enabled || support.is_none() {
+    if (!spotlight && !enabled) || support.is_none() {
         return;
     }
     let stores = stores_for(support.as_deref());
-    let peers = peer_worktrees(project, worktree);
-    let cloned = seed_worktree_with(project, worktree, &peers, &stores, limit_gb, MIN_FREE_BYTES);
+    let peers = if enabled { peer_worktrees(project, worktree) } else { Vec::new() };
+    let cloned = seed_worktree_with_mode(project, worktree, &peers, &stores, limit_gb, MIN_FREE_BYTES, enabled, spotlight);
     if cloned > 0 {
         for _ in 0..cloned {
             record_reuse();
@@ -311,27 +349,30 @@ pub fn seed_worktree(project: &Path, worktree: &Path) {
     }
 }
 
-/// Before the first Cargo build/test in a worktree (e.g. one created outside Desk), seeds its `target/` if missing.
+/// Before the first Cargo build/test in a worktree (e.g. one created outside Desk, or after `cargo clean`),
+/// prepares its Spotlight-excluded `target` symlink and seeds it via APFS CoW if missing.
 pub fn seed_for_dir(cwd: &Path) {
     if !SUPPORTED {
         return;
     }
-    let (enabled, limit_gb, support) = {
+    let (spotlight, enabled, limit_gb, support) = {
         let g = hub().lock().unwrap_or_else(|e| e.into_inner());
-        (g.enabled, g.limit_gb, g.support_dir.clone())
+        (g.spotlight_targets, g.enabled, g.limit_gb, g.support_dir.clone())
     };
-    if !enabled || support.is_none() {
+    if (!spotlight && !enabled) || support.is_none() {
         return;
     }
     let stores = stores_for(support.as_deref());
     if let Some((crate_dir, worktree_root)) = find_crate_and_worktree(cwd) {
-        if crate_dir.join("target").exists() {
+        if crate_dir.join("target").symlink_metadata().is_ok() {
             return;
         }
         let Some(project) = main_worktree(&worktree_root) else { return };
         let Ok(rel) = crate_dir.strip_prefix(&worktree_root) else { return };
-        let peers = peer_worktrees(&project, &worktree_root);
-        if seed_one_crate(&project, &worktree_root, rel, &peers, &stores, limit_gb, MIN_FREE_BYTES) {
+        // Only link/seed in secondary worktrees, never rewrite the main repo's own `target/`.
+        let is_worktree = project.canonicalize().ok() != worktree_root.canonicalize().ok();
+        let peers = if enabled { peer_worktrees(&project, &worktree_root) } else { Vec::new() };
+        if seed_one_crate_with_mode(&project, &worktree_root, rel, &peers, &stores, limit_gb, MIN_FREE_BYTES, enabled, spotlight && is_worktree) {
             record_reuse();
             invalidate_usage();
         }
@@ -345,14 +386,93 @@ pub fn seed_for_dir(cwd: &Path) {
         return;
     }
     let Some(project) = main_worktree(&worktree_root) else { return };
-    let peers = peer_worktrees(&project, &worktree_root);
-    let cloned = seed_worktree_with(&project, &worktree_root, &peers, &stores, limit_gb, MIN_FREE_BYTES);
+    let is_worktree = project.canonicalize().ok() != worktree_root.canonicalize().ok();
+    let peers = if enabled { peer_worktrees(&project, &worktree_root) } else { Vec::new() };
+    let cloned = seed_worktree_with_mode(&project, &worktree_root, &peers, &stores, limit_gb, MIN_FREE_BYTES, enabled, spotlight && is_worktree);
     if cloned > 0 {
         for _ in 0..cloned {
             record_reuse();
         }
         invalidate_usage();
     }
+}
+
+/// Removes Desk's hidden Spotlight-excluded build folders (`.desk-targets/<key>.noindex`) belonging to `worktree`.
+/// Called after a session closes / worktree is removed (pass the canonical path captured before deletion).
+pub fn remove_worktree_targets(worktree: &Path) {
+    let support = hub().lock().unwrap_or_else(|e| e.into_inner()).support_dir.clone();
+    let dirs = target_dirs_for(support.as_deref());
+    let mut removed = false;
+    for dir in dirs {
+        if remove_worktree_targets_in(&dir, worktree) > 0 {
+            removed = true;
+        }
+    }
+    if removed {
+        invalidate_usage();
+    }
+}
+
+fn remove_worktree_targets_in(targets_dir: &Path, worktree: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(targets_dir) else { return 0 };
+    let raw = worktree.to_string_lossy().into_owned();
+    let canon = worktree.canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(key) = name.strip_suffix(".meta.json") else { continue };
+        let Ok(meta) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<WorktreeTargetMeta>(&t).ok()).ok_or(()) else {
+            continue;
+        };
+        if meta.worktree == raw || canon.as_deref() == Some(meta.worktree.as_str()) {
+            let noindex = targets_dir.join(format!("{key}.noindex"));
+            freed = freed.saturating_add(dir_size(&noindex));
+            let _ = std::fs::remove_dir_all(&noindex);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    freed
+}
+
+fn prune_orphaned_worktree_targets(targets_dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(targets_dir) else { return 0 };
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(key) = name.strip_suffix(".meta.json") else { continue };
+        let Ok(meta) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<WorktreeTargetMeta>(&t).ok()).ok_or(()) else {
+            continue;
+        };
+        let wt = Path::new(&meta.worktree);
+        if wt.exists() {
+            continue;
+        }
+        // Only delete if the worktree's volume is actually mounted (same volume as `targets_dir`).
+        let Some(anc) = existing_ancestor(wt) else { continue };
+        if !same_volume(&anc, targets_dir) {
+            continue;
+        }
+        let noindex = targets_dir.join(format!("{key}.noindex"));
+        freed = freed.saturating_add(dir_size(&noindex));
+        let _ = std::fs::remove_dir_all(&noindex);
+        let _ = std::fs::remove_file(&path);
+    }
+    freed
+}
+
+fn worktree_targets_usage(targets_dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(targets_dir) else { return 0 };
+    let mut bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_noindex = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".noindex"));
+        if is_noindex && path.is_dir() {
+            bytes = bytes.saturating_add(dir_size(&path));
+        }
+    }
+    bytes
 }
 
 /// Before Desk removes a worktree, remembers its clean built `target/` folders as CoW templates on the same volume.
@@ -389,6 +509,7 @@ pub fn remember_worktree(project: &Path, worktree: &Path) {
 }
 
 /// Core seeding logic, testable with explicit peer worktrees and store paths.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn seed_worktree_with(
     project: &Path,
     worktree: &Path,
@@ -397,16 +518,173 @@ fn seed_worktree_with(
     limit_gb: u32,
     min_free: u64,
 ) -> u32 {
+    seed_worktree_with_mode(project, worktree, peers, stores, limit_gb, min_free, true, SUPPORTED)
+}
+
+fn seed_worktree_with_mode(
+    project: &Path,
+    worktree: &Path,
+    peers: &[PathBuf],
+    stores: &[PathBuf],
+    limit_gb: u32,
+    min_free: u64,
+    clone_enabled: bool,
+    spotlight_link: bool,
+) -> u32 {
     let mut count = 0;
     for rel in rust_roots(worktree) {
-        if seed_one_crate(project, worktree, &rel, peers, stores, limit_gb, min_free) {
+        if seed_one_crate_with_mode(project, worktree, &rel, peers, stores, limit_gb, min_free, clone_enabled, spotlight_link) {
             count += 1;
         }
     }
     count
 }
 
-fn seed_one_crate(
+/// Returns `true` when the user or project explicitly configured a custom Cargo target directory
+/// via `CARGO_TARGET_DIR` or `[build] target-dir` in a `.cargo/config(.toml)` file.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn has_custom_target_dir(crate_dir: &Path, worktree_root: &Path) -> bool {
+    let env_target = std::env::var_os("CARGO_TARGET_DIR");
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::env::home().join(".cargo"));
+    has_custom_target_dir_with(crate_dir, worktree_root, env_target.as_deref(), &cargo_home)
+}
+
+fn has_custom_target_dir_with(
+    crate_dir: &Path,
+    worktree_root: &Path,
+    env_target_dir: Option<&std::ffi::OsStr>,
+    cargo_home: &Path,
+) -> bool {
+    if env_target_dir.is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    let cargo_config_sets_target_dir = |dir: &Path| -> bool {
+        for name in [".cargo/config.toml", ".cargo/config"] {
+            let path = dir.join(name);
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { continue };
+            if doc.get("build").and_then(|b| b.get("target-dir")).is_some() {
+                return true;
+            }
+        }
+        false
+    };
+    let mut cur = Some(crate_dir);
+    while let Some(dir) = cur {
+        if cargo_config_sets_target_dir(dir) {
+            return true;
+        }
+        if dir == worktree_root {
+            break;
+        }
+        cur = dir.parent();
+    }
+    for name in ["config.toml", "config"] {
+        let path = cargo_home.join(name);
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { continue };
+        if doc.get("build").and_then(|b| b.get("target-dir")).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns the hidden `<targets_dir>/<key>.noindex` path if `path` is Desk's own Spotlight-excluded target symlink.
+fn is_desk_noindex_link(path: &Path) -> Option<PathBuf> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_symlink() {
+        return None;
+    }
+    let dest = std::fs::read_link(path).ok()?;
+    let resolved = if dest.is_absolute() { dest } else { path.parent()?.join(dest) };
+    let is_ours = resolved.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".noindex"))
+        && resolved.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some(WORKTREE_TARGETS_SUBDIR);
+    is_ours.then_some(resolved)
+}
+
+/// Resolves a normal `target/` directory or Desk's own `.desk-targets/<key>.noindex` symlink to its real directory.
+/// Foreign symlinks created by the user return `None` and are never disturbed.
+fn resolve_target_dir(path: &Path) -> Option<PathBuf> {
+    if let Some(dest) = is_desk_noindex_link(path) {
+        return dest.is_dir().then_some(dest);
+    }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    (meta.is_dir() && !meta.file_type().is_symlink()).then(|| path.to_path_buf())
+}
+
+fn worktree_target_paths(targets_dir: &Path, worktree: &Path, rel: &Path) -> (PathBuf, PathBuf, WorktreeTargetMeta) {
+    let canon = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
+    let wt_str = canon.to_string_lossy().into_owned();
+    let rel_str = rel.to_string_lossy().into_owned();
+    let key = short_sha(&format!("{wt_str}\0{rel_str}"));
+    (
+        targets_dir.join(format!("{key}.noindex")),
+        targets_dir.join(format!("{key}.meta.json")),
+        WorktreeTargetMeta { worktree: wt_str, rel: rel_str },
+    )
+}
+
+/// Ensures git ignores Desk's `target` symlink when `.gitignore` only lists `target/` (trailing slash does not match
+/// symlinks in git). Writes only to `<git-common-dir>/info/exclude`, never touching tracked `.gitignore` files.
+#[cfg(unix)]
+fn ensure_git_excludes_target_symlink(worktree: &Path, rel: &Path) {
+    let rel_target = if rel.as_os_str().is_empty() {
+        "target".to_string()
+    } else {
+        format!("{}/target", rel.to_string_lossy().replace('\\', "/").trim_matches('/'))
+    };
+    if crate::orchestrator::git(worktree, &["check-ignore", "-q", "--", &rel_target]).is_ok() {
+        return;
+    }
+    let Ok(common) = crate::orchestrator::git(worktree, &["rev-parse", "--git-common-dir"]) else { return };
+    let common = common.trim();
+    if common.is_empty() {
+        return;
+    }
+    let exclude_path = worktree.join(common).join("info").join("exclude");
+    if let Some(parent) = exclude_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let pattern = format!("/{rel_target}");
+    let existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    if existing.lines().any(|l| l.trim() == pattern) {
+        return;
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.contains(GIT_EXCLUDE_COMMENT) {
+        updated.push_str(GIT_EXCLUDE_COMMENT);
+        updated.push('\n');
+    }
+    updated.push_str(&pattern);
+    updated.push('\n');
+    let _ = std::fs::write(&exclude_path, updated);
+}
+
+#[cfg(unix)]
+fn link_target_dir(hidden_dir: &Path, dst_target: &Path, worktree: &Path, rel: &Path) -> bool {
+    if dst_target.symlink_metadata().is_ok() {
+        return false;
+    }
+    if std::os::unix::fs::symlink(hidden_dir, dst_target).is_err() {
+        return false;
+    }
+    ensure_git_excludes_target_symlink(worktree, rel);
+    true
+}
+
+#[cfg(not(unix))]
+fn link_target_dir(_hidden_dir: &Path, _dst_target: &Path, _worktree: &Path, _rel: &Path) -> bool {
+    false
+}
+
+fn seed_one_crate_with_mode(
     project: &Path,
     worktree: &Path,
     rel: &Path,
@@ -414,16 +692,63 @@ fn seed_one_crate(
     stores: &[PathBuf],
     limit_gb: u32,
     min_free: u64,
+    clone_enabled: bool,
+    spotlight_link: bool,
 ) -> bool {
     let dst_crate = worktree.join(rel);
     let dst_target = dst_crate.join("target");
-    if dst_target.exists() || !is_apfs(&dst_crate) {
+    let custom_target = if cfg!(test) {
+        has_custom_target_dir_with(&dst_crate, worktree, None, Path::new(""))
+    } else {
+        has_custom_target_dir(&dst_crate, worktree)
+    };
+    if dst_target.symlink_metadata().is_ok() || custom_target {
         return false;
     }
+    let store = store_on_volume(&dst_crate, stores);
+    let hidden_slot = if spotlight_link {
+        store
+            .as_deref()
+            .and_then(target_dir_for_store)
+            .filter(|tdir| existing_ancestor(tdir).is_some_and(|anc| same_volume(&anc, &dst_crate)))
+            .map(|tdir| {
+                let (noindex, meta_path, meta) = worktree_target_paths(&tdir, worktree, rel);
+                (tdir, noindex, meta_path, meta)
+            })
+    } else {
+        None
+    };
+
+    let finish_slot = |cloned_into_hidden: bool| -> bool {
+        let Some((tdir, noindex, meta_path, meta)) = &hidden_slot else {
+            return cloned_into_hidden;
+        };
+        if !cloned_into_hidden {
+            if std::fs::create_dir_all(tdir).is_err() || std::fs::create_dir_all(noindex).is_err() {
+                return false;
+            }
+        }
+        if let Ok(text) = serde_json::to_string(meta) {
+            let _ = std::fs::write(meta_path, text);
+        }
+        if !link_target_dir(noindex, &dst_target, worktree, rel) {
+            if !cloned_into_hidden {
+                let _ = std::fs::remove_dir_all(noindex);
+                let _ = std::fs::remove_file(meta_path);
+            }
+            return false;
+        }
+        cloned_into_hidden
+    };
+
+    if !clone_enabled || !is_apfs(&dst_crate) {
+        let _ = finish_slot(false);
+        return false;
+    }
+
     let lock = lock_hash(&dst_crate, worktree);
     let proj_key = project_key(project);
     let rel_str = rel.to_string_lossy().into_owned();
-    let store = store_on_volume(&dst_crate, stores);
 
     // Build prioritized candidate list:
     // 1. Exact Cargo.lock template in store on same volume
@@ -459,82 +784,114 @@ fn seed_one_crate(
         }
         let src_crate = root.join(rel);
         let src_target = src_crate.join("target");
-        if !looks_built(&src_target) || !same_volume(&src_target, &dst_crate) {
+        let Some(real_src) = resolve_target_dir(&src_target) else { continue };
+        if !looks_built(&real_src) || !same_volume(&real_src, &dst_crate) {
             continue;
         }
-        let mtime = dir_mtime(&src_target);
+        let mtime = dir_mtime(&real_src);
         let peer_lock = lock_hash(&src_crate, root);
         if !lock.is_empty() && peer_lock == lock {
-            exact_peers.push((mtime, src_target));
+            exact_peers.push((mtime, real_src));
         } else {
-            fallback_peers.push((mtime, src_target));
+            fallback_peers.push((mtime, real_src));
         }
     }
     exact_peers.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
     fallback_peers.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
 
+    // When Spotlight exclusion is active, clone directly into `<targets_dir>/<key>.noindex` and link `target` to it.
+    let clone_dest = if let Some((tdir, noindex, _, _)) = &hidden_slot {
+        if std::fs::create_dir_all(tdir).is_ok() {
+            // Reclaim a stale leftover dir for this exact (worktree, rel) if symlink was removed (e.g. `cargo clean`).
+            let _ = std::fs::remove_dir_all(noindex);
+            noindex.as_path()
+        } else {
+            dst_target.as_path()
+        }
+    } else {
+        dst_target.as_path()
+    };
+    let into_hidden = hidden_slot.as_ref().is_some_and(|(_, noindex, _, _)| clone_dest == noindex.as_path());
+
     // Try exact store templates first.
     for (_, tmpl_dir, src_target) in &exact_store {
-        if clone_target(src_target, &dst_target, min_free) == CloneOutcome::Cloned {
+        if clone_target(src_target, clone_dest, min_free) == CloneOutcome::Cloned {
             touch_template(tmpl_dir);
+            if into_hidden {
+                return finish_slot(true);
+            }
             return true;
         }
     }
     // Try exact peer targets; if one succeeds, also snapshot it into the store so future worktrees keep it.
     for (_, src_target) in &exact_peers {
-        if clone_target(src_target, &dst_target, min_free) == CloneOutcome::Cloned {
+        if clone_target(src_target, clone_dest, min_free) == CloneOutcome::Cloned {
             if let Some(s) = &store {
-                if save_template(s, project, rel, &lock, &dst_target, min_free) {
+                if save_template(s, project, rel, &lock, clone_dest, min_free) {
                     prune_store(s, limit_gb);
                 }
+            }
+            if into_hidden {
+                return finish_slot(true);
             }
             return true;
         }
     }
     // Fallback: store templates with an older Cargo.lock (Cargo will rebuild only changed deps).
     for (_, tmpl_dir, src_target) in &fallback_store {
-        if clone_target(src_target, &dst_target, min_free) == CloneOutcome::Cloned {
+        if clone_target(src_target, clone_dest, min_free) == CloneOutcome::Cloned {
             touch_template(tmpl_dir);
+            if into_hidden {
+                return finish_slot(true);
+            }
             return true;
         }
     }
     // Fallback: peer targets with another Cargo.lock.
     for (_, src_target) in &fallback_peers {
-        if clone_target(src_target, &dst_target, min_free) == CloneOutcome::Cloned {
+        if clone_target(src_target, clone_dest, min_free) == CloneOutcome::Cloned {
+            if into_hidden {
+                return finish_slot(true);
+            }
             return true;
         }
     }
+    // No template/peer cloned, but still link an empty `.noindex` target dir so the first build skips Spotlight.
+    let _ = finish_slot(false);
     false
 }
 
 /// Clones `src_target` to `dst_target` using APFS Copy-on-Write (`cp -cRp`).
 pub fn clone_target(src_target: &Path, dst_target: &Path, min_free: u64) -> CloneOutcome {
-    if dst_target.exists() {
+    if dst_target.symlink_metadata().is_ok() {
         return CloneOutcome::Exists;
     }
-    if !looks_built(src_target) {
+    let Some(real_src) = resolve_target_dir(src_target) else {
+        return CloneOutcome::NotBuilt;
+    };
+    if !looks_built(&real_src) {
         return CloneOutcome::NotBuilt;
     }
     let Some(dst_parent) = dst_target.parent() else {
         return CloneOutcome::Failed("missing parent".into());
     };
-    if !is_apfs(src_target) || !is_apfs(dst_parent) {
+    if !is_apfs(&real_src) || !is_apfs(dst_parent) {
         return CloneOutcome::NotApfs;
     }
-    if !same_volume(src_target, dst_parent) {
+    if !same_volume(&real_src, dst_parent) {
         return CloneOutcome::DifferentVolume;
     }
     if !has_free_space(dst_parent, min_free) {
         return CloneOutcome::LowSpace;
     }
-    let Some(_lock) = TargetLock::try_shared(src_target) else {
+    let Some(_lock) = TargetLock::try_shared(&real_src) else {
         return CloneOutcome::Busy;
     };
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dst_parent.join(format!(".desk-target-clone.{}.{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut cmd = crate::background::command("/bin/cp");
-    cmd.args(["-cRp"]).arg(src_target).arg(&tmp);
+    cmd.args(["-cRp"]).arg(&real_src).arg(&tmp);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -631,10 +988,15 @@ fn store_usage(store: &Path) -> (u64, u32) {
     (bytes, count)
 }
 
-/// Removes least-recently-used templates while the store exceeds `limit_gb`.
+/// Removes orphaned hidden worktree targets and least-recently-used templates while combined Desk build storage
+/// (`templates + active worktree targets`) exceeds `limit_gb`. Active worktree targets are never deleted here.
 fn prune_store(store: &Path, limit_gb: u32) {
     let cap = u64::from(limit_gb) * 1_000_000_000;
-    prune_store_bytes(store, cap);
+    let targets_bytes = target_dir_for_store(store).map_or(0, |tdir| {
+        let _ = prune_orphaned_worktree_targets(&tdir);
+        worktree_targets_usage(&tdir)
+    });
+    prune_store_bytes(store, cap.saturating_sub(targets_bytes));
 }
 
 fn prune_store_bytes(store: &Path, cap_bytes: u64) {
@@ -726,13 +1088,10 @@ pub fn rust_roots(repo: &Path) -> Vec<PathBuf> {
 }
 
 fn looks_built(target: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(target) else { return false };
-    if !meta.is_dir() || meta.file_type().is_symlink() {
-        return false;
-    }
+    let Some(real) = resolve_target_dir(target) else { return false };
     // Since Rust 1.100 everything is in `build`, before that the compiled crates were in `deps`.
     ["debug/deps", "release/deps", "debug/build", "release/build"].iter().any(|sub| {
-        std::fs::read_dir(target.join(sub))
+        std::fs::read_dir(real.join(sub))
             .ok()
             .is_some_and(|mut it| it.next().is_some())
     })
@@ -1072,5 +1431,75 @@ mod tests {
         std::fs::remove_dir_all(&src).unwrap();
         build(&dst);
         assert!(dst.join("target/debug/demo").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_noindex_target_symlink_preserves_git_status_respects_custom_target_dir_counts_space_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("shared-targets");
+        let targets_dir = target_dir_for_store(&store).unwrap();
+        let repo = dir.path().join("shop");
+        let wt = dir.path().join("shop-worktrees/mcp/feat");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(wt.parent().unwrap()).unwrap();
+        fake_crate(&repo, "lock-1", false);
+        // Trailing slash in .gitignore does NOT match symlinks unless Desk adds /target to .git/info/exclude.
+        std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = crate::background::command("git")
+                .current_dir(cwd)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "init"]);
+        git(&repo, &["worktree", "add", "-q", "-b", "wf/mcp/feat", &wt.display().to_string()]);
+
+        // First build with no template yet still creates hidden `.desk-targets/<key>.noindex` + `target` symlink.
+        seed_worktree_with_mode(&repo, &wt, &[], &[store.clone()], DEFAULT_LIMIT_GB, 1, false, true);
+        let link = wt.join("target");
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        let hidden = is_desk_noindex_link(&link).expect("target must point into .desk-targets/*.noindex");
+        assert!(hidden.is_dir());
+        assert_eq!(git(&wt, &["status", "--porcelain", "--untracked-files=all"]).trim(), "");
+        // Writing build output through ./target lands inside the hidden .noindex dir and is counted in usage.
+        std::fs::create_dir_all(link.join("debug/deps")).unwrap();
+        std::fs::write(link.join("debug/deps/libdemo.rlib"), vec![b'a'; 4096]).unwrap();
+        assert!(looks_built(&link));
+        assert!(worktree_targets_usage(&targets_dir) >= 4096);
+
+        // Project with custom `[build] target-dir` (or CARGO_TARGET_DIR env) is left completely untouched.
+        assert!(has_custom_target_dir_with(&wt, &wt, Some(std::ffi::OsStr::new("/tmp/my-target")), dir.path()));
+        let custom_wt = dir.path().join("shop-worktrees/mcp/custom");
+        git(&repo, &["worktree", "add", "-q", "-b", "wf/mcp/custom", &custom_wt.display().to_string()]);
+        std::fs::create_dir_all(custom_wt.join(".cargo")).unwrap();
+        std::fs::write(custom_wt.join(".cargo/config.toml"), "[build]\ntarget-dir = \"my-target\"\n").unwrap();
+        assert!(has_custom_target_dir_with(&custom_wt, &custom_wt, None, dir.path()));
+        seed_worktree_with_mode(&repo, &custom_wt, &[], &[store.clone()], DEFAULT_LIMIT_GB, 1, false, true);
+        assert!(custom_wt.join("target").symlink_metadata().is_err());
+
+        // Removing the worktree + calling remove_worktree_targets_in removes the hidden build folder and frees space.
+        let wt_canon = wt.canonicalize().unwrap();
+        git(&repo, &["worktree", "remove", "--", &wt.display().to_string()]);
+        assert!(!wt.exists());
+        assert!(remove_worktree_targets_in(&targets_dir, &wt_canon) >= 4096);
+        assert!(!hidden.exists());
+        assert_eq!(worktree_targets_usage(&targets_dir), 0);
+
+        // Orphaned hidden target dir (worktree deleted externally) is cleaned up by prune_orphaned_worktree_targets.
+        let ghost_wt = dir.path().join("shop-worktrees/mcp/ghost");
+        git(&repo, &["worktree", "add", "-q", "-b", "wf/mcp/ghost", &ghost_wt.display().to_string()]);
+        seed_worktree_with_mode(&repo, &ghost_wt, &[], &[store], DEFAULT_LIMIT_GB, 1, false, true);
+        let ghost_hidden = is_desk_noindex_link(&ghost_wt.join("target")).unwrap();
+        std::fs::write(ghost_hidden.join("blob"), vec![b'z'; 1024]).unwrap();
+        git(&repo, &["worktree", "remove", "--", &ghost_wt.display().to_string()]);
+        assert!(prune_orphaned_worktree_targets(&targets_dir) >= 1024);
+        assert!(!ghost_hidden.exists());
     }
 }

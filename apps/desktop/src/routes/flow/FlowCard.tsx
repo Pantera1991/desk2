@@ -1,42 +1,20 @@
-import type { FlowDef, FlowRun, FlowView } from "@desk2/protocol";
+import { isSwarm, type FlowDef, type FlowRun, type FlowView } from "@desk2/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { Eye, Play, Workflow } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { AgentAvatar } from "@/components/AgentAvatar";
 import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { agentName } from "@/lib/projectView";
 import { useDesk } from "@/state/deskContext";
 import type { FlowDraft } from "./drafts";
 import { FlowDiagram } from "./FlowDiagram";
 import { FlowRules, FlowWarnings } from "./FlowRules";
 import { FlowStart } from "./FlowStart";
+import { FlowTasks } from "./FlowTasks";
 import { useCommand, useFlows } from "./flowData";
-import { fill, flowKey, isOver, relayNames, RUN_LOOK, runOf, runTitle } from "./flowModel";
-
-/** The whole task of every session: this is what they will be told. */
-function Tasks({ def }: { def: FlowDef }) {
-  const tr = useTr();
-  return (
-    <details className="fl-tasks">
-      <summary className="caption muted">{fill(tr("Zadania sesji ({n})"), def.roles.length)}</summary>
-      <ul>
-        {def.roles.map((r) => (
-          <li key={r.id}>
-            <span className="row wrap">
-              <AgentAvatar id={r.agent} size="xs" />
-              <span className="section">{r.name}</span>
-              <span className="caption muted">{[agentName(r.agent), r.model, r.account, r.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki"), r.relay?.length && fill(tr("przy limicie: {n}"), relayNames(r))].filter(Boolean).join(", ")}</span>
-            </span>
-            <p>{r.task}</p>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
+import { flowKey, isOver, runLook, runOf, runTitle } from "./flowModel";
+import { SwarmPlan } from "./SwarmPlan";
 
 function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: FlowRun }) {
   const tr = useTr();
@@ -51,7 +29,7 @@ function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: Flow
   const active = Boolean(run && !isOver(run));
   // The card is about the version it shows; a run of another one says nothing about it.
   const own = run?.hash === view.hash ? run : undefined;
-  const [badge, dot] = own ? RUN_LOOK[own.state] : ["", ""];
+  const [badge, dot] = own ? runLook(own) : ["", ""];
   return (
     <>
       <header className="between">
@@ -78,7 +56,7 @@ function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: Flow
             ))}
           </div>
         )}
-        <Tasks def={def} />
+        <FlowTasks def={def} />
         <FlowWarnings list={view.warnings} />
         {tmuxMissing && !active && <TmuxNeeded />}
         {refused && (
@@ -128,7 +106,7 @@ export function FlowCard({ project, id }: FlowDraft) {
     </p>
   );
   return (
-    <section className="fl-card surface" aria-label={view?.def?.name ?? "Workflow"} aria-busy={!ready && !error} data-flow={flowKey({ project, id })}>
+    <section className={view?.def && isSwarm(view.def) ? "fl-card surface rj-plan" : "fl-card surface"} aria-label={view?.def?.name ?? "Workflow"} aria-busy={!ready && !error} data-flow={flowKey({ project, id })}>
       {error
         ? note(`${tr("Nie udało się wczytać workflow:")} ${error}`)
         : !ready
@@ -137,7 +115,9 @@ export function FlowCard({ project, id }: FlowDraft) {
             ? note(tr("Tego workflow nie ma już w projekcie."))
             : !view.def
               ? note(`${tr("Nie da się odczytać tego workflow:")} ${view.error ?? ""}`)
-              : <Proposal view={view} def={view.def} run={runOf(view, runs)} />}
+              : isSwarm(view.def)
+                ? <SwarmPlan view={view} def={view.def} run={runOf(view, runs)} />
+                : <Proposal view={view} def={view.def} run={runOf(view, runs)} />}
     </section>
   );
 }

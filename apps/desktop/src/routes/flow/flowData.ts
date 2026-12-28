@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { belongsToProject } from "@/lib/contextMenu";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { showSwarm } from "@/lib/shownSwarm";
 import { useDesk } from "@/state/deskContext";
 import { fill, flowKey, newer } from "./flowModel";
 
@@ -80,6 +81,7 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
         toast(tr("Ta sesja jest już zamknięta."));
         return;
       }
+      showSwarm(null);
       if (view) sessionTileViews.set(slug, view);
       if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
       else setActiveSlug(slug);
@@ -98,8 +100,11 @@ export function useDraftNotice(quiet: boolean, wait = 4_000): void {
   const toast = useToast();
   const tr = useTr();
   const say = useRef<(e: FlowDraftEvent) => void>(() => {});
-  say.current = (e) => {
+  say.current = async (e) => {
     if (quiet || cardShown(flowKey(e))) return;
+    // A Manager may have started it meanwhile: then nothing waits for the owner.
+    const runs = await api.flowRuns().catch(() => []);
+    if (runs.some((r) => r.manager && r.flowId === e.id && r.project === e.project && r.endedMs == null)) return;
     toast(fill(tr("Workflow „{n}” czeka na Twoje sprawdzenie."), e.name), tr("Zobacz"), () => void navigate({ to: SCREEN_ROUTE.workflow, search: { flow: e.id, project: e.project } }));
   };
   useEffect(() => {

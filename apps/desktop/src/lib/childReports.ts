@@ -1,4 +1,4 @@
-import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
+import type { AccountUsage, FlowRun, SessionInfo, SessionState } from "@desk2/protocol";
 import { decidingWindows } from "./limits";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
@@ -128,6 +128,28 @@ function terminalNow(s: SessionState | undefined): Now {
   return { kind: "none", key: "none" };
 }
 
+/** A swarm that a Manager started, among its sessions. */
+const swarmKey = (run: FlowRun) => `swarm:${run.id}`;
+
+/** Where a swarm is. What the owner stopped or paused is the owner's to go on with; Desk pauses only with a reason. */
+export function swarmNow(run: FlowRun): Now {
+  if (run.state === "stopped") return { kind: "none", key: "none" };
+  if (run.state === "done") return { kind: "done", key: "end", text: run.reason };
+  const asked = run.questions.filter((q) => q.answer === null);
+  if (asked.length) return { kind: "asks", key: `asks ${asked.map((q) => q.id).join()}`, text: asked[asked.length - 1].text };
+  if (run.state === "waiting" || run.state === "paused") return run.reason ? { kind: "failed", key: `stands ${run.reason}`, text: run.reason } : { kind: "none", key: "none" };
+  return { kind: "work", key: "work" };
+}
+
+const OWNERS = "Scalenie, cofnięcie, zgoda na zmienione testy i odpowiedzi na pytania roju należą do właściciela.";
+function swarmLine(run: FlowRun): string {
+  const now = swarmNow(run);
+  const text = quote(now.text ?? "");
+  return now.kind === "done" ? `skończył. ${text} Zmiana czeka na właściciela na ekranie roju. ${OWNERS}`
+    : now.kind === "asks" ? `czeka na odpowiedź właściciela. Pyta o: ${text}. ${OWNERS}`
+      : now.kind === "failed" ? `stoi. Powód: ${text}. ${OWNERS}` : "";
+}
+
 /** What Desk can find out beside the chats. Without an answer the lead is told as if there were nothing to know. */
 export interface ChildFacts {
   /** By chat: what works in its background and will wake its agent. */
@@ -148,9 +170,11 @@ const answer = <T,>(fact: Promise<T> | undefined, none: T): Promise<T> => {
   return Promise.race([fact.catch(() => none), new Promise<T>((done) => { timer = setTimeout(done, FACT_MS, none); })]).finally(() => clearTimeout(timer));
 };
 
-/** Wakes a lead in Manager mode when a session it opened is done, failed or asks something, through its message queue. */
+/** Wakes a lead in Manager mode when a session it opened, or a swarm it started, is done, stands still or asks something, through its message queue. */
 export class ChildReports {
   private sessions: SessionInfo[] = [];
+  /** The swarms that a Manager started, by `swarmKey`. */
+  private swarms = new Map<string, FlowRun & { manager: string }>();
   private states = new Map<string, SessionState>();
   private seen = new Map<string, string>();
   /** By lead: its sessions that it has not been told about. */
@@ -238,6 +262,20 @@ export class ChildReports {
     this.scan();
   }
 
+  /** Every run that the window knows. Only the main window tells them: another one would wake a lead twice. */
+  flows(runs: FlowRun[]) {
+    this.swarms = new Map(runs.flatMap((run) => (run.manager ? [[swarmKey(run), { ...run, manager: run.manager }] as const] : [])));
+    this.scan();
+  }
+
+  /** What a lead looks after, with that lead: its sessions, and its swarms until they have ended. */
+  private family(): { key: string; lead: string }[] {
+    return [
+      ...this.sessions.flatMap((s) => (s.parent ? [{ key: s.slug, lead: s.parent }] : [])),
+      ...[...this.swarms].flatMap(([key, run]) => (run.endedMs == null ? [{ key, lead: run.manager }] : [])),
+    ];
+  }
+
   /** Whom `held` held may have stayed as it was. */
   again() {
     this.scan();
@@ -264,9 +302,12 @@ export class ChildReports {
       once(parent, true);
       if (this.owed.get(slug)) once(slug, false);
     }
+    for (const [key, run] of this.swarms) if (run.endedMs == null || this.owed.has(key)) once(run.manager, true);
   }
 
   private now(slug: string): Now {
+    const swarm = this.swarms.get(slug);
+    if (swarm) return swarmNow(swarm);
     if (this.held(slug)) return { kind: "work", key: "work" };
     const id = tileChatId(slug);
     const chat = this.chat(slug);
@@ -333,13 +374,13 @@ export class ChildReports {
 
   /** The leads that will themselves tell the owner how their sessions ended. One that has stopped will not. */
   speaking(): string[] {
-    return [...new Set(this.sessions.flatMap((s) => (s.parent && this.mayWake(s.parent) ? [s.parent] : [])))].sort();
+    return [...new Set(this.family().flatMap(({ lead }) => (this.mayWake(lead) ? [lead] : [])))].sort();
   }
 
   /** Those of them whose sessions still work: what they say now is no summary yet. */
   busy(): string[] {
     const speaking = new Set(this.speaking());
-    return [...new Set(this.sessions.flatMap((s) => (s.parent && speaking.has(s.parent) && this.now(s.slug).kind === "work" ? [s.parent] : [])))].sort();
+    return [...new Set(this.family().flatMap(({ key, lead }) => (speaking.has(lead) && this.now(key).kind === "work" ? [lead] : [])))].sort();
   }
 
   private lead(slug: string): Thread | undefined {
@@ -358,27 +399,30 @@ export class ChildReports {
 
   private scan = () => {
     this.load();
-    for (const child of this.sessions) {
-      if (!child.parent) continue;
-      const now = this.now(child.slug);
-      if (now.kind === "work") this.owe(child.slug);
-      const before = this.seen.get(child.slug);
+    const all = [...this.sessions.map((s) => ({ key: s.slug, lead: s.parent })), ...[...this.swarms].map(([key, run]) => ({ key, lead: run.manager }))];
+    for (const { key, lead } of all) {
+      if (!lead) continue;
+      const now = this.now(key);
+      if (now.kind === "work") this.owe(key);
+      const before = this.seen.get(key);
       if (before === now.key) continue;
       const event = now.kind !== "none" && now.kind !== "work";
       // Whether it has a lead is known only with the chat of that lead: until then this is not seen, so it is told later.
-      if (event && !this.store.get(tileChatId(child.parent))) continue;
-      this.seen.set(child.slug, now.key);
+      if (event && !this.store.get(tileChatId(lead))) continue;
+      this.seen.set(key, now.key);
       if (!event) continue;
-      if (!this.lead(child.parent)) {
-        this.paid(child.slug);
+      if (!this.lead(lead)) {
+        this.paid(key);
         continue;
       }
-      if (!this.isNews(child.slug, before, now)) continue;
-      const news = this.news.get(child.parent) ?? new Set();
-      this.news.set(child.parent, news.add(child.slug));
-      this.soon(child.parent, true);
+      if (!this.isNews(key, before, now)) continue;
+      // Its work has moved: what a swarm did lies in copies that no session of the lead has.
+      if (this.swarms.has(key) && now.kind === "done") this.progress(lead, this.clock());
+      const news = this.news.get(lead) ?? new Set();
+      this.news.set(lead, news.add(key));
+      this.soon(lead, true);
     }
-    const open = new Set(this.sessions.map((s) => s.slug));
+    const open = new Set(all.map((x) => x.key));
     for (const slug of this.seen.keys()) if (!open.has(slug)) this.seen.delete(slug);
     for (const slug of new Set([...this.news.keys(), ...this.sent.keys()])) {
       if (this.lead(slug)) {
@@ -493,6 +537,14 @@ export class ChildReports {
     const failedSlugs: string[] = [];
     const failedSigs: string[] = [];
     for (const child of about) {
+      const swarm = this.swarms.get(child);
+      if (swarm) {
+        const line = swarm.manager === slug ? swarmLine(swarm) : "";
+        if (!line) continue;
+        slugs.push(child);
+        lines.push({ child: `rój ${quote(swarm.name)}`, line });
+        continue;
+      }
       if (!this.sessions.some((s) => s.slug === child && s.parent === slug)) continue;
       const now = this.now(child);
       const last = now.kind === "done" ? words.get(child) : undefined;

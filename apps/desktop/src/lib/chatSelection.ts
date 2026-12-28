@@ -166,6 +166,12 @@ export function formatChatTranscript(
   let lastAgentError = "";
 
   for (const turn of turns) {
+    if (turn.role === "shell") {
+      const out = turn.output.trimEnd();
+      const body = out ? `$ ${turn.command}\n${out}` : `$ ${turn.command}`;
+      sections.push(`${userLabel}:\n${body}`);
+      continue;
+    }
     if (turn.role === "user") {
       const text = turn.text.trim();
       const body = text || (turn.attachments.length ? turn.attachments.map((p) => `[${fileBase(p)}]`).join(", ") : "");

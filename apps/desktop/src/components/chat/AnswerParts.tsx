@@ -4,7 +4,7 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPart, type ChatView, type QuietStep } from "@/lib/answerParts";
 import { hasCssTransition, MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
-import { workedLabel, type Block, type CompactionBlock, type ToolStatus } from "@/lib/chatModel";
+import { workedLabel, type Block, type CompactionBlock, type ShellTurn, type ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
 import { splitSlugs } from "@/lib/sessionLinks";
 import { tokenCount } from "@/lib/contextReport";
@@ -523,6 +523,80 @@ function Command({
   );
   return <Card head={head} open={view === "full"} animateFold={motionActive} enter={enter}>{told && <pre className="cx-out">{told}</pre>}</Card>;
 }
+
+/** Owner-run "!" shell command card reusing the exact command card look, with live output, exit code, and Stop. */
+export const OwnerShellCard = memo(function OwnerShellCard({
+  turn,
+  chatId,
+  onStop,
+}: {
+  turn: ShellTurn;
+  chatId: string;
+  onStop?: () => void;
+}) {
+  const tr = useTr();
+  const { lang } = usePrefs();
+  const motionActive = useChatMotionActive(chatId);
+  const { command, output, status, exitCode, stopped, ms } = turn;
+  const long = command.includes("\n") || command.length > 90;
+  const trimmedOut = output.replace(/\s+$/, "");
+  const told = [long ? `$ ${command}` : "", trimmedOut].filter(Boolean).join("\n\n");
+  const firstLine = command.trim().split("\n")[0] ?? "";
+  const everRanRef = useRef(status === "running");
+  if (status === "running") everRanRef.current = true;
+  const duration = ms ? lasted(ms, lang) : "";
+  const running = status === "running";
+  const statusLabel = stopped
+    ? [tr("zatrzymano"), duration].filter(Boolean).join(" · ")
+    : exitCode !== null
+      ? [tr("kod {code}").replace("{code}", String(exitCode)), duration].filter(Boolean).join(" · ")
+      : [tr("błąd"), duration].filter(Boolean).join(" · ");
+  const [open, toggle] = useOpen(true);
+  const hasBody = Boolean(told);
+  const head = (
+    <>
+      <Icon d={D.shell} />
+      <span className="cx-tag">!</span>
+      <span className="cx-what cx-command" title={shorten(command, 600)}>
+        {running && motionActive ? <ShimmerLabel text={firstLine} active /> : firstLine}
+      </span>
+      <span className="grow" />
+      {running ? (
+        <>
+          {motionActive ? <StepStateIcon status="running" wasRunning /> : <Dots />}
+          {onStop && (
+            <button type="button" className="sbtn cx-head-act" onClick={onStop}>
+              {tr("Zatrzymaj")}
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          {status === "ok" && motionActive && everRanRef.current && <StepStateIcon status="ok" wasRunning />}
+          <span className={status === "ok" ? "cx-ok" : "cx-bad"}>{statusLabel}</span>
+        </>
+      )}
+    </>
+  );
+  if (!hasBody) {
+    return (
+      <div className="cx-card">
+        <div className="cx-head">{head}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="cx-card">
+      <Toggle className="cx-head" name={firstLine} open={open} toggle={toggle}>
+        {head}
+        <Chevron />
+      </Toggle>
+      <Fold open={open} animate={motionActive}>
+        <pre className="cx-out">{told}</pre>
+      </Fold>
+    </div>
+  );
+});
 
 function Peer({ part, root, tr, motionActive, enter }: { part: Extract<AnswerPart, { kind: "peer" }>; root: string; tr: Tr; motionActive: boolean; enter: boolean }) {
   const { sent, status, output } = part;

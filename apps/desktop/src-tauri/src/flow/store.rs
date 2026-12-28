@@ -1,5 +1,6 @@
 //! Files: a definition lives in its project (`.desk/workflows/<id>.json`), so the
 //! next agent finds it there. Runs and who wrote what live in Desk's own folder.
+use super::checks::commands;
 use super::def::{Definition, parse};
 use super::plans::{Plan, PlanView};
 use super::run::{Run, plural};
@@ -150,7 +151,7 @@ impl Store {
 /// Runs beyond the latest ones of their workflow. `runs` go from the oldest.
 pub fn too_old(runs: &[Run]) -> Vec<String> {
     let newer = |i: usize| runs[i + 1..].iter().filter(|r| r.flow_id == runs[i].flow_id && r.project == runs[i].project).count();
-    (0..runs.len()).filter(|i| !runs[*i].active() && newer(*i) >= KEPT).map(|i| runs[i].id.clone()).collect()
+    (0..runs.len()).filter(|i| !runs[*i].active() && runs[*i].pending.is_empty() && runs[*i].proving_main().is_none() && newer(*i) >= KEPT).map(|i| runs[i].id.clone()).collect()
 }
 
 fn file(project: &Path, id: &str) -> Result<PathBuf, String> {
@@ -217,6 +218,8 @@ fn view(project: &Path, id: &str, cards: &[Card], ground: &Ground) -> FlowView {
     let path = file(project, id);
     let updated = path.as_ref().ok().and_then(|p| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok());
     let def = path.and_then(|p| read(&p, id));
+    let mut about = def.as_ref().map(Definition::warnings).unwrap_or_default();
+    about.extend(def.as_ref().ok().filter(|d| d.is_swarm() && ground.git).map(|d| will_test(project, d)));
     FlowView {
         project: project.to_string_lossy().into_owned(),
         project_name: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -225,12 +228,28 @@ fn view(project: &Path, id: &str, cards: &[Card], ground: &Ground) -> FlowView {
         author: cards.iter().find(|c| c.project == project && c.id == id).map(|c| c.author.clone()),
         updated_ms: updated.map_or(0, |d| d.as_millis() as i64),
         git: ground.git,
-        warnings: ground.warnings.clone(),
+        warnings: ground.warnings.iter().cloned().chain(about).collect(),
         error: def.as_ref().err().cloned(),
         def: def.ok(),
         run: None,
         plan: None,
     }
+}
+
+/// The click on the card is a consent to these commands.
+fn will_test(project: &Path, def: &Definition) -> String {
+    let all = commands(project, &def.tests).iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+    if all.is_empty() {
+        return tr!(
+            "Desk nie znajduje w tym projekcie testów, które umie uruchomić, więc nie sprawdzi nimi złączonych zmian.",
+            "Desk finds no tests in this project that it can run, so nothing will prove the joined changes."
+        )
+        .into();
+    }
+    tr!(
+        format!("Po złączeniu zmian Desk uruchomi na tym komputerze: {all}. Testy uruchamiają też kod napisany przez sesje, z prawami Twojego konta. Gdy sesja zmieni skrypty lub ustawienia testów, Desk najpierw zapyta."),
+        format!("Once the changes are joined Desk runs on this computer: {all}. Tests also run the code the sessions wrote, with the rights of your account. When a session changes the scripts or settings of the tests, Desk asks first.")
+    )
 }
 
 fn warnings(project: &Path, copies: bool) -> Vec<String> {
@@ -391,6 +410,23 @@ mod tests {
         std::fs::write(project.join("a.txt"), "x").unwrap();
         std::fs::write(project.join("b.txt"), "x").unwrap();
         assert_eq!(warnings(&store), ["W projekcie są niezapisane zmiany (2 pliki). Sesje ich nie zobaczą, bo pracują w kopii ostatniego commita."]);
+    }
+
+    /// The owner agrees to exactly these commands, also when the definition names none.
+    #[test]
+    fn the_card_of_a_swarm_says_what_desk_will_run() {
+        let (_t, store, project) = place();
+        repo(&project);
+        let mut v = sample();
+        v["roles"][1]["forEach"] = json!(true);
+        v["roles"].as_array_mut().unwrap().push(json!({"id": "sprawdza", "name": "Sprawdza", "agent": "claude", "task": "Sprawdź."}));
+        v["links"] = json!([{"from": "szuka", "to": "naprawia"}, {"from": "naprawia", "to": "sprawdza"}]);
+        let said = |v: &Value| store.save_draft(&project, &parse(v).unwrap(), "x").unwrap().warnings.pop().unwrap();
+        assert!(said(&v).starts_with("Desk nie znajduje w tym projekcie testów"), "{}", said(&v));
+        std::fs::write(project.join("package.json"), r#"{"scripts": {"test": "vitest run"}}"#).unwrap();
+        assert!(said(&v).starts_with("Po złączeniu zmian Desk uruchomi na tym komputerze: `npm test`."), "{}", said(&v));
+        v["tests"] = json!(["make sprawdz"]);
+        assert!(said(&v).contains("`make sprawdz`") && !said(&v).contains("npm test"), "{}", said(&v));
     }
 
     /// A folder from elsewhere can carry its own git settings. Looking at the

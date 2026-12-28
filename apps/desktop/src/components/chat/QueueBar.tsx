@@ -197,6 +197,7 @@ function QueueItem({ m, root, busy, enter, onMode, onSend, onEdit, onRemove }: {
     <li className={enter ? "queue-item is-enter" : "queue-item"} data-qid={m.id} data-mode={m.mode} data-state={m.state}>
       <div className="queue-head">
         <p className="queue-text" title={m.text}>{m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ")}</p>
+        {m.swarm && <span className="cx-tag">{t("queue.swarm")}</span>}
         {!answering && !answered && <button type="button" className="icon-btn" title={t("queue.edit")} aria-label={t("queue.edit")} onClick={onEdit}><Pencil size={13} /></button>}
         <button type="button" className="icon-btn" title={answered ? t("common.close") : t("queue.remove")} aria-label={answered ? t("common.close") : t("queue.remove")} onClick={onRemove}><X size={14} /></button>
       </div>

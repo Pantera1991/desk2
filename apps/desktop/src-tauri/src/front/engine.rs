@@ -1263,7 +1263,7 @@ impl FrontEngine {
                     ConsentStatus::Changed(c) => Some(c),
                     _ => None,
                 };
-                Some(self.build_meta_locked(&g, &g.workspaces[ws_key], repo_root, consent_changed))
+                Some(self.build_meta_locked(&g.workspaces[ws_key], repo_root, consent_changed))
             } else {
                 None
             };

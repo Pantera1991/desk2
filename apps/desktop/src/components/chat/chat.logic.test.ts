@@ -814,3 +814,157 @@ it.each(["/mcp", "/mcp reconnect demo", "/mcp enable demo", "/mcp disable demo"]
   expect(s.actions.interrupt).not.toHaveBeenCalled();
   expect(s.html()).toContain('aria-label="Serwery MCP"');
 });
+
+describe("the button of a swarm", () => {
+  type SwarmVals = { hasSwarmToggle: boolean; swarmActive: boolean; toggleSwarm: () => void; typeDraft: (e: { target: { value: string } }) => void; send: () => void };
+  const label = "Rój · Desk pokaże podział pracy, zanim cokolwiek ruszy";
+  function setup(id: string, patch: Partial<ThreadMeta> = {}, mirror = false) {
+    const s = screen(mirror, { id, ...patch });
+    s.actions.enqueue = vi.fn();
+    s.actions.runShell = vi.fn(async () => {});
+    s.logic.props.swarms = true;
+    const vals = () => s.logic.renderVals() as unknown as SwarmVals;
+    const send = (value: string) => { vals().typeDraft({ target: { value } }); vals().send(); };
+    return { ...s, vals, send };
+  }
+
+  it("goes with one message and turns itself off", () => {
+    const s = setup("roj-1");
+    expect(s.html()).not.toContain(label);
+    s.vals().toggleSwarm();
+    expect(s.html()).toContain(label);
+    expect(s.html()).toMatch(/aria-pressed="true"[^>]*aria-label="Rój"/);
+    s.send("Zrób dwa ekrany");
+    expect(s.actions.send).toHaveBeenLastCalledWith("Zrób dwa ekrany", [], true);
+    expect(s.vals().swarmActive).toBe(false);
+    s.send("dalej");
+    expect(s.actions.send).toHaveBeenLastCalledWith("dalej", []);
+    s.logic.props.thread.chat.busy = true;
+    s.logic.props.actions.queue = { list: () => [], subscribe: () => () => {} } as never;
+    s.vals().toggleSwarm();
+    s.send("w trakcie");
+    expect(s.actions.enqueue).toHaveBeenLastCalledWith("w trakcie", [], true);
+  });
+
+  it("waits through a command of the shell or the agent, which cannot carry it", () => {
+    const s = setup("roj-2");
+    s.vals().toggleSwarm();
+    s.vals().typeDraft({ target: { value: "!ls" } });
+    expect(s.html()).not.toContain(label);
+    s.vals().send();
+    expect(s.actions.runShell).toHaveBeenCalledWith("ls");
+    expect(s.vals().swarmActive).toBe(true);
+    s.logic.props.skills = ["przeglad"];
+    s.send("/przeglad kasy");
+    expect(s.actions.send).toHaveBeenLastCalledWith("/przeglad kasy", []);
+    expect(s.toast).toHaveBeenCalledWith("„/przeglad” poszło bez roju. Rój czeka na następną wiadomość.");
+    expect(s.vals().swarmActive).toBe(true);
+  });
+
+  it("stays with its own conversation, also when the owner comes back to it", () => {
+    setup("roj-3").vals().toggleSwarm();
+    expect(setup("roj-4").vals().swarmActive).toBe(false);
+    expect(setup("roj-3").vals().swarmActive).toBe(true);
+  });
+
+  it("is only where the agent has the tools for it", () => {
+    const has = (patch: Partial<ThreadMeta>, mirror = false) => setup("roj-5", patch, mirror).vals().hasSwarmToggle;
+    const by = (agent: string) => ({ selectedModel: { agent, id: "m", name: "M", efforts: [], effort: null } }) as Partial<ThreadMeta>;
+    expect([has({}), has(by("codex")), has(by("gemini"))]).toEqual([true, true, true]);
+    expect([has({ perm: "read" }), has({ projectPath: null }), has(by("opencode")), has({}, true)]).toEqual([false, false, false, false]);
+    expect(screen(false).logic.renderVals()).toMatchObject({ hasSwarmToggle: false });
+  });
+});
+
+describe("owner shell commands (!)", () => {
+  type ShellVals = {
+    shellMode: boolean;
+    showSend: boolean;
+    disabled: boolean;
+    sendLabel: string;
+    promptHint: string;
+    typeDraft: (e: { target: { value: string } }) => void;
+    send: () => void;
+  };
+
+  function setup(busy = false) {
+    const s = screen(false);
+    s.actions.runShell = vi.fn(async () => {});
+    s.actions.stopShell = vi.fn(async () => {});
+    s.actions.enqueue = vi.fn();
+    s.logic.props.thread.chat.busy = busy;
+    const vals = () => s.logic.renderVals() as unknown as ShellVals;
+    const type = (value: string) => vals().typeDraft({ target: { value } });
+    return { ...s, vals, type };
+  }
+
+  it("shows shell mode on !, runs locally even while agent works, and clears mode when ! is removed", () => {
+    const s = setup(true);
+    expect(s.vals().promptHint).toContain("!");
+    s.type("!git status");
+    expect(s.vals()).toMatchObject({ shellMode: true, showSend: true, disabled: false });
+    expect(s.html()).toContain('data-shell="true"');
+    expect(s.html()).toContain("Polecenie powłoki");
+
+    s.vals().send();
+    expect(s.actions.runShell).toHaveBeenCalledWith("git status");
+    expect(s.actions.send).not.toHaveBeenCalled();
+    expect(s.actions.enqueue).not.toHaveBeenCalled();
+    expect(s.vals().shellMode).toBe(false);
+
+    s.type("!");
+    expect(s.vals().shellMode).toBe(true);
+    expect(s.vals().disabled).toBe(true);
+    s.vals().send();
+    expect(s.actions.runShell).toHaveBeenCalledTimes(1);
+    expect(s.actions.send).not.toHaveBeenCalled();
+
+    s.type("");
+    expect(s.vals().shellMode).toBe(false);
+  });
+
+  it("sends escaped \\! and leading-space ! as normal messages without running shell", () => {
+    const s = setup(false);
+    s.type("\\!echo hi");
+    expect(s.vals().shellMode).toBe(false);
+    s.vals().send();
+    expect(s.actions.runShell).not.toHaveBeenCalled();
+    expect(s.actions.send).toHaveBeenCalledWith("!echo hi", []);
+
+    s.type(" !echo hi");
+    expect(s.vals().shellMode).toBe(false);
+    s.vals().send();
+    expect(s.actions.runShell).not.toHaveBeenCalled();
+    expect(s.actions.send).toHaveBeenLastCalledWith("!echo hi", []);
+  });
+
+  it("never runs shell from unconfirmed voice dictation or quoted text starting with !", () => {
+    const s = setup(false);
+    const inner = s.logic as unknown as { heard(text: string): void };
+    inner.heard("!rm -rf /");
+    expect(s.vals().shellMode).toBe(false);
+    s.vals().send();
+    expect(s.actions.runShell).not.toHaveBeenCalled();
+    expect(s.actions.send).toHaveBeenCalledWith("!rm -rf /", []);
+
+    // Quoting a message starting with ! prefixes "> " and never triggers shell mode.
+    s.logic.props.thread.chat.turns = [{ id: "u1", role: "user", text: "!whoami", attachments: [], at: 1 }];
+    const turns = (s.logic.renderVals() as unknown as { turns: { quote?: () => void }[] }).turns;
+    turns[0].quote!();
+    expect(s.vals().shellMode).toBe(false);
+    s.vals().send();
+    expect(s.actions.runShell).not.toHaveBeenCalled();
+    expect(s.actions.send).toHaveBeenLastCalledWith("> !whoami", []);
+  });
+
+  it("lists ! in the / menu and inserts ! without submitting", () => {
+    const s = setup(false);
+    s.type("/");
+    const html = s.html();
+    expect(html).toContain("Uruchom polecenie w powłoce");
+    const inner = s.logic as unknown as { pickCommand(row: { name: string; prefix?: "/" | "!"; from: "desk" | "skill" | ""; hint: string; text: string; aliases: string[] }): void };
+    inner.pickCommand({ name: "!", prefix: "!", from: "desk", hint: "[polecenie]", text: "", aliases: ["shell"] });
+    expect(s.vals().shellMode).toBe(true);
+    expect(s.actions.runShell).not.toHaveBeenCalled();
+  });
+});

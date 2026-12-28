@@ -1,10 +1,11 @@
 //! The real Desk behind the runs: agents in tmux sessions, code copies, and the
 //! commands of the Workflow screen.
+use super::checks::{Checks, Queue, Wanted};
 use super::def::{Definition, Role, Seat};
 use super::prompt::has_no_tools;
 use super::{brief, copies, limits};
-use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
-use super::runner::{AccountName, Flows, Host, Opened, chat_of};
+use super::run::{BUSY, CopyRun, Event, Limit, Phase, Run, Tested, Turn, TurnState};
+use super::runner::{AccountName, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -27,7 +28,7 @@ const PEEK: usize = 14;
 pub struct AppFlows(pub Arc<Flows>);
 
 pub fn setup(app: &AppHandle, support: &Path) {
-    let host = Arc::new(DeskHost { app: app.clone(), seen: Mutex::default() });
+    let host = Arc::new(DeskHost { app: app.clone(), seen: Mutex::default(), checks: Checks::default(), queue: Arc::new(SmoothWork(app.clone())) });
     let flows = Flows::new(host, Store::new(support.join("flows")));
     app.manage(AppFlows(flows.clone()));
     flows.watch();
@@ -35,14 +36,55 @@ pub fn setup(app: &AppHandle, support: &Path) {
 
 struct Seen {
     watch: Watch,
-    /// Desk may answer the question about trusting the folder. Not known yet for a
-    /// session from before a restart of Desk.
-    trusted: Option<bool>,
+    trust: TrustReply,
+}
+
+impl Seen {
+    fn new(slug: &str) -> Self {
+        Self { watch: Watch::new(slug.into()), trust: TrustReply::default() }
+    }
+}
+
+/// A short chance for the dialog to react, without repeating a delivered key.
+#[derive(Default)]
+struct TrustReply {
+    until: Option<i64>,
+    sent: Option<&'static str>,
+}
+
+impl TrustReply {
+    fn pending(&mut self, now: i64, key: &'static str, trusted: impl FnOnce() -> bool, answer: impl FnOnce() -> bool) -> bool {
+        if self.until.is_some_and(|until| now >= until) || !trusted() {
+            return false;
+        }
+        self.until.get_or_insert(now + 6_000);
+        if self.sent != Some(key) && answer() {
+            self.sent = Some(key);
+        }
+        true
+    }
 }
 
 pub struct DeskHost {
     app: AppHandle,
     seen: Mutex<HashMap<String, Seen>>,
+    checks: Checks,
+    queue: Arc<dyn Queue>,
+}
+
+/// "Smooth work" says when the next heavy job of Desk may start.
+struct SmoothWork(AppHandle);
+
+impl Queue for SmoothWork {
+    fn take(&self, id: &str, owner: &str) -> bool {
+        self.0.try_state::<crate::thermal::Guard>().is_none_or(|g| g.try_take_desk_test(id, owner).is_ok())
+    }
+
+    fn release(&self, id: &str) {
+        if let Some(g) = self.0.try_state::<crate::thermal::Guard>() {
+            g.release_desk_test(id);
+        }
+    }
 }
 
 impl DeskHost {
@@ -67,13 +109,13 @@ impl DeskHost {
                 return gone;
             }
         }
-        let s = seen.entry(slug.into()).or_insert_with(|| Seen { watch: Watch::new(slug.into()), trusted: None });
-        let turn = s.watch.poll(tmux, &crate::env::home(), &app.hooks.state_dir, now);
-        if s.watch.asks_trust()
-            && *s.trusted.get_or_insert_with(|| self.opened_trusted(slug))
-            && let Some(pane) = s.watch.pane()
+        let s = seen.entry(slug.into()).or_insert_with(|| Seen::new(slug));
+        let home = crate::env::home();
+        let mut turn = s.watch.poll(tmux, &home, &app.hooks.state_dir, now);
+        if let (Some(key), Some(pane)) = (s.watch.asks_trust(), s.watch.pane())
+            && s.trust.pending(now, key, || self.opened_trusted(slug, pane, &home), || answer_trust(tmux, pane, key))
         {
-            answer_trust(tmux, pane);
+            turn.state = TurnState::Starting;
         }
         if turn.state == TurnState::Gone {
             seen.remove(slug);
@@ -93,16 +135,47 @@ impl DeskHost {
         let (home, layout) = (crate::env::home(), self.layout());
         let agent = installed(&role.agent, &agents::list(&layout.agents))?;
         let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
-        let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
+        let (account, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
         Ok(OpensOn { agent, trusted: run.git && trusts(agent, &home, &env, Path::new(&run.project)), account })
     }
 
-    /// The same question `open` asks, for a session it opened before Desk was closed.
-    fn opened_trusted(&self, slug: &str) -> bool {
+    /// The saved run identifies its copy after restart; the pane identifies the
+    /// configuration it launched with, even if the default account has changed.
+    fn opened_trusted(&self, slug: &str, pane: &ChatPane, home: &Path) -> bool {
         let Some(flows) = self.app.try_state::<AppFlows>() else { return false };
-        let of = |run: &Run| run.role_of(slug).and_then(|id| run.to_open(id));
-        flows.0.runs().iter().find_map(|run| Some((run, of(run)?))).is_some_and(|(run, role)| self.seat(run, &role).is_ok_and(|s| s.trusted))
+        let account = match pane.agent.as_str() {
+            "antigravity" => None,
+            "claude" if !pane.account.is_empty() => Some(pane.account.as_str()),
+            _ => return false,
+        };
+        let Ok((_, env)) = accounts::resolve_env(&crate::env::support_dir(), home, &pane.agent, account) else { return false };
+        flows.0.runs().iter().any(|run| {
+            opened_project(run, slug, &pane.cwd).is_some_and(|project| trusts(&pane.agent, home, &env, project))
+        })
     }
+}
+
+/// Only a session opened by the swarm in a linked worktree of its project.
+fn opened_project<'a>(run: &'a Run, slug: &str, cwd: &Path) -> Option<&'a Path> {
+    if !run.active() || !run.def.is_swarm() || !run.git || run.borrowed.contains(slug) {
+        return None;
+    }
+    let id = run.role_of(slug)?;
+    let role = run.roles.get(id)?;
+    let copy = run.copies.get(&role.copy)?;
+    if role.phase != Phase::Opening || run.def.role(id)?.session.is_some() || Path::new(copy.path.as_deref()?) != cwd {
+        return None;
+    }
+    let project = Path::new(&run.project);
+    copies::root(project, cwd, copy.branch.as_deref()?).ok()?;
+    Some(project)
+}
+
+/// One key, after verifying the pinned pane still shows the same choice.
+fn answer_trust(tmux: &Tmux, pane: &ChatPane, key: &'static str) -> bool {
+    tmux.answer_chat_permission(pane, key, |_, text| {
+        if trust_key(&pane.agent, text) == Some(key) { Ok(()) } else { Err("the screen has changed".into()) }
+    }).is_ok()
 }
 
 struct OpensOn {
@@ -121,15 +194,6 @@ fn boot() -> String {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let id: Option<String> = None;
     id.unwrap_or_default().trim().to_string()
-}
-
-/// One key towards "yes"; the next look sees where it led.
-fn answer_trust(tmux: &Tmux, pane: &ChatPane) {
-    let Some(key) = tmux.chat_screen(pane).ok().and_then(|(_, s)| trust_key(&s)) else { return };
-    let same = |_: &str, now: &str| if trust_key(now) == Some(key) { Ok(()) } else { Err("the screen has changed".into()) };
-    if let Err(e) = tmux.answer_chat_permission(pane, key, same) {
-        eprintln!("workflow: the trust question was not answered: {e}");
-    }
 }
 
 impl Host for DeskHost {
@@ -161,6 +225,23 @@ impl Host for DeskHost {
     fn asks(&self, agent: &str) -> bool {
         let layout = self.layout();
         installed(agent, &agents::list(&layout.agents)).is_ok_and(|id| !matches!(layout.perm_for(id), "auto" | "yolo"))
+    }
+
+    fn startup_warning(&self, project: &Path, def: &Definition) -> Option<String> {
+        if !def.is_swarm() {
+            return None;
+        }
+        let home = crate::env::home();
+        let layout = self.layout();
+        let project_name = project.to_string_lossy();
+        let seats = || def.roles.iter().filter(|r| r.session.is_none()).flat_map(Role::seats);
+        let bypass = seats().any(|s| s.agent == "claude" && layout.perm_for("claude") == "yolo");
+        let trust = seats().filter(|s| matches!(s.agent.as_str(), "claude" | "codex")).any(|s| {
+            let account = account_of(&s.agent, s.account.as_ref(), &project_name, &layout.project_accounts);
+            accounts::resolve_env(&crate::env::support_dir(), &home, &s.agent, account.as_deref())
+                .is_ok_and(|(_, env)| !trusts(&s.agent, &home, &env, project))
+        });
+        startup_question_warning(trust, bypass)
     }
 
     fn heard(&self, slug: &str, text: &str) -> Option<bool> {
@@ -220,18 +301,59 @@ impl Host for DeskHost {
         slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, tmux, s, now))).collect()
     }
 
+    fn spent(&self, slug: &str) -> Option<u64> {
+        self.meet(slug);
+        let (agent, file) = {
+            let seen = self.seen();
+            let watch = &seen.get(slug)?.watch;
+            (watch.pane()?.agent.clone(), watch.transcript()?.to_path_buf())
+        };
+        super::spent::read(&agent, &file)
+    }
+
+    fn session(&self, slug: &str) -> Option<SessionIdentity> {
+        let there = self.app.state::<App>().sessions.list().into_iter().find(|s| s.slug == slug)?;
+        let default = accounts::list(&crate::env::support_dir(), &crate::env::home()).iter().any(|a| a.id == there.account && a.is_default);
+        let agent = if there.agent == "antigravity" { "gemini".into() } else { there.agent };
+        Some(SessionIdentity {
+            folder: there.path.into(),
+            seat: Seat { agent, model: None, effort: None, account: Some(there.account).filter(|a| !a.is_empty() && !default) },
+        })
+    }
+
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
-        let OpensOn { agent, account, trusted } = self.seat(run, role)?;
         let project = Path::new(&run.project);
+        let on = match &role.session {
+            Some(slug) => {
+                borrowed_session(self, project, role, slug)?;
+                None
+            }
+            None => Some(self.seat(run, role)?),
+        };
         let (dir, branch) = if run.git {
-            let c = copies::make(project, &run.id, &role.copy).inspect_err(|e| crate::worktree_disk::guard::flow_waits(project, &run.id, &role.copy, e))?;
+            let made = match run.copies.get(&role.copy).and_then(|c| c.into.as_ref()) {
+                Some(into) => {
+                    if let Some(from) = run.copies.get(into).and_then(|c| c.start_from.as_deref()) {
+                        copies::seed_copy(project, &run.id, into, from)?;
+                    }
+                    copies::make_part(project, &run.id, &role.copy, into)
+                }
+                None => copies::make(project, &run.id, &role.copy),
+            };
+            let c = made.inspect_err(|e| crate::worktree_disk::guard::flow_waits(project, &run.id, &role.copy, e))?;
             (c.dir, Some(c.branch))
         } else {
             (project.to_path_buf(), None)
         };
         let path = dir.to_string_lossy().into_owned();
+        let Some(OpensOn { agent, account, trusted }) = on else {
+            let slug = role.session.clone().unwrap_or_default();
+            // Its questions are the owner's to answer.
+            self.seen().insert(slug.clone(), Seen::new(&slug));
+            return Ok(Opened { slug, dir: path, branch });
+        };
         let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
-        self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted: Some(trusted) });
+        self.seen().insert(slug.clone(), Seen::new(&slug));
         Ok(Opened { slug, dir: path, branch })
     }
 
@@ -256,9 +378,10 @@ impl Host for DeskHost {
         }
     }
 
-    fn commit(&self, project: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
+    fn commit(&self, project: &Path, copy: &CopyRun, message: &str, swarm: bool) -> Result<Option<String>, String> {
         let (Some(dir), Some(branch)) = (&copy.path, &copy.branch) else { return Ok(None) };
-        copies::commit(project, Path::new(dir), branch, message)
+        let save = if swarm { copies::commit_swarm } else { copies::commit };
+        save(project, Path::new(dir), branch, message)
     }
 
     fn set_aside(&self, project: &Path, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String> {
@@ -272,6 +395,59 @@ impl Host for DeskHost {
         {
             eprintln!("workflow {}: the copy {copy} stays: {e}", run.id);
         }
+    }
+
+    fn join(&self, run: &Run, copy: &str, into: &str, message: &str) -> Result<(copies::CodeCopy, copies::Joined), String> {
+        copies::join(Path::new(&run.project), &run.id, copy, into, message)
+    }
+
+    fn close(&self, slug: &str) {
+        self.seen().remove(slug);
+        if self.app.state::<App>().sessions.has(slug)
+            && let Err(e) = crate::close_outside_window(&self.app, slug)
+        {
+            eprintln!("workflow: {slug} was not closed: {e}");
+        }
+    }
+
+    fn close_finished(&self, run: &Run) {
+        let project = Path::new(&run.project);
+        let owns = |info: &crate::tmux::SessionInfo| {
+            let slugs = run.slugs();
+            if run.borrowed.contains(&info.slug) || !(slugs.contains(&info.slug) || run.sessions.contains_key(&info.slug)) {
+                return false;
+            }
+            let real = |p: &str| Path::new(p).canonicalize().ok();
+            let Some(folder) = real(&info.path) else { return false };
+            run.copies.values().any(|c| {
+                let Some((dir, branch)) = c.path.as_deref().zip(c.branch.as_deref()) else { return false };
+                real(dir).as_ref() == Some(&folder) && copies::ground(project, &folder, branch).is_ok()
+            })
+        };
+        let slugs: Vec<String> = self.app.state::<App>().sessions.list().into_iter()
+            .filter(owns).map(|s| s.slug).collect();
+        let turns = self.turns(&slugs);
+        for slug in slugs {
+            if turns.get(&slug).is_some_and(|t| matches!(t.state, TurnState::Idle | TurnState::Limit)) {
+                self.close(&slug);
+            }
+        }
+    }
+
+    fn drop_joined(&self, run: &Run, copy: &str, into: &str) -> Result<(), String> {
+        copies::drop_joined(Path::new(&run.project), &run.id, copy, into, || crate::folders_in_use(&self.app), tiles::leftover::PATIENCE)
+    }
+
+    fn drop_folder(&self, run: &Run, copy: &str) -> Result<(), String> {
+        copies::drop_folder(Path::new(&run.project), &run.id, copy, || crate::folders_in_use(&self.app), tiles::leftover::PATIENCE)
+    }
+
+    fn touched(&self, project: &Path, copy: &CopyRun) -> Option<Vec<String>> {
+        copies::touched(project, Path::new(copy.path.as_ref()?), copy.branch.as_ref()?).ok()
+    }
+
+    fn test(&self, wanted: Vec<Wanted>) -> Vec<(String, String, Tested)> {
+        self.checks.keep(wanted, &crate::env::support_dir(), &self.queue)
     }
 
     fn notify(&self, word: Word, quiet: bool) {
@@ -350,19 +526,49 @@ pub(crate) fn delegated_arguments(agent: &str, home: &Path, env: &[(String, Stri
     arguments(agent, own && trusts(agent, home, env, lead), dir)
 }
 
+fn startup_question_warning(trust: bool, bypass: bool) -> Option<String> {
+    let warning = match (trust, bypass) {
+        (true, true) => tr!(
+            "Przy otwarciu sesji agent może zapytać o zaufanie do folderu lub tryb uprawnień.",
+            "When opening a session, an agent may ask about folder trust or permission mode."
+        ),
+        (true, false) => tr!(
+            "Przy otwarciu sesji agent może zapytać o zaufanie do folderu.",
+            "When opening a session, an agent may ask about folder trust."
+        ),
+        (false, true) => tr!(
+            "Przy otwarciu sesji Claude może zapytać o zgodę na tryb Bypass.",
+            "When opening a session, Claude may ask you to accept Bypass Permissions mode."
+        ),
+        (false, false) => return None,
+    };
+    Some(format!("{warning} {}", tr!(
+        "Rój poczeka na Twoją odpowiedź w tej sesji.",
+        "The swarm will wait for your answer in that session."
+    )))
+}
+
 /// Has the owner told this agent, on this account, to trust the project? Codex
 /// carries that over to copies by itself, so for it there is nothing to answer.
 fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) -> bool {
     let read = |path: PathBuf| std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
-    let real = project.canonicalize().unwrap_or_else(|_| project.into());
+    let real = project.canonicalize().map(crate::discovery::strip_verbatim_on_windows).unwrap_or_else(|_| project.into());
+    let config_dir = |key| env.iter().find(|(k, _)| k == key).map(|(_, dir)| PathBuf::from(dir));
     match agent {
         "claude" => {
-            let own = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").map(|(_, dir)| PathBuf::from(dir));
-            let settings = read(own.unwrap_or_else(|| home.into()).join(".claude.json"));
+            let settings = read(config_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.into()).join(".claude.json"));
             // Claude itself lets a trusted folder count for what is inside it, but
             // asks again about every repository.
             let within = |p: &'_ Path| p.ancestors().scan(false, |past, a| (!std::mem::replace(past, a.join(".git").exists())).then(|| a.to_path_buf())).collect::<Vec<_>>();
             [project, &real].iter().flat_map(|p| within(p)).any(|p| settings["projects"][&*p.to_string_lossy()]["hasTrustDialogAccepted"] == json!(true))
+        }
+        "codex" => {
+            let dir = config_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
+            let Some(config) = std::fs::read_to_string(dir.join("config.toml")).ok()
+                .and_then(|s| toml::from_str::<toml::Value>(&s).ok()) else { return false };
+            let Some(projects) = config.get("projects") else { return false };
+            [project, &real].iter().find_map(|p| projects.get(&*p.to_string_lossy()))
+                .and_then(|entry| entry.get("trust_level")).and_then(toml::Value::as_str) == Some("trusted")
         }
         "antigravity" => {
             let settings = read(home.join(".gemini/antigravity-cli/settings.json"));
@@ -409,7 +615,7 @@ fn last_lines(screen: &str, count: usize) -> String {
 
 /// A workflow tool used by the session `slug`, which works in the folder `folder`.
 pub fn tool(app: &AppHandle, slug: &str, folder: &str, tool: &str, args: &Value, known: impl Fn(&str) -> bool) -> Result<Value, String> {
-    let flows = app.try_state::<AppFlows>().ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").to_string())?;
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
     let project = flows.0.project_of(slug, Path::new(folder));
     // A loose conversation has a folder of its own, which is no project.
     if tool == tools::DRAFT && !known(&project.to_string_lossy()) {
@@ -420,6 +626,52 @@ pub fn tool(app: &AppHandle, slug: &str, folder: &str, tool: &str, args: &Value,
         .into());
     }
     tools::call(&flows.0, slug, Path::new(folder), tool, args)
+}
+
+/// A swarm that a session has just made and asks to start itself.
+#[derive(Debug, Clone, Default)]
+pub struct DraftedSwarm {
+    pub project: PathBuf,
+    pub seats: Vec<DraftedSeat>,
+    /// Why the card waits for the owner whoever asks.
+    pub waits: Option<String>,
+}
+
+/// Who would pay for a part of it.
+#[derive(Debug, Clone)]
+pub struct DraftedSeat {
+    pub agent: String,
+    /// `None`: the default account of the agent.
+    pub account: Option<String>,
+    /// The plan names the account; otherwise it is the project's own.
+    pub named: bool,
+}
+
+pub fn drafted(app: &AppHandle, slug: &str, folder: &str, id: &str, hash: &str) -> Result<DraftedSwarm, String> {
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
+    let (project, def, waits) = flows.0.own_draft(slug, Path::new(folder), id, hash)?;
+    let own = layout::load(&app.state::<App>().layout_path).project_accounts;
+    let folder = project.to_string_lossy();
+    let seats = def.roles.iter().flat_map(Role::seats).map(|s| DraftedSeat {
+        named: s.account.is_some(),
+        account: account_of(&s.agent, s.account.as_ref(), &folder, &own),
+        agent: s.agent,
+    }).collect();
+    Ok(DraftedSwarm { seats, waits, project })
+}
+
+/// The Manager in the tile `lead` starts it: the same way, with the same checks, as the owner's click in `flow_run`.
+pub fn start_for(app: &AppHandle, lead: &str, project: &Path, id: &str, hash: &str) -> Result<String, String> {
+    unlocked(&app.state::<lock::Lock>())?;
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
+    let run = flows.0.start_by(project, id, hash, StartOptions::default(), Some(lead))?;
+    // Nobody has to check the plan any more.
+    crate::inbox::works(app, &flow_chat(project, id, "draft"));
+    Ok(run)
+}
+
+fn starting() -> String {
+    tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into()
 }
 
 fn act(lock: &lock::Lock, flows: &AppFlows, run: &str, ev: Event) -> Result<(), String> {
@@ -460,9 +712,9 @@ fn can_hand_in(def: &Definition, tools: bool, tmux: bool) -> Result<(), String> 
 }
 
 #[tauri::command(async)]
-pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String, hash: String) -> Result<String, String> {
+pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String, hash: String, options: Option<StartOptions>) -> Result<String, String> {
     unlocked(&lock)?;
-    flows.0.start(Path::new(&project), &id, &hash)
+    flows.0.start_with(Path::new(&project), &id, &hash, options.unwrap_or_default())
 }
 
 /// The owner confirms the hour now; the start itself also works under a locked Desk.
@@ -492,6 +744,39 @@ pub fn flow_pause(lock: State<lock::Lock>, flows: State<AppFlows>, run: String) 
 #[tauri::command(async)]
 pub fn flow_resume(lock: State<lock::Lock>, flows: State<AppFlows>, run: String) -> Result<(), String> {
     act(&lock, &flows, &run, Event::Resume)
+}
+
+/// One session of a run; its name alone means all sessions of that kind.
+#[tauri::command(async)]
+pub fn flow_stop_session(lock: State<lock::Lock>, flows: State<AppFlows>, run: String, role: String) -> Result<(), String> {
+    act(&lock, &flows, &run, Event::StopRole { role })
+}
+
+#[tauri::command(async)]
+pub fn flow_resume_session(lock: State<lock::Lock>, flows: State<AppFlows>, run: String, role: String) -> Result<(), String> {
+    act(&lock, &flows, &run, Event::ResumeRole { role })
+}
+
+#[tauri::command(async)]
+pub fn flow_merge(lock: State<lock::Lock>, flows: State<AppFlows>, run: String) -> Result<(), String> {
+    act(&lock, &flows, &run, Event::MergeHome)
+}
+
+#[tauri::command(async)]
+pub fn flow_unmerge(lock: State<lock::Lock>, flows: State<AppFlows>, run: String) -> Result<(), String> {
+    act(&lock, &flows, &run, Event::UnmergeHome)
+}
+
+#[tauri::command(async)]
+pub fn flow_fix(lock: State<lock::Lock>, flows: State<AppFlows>, run: String, text: String) -> Result<(), String> {
+    act(&lock, &flows, &run, Event::Fix { text })
+}
+
+#[tauri::command(async)]
+pub fn flow_diff(lock: State<lock::Lock>, flows: State<AppFlows>, run: String, path: Option<String>) -> Result<String, String> {
+    unlocked(&lock)?;
+    let run = flows.0.runs().into_iter().find(|r| r.id == run).ok_or_else(super::runner::no_such_run)?;
+    copies::diff(&run, path.as_deref())
 }
 
 #[tauri::command(async)]
@@ -585,6 +870,98 @@ mod tests {
         assert!(trusts("antigravity", &home, &[], &yes));
         assert!(!trusts("antigravity", &home, &[], &inside) && !trusts("antigravity", &home, &[], &no));
         assert!(!trusts("codex", &home, &[], &yes) && !trusts("claude", &home.join("pusty"), &[], &yes));
+    }
+
+    #[test]
+    fn codex_card_checks_trust_on_the_selected_account() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        let project = home.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(home.join(".codex")).unwrap();
+        let office = home.join("office");
+        fs::create_dir(&office).unwrap();
+        let env = [("CODEX_HOME".into(), office.display().to_string())];
+        let config = |level| format!("[projects.{}]\ntrust_level = \"{level}\"\n", json!(project));
+        fs::write(home.join(".codex/config.toml"), config("trusted")).unwrap();
+        let warning = |env| startup_question_warning(!trusts("codex", home, env, &project), false);
+        assert!(warning(&[]).is_none());
+        assert!(warning(&env).is_some());
+        fs::write(office.join("config.toml"), config("untrusted")).unwrap();
+        assert!(warning(&env).is_some());
+        fs::write(office.join("config.toml"), config("trusted")).unwrap();
+        assert!(warning(&env).is_none());
+        let bypass = startup_question_warning(false, true).unwrap();
+        assert!(bypass.contains("Bypass") && !bypass.contains("zaufanie") && !bypass.contains("trust"));
+    }
+
+    #[test]
+    fn only_the_swarms_own_opening_copy_inherits_trust_also_after_restart() {
+        let t = tempfile::tempdir().unwrap();
+        let home = crate::discovery::strip_verbatim_on_windows(t.path().canonicalize().unwrap());
+        let project = home.join("project");
+        let copy = home.join("copy");
+        fs::create_dir_all(project.join("app")).unwrap();
+        fs::write(project.join("app/README"), "test").unwrap();
+        let git = |args: &[&str]| {
+            assert!(crate::background::command("git").arg("-C").arg(&project)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        git(&["add", "app"]);
+        git(&["commit", "-q", "-m", "a"]);
+        git(&["worktree", "add", "-q", "-b", "wf/copy", copy.to_str().unwrap()]);
+        let (project, copy) = (project.join("app"), copy.join("app"));
+
+        let def = parse(&json!({
+            "name": "Rój",
+            "roles": [{"id": "lead", "agent": "claude", "task": "Podziel."},
+                      {"id": "part", "agent": "claude", "task": "Zrób.", "forEach": true}],
+            "links": [{"from": "lead", "to": "part"}]
+        })).unwrap();
+        let mut run = Run::new("run".into(), project.display().to_string(), def, "hash".into(), 1, None, true);
+        run.boot = "same-boot".into();
+        run.roles.get_mut("lead").unwrap().phase = Phase::Opening;
+        run.on(Event::Opened { role: "lead".into(), slug: "own".into(), dir: copy.display().to_string(), branch: Some("wf/copy".into()) }, 2).unwrap();
+
+        let inherits = |run: &Run| opened_project(run, "own", &copy)
+            .is_some_and(|p| trusts("claude", &home, &[], p));
+        assert!(!inherits(&run));
+        // The owner accepts in Claude while the swarm is running.
+        fs::write(home.join(".claude.json"), json!({ "projects": {
+            project.to_str().unwrap(): { "hasTrustDialogAccepted": true }
+        }}).to_string()).unwrap();
+        assert!(inherits(&run));
+
+        let mut restored: Run = serde_json::from_slice(&serde_json::to_vec(&run).unwrap()).unwrap();
+        restored.reattach("same-boot", 3);
+        assert!(inherits(&restored));
+        assert!(opened_project(&restored, "other", &copy).is_none());
+        assert!(opened_project(&restored, "own", &project).is_none());
+        restored.borrowed.insert("own".into());
+        assert!(!inherits(&restored));
+        restored.borrowed.clear();
+        restored.roles.get_mut("lead").unwrap().phase = Phase::Working;
+        assert!(!inherits(&restored));
+    }
+
+    #[test]
+    fn automatic_trust_hides_approval_only_while_trying_the_keys() {
+        let mut reply = TrustReply::default();
+        let mut keys = Vec::new();
+        assert!(!reply.pending(0, "Down", || false, || panic!("untrusted project got a key")));
+        let mut poll = |now, key| reply.pending(now, key, || true, || { keys.push(key); true });
+        assert!(poll(0, "Down"));
+        assert!(poll(1_000, "Down"));
+        assert!(poll(2_000, "Enter"));
+        assert!(poll(4_000, "Enter"));
+        assert!(!poll(6_000, "Enter"));
+        assert_eq!(keys, ["Down", "Enter"]);
+
+        let mut reply = TrustReply::default();
+        assert!(reply.pending(0, "Enter", || true, || false));
+        assert!(!reply.pending(6_000, "Enter", || true, || panic!("attempt timed out")));
     }
 
     #[test]

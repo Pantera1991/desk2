@@ -26,6 +26,8 @@ export const CHATS = [
   { id: "czat: kolejka", ...about, chain: true, states: [
     { name: "jedna wiadomość czeka", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Pracuję.")]), type(FIELD, "Dodaj też filtr po dacie."), key("Enter")] },
     { name: "dwie wiadomości czekają", steps: [type(FIELD, "A potem uruchom wszystkie testy."), key("Enter")] },
+    { name: "rój włączony", steps: [click("css:.composer [aria-label^='Rój'], .composer [aria-label^='Swarm']"), type(FIELD, "Zrób oba ekrany.")] },
+    { name: "wiadomość do roju czeka", steps: [key("Enter")] },
   ] },
   { id: "czat: MCP", ...about, setup: { answers: { chatMcpLive: [
     { name: "docs", status: "connected" },

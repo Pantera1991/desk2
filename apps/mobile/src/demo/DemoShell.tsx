@@ -22,6 +22,7 @@ import { ChatScreen } from '../desk/ChatScreen';
 import { OptionsSheet } from '../desk/ChatSheets';
 import { Composer } from '../desk/Composer';
 import { ListSheet } from '../desk/Sheets';
+import { swarmTr } from '../desk/swarmLogic';
 import { TalksScreen } from '../desk/Talks';
 import { C, ICON, IconButton } from '../desk/ui';
 import type { Frame } from '../desk/useRemote';
@@ -266,7 +267,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
         <TalksScreen w={w} locale={locale} now={now} banner={null} talks={talkRows(data.talks, w, query)} count={talks.length} query={query} onQuery={setQuery} message={null} online onOpen={openChat} onMore={notHere} onNew={notHere} />
       );
       case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={NONE} message={null} banner={null} read={() => Promise.reject(new Error('demo'))} onOpen={notHere} />;
-      case 'more': return <MoreScreen w={w} computer={data.computer.name} state={computerState(data.computer, w)} bots={data.bots.bots.length} unread={0} look={look} awake onAwake={notHere} onOpen={go} />;
+      case 'more': return <MoreScreen w={w} computer={data.computer.name} state={computerState(data.computer, w)} bots={data.bots.bots.length} swarms={{ name: swarmTr(locale)('Roje'), count: 0 }} unread={0} look={look} awake onAwake={notHere} onOpen={go} />;
       default: return (
         <HomeScreen
           w={w} locale={locale} now={now} greeting={night ? w.evening.until(night.hour) : greeting(new Date(now), '', w)} note={night ? w.evening.silent(working) : w.nowRuns(working, waiting.length)} silent={!!night} online loading={false} message={null} banner={null}

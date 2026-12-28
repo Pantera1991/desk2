@@ -82,6 +82,7 @@ function sessionStep(b: ToolBlock, tr: Tr): { verb: string; what: string } | nul
     send_task: () => [tr("Dał zadanie podsesji"), said("slug", b.input)],
     set_session_model: () => [tr("Zmienił model podsesji"), said("slug", b.input)],
     close_session: () => [tr("Zamknął podsesję"), said("slug", b.input)],
+    workflow_start: () => [/started\\?":\s*true/.test(output) ? tr("Uruchomił rój") : tr("Zostawił rój do uruchomienia Tobie"), said("id", b.input)],
   };
   // A step that failed or still runs did none of it.
   const step = b.status === "ok" && tool ? steps[tool]?.() : undefined;
@@ -117,6 +118,11 @@ function quietSteps(b: ToolBlock, key: string, view: ChatView, root: string, tr:
     case "browser":
       return [step("browser", info.verb ?? "", info.target, { site: browserStep(b.input).site })];
     case "mcp": {
+      if (b.name === "mcp__desk__check_changed") {
+        const cached = /"cached\\?":\s*true|"status\\?":\s*"cached"/.test(b.output ?? "");
+        const base = /"base\\?":\s*"([^"\\]+)"/.exec(b.input)?.[1] ?? "";
+        return [step("session", tr("Sprawdził zmienione pliki"), cached ? tr("z pamięci") : base)];
+      }
       const own = sessionStep(b, tr);
       return [own ? step("session", own.verb, own.what) : step("mcp", tr("Użył"), info.target)];
     }

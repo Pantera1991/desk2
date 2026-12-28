@@ -7,6 +7,7 @@ pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
 pub(crate) mod mcp_control;
+pub(crate) mod owner_shell;
 pub mod title;
 mod ask;
 mod generic;
@@ -210,6 +211,28 @@ pub enum ChatEvent {
     },
     Error {
         message: String,
+    },
+    /// Owner-triggered shell command typed with `!` in the desktop chat composer.
+    ShellStart {
+        id: String,
+        command: String,
+        cwd: String,
+    },
+    ShellOutput {
+        id: String,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+    },
+    ShellEnd {
+        id: String,
+        ok: bool,
+        exit_code: Option<i32>,
+        stopped: bool,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+        ms: u64,
     },
 }
 
@@ -1145,8 +1168,9 @@ struct Chat {
     closed: bool,
     /// Questions to the CLI that wait for an answer (control.rs).
     asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
-    /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
-    given: HashMap<String, (String, Vec<PathBuf>)>,
+    /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one. The
+    /// last field: the owner wrote it.
+    given: HashMap<String, (String, Vec<PathBuf>, bool)>,
     background: background::Own,
     /// What the person has already allowed; gone with the process of the agent.
     consents: Consents,
@@ -1334,7 +1358,8 @@ impl Chat {
         let run_token = crate::shells::new_run_token();
         cmd.env(crate::shells::CHAT_MARK, self.background.id());
         cmd.env(crate::shells::RUN_MARK, &run_token);
-        let smooth = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir())).smooth;
+        let support = crate::env::support_dir();
+        let smooth = crate::layout::load(&crate::layout::desk2_path(&support)).smooth;
         let existing: Vec<(&str, &str)> = self
             .config
             .env
@@ -1343,6 +1368,14 @@ impl Chat {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         crate::heavy::apply_vitest_env(&mut cmd, &smooth, &existing);
+        let shim_agent = match self.config.agent {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+            Agent::Gemini => "gemini",
+            Agent::Opencode => "opencode",
+            Agent::Acp => "acp",
+        };
+        crate::heavy::shims::apply_env(&mut cmd, &support, &smooth, shim_agent, false, &existing);
         // CLI launchers (including npm shims) can have a child of their own.
         #[cfg(unix)]
         {
@@ -1417,6 +1450,10 @@ impl Chat {
             self.turn = Some(turn);
         }
         let turn = self.turn.as_mut().unwrap();
+        let taken = taken.map(|(event, owner)| {
+            turn.owner = owner;
+            event
+        });
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
@@ -1437,7 +1474,11 @@ impl Chat {
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
-                turn.allow_looking(&mut events)
+                turn.allow_looking(&mut events).or_else(|| {
+                    (self.config.permission != Permission::Read && process.desk_mcp.is_some())
+                        .then(|| turn.allow_desk_gated(&mut events))
+                        .flatten()
+                })
             }
         };
         events.splice(0..0, taken);
@@ -1503,8 +1544,8 @@ impl Chat {
         Ok(response)
     }
 
-    /// Claude repeats a message when it reads it, with the id the message was given.
-    fn taken(&mut self, line: &str) -> Option<ChatEvent> {
+    /// Claude repeats a message when it reads it, with the id the message was given. True: the owner wrote it.
+    fn taken(&mut self, line: &str) -> Option<(ChatEvent, bool)> {
         if self.given.is_empty() || !line.contains("isReplay") {
             return None;
         }
@@ -1512,9 +1553,9 @@ impl Chat {
         if v["type"] != "user" || v["isReplay"] != true {
             return None;
         }
-        let (id, (text, attachments)) = self.given.remove_entry(v["uuid"].as_str()?)?;
+        let (id, (text, attachments, owner)) = self.given.remove_entry(v["uuid"].as_str()?)?;
         self.background.read(&id);
-        Some(ChatEvent::MessageTaken { id, text, attachments })
+        Some((ChatEvent::MessageTaken { id, text, attachments }, owner))
     }
 
     #[must_use]
@@ -1575,15 +1616,17 @@ impl Chat {
     }
 
     fn send(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::send_for_turn(shared, text, attachments, None, None)
+        Self::send_for_turn(shared, text, attachments, None, None, false)
     }
 
+    /// `owner`: the owner wrote this message (`Turn::owner`).
     fn send_for_turn(
         shared: &Shared,
         text: String,
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
         call_consent: Option<bool>,
+        owner: bool,
     ) -> Result<(), String> {
         #[cfg(test)]
         let register_hook;
@@ -1619,6 +1662,7 @@ impl Chat {
             chat.push_event(ChatEvent::TurnStart);
             let mut turn = if chat.config.agent == Agent::Claude { std::mem::take(&mut chat.rest).rest() } else { Turn::default() };
             turn.session_id = chat.session_id.clone();
+            turn.owner = owner;
             chat.turn = Some(turn);
             chat.turn_id = turn_id;
             if let Some(id) = turn_id {
@@ -1760,11 +1804,12 @@ impl Chat {
     /// `id`: a new UUID.
     #[cfg(test)]
     fn steer(shared: &Shared, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::steer_turn(shared, None, id, text, attachments, None)
+        Self::steer_turn(shared, None, id, text, attachments, None, false)
     }
 
-    /// `turn_id`: only for this turn, which a chat of another module must name.
-    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>, call_consent: Option<bool>) -> Result<(), String> {
+    /// `turn_id`: only for this turn, which a chat of another module must name. `owner`: the owner wrote this message;
+    /// it counts once the agent has read it, and a message of anybody else ends what the owner's word was good for at once.
+    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>, call_consent: Option<bool>, owner: bool) -> Result<(), String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1800,7 +1845,10 @@ impl Chat {
             chat.background.carry(&id, stopped);
             // The conversation shows the words of the person, not what Desk added to them.
             let own = if text.starts_with(crate::conversations::NOTE_START) { crate::conversations::without_note(&text).to_string() } else { text };
-            chat.given.insert(id, (own, paths));
+            chat.given.insert(id, (own, paths, owner));
+            if !owner && let Some(turn) = &mut chat.turn {
+                turn.owner = false;
+            }
             (input, chat.generation, line.to_string())
         };
         write_line(shared, input, generation, line, false)
@@ -2094,7 +2142,7 @@ fn drain_stderr(mut stderr: impl Read, tail: &Mutex<String>) {
 pub(crate) const TILE_CHAT: &str = "seschat:";
 
 #[derive(Default)]
-pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background);
+pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background, owner_shell::OwnerShells);
 
 impl Chats {
     fn start(
@@ -2255,7 +2303,12 @@ impl Chats {
         turn_id: u64,
         text: String,
     ) -> Result<(), String> {
-        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id), None)
+        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id), None, false)
+    }
+
+    /// Whether the agent works now on a message that the owner wrote.
+    pub(crate) fn owner_spoke(&self, id: &str) -> bool {
+        self.get(id).is_ok_and(|chat| chat.lock().unwrap().turn.as_ref().is_some_and(|turn| turn.owner))
     }
 
     pub(crate) fn answer(&self, id: &str, request: &str, allow: bool) -> Result<(), String> {
@@ -2295,7 +2348,7 @@ impl Chats {
     pub(crate) fn steer_text_for_turn(&self, id: &str, turn_id: u64, text: String) -> Result<(), String> {
         let random = format!("{:032x}", rand::random::<u128>());
         let message = format!("{}-{}-4{}-8{}-{}", &random[..8], &random[8..12], &random[13..16], &random[17..20], &random[20..]);
-        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![], None)
+        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![], None, false)
     }
 
     /// Asks the agent to end the turn `turn_id`, if `safe` still holds. The process and the conversation stay. The events
@@ -2356,9 +2409,25 @@ impl Chats {
     }
 
     pub(crate) fn has_running_turn(&self, id: &str) -> bool {
-        self.get(id)
-            .ok()
-            .is_some_and(|s| s.lock().unwrap().turn.is_some())
+        self.2.has_running(id)
+            || self
+                .get(id)
+                .ok()
+                .is_some_and(|s| s.lock().unwrap().turn.is_some())
+    }
+
+    pub(crate) fn run_shell(
+        &self,
+        chat_id: String,
+        cwd: PathBuf,
+        command: String,
+        emit: impl Fn(ChatEvent) + Send + 'static,
+    ) -> Result<String, String> {
+        self.2.run(chat_id, cwd, command, emit)
+    }
+
+    pub(crate) fn stop_shell(&self, run_id: &str) -> bool {
+        self.2.stop(run_id)
     }
 
     /// Agent and folder of an open chat.
@@ -2366,6 +2435,13 @@ impl Chats {
         let chat = self.get(id).ok()?;
         let chat = chat.lock().unwrap();
         Some((chat.config.agent, chat.config.cwd.clone(), chat.config.permission))
+    }
+
+    /// Agent, model and effort of an open chat.
+    pub(crate) fn model_selection(&self, id: &str) -> Option<(Agent, Option<String>, Option<String>)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        Some((chat.config.agent, chat.config.model.clone(), chat.config.effort.clone()))
     }
 
     fn get(&self, id: &str) -> Result<Shared, String> {
@@ -2431,6 +2507,7 @@ impl Chats {
         let id = format!("{TILE_CHAT}{slug}");
         let open = self.0.lock().unwrap().contains_key(&id);
         self.close(&id);
+        self.2.stop_chat(&format!("tile:{slug}"));
         self.background_closed(&id);
         open
     }
@@ -2449,6 +2526,7 @@ impl Chats {
     }
 
     pub(crate) fn close_and_resume(&self, id: &str) -> Option<String> {
+        self.2.stop_chat(id);
         // Take the chat out of the map first: a reader thread holding the chat's
         // lock may be waiting for the map (opening another chat), so the map's
         // lock must never be held while waiting for a chat's.
@@ -2469,6 +2547,7 @@ impl Chats {
     }
 
     pub fn shutdown(&self) {
+        self.2.shutdown();
         let all: Vec<Shared> = self.0.lock().unwrap().drain().map(|(_, c)| c).collect();
         for shared in all {
             let dead = {
@@ -2555,6 +2634,10 @@ pub fn chat_known_session(lock: State<crate::lock::Lock>, chat_id: String, agent
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
     let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
+}
+
+pub(crate) fn emit_event_to<R: tauri::Runtime>(app: &AppHandle<R>, target: &str, chat_id: &str, event: ChatEvent) {
+    let _ = app.emit_to(target, "chat://event", Payload { chat_id, event });
 }
 
 /// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.
@@ -2711,20 +2794,29 @@ pub fn chat_warm(chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: S
     chats.warm(&chat_id)
 }
 
+/// Only the main window can say that the owner wrote a message, as with `manager_chats`.
+fn owners(window: &tauri::Window, owner: Option<bool>) -> bool {
+    owner == Some(true) && window.label() == "main"
+}
+
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn chat_send(
     handle: AppHandle,
+    window: tauri::Window,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
     text: String,
     attachments: Vec<Attachment>,
     bot_call: Option<bool>,
+    owner: Option<bool>,
 ) -> Result<(), String> {
     let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
-    send_message(&handle, &chats, &lock, &chat_id, text, attachments, consent)
+    send_message(&handle, &chats, &lock, &chat_id, text, attachments, consent, owners(&window, owner))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_message<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     chats: &Chats,
@@ -2733,18 +2825,21 @@ fn send_message<R: tauri::Runtime>(
     text: String,
     attachments: Vec<Attachment>,
     call_consent: Option<bool>,
+    owner: bool,
 ) -> Result<(), String> {
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
-    Chat::send_for_turn(&shared, text, attachments, None, call_consent)
+    Chat::send_for_turn(&shared, text, attachments, None, call_consent, owner)
 }
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn chat_steer(
     handle: AppHandle,
+    window: tauri::Window,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
@@ -2752,12 +2847,13 @@ pub fn chat_steer(
     text: String,
     attachments: Vec<Attachment>,
     bot_call: Option<bool>,
+    owner: Option<bool>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
     let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
-    Chat::steer_turn(&shared, None, id, text, attachments, consent)
+    Chat::steer_turn(&shared, None, id, text, attachments, consent, owners(&window, owner))
 }
 
 #[tauri::command(async)]
@@ -3444,7 +3540,8 @@ mod tests {
                 "chat1",
                 "test".into(),
                 vec![],
-                None
+                None,
+                true
             )
             .is_err()
         );
@@ -3701,6 +3798,44 @@ mod tests {
         until(said("four"));
         until(end(false));
         chats.close("a");
+    }
+
+    /// A Manager may start a swarm only on the owner's word (`mcp/manager.rs`), so whoever writes last decides.
+    #[test]
+    fn the_word_of_the_owner_counts_until_somebody_else_writes_or_the_turn_ends() {
+        let id = |n: u8| format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-4111-8111-111111111111");
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "a", Agent::Claude);
+        launch_fixture(&chat, "steer");
+        let until = |wanted: &dyn Fn(&ChatEvent) -> bool| while !wanted(&next(&rx)) {};
+        let said = |t: &'static str| move |e: &ChatEvent| *e == TextDelta { text: t.into() };
+        let read = |n: u8| move |e: &ChatEvent| matches!(e, MessageTaken { id, .. } if id.starts_with(&n.to_string()));
+        assert!(!chats.owner_spoke("a") && !chats.owner_spoke("nobody"));
+        Chat::send_for_turn(&chat, "first".into(), vec![], None, None, true).unwrap();
+        until(&said("one"));
+        assert!(chats.owner_spoke("a"));
+        // A message of Desk ends it before the agent has read it.
+        Chat::steer(&chat, id(1), "also this".into(), vec![]).unwrap();
+        assert!(!chats.owner_spoke("a"));
+        until(&read(1));
+        until(&said("two"));
+        assert!(!chats.owner_spoke("a"));
+        chats.close("a");
+
+        // The owner's own counts only once the agent has read it, and nothing is left of it after the turn.
+        let (chat, rx) = start(&chats, "b", Agent::Claude);
+        launch_fixture(&chat, "steer");
+        let until = |wanted: &dyn Fn(&ChatEvent) -> bool| while !wanted(&next(&rx)) {};
+        Chat::send(&chat, "a report".into(), vec![]).unwrap();
+        until(&said("one"));
+        assert!(!chats.owner_spoke("b"));
+        Chat::steer_turn(&chat, None, id(1), "mine".into(), vec![], None, true).unwrap();
+        until(&said("two"));
+        assert!(chats.owner_spoke("b"));
+        let ended = chat.lock().unwrap().fail("the agent ended".into());
+        drop(ended);
+        assert!(!chats.owner_spoke("b"));
+        chats.close("b");
     }
 
     #[test]

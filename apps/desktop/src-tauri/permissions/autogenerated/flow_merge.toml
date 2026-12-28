@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-merge"
+description = "Enables the flow_merge command without any pre-configured scope."
+commands.allow = ["flow_merge"]
+
+[[permission]]
+identifier = "deny-flow-merge"
+description = "Denies the flow_merge command without any pre-configured scope."
+commands.deny = ["flow_merge"]

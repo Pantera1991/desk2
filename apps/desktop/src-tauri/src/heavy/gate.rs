@@ -74,15 +74,25 @@ pub fn hook(script: &Path) -> serde_json::Value {
     }])
 }
 
+/// How the queued command reached Desk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Claude Code `PreToolUse` hook (`desk-queue.sh`): expects hook JSON on stdout.
+    Hook,
+    /// PATH shim (`queue-bin/*`): expects a single plain reason line via `.wait` and an empty `.go`.
+    Shim,
+}
+
 pub struct Question {
     pub id: String,
-    /// The agent that wants to run the command.
+    /// The agent (or shim) process that wants to run the command.
     pub agent: u32,
     pub kind: Option<Kind>,
-    /// The shell command as given to Bash, for hooks such as a shared test-result cache.
+    /// The shell command as given to Bash (or joined argv from a shim), for hooks such as Cargo APFS seeding.
     pub command: String,
-    /// The working directory reported by Claude's PreToolUse hook, if present.
+    /// The working directory reported by the hook or shim, if present.
     pub cwd: Option<PathBuf>,
+    pub source: Source,
 }
 
 pub struct Gate {
@@ -132,10 +142,30 @@ impl Gate {
         let text = std::fs::read_to_string(self.dir.join(format!("{id}.req"))).ok()?;
         let (agent, payload) = text.split_once('\n')?;
         let payload: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
-        let command = payload["tool_input"]["command"].as_str().unwrap_or_default().to_string();
+        let source = if payload["source"].as_str() == Some("shim") { Source::Shim } else { Source::Hook };
         let cwd = payload["cwd"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
-        let kind = (!command.is_empty()).then(|| super::classify::command(&command)).flatten();
-        Some(Question { id: id.into(), agent: agent.trim().parse().ok()?, kind, command, cwd })
+        let (command, kind) = if let Some(arr) = payload["argv"].as_array() {
+            let argv: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            let kind = super::classify::words(&argv);
+            (argv.join(" "), kind)
+        } else {
+            let command = payload["tool_input"]["command"].as_str().unwrap_or_default().to_string();
+            let kind = (!command.is_empty()).then(|| super::classify::command(&command)).flatten();
+            (command, kind)
+        };
+        Some(Question { id: id.into(), agent: agent.trim().parse().ok()?, kind, command, cwd, source })
+    }
+
+    /// Acknowledges that a shim request is queued and gives it one plain reason line (idempotent).
+    pub fn wait(&self, id: &str, text: &str) {
+        let target = self.dir.join(format!("{id}.wait"));
+        if target.exists() {
+            return;
+        }
+        let tmp = self.dir.join(format!("{id}.wait.tmp"));
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(tmp, target);
+        }
     }
 
     /// Lets the command start; the hook prints `text`.
@@ -151,8 +181,8 @@ impl Gate {
         let Ok(files) = std::fs::read_dir(&self.dir) else { return };
         for file in files.flatten().filter(|f| f.file_name() != "on") {
             let old = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > LONGEST + 60);
-            // An answer that nobody took: its question is gone.
-            let orphan = file.path().extension().is_some_and(|e| e == "go") && !file.path().with_extension("req").exists();
+            // An answer or wait ack that nobody took: its question is gone.
+            let orphan = file.path().extension().is_some_and(|e| e == "go" || e == "wait") && !file.path().with_extension("req").exists();
             if old || orphan {
                 let _ = std::fs::remove_file(file.path());
             }
@@ -174,6 +204,35 @@ pub fn note(context: &str) -> String {
     .to_string()
 }
 
+/// One plain line printed to stderr by a PATH shim when Desk puts it in the queue.
+pub fn waiting_line(kind: Kind, reason: Reason) -> String {
+    let short = short_reason(reason);
+    let what = match kind {
+        Kind::Test => tr!("testy czekają w kolejce", "tests waiting in queue"),
+        Kind::Build => tr!("kompilacja czeka w kolejce", "build waiting in queue"),
+    };
+    format!("Desk: {what} ({short}).\n")
+}
+
+/// One plain stderr note for a PATH shim when a test run is skipped by a shared cache.
+pub fn plain_note(context: &str) -> String {
+    if context.is_empty() {
+        String::new()
+    } else {
+        format!("Desk: {}\n", context.lines().next().unwrap_or(context))
+    }
+}
+
+fn short_reason(reason: Reason) -> String {
+    match reason {
+        Reason::Full { used, limit } => tr!(format!("zajęte {used} z {limit}"), format!("{used} of {limit} taken")),
+        Reason::Project => tr!("testy tego projektu już trwają", "tests of this project are already running").into(),
+        Reason::Power => tr!("moc dla Ciebie", "power for you").into(),
+        Reason::Hot => tr!("za gorąco", "too hot").into(),
+        Reason::Memory => tr!("mało pamięci", "little memory").into(),
+    }
+}
+
 /// What the agent and the person read once the command starts. The agent reads English, the person the language of Desk.
 pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
     let (Some(reason), true) = (reason, waited >= NOTABLE) else { return String::new() };
@@ -186,13 +245,7 @@ pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
         Reason::Hot => "the processor was too hot".into(),
         Reason::Memory => "little memory was left on this computer".into(),
     };
-    let short = match reason {
-        Reason::Full { used, limit } => tr!(format!("zajęte {used} z {limit}"), format!("{used} of {limit} taken")),
-        Reason::Project => tr!("testy tego projektu już trwają", "tests of this project are already running").into(),
-        Reason::Power => tr!("moc dla Ciebie", "power for you").into(),
-        Reason::Hot => tr!("za gorąco", "too hot").into(),
-        Reason::Memory => tr!("mało pamięci", "little memory").into(),
-    };
+    let short = short_reason(reason);
     let what = match kind {
         Kind::Test => tr!("testy czekały", "the tests waited"),
         Kind::Build => tr!("kompilacja czekała", "the build waited"),
@@ -320,5 +373,23 @@ mod tests {
         // Closing does not overwrite an already answered `.go`.
         b.gate.close();
         assert_eq!(std::fs::read_to_string(b.gate.dir().join("100.1.go")).unwrap(), "first");
+    }
+
+    #[test]
+    fn reads_shim_argv_payload_and_writes_idempotent_wait_line() {
+        let b = bench();
+        b.gate.open();
+        let req = b.gate.dir().join("200.1.req");
+        std::fs::write(&req, "456\n{\"source\":\"shim\",\"cwd\":\"/work/shop\",\"argv\":[\"pnpm\",\"test\"]}\n").unwrap();
+        let q = b.gate.read("200.1").unwrap();
+        assert_eq!((q.agent, q.kind, q.source, q.command.as_str(), q.cwd.as_deref()), (456, Some(Kind::Test), Source::Shim, "pnpm test", Some(Path::new("/work/shop"))));
+        let line = waiting_line(Kind::Test, Reason::Project);
+        assert_eq!(line.lines().count(), 1);
+        b.gate.wait("200.1", &line);
+        b.gate.wait("200.1", "second should be ignored\n");
+        assert_eq!(std::fs::read_to_string(b.gate.dir().join("200.1.wait")).unwrap(), line);
+        std::fs::remove_file(&req).unwrap();
+        b.gate.sweep();
+        assert!(!b.gate.dir().join("200.1.wait").exists());
     }
 }

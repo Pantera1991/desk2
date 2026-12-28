@@ -162,7 +162,7 @@ mod tests {
     }
 
     fn pane(root: &Path, cwd: &Path) -> ChatPane {
-        ChatPane { id: "%1".into(), pid: 1, agent: "codex".into(), cwd: cwd.into(), created: 0, selector: "title".into(), root: root.into() }
+        ChatPane { id: "%1".into(), pid: 1, agent: "codex".into(), cwd: cwd.into(), created: 0, selector: "title".into(), root: root.into(), ..Default::default() }
     }
 
     #[test]

@@ -87,7 +87,7 @@ export const workEn: Record<string, string> = {
   "Desk zwalnia tylko to, co działa w jego sesjach. Przeglądarki i innych programów nie rusza.": "Desk slows only what runs in its sessions. It leaves browsers and other programs alone.",
   "Kompilacje i testy w sesjach działają z niższym priorytetem, a domyślny limit kompilatorów Rusta to ok. 1/4 rdzeni. Własne limity i tryb Pełna moc mają pierwszeństwo.": "Builds and tests in sessions run at a lower priority, and the default Rust compiler limit is about 1/4 of the cores. Custom limits and Full power mode take precedence.",
   "Kolejka kompilacji obejmuje cały komputer, także pracę poza Deskiem.": "The queue of builds covers the whole computer, also work outside Desk.",
-  "Przed startem czekają polecenia Claude. Codex i inni agenci zaczynają od razu, a ich kompilacje pilnuje kolejka.": "Commands of Claude wait before they start. Codex and the other agents start at once, and the queue takes care of their builds.",
+  "Przed startem czekają pełne testy i kompilacje wszystkich agentów w sesjach Deska (Claude, Codex, Antigravity, OpenCode, Vibe). Zwykłe terminale bez agenta nie czekają.": "Full test suites and builds of all agents in Desk sessions (Claude, Codex, Antigravity, OpenCode, Vibe) wait before they start. Plain terminals without an agent do not wait.",
   "mniej": "less",
   "więcej": "more",
   "Wspólna kompilacja": "Shared compilation",
@@ -109,5 +109,6 @@ export const workEn: Record<string, string> = {
   "Gotowe wzorce: {n}": "Ready templates: {n}",
   "Czeka na pierwszą kompilację w projekcie Rusta.": "Waiting for the first build in a Rust project.",
   "Kompilacje działają tak samo, gdy Desk jest zamknięty albo usunięty.": "Builds work the same when Desk is closed or removed.",
+  "Na Macu Desk odkłada kompilacje Rusta w worktree do ukrytego folderu pomijanego przez Spotlight (wliczonego w ten limit), a dysk przeznaczony w całości dla Deska oznacza przed indeksowaniem.": "On Mac, Desk keeps Rust builds of worktrees in a hidden folder skipped by Spotlight (counted in this limit), and marks a disk used only by Desk to skip indexing.",
   "Z gotowych wyników dziś: {n}×": "Reused today: {n}×",
 };

@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -131,6 +131,8 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** When the answer it writes now began, Unix ms. */
+  busySince?: number;
   /** Its chat waits for the person's permission; it is busy meanwhile. */
   waiting?: boolean;
   /** The last work of its chat ended with an error. */
@@ -174,6 +176,8 @@ export interface SesInput {
   chatNames?: ReadonlyMap<string, string>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
   flows?: Map<string, { title: string; project: string }>;
+  /** Projects with a swarm on the list; they stay on it also when no session of theirs is open. */
+  swarms?: string[];
   /** The folder where conversations without a project run. */
   chatDir?: string;
   /** Disks with worktrees: a session on one belongs to its project also while the disk is away. */
@@ -296,6 +300,7 @@ export function buildSesModel(input: SesInput): SesModel {
   for (const s of all) wanted.add(rootPathOf(s.path, i.projects));
   const activeCloud = (i.cloudRuns ?? []).filter((r) => !["cancelled", "discarded", "movedLocal"].includes(r.state.kind) && !inHiddenProject(r.projectRoot));
   for (const r of activeCloud) wanted.add(rootPathOf(r.projectRoot, i.projects));
+  for (const path of i.swarms ?? []) if (!inHiddenProject(path)) wanted.add(rootPathOf(path, i.projects));
   for (const path of [...wanted]) if (hiddenProjects.has(path)) wanted.delete(path);
   const pinned = new Set(i.layout.pinned ?? []);
   const unread = new Set(i.layout.unread ?? []);
@@ -392,6 +397,8 @@ export function buildSesModel(input: SesInput): SesModel {
       : override?.waiting ? "waiting"
         : override?.busy ? "working"
           : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
+    // The terminal under a chat knows nothing of its answers: its last change is older.
+    const since = (override?.busy ? override.busySince : st?.ts) ?? 0;
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = givenTitle(s, i.layout.titles);
@@ -405,7 +412,8 @@ export function buildSesModel(input: SesInput): SesModel {
         : null,
       title, named: !!customTitle, status, orphan: s.orphan, age: asleep ? tr("uśpiona") : s.orphan ? tr("bez terminala") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
-      elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      elapsed: status === "working" && since > 0 ? Math.max(0, Math.round((i.now - since) / 1000)) : 0,
+      readAt: i.now,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
@@ -443,6 +451,7 @@ export function buildSesModel(input: SesInput): SesModel {
       age: timeText(run.elapsedSecs),
       cacheCountdown: "",
       elapsed: run.elapsedSecs,
+      readAt: i.now,
       pinned: pinned.has(run.slug),
       unread: unread.has(run.slug),
       muted: muted.has(run.slug),

@@ -12,6 +12,7 @@ import { forgetTileChat } from "@/lib/keptChats";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
+import { hasRunningShell } from "@/lib/ownerShell";
 import { isMoving, whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
 import { focusQuietly } from "@/lib/quietFocus";
@@ -61,8 +62,8 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       slug: s.slug,
       title: layout?.titles[s.slug] ?? layout?.titles[storedSessionKey(s)] ?? layout?.titles[legacySessionKey(s)] ?? (chat.title?.trim() || s.title?.trim() || automatic),
       parent: s.parent,
-      // A question of the agent is an unfinished answer too.
-      working: status === "working" || status === "waiting" || !!thread?.chat.busy || !!thread?.chat.pending || thread?.chat.persistent?.status === "active",
+      // A question of the agent or a running owner shell command is unfinished work too.
+      working: status === "working" || status === "waiting" || !!thread?.chat.busy || !!thread?.chat.pending || thread?.chat.persistent?.status === "active" || hasRunningShell(thread?.chat),
       // A terminal has no Manager mode to turn on: it leads once it has given work, as its crown says.
       manager: chat.manager || (!chat.title && all.some((x) => x.parent === s.slug)),
       queued: waitingIn(s.slug).filter((m) => m.mode !== "now" && !isReport(m.text)).length,
@@ -91,8 +92,10 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   };
   const nameOf = (req: CloseRequest) => (req.kind === "project" ? req.name : view(ownOf(req)[0] ?? sleptOf(req).map(sleptInfo)[0] ?? ({ slug: req.slug, path: "", agent: "", instance: 0 })).title);
 
-  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean, asleep: SleptSession[] = []): ClosedRecord => ({
-    id: crypto.randomUUID(),
+  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean, asleep: SleptSession[] = []): ClosedRecord => {
+    const id = crypto.randomUUID();
+    return {
+    id,
     at: Date.now(),
     kind: req.kind,
     name: nameOf(req),
@@ -109,13 +112,14 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
         children: all.filter((c) => c.parent === s.slug).map(refOf),
         ...(lead && { lead: refOf(lead) }),
         command: layout?.runs[storedSessionKey(s)],
-        chat: hidden ? null : kept.pack(s.slug),
+        chat: hidden ? null : kept.snapshotForClose(s.slug, id),
         queue: hidden ? [] : waitingIn(s.slug),
       };
     }),
-    ...(!hidden && { slept: asleep.map((item): ClosedSlept => ({ item, title: view(sleptInfo(item)).title, chat: kept.pack(item.slug), queue: waitingIn(item.slug) })) }),
+    ...(!hidden && { slept: asleep.map((item): ClosedSlept => ({ item, title: view(sleptInfo(item)).title, chat: kept.snapshotForClose(item.slug, id), queue: waitingIn(item.slug) })) }),
     layout: layout && !hidden ? layoutOf(layout, [...own, ...asleep.map(sleptInfo)], req.kind === "project" && req.remove ? req.path : null) : {},
-  });
+  };
+  };
   const undo = (id: string): [string, () => void] => [t("close.undo"), () => void latest.current.restore(id)];
 
   const end = async (req: CloseRequest) => {
@@ -191,6 +195,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   const sleep = async (req: CloseRequest) => {
     const own = ownOf(req);
     if (!layout || !own.length) return;
+    await kept.flush();
     const name = nameOf(req);
     // Managers first, so that none of them is woken by the end of its sessions.
     const views = own.map(view);

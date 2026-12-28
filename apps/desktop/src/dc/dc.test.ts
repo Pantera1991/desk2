@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseTemplate } from "./parse";
@@ -24,6 +24,14 @@ describe("dc template runtime", () => {
     const tpl = `<sc-for list="{{rows}}" as="r"><sc-if value="{{r.on}}"><b>{{r.name}}</b></sc-if><sc-for list="{{r.kids}}" as="k"><i>{{r.name}}{{k}}</i></sc-for></sc-for>`;
     const out = html(tpl, { rows: [{ on: true, name: "a", kids: [1, 2] }, { on: false, name: "b", kids: [] }] });
     expect(out).toBe("<div><b>a</b><i>a1</i><i>a2</i></div>");
+  });
+
+  it("keeps the rows of a list with `by` when one before them goes, so that the list does not jump", () => {
+    const keys = (ids: string[]) => {
+      const drawn = renderTemplate(parseTemplate('<sc-for list="{{rows}}" as="r" by="id"><i>{{r.id}}</i></sc-for>'), { rows: ids.map((id) => ({ id })) }) as ReactElement<{ children: { key: string }[] }>;
+      return [drawn.props.children].flat().map((row) => row.key);
+    };
+    expect(keys(["a", "c"])).toEqual(keys(["a", "b", "c"]).filter((_, i) => i !== 1));
   });
 
   it("keeps booleans for aria and data, drops false elsewhere, handles style and svg", () => {

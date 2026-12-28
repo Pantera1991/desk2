@@ -1097,6 +1097,8 @@ const DELEGATED_TASK_RULE_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko
 const DELEGATED_TASK_RULE_EN: &str = "Desk rule: while working, test only what you changed (single test files); do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
 const DELEGATED_TASK_RULE_VITEST_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś (vitest related --run <pliki> albo pojedyncze pliki testów); całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; nowy test zostaw tylko wtedy, gdy łapie realny, poważny błąd, którego nie złapią typy ani istniejące testy; przed końcem zatrzymaj swoje procesy.";
 const DELEGATED_TASK_RULE_VITEST_EN: &str = "Desk rule: while working, test only what you changed (vitest related --run <files> or single test files); do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
+const DELEGATED_TASK_RULE_MCP_PL: &str = "Zasada Deska: w trakcie pracy sprawdzaj zmiany narzędziem MCP desk.check_changed; całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; nowy test zostaw tylko wtedy, gdy łapie realny, poważny błąd, którego nie złapią typy ani istniejące testy; przed końcem zatrzymaj swoje procesy.";
+const DELEGATED_TASK_RULE_MCP_EN: &str = "Desk rule: while working, verify your changes with the desk.check_changed MCP tool; do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
 
 /// Whether `dir` (or a direct workspace package under it) actually uses Vitest,
 /// so delegated prompts never mention commands for tools the project does not have.
@@ -1146,17 +1148,24 @@ pub(crate) fn task_text(task: &str) -> String {
     task_text_for(task, None)
 }
 
+#[cfg(test)]
 pub(crate) fn task_text_for(task: &str, project: Option<&Path>) -> String {
-    let has_vitest = project.is_some_and(project_uses_vitest);
-    task_text_in(task, crate::i18n::english(), has_vitest)
+    task_text_for_agent(task, project, false)
 }
 
-fn task_text_in(task: &str, english: bool, has_vitest: bool) -> String {
-    let (head, rule) = match (english, has_vitest) {
-        (false, true) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_VITEST_PL),
-        (false, false) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_PL),
-        (true, true) => ("Task from the main session:", DELEGATED_TASK_RULE_VITEST_EN),
-        (true, false) => ("Task from the main session:", DELEGATED_TASK_RULE_EN),
+pub(crate) fn task_text_for_agent(task: &str, project: Option<&Path>, has_desk_mcp: bool) -> String {
+    let has_vitest = !has_desk_mcp && project.is_some_and(project_uses_vitest);
+    task_text_in(task, crate::i18n::english(), has_vitest, has_desk_mcp)
+}
+
+fn task_text_in(task: &str, english: bool, has_vitest: bool, has_desk_mcp: bool) -> String {
+    let (head, rule) = match (english, has_desk_mcp, has_vitest) {
+        (false, true, _) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_MCP_PL),
+        (true, true, _) => ("Task from the main session:", DELEGATED_TASK_RULE_MCP_EN),
+        (false, false, true) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_VITEST_PL),
+        (false, false, false) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_PL),
+        (true, false, true) => ("Task from the main session:", DELEGATED_TASK_RULE_VITEST_EN),
+        (true, false, false) => ("Task from the main session:", DELEGATED_TASK_RULE_EN),
     };
     if task.contains(DELEGATED_TASK_RULE_PREFIX_PL) || task.contains(DELEGATED_TASK_RULE_PREFIX_EN) {
         format!("{head}\n{task}")
@@ -1167,11 +1176,21 @@ fn task_text_in(task: &str, english: bool, has_vitest: bool) -> String {
 
 /// How each agent takes its first message in a terminal and stays open afterwards.
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
-    task_args_for(agent, task, None)
+    task_args_for_agent(agent, task, None, false)
 }
 
+#[cfg(test)]
 pub(crate) fn task_args_for(agent: &str, task: &str, project: Option<&Path>) -> Result<Vec<String>, String> {
-    prompt_args(agent, task_text_for(task, project))
+    task_args_for_agent(agent, task, project, false)
+}
+
+pub(crate) fn task_args_for_agent(
+    agent: &str,
+    task: &str,
+    project: Option<&Path>,
+    has_desk_mcp: bool,
+) -> Result<Vec<String>, String> {
+    prompt_args(agent, task_text_for_agent(task, project, has_desk_mcp))
 }
 
 /// The same for the person's own words.
@@ -1251,41 +1270,56 @@ mod selected_tests{
 
  #[test]
  fn delegated_task_carries_light_testing_rule_for_all_agents_in_pl_and_en() {
-  let pl = task_text_in("Popraw formularz", false, false);
+  let pl = task_text_in("Popraw formularz", false, false, false);
   assert!(pl.starts_with("Zadanie od sesji głównej:\nPopraw formularz\n\n"));
   assert!(pl.contains(DELEGATED_TASK_RULE_PL));
   assert!(!pl.contains("vitest"), "non-vitest project must not mention vitest: {pl}");
   assert!(pl.contains("nowy test zostaw tylko wtedy"));
 
-  let pl_vitest = task_text_in("Popraw formularz", false, true);
+  let pl_vitest = task_text_in("Popraw formularz", false, true, false);
   assert!(pl_vitest.contains("vitest related --run <pliki>"));
   assert!(pl_vitest.contains("nowy test zostaw tylko wtedy"));
 
-  let en = task_text_in("Fix the form", true, false);
+  let pl_mcp = task_text_in("Popraw formularz", false, true, true);
+  assert!(pl_mcp.contains(DELEGATED_TASK_RULE_MCP_PL));
+  assert!(pl_mcp.contains("desk.check_changed"));
+  assert!(!pl_mcp.contains("vitest related --run"), "MCP rule points to desk.check_changed instead of command list: {pl_mcp}");
+
+  let en = task_text_in("Fix the form", true, false, false);
   assert!(en.starts_with("Task from the main session:\nFix the form\n\n"));
   assert!(en.contains(DELEGATED_TASK_RULE_EN));
   assert!(!en.contains("vitest"), "non-vitest project must not mention vitest: {en}");
 
-  let en_vitest = task_text_in("Fix the form", true, true);
+  let en_vitest = task_text_in("Fix the form", true, true, false);
   assert!(en_vitest.contains("vitest related --run <files>"));
   assert!(en_vitest.contains("keep a new test only when it catches a real, serious bug"));
 
-  // Repeating the rule does not duplicate it.
-  assert_eq!(task_text_in(&format!("Popraw\n\n{DELEGATED_TASK_RULE_PL}"), false, true).matches(DELEGATED_TASK_RULE_PREFIX_PL).count(), 1);
+  let en_mcp = task_text_in("Fix the form", true, true, true);
+  assert!(en_mcp.contains(DELEGATED_TASK_RULE_MCP_EN));
+  assert!(en_mcp.contains("desk.check_changed"));
+  assert!(!en_mcp.contains("vitest related --run"), "MCP rule points to desk.check_changed instead of command list: {en_mcp}");
 
-  // Project detection: only projects that actually have Vitest get the vitest command hint.
+  // Repeating the rule does not duplicate it.
+  assert_eq!(task_text_in(&format!("Popraw\n\n{DELEGATED_TASK_RULE_PL}"), false, true, false).matches(DELEGATED_TASK_RULE_PREFIX_PL).count(), 1);
+  assert_eq!(task_text_in(&format!("Popraw\n\n{DELEGATED_TASK_RULE_MCP_PL}"), false, false, true).matches(DELEGATED_TASK_RULE_PREFIX_PL).count(), 1);
+
+  // Project detection: only projects that actually have Vitest get the vitest command hint when MCP is absent.
   let tmp = tempfile::tempdir().unwrap();
   let rust_only = tmp.path().join("rust-app");
   std::fs::create_dir_all(&rust_only).unwrap();
   std::fs::write(rust_only.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
   assert!(!project_uses_vitest(&rust_only));
   assert!(!task_text_for("Popraw", Some(&rust_only)).contains("vitest"));
+  assert!(task_text_for_agent("Popraw", Some(&rust_only), true).contains("desk.check_changed"));
 
   let monorepo = tmp.path().join("shop");
   std::fs::create_dir_all(monorepo.join("apps/web")).unwrap();
   std::fs::write(monorepo.join("apps/web/package.json"), r#"{"devDependencies":{"vitest":"^3.0.0"}}"#).unwrap();
   assert!(project_uses_vitest(&monorepo));
   assert!(task_text_for("Popraw", Some(&monorepo)).contains("vitest related --run"));
+  let with_mcp = task_text_for_agent("Popraw", Some(&monorepo), true);
+  assert!(with_mcp.contains("desk.check_changed"));
+  assert!(!with_mcp.contains("vitest related --run"));
 
   // Every supported delegated agent receives the task with the rule.
   for (agent, expected_flag) in [

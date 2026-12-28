@@ -33,6 +33,22 @@ export interface PlanBlock { kind: "plan"; steps: (PlanStep & { id?: string })[]
 export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock | PeerBlock;
 
 export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
+export interface ShellTurn {
+  id: string;
+  role: "shell";
+  command: string;
+  cwd: string;
+  status: ToolStatus;
+  output: string;
+  exitCode: number | null;
+  stopped?: boolean;
+  truncatedChars?: number;
+  at: number;
+  endedAt: number | null;
+  ms?: number;
+  /** True once this command's output has been attached to a subsequent message sent to the agent. */
+  delivered?: boolean;
+}
 export interface AgentTurn {
   id: string;
   role: "agent";
@@ -51,7 +67,7 @@ export interface AgentTurn {
   model?: string;
   account?: string;
 }
-export type Turn = UserTurn | AgentTurn;
+export type Turn = UserTurn | AgentTurn | ShellTurn;
 
 export interface ChatUsage { inputTokens: number; outputTokens: number; contextUsed: number | null; contextLimit: number | null; costUsd?: string }
 
@@ -80,6 +96,7 @@ export type ChatAction =
   | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
   | { type: "event"; event: ChatEvent; at: number }
   | { type: "permission_answered"; id: string; allow: boolean; answers?: Record<string, string>; at: number }
+  | { type: "shells_delivered"; ids: string[] }
   /** The process of the agent was closed. */
   | { type: "closed" }
   | { type: "failed"; message: string; at: number };
@@ -123,9 +140,12 @@ function think(t: AgentTurn, text: string, at: number): Block[] {
 const restarted = (b: Block, at: number): Block => (b.kind === "tool" && b.status === "running" ? { ...b, at } : b);
 
 function lastAgent(state: ChatState): [number, AgentTurn] | null {
-  const i = state.turns.length - 1;
-  const t = state.turns[i];
-  return t && t.role === "agent" ? [i, t] : null;
+  for (let i = state.turns.length - 1; i >= 0; i--) {
+    const t = state.turns[i];
+    if (t.role === "shell") continue;
+    return t.role === "agent" ? [i, t] : null;
+  }
+  return null;
 }
 
 function withAgent(state: ChatState, fn: (t: AgentTurn) => AgentTurn): ChatState {
@@ -155,7 +175,10 @@ function settleAnswer(blocks: Block[]): Block[] {
 
 /** Nothing goes on any more: the agent is closed, or this conversation is from before. */
 export function ended(state: ChatState): ChatState {
-  const turns = state.turns.map((t) => {
+  const turns = state.turns.map((t): Turn => {
+    if (t.role === "shell") {
+      return t.status === "running" ? { ...t, status: "error", stopped: true, endedAt: t.endedAt ?? t.at } : t;
+    }
     const blocks = t.role === "agent" ? settle(t.blocks) : null;
     return t.role === "agent" && blocks !== t.blocks ? { ...t, blocks: blocks! } : t;
   });
@@ -334,6 +357,49 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
       }
       return { ...state, error: ev.message, busy: false };
     }
+    case "shell_start": {
+      if (state.turns.some((t) => t.role === "shell" && t.id === ev.id)) return state;
+      const turn: ShellTurn = {
+        id: ev.id,
+        role: "shell",
+        command: ev.command,
+        cwd: ev.cwd,
+        status: "running",
+        output: "",
+        exitCode: null,
+        at,
+        endedAt: null,
+        delivered: false,
+      };
+      return { ...state, turns: [...state.turns, turn] };
+    }
+    case "shell_output": {
+      const idx = state.turns.findLastIndex((t) => t.role === "shell" && t.id === ev.id);
+      if (idx < 0) return state;
+      const cur = state.turns[idx] as ShellTurn;
+      if (cur.status !== "running") return state;
+      if (cur.output === ev.output && cur.truncatedChars === ev.truncatedChars) return state;
+      const turns = state.turns.slice();
+      turns[idx] = { ...cur, output: ev.output, ...(ev.truncatedChars !== undefined ? { truncatedChars: ev.truncatedChars } : {}) };
+      return { ...state, turns };
+    }
+    case "shell_end": {
+      const idx = state.turns.findLastIndex((t) => t.role === "shell" && t.id === ev.id);
+      if (idx < 0) return state;
+      const cur = state.turns[idx] as ShellTurn;
+      const turns = state.turns.slice();
+      turns[idx] = {
+        ...cur,
+        status: ev.ok ? "ok" : "error",
+        output: ev.output,
+        exitCode: ev.exitCode,
+        stopped: ev.stopped,
+        ...(ev.truncatedChars !== undefined ? { truncatedChars: ev.truncatedChars } : {}),
+        endedAt: at,
+        ms: ev.ms,
+      };
+      return { ...state, turns };
+    }
   }
 }
 
@@ -351,6 +417,12 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
       return reduceEvent(state, a.event, a.at);
     case "permission_answered":
       return resolvePermission(state, a.id, a.allow ? "allowed" : "denied", a.at, a.answers);
+    case "shells_delivered": {
+      if (!a.ids.length) return state;
+      const set = new Set(a.ids);
+      const turns = state.turns.map((t) => (t.role === "shell" && set.has(t.id) && !t.delivered ? { ...t, delivered: true } : t));
+      return turns.some((t, i) => t !== state.turns[i]) ? { ...state, turns } : state;
+    }
     case "closed":
       return ended(state);
     case "failed": {
@@ -442,6 +514,15 @@ export function describeTool(name: string, input: string, tr?: (text: string) =>
   if (name === BROWSER_TOOL) {
     const { verb, target } = browserStep(input, tr);
     return { kind: "browser", label: name, verb, target };
+  }
+  if (name === "mcp__desk__check_changed") {
+    const i = parseInput(input);
+    return {
+      kind: "mcp",
+      label: name,
+      verb: tr ? tr("Sprawdził zmienione pliki") : undefined,
+      target: tr ? (str(i.base) || tr("Sprawdź zmienione pliki")) : "desk · check_changed",
+    };
   }
   const kind = TOOL_KINDS.find(([, names]) => names.test(name))?.[0] ?? "other";
   const i = parseInput(input);
@@ -617,7 +698,8 @@ export function approvalText(tool: string, summary: string, tr: (text: string) =
     return { title: ask, text: details };
   }
   const info = describeTool(tool, summary);
-  const asked = info.kind === "mcp" ? info.target
+  const asked = tool === "mcp__desk__check_changed" ? tr("sprawdzenie zmienionych plików")
+    : info.kind === "mcp" ? info.target
     : /^(?:commandExecution|execCommandApproval)$/.test(tool) ? tr("polecenie")
     : /^(?:fileChange|applyPatchApproval)$/.test(tool) ? tr("zmiany w plikach")
     : tool;

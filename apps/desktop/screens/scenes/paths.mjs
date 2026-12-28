@@ -115,6 +115,35 @@ export const PATHS = [
     ["odpowiedź", click("200 MB")],
     ["zatrzymanie", click("Zatrzymaj")],
   ]),
+  path("rój: przed startem", "workflow", "/workflow?notices=none&swarm=large:plan", [
+    ["lista workflow", click("Nocne szukanie błędów")],
+    ["podział na części", click("Zwroty biletów")],
+    ["mniej naraz", click("Mniej agentów naraz")],
+    ["uruchomiony", click("Uruchom")],
+  ]),
+  path("rój: praca", "sesje", "/sessions?notices=none&swarm=large:work", [
+    ["otwarty", click("css:[data-swarm-row] .se-item")],
+    ["agenci na liście", click("Rozwiń agentów roju")],
+    ["jeden zatrzymany", click("Zatrzymaj: Lista zwrotów")],
+    ["wszyscy zatrzymani", click("Zatrzymaj wszystkich")],
+    ["wznowieni", click("Wznów wszystkich")],
+  ]),
+  path("rój: uruchomił Kierownik", "sesje", "/sessions?notices=none&swarm=large:work&manager", [
+    ["pod swoim Kierownikiem", click("Rozwiń agentów roju")],
+  ]),
+  path("rój: kłopoty", "sesje", "/sessions?notices=none&swarm=large:trouble", [
+    ["pytanie, test i limit", click("css:[data-swarm-row] .se-item")],
+    ["odpowiedziane", click("Tak, oddajemy")],
+  ]),
+  path("rój: gotowa zmiana", "sesje", "/sessions?notices=none&swarm=large:done", [
+    ["do scalenia", click("css:[data-swarm-row] .se-item")],
+    ["pliki", click("Zobacz pliki")],
+    ["scalone", click("Scal do main")],
+    ["cofnięte", click("Cofnij")],
+    ["przebieg", click("Przebieg")],
+  ]),
+  path("rój: trzech agentów", "sesje", "/sessions?notices=none&swarm=small:work", [["otwarty", click("css:[data-swarm-row] .se-item")]]),
+  path("rój: dwunastu agentów", "sesje", "/sessions?notices=none&swarm=twelve:work", [["otwarty", click("css:[data-swarm-row] .se-item")]]),
   path("docker: zatrzymanie kontenera", "docker", `/docker${N}`, [
     ["zatrzymany", click("Zatrzymaj acme-crm-api-1")],
     ["logi", click("Logi")],

@@ -20,6 +20,8 @@ pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+pub mod chat_history;
+pub mod check_changed;
 pub mod chatgpt_dot;
 pub mod ci_return;
 #[cfg(desk_computer)]
@@ -1465,21 +1467,6 @@ fn session_transcript(lock: State<lock::Lock>, agent: String, account: String, i
 }
 
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn open_session_inner(
-    handle: &AppHandle,
-    path: String,
-    agent: String,
-    instance: u32,
-    command: Option<String>,
-    resume: Option<String>,
-    restore: bool,
-    account: Option<String>,
-    nesting_depth: u32,
-    view: tiles::View,
-) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
-}
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
@@ -1694,6 +1681,7 @@ fn start_terminal(
     if let Some(pair) = heavy::vitest_env(&smooth, &env) {
         env.push(pair);
     }
+    env.extend(heavy::shims::env_for_agent(&env::support_dir(), &smooth, agent, false, &env, true));
     permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
@@ -2474,10 +2462,11 @@ fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
     guard.status()
 }
 
-/// The tiles and the chats with their first process.
+/// The tiles, chats and running bots with their first process.
 fn work_roots(app: &App, chats: &chat::Chats) -> Vec<cpu::Root> {
     let mut roots = app.sessions.pids();
     roots.extend(chats.pids());
+    roots.extend(heavy::tracked_roots());
     roots
 }
 
@@ -2865,6 +2854,9 @@ fn delete_bot<R: tauri::Runtime>(handle: &AppHandle<R>, a: State<automations::Ap
     let chat = format!("bot:{id}");
     inbox::forget(handle, |c| c == chat);
     evening::forget(handle, |c| c == chat);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.delete(&chat);
+    }
     Ok(())
 }
 
@@ -4024,6 +4016,26 @@ impl mcp::McpHost for DesktopMcpHost {
         front.0.mcp_run_changed(Path::new(project_path), dir)
     }
 
+    fn check_changed_slot_take(&self, id: &str, owner: &str) -> Result<(), heavy::Reason> {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.try_take_desk_test(id, owner)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_changed_slot_release(&self, id: &str) {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.release_desk_test(id);
+        }
+    }
+
+    fn check_changed_max_workers(&self) -> u32 {
+        let smooth = layout::load(&self.app.state::<App>().layout_path).smooth;
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+        heavy::vitest_max_workers(&smooth, cores).unwrap_or(2)
+    }
+
     fn is_locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
     }
@@ -4101,13 +4113,19 @@ impl mcp::McpHost for DesktopMcpHost {
         let open = if req.resume.is_none() { live() } else { Vec::new() };
         let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
         let project_dir = Path::new(&req.project_path);
-        let mut extra = req.task.as_deref().map(|task| agents::task_args_for(&req.agent, task, Some(project_dir))).transpose()?;
+        let term_has_mcp = saved.mcp_enabled && mcp::has_artifact_tools(&req.agent);
+        let chat_has_mcp = saved.mcp_enabled;
+        let mut extra = req
+            .task
+            .as_deref()
+            .map(|task| agents::task_args_for_agent(&req.agent, task, Some(project_dir), term_has_mcp))
+            .transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
             Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
                 .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
-                .then(|| agents::task_text_for(task, Some(project_dir))),
+                .then(|| agents::task_text_for_agent(task, Some(project_dir), chat_has_mcp)),
             None => None,
         };
         // A task must start an agent of its own, never land in a tile that is already there.
@@ -4264,7 +4282,24 @@ impl mcp::McpHost for DesktopMcpHost {
             return Err("desk is locked".into());
         }
         let child = own_child(&self.app, parent, slug)?;
-        phone_host::assign(&self.app, slug, &agents::task_text_for(task, Some(&child)))
+        let mcp_enabled = layout::load(&self.app.state::<App>().layout_path).mcp_enabled;
+        let in_chat = self
+            .app
+            .state::<chat::Chats>()
+            .info(&format!("{}{slug}", chat::TILE_CHAT));
+        let has_mcp = mcp_enabled
+            && match in_chat {
+                Some((_, _, chat::Permission::Read)) => false,
+                Some(_) => true,
+                None => self
+                    .child_session(parent, slug)
+                    .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
+            };
+        phone_host::assign(
+            &self.app,
+            slug,
+            &agents::task_text_for_agent(task, Some(&child), has_mcp),
+        )
     }
 
     fn create_worktree(
@@ -4375,6 +4410,7 @@ impl mcp::McpHost for DesktopMcpHost {
             name: bot.spec.name.chars().take(80).collect(),
             agent: bot.spec.agent.clone(),
             project: bot.spec.project_path.clone(),
+            run_id: None,
         };
         let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
         let dest_name = match dest {
@@ -4405,6 +4441,18 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
+    }
+
+    fn owner_spoke(&self, chat_id: &str) -> bool {
+        self.app.state::<chat::Chats>().owner_spoke(chat_id)
+    }
+
+    fn drafted_swarm(&self, slug: &str, project: &str, id: &str, hash: &str) -> Result<flow::host::DraftedSwarm, String> {
+        flow::host::drafted(&self.app, slug, project, id, hash)
+    }
+
+    fn start_swarm(&self, lead: &str, project: &Path, id: &str, hash: &str) -> Result<String, String> {
+        flow::host::start_for(&self.app, lead, project, id, hash)
     }
 
     fn artifact_tool(&self, who: artifacts::tools::Caller, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -4794,6 +4842,9 @@ pub(crate) fn end_work(handle: &AppHandle) {
     handle.state::<thermal::Guard>().shutdown(&sessions);
     // Fallback checkpoint for any still-running chats before shutting them down.
     after_update::record_running_on_exit(handle);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.flush_index();
+    }
     handle.state::<chat::Chats>().shutdown();
     // One last snapshot while tmux still answers, then detach every
     // tile; tmux sessions keep running, native ones end.
@@ -4899,6 +4950,8 @@ pub fn run() {
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::load(&support));
+            app.manage(chat_history::ChatHistory::new(&support));
+            app.manage(chat_history::ChatHistoryFlush::default());
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -5491,6 +5544,17 @@ pub fn run() {
             chat::control::chat_commands,
             chat::control::chat_context,
             chat::mcp_control::chat_mcp_live,
+            chat::owner_shell::chat_shell_run,
+            chat::owner_shell::chat_shell_stop,
+            chat_history::chat_history_list,
+            chat_history::chat_history_read,
+            chat_history::chat_history_write,
+            chat_history::chat_history_patch_meta,
+            chat_history::chat_history_copy,
+            chat_history::chat_history_delete,
+            chat_history::chat_history_stats,
+            chat_history::chat_history_recover,
+            chat_history::chat_history_flushed,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -5545,6 +5609,12 @@ pub fn run() {
             flow::host::flow_pause,
             flow::host::flow_resume,
             flow::host::flow_stop,
+            flow::host::flow_stop_session,
+            flow::host::flow_resume_session,
+            flow::host::flow_diff,
+            flow::host::flow_fix,
+            flow::host::flow_unmerge,
+            flow::host::flow_merge,
             flow::host::flow_say,
             flow::host::flow_answer,
             flow::host::flow_peek,
@@ -5747,12 +5817,27 @@ pub fn run() {
             if let RunEvent::Ready = event {
                 mac_quit::install(handle);
             }
-            if let RunEvent::ExitRequested { api, code, .. } = &event
-                && *code != Some(tauri::RESTART_EXIT_CODE)
-                && handle.state::<lock::Lock>().is_locked()
-            {
-                api.prevent_exit();
-                one_copy::stays();
+            if let RunEvent::ExitRequested { api, code, .. } = &event {
+                static EXIT_FLUSHING: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && handle.state::<lock::Lock>().is_locked()
+                {
+                    api.prevent_exit();
+                    one_copy::stays();
+                } else if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && !chat_history::recently_flushed(handle)
+                    && !EXIT_FLUSHING.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    let exit_code = code.unwrap_or(0);
+                    std::thread::spawn(move || {
+                        chat_history::flush_on_exit(&app);
+                        EXIT_FLUSHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        app.exit(exit_code);
+                    });
+                }
             }
             if let RunEvent::Exit = event {
                 end_work(handle);
@@ -6182,6 +6267,17 @@ mod acl_tests {
             "chat_send",
             "chat_start",
             "chat_warm",
+            "chat_shell_run",
+            "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6374,6 +6470,17 @@ mod acl_tests {
             "chat_commands",
             "chat_context",
             "chat_mcp_live",
+            "chat_shell_run",
+            "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6417,6 +6524,102 @@ mod acl_tests {
                 assert!(denied(call("preview", url, cmd)), "{cmd} {url}");
                 assert!(denied(call_panel(url, cmd)), "{cmd} panel {url}");
             }
+        }
+    }
+
+    #[test]
+    fn owner_shell_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = ["chat_shell_run", "chat_shell_stop"];
+        let defs = crate::mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+        }
+        for payload in [
+            r#"{"type":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"type":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"kind":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_history_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = [
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
+        ];
+        let defs = crate::mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+            assert!(
+                !call("session-chat-1", LOCAL, cmd).is_err_and(|e| e.contains("not allowed")),
+                "session-* window must be allowed to call {cmd}"
+            );
+        }
+        for payload in [
+            r#"{"type":"chat_history_read","id":"c1"}"#,
+            r#"{"type":"chatHistoryRead","id":"c1"}"#,
+            r#"{"type":"chat_history_list"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_history_read","id":"c1"}"#,
+            r#"{"kind":"chatHistoryRead","id":"c1"}"#,
+            r#"{"kind":"chat_history_list"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
         }
     }
 }

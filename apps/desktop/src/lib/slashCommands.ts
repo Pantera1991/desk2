@@ -5,6 +5,8 @@ import { COMMANDS_PL } from "@/i18n/commands";
 /** A line of the "/" list above the message field. */
 export interface CommandRow {
   name: string;
+  /** Leading trigger shown before the command; defaults to "/". */
+  prefix?: "/" | "!";
   /** What can follow the name: "[nazwa]". */
   hint: string;
   text: string;
@@ -31,6 +33,7 @@ export interface OwnCommands {
   rename: boolean;
   model: boolean;
   mcp?: boolean;
+  shell?: boolean;
 }
 
 export function deskCommands(can: OwnCommands, tr: (text: string) => string): CommandRow[] {
@@ -43,6 +46,7 @@ export function deskCommands(can: OwnCommands, tr: (text: string) => string): Co
     ...(can.rename ? [row("rename", "[nazwa]", "Zmień nazwę tej rozmowy", "", "name")] : []),
     ...(can.mcp ? [row("mcp", "", "Pokaż serwery MCP", "desk")] : []),
     ...(can.model ? [row("model", "", "Wybierz model i wysiłek", "desk", "effort")] : []),
+    ...(can.shell ? [{ ...row("!", "[polecenie]", "Uruchom polecenie w powłoce (bez agenta)", "desk", "shell", "sh", "bash"), prefix: "!" as const }] : []),
   ];
 }
 

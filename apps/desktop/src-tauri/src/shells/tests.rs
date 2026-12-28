@@ -66,6 +66,22 @@ fn a_command_is_told_from_the_helpers_of_an_agent() {
 }
 
 #[test]
+fn the_watcher_of_git_and_the_wait_in_the_queue_are_not_work_in_the_background() {
+    let look = |command: &[&str]| {
+        let mut state = State::default();
+        let (read, mut table) = claude();
+        table.truncate(2);
+        table.push(p(300, 110, 300));
+        let read = read.with(300, command);
+        state.look(&[terminal("shop", 100)], &table, NOW, &read);
+        rows(&state).len()
+    };
+    assert_eq!(look(&["sh", "/data/Application Support/desk/desk-queue.sh"]), 0);
+    assert_eq!(look(&["/bin/sh", "-c", "exec 3<&0; \"$@\" & watcher=$!; wait $watcher", "sh", "/usr/bin/git", "-c", "core.fsmonitor=", "fsmonitor--daemon", "run"]), 0);
+    assert_eq!(look(&["sh", "/data/other.sh"]), 1);
+}
+
+#[test]
 fn a_command_in_a_terminal_has_a_row_and_what_it_leaves_behind_keeps_its_session() {
     let (mut read, mut table) = claude();
     let mut state = State::default();
@@ -456,8 +472,9 @@ fn real_session_cleanup_terminates_orphans_without_touching_identically_named_ot
     let token_b = new_run_token();
 
     // Session A spawns a detached grandchild (in its own process group) and immediately exits, leaving it orphaned (ppid 1).
+    // Not `/bin/sleep`: macOS shows nobody the environment of its own programs, so their mark cannot be read.
     let spawn_orphan = format!(
-        "python3 -c 'import os, subprocess, sys; p = subprocess.Popen([\"/bin/sleep\", \"60\"], start_new_session=True); open(sys.argv[1], \"w\").write(str(p.pid))' {}",
+        "python3 -c 'import subprocess, sys; p = subprocess.Popen([sys.executable, \"-c\", \"import time; time.sleep(60)\"], start_new_session=True); open(sys.argv[1], \"w\").write(str(p.pid))' {}",
         crate::tmux::shell_quote(&orphan_file.display().to_string())
     );
     let mut session_a = crate::background::command("/bin/sh")
@@ -468,9 +485,9 @@ fn real_session_cleanup_terminates_orphans_without_touching_identically_named_ot
     assert!(session_a.wait().unwrap().success());
     let orphan_pid: u32 = std::fs::read_to_string(&orphan_file).unwrap().trim().parse().unwrap();
 
-    // Session B runs an identically named `/bin/sleep 60` process under a different run token.
-    let other_session = crate::background::command("/bin/sleep")
-        .arg("60")
+    // Session B runs the same program under a different run token.
+    let other_session = crate::background::command("python3")
+        .args(["-c", "import time; time.sleep(60)"])
         .env(RUN_MARK, &token_b)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().unwrap();

@@ -899,6 +899,7 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     all["disableAllHooks"] = false.into();
     std::fs::write(&settings, all.to_string())?;
     std::fs::write(queue_settings(support_dir), only(with_queue(Mode::Chat)))?;
+    let _ = crate::heavy::shims::ensure(support_dir);
     Ok(HookFiles {
         settings,
         state_dir,

@@ -1,4 +1,7 @@
-import type { FlowBusMsg, FlowDef, FlowDraftEvent, FlowJob, FlowRole, FlowRoleRun, FlowRun, FlowView } from "@desk2/protocol";
+import {
+  swarmDemoPeek, swarmDemoRun, swarmDemoView,
+  type FlowBusMsg, type FlowDef, type FlowDraftEvent, type FlowJob, type FlowMain, type FlowRole, type FlowRoleRun, type FlowRun, type FlowStartOptions, type FlowView, type SwarmDemoSize,
+} from "@desk2/protocol";
 import { assertBrowserPreview } from "./runtime";
 
 /**
@@ -126,6 +129,25 @@ const runs = new Map<string, FlowRun>([["run-1", flowRunning()]]);
 const listeners = new Set<(run: FlowRun) => void>();
 const planners = new Set<() => void>();
 
+/** `#/sessions?swarm=large:trouble` puts a swarm next to the workflow: small, large or twelve; plan, work, trouble, done or a minute of it. */
+const wanted = /[?&]swarm=(small|large|twelve):(plan|work|trouble|done|\d+)/.exec(globalThis.window?.location?.hash ?? "");
+if (wanted) {
+  const [size, moment] = [wanted[1] as SwarmDemoSize, wanted[2]];
+  const now = Date.now();
+  const saved = swarmDemoView(size, now);
+  if (moment !== "plan") {
+    const run = swarmDemoRun(size, Number(moment) || (moment as "work"), now);
+    // `&manager`: the demo session of acme-crm started it as a Manager, so it works there.
+    if (/[?&]manager\b/.test(globalThis.window?.location?.hash ?? "")) {
+      run.manager = "acme-crm-claude-1";
+      run.project = saved.project = "/Users/adam/Documents/projects/acme-crm";
+    }
+    runs.set(run.id, run);
+    saved.run = run.id;
+  }
+  flows.push(saved);
+}
+
 function change(id: string, edit: (run: FlowRun) => void) {
   assertBrowserPreview();
   const run = runs.get(id);
@@ -140,11 +162,14 @@ const note = (run: FlowRun, kind: FlowBusMsg["kind"], text: string, to: string |
 export const flowFixture = {
   list: async (): Promise<FlowView[]> => (assertBrowserPreview(), clone(flows)),
   runs: async (): Promise<FlowRun[]> => (assertBrowserPreview(), clone([...runs.values()])),
-  start: async (id: string): Promise<string> => {
+  start: async (id: string, options: FlowStartOptions = {}): Promise<string> => {
     assertBrowserPreview();
     const saved = flows.find((f) => f.id === id);
     if (!saved?.def) throw "Nie ma takiego workflow.";
-    const run: FlowRun = { ...flowRunning(), id: `run-${runs.size + 1}`, startedMs: Date.now() };
+    const size = (["small", "large", "twelve"] as const).find((s) => swarmDemoView(s, 0).id === id);
+    const run: FlowRun = size ? swarmDemoRun(size, 1, Date.now()) : { ...flowRunning(), id: `run-${runs.size + 1}`, startedMs: Date.now() };
+    if (options.maxSessions) run.def.maxSessions = options.maxSessions;
+    if (options.endAt) run.def.end.at = options.endAt;
     runs.set(run.id, run);
     saved.run = run.id;
     listeners.forEach((l) => l(clone(run)));
@@ -153,6 +178,23 @@ export const flowFixture = {
   pause: async (id: string) => change(id, (r) => ((r.state = "paused"), note(r, "note", "Wstrzymane. Trwające tury się dokończą."))),
   resume: async (id: string) => change(id, (r) => ((r.state = "running"), note(r, "note", "Wznowione."))),
   stop: async (id: string) => change(id, (r) => ((r.state = "stopped"), (r.reason = "Zatrzymane przez Ciebie."), (r.endedMs = Date.now()))),
+  stopSession: async (id: string, role: string, stopped: boolean) =>
+    change(id, (r) => {
+      const own = r.roles[role];
+      if (!own) throw "Nie ma takiej sesji.";
+      own.stopped = stopped;
+    }),
+  merge: async (id: string, state: FlowMain["state"]) =>
+    change(id, (r) => {
+      if (!r.main) throw "Ta praca nie ma gotowej zmiany.";
+      r.main = { ...r.main, state, reason: "", sinceMs: Date.now() };
+    }),
+  fix: async (id: string, text: string) => change(id, (r) => ((r.state = "running"), (r.endedMs = null), (r.outcome = null), (r.main = null), note(r, "owner", text))),
+  diff: async (path: string | null): Promise<string> => {
+    assertBrowserPreview();
+    const name = path ?? "src/koszyk.ts";
+    return `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1,2 +1,2 @@\n-const rabat = 2;\n+const rabat = 1;\n export { rabat };\n`;
+  },
   say: async (id: string, to: string | null, text: string) => change(id, (r) => void note(r, "owner", text, to)),
   answer: async (id: string, question: number, text: string) =>
     change(id, (r) => {
@@ -162,6 +204,8 @@ export const flowFixture = {
     }),
   peek: async (role: string): Promise<string> => {
     assertBrowserPreview();
+    const swarm = [...runs.values()].find((r) => r.roles[role] && r.sessions);
+    if (swarm) return swarmDemoPeek(swarm, role);
     return role === "naprawia" ? "$ pnpm test koszyk.test.ts\n\n 3 z 4 przechodzą, poprawiam ostatni" : "› Czekam na następną sprawę.";
   },
   onRun: async (cb: (run: FlowRun) => void) => {

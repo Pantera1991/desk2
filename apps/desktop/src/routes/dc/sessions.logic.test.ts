@@ -5,6 +5,7 @@ import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol
 import { setAcpAgents } from "@/lib/tileChat";
 import { focusQuietly } from "@/lib/quietFocus";
 import { makeTr } from "@/i18n/tpl";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
@@ -205,7 +206,8 @@ describe("sessions.logic controller regressions", () => {
     expect(row.nodes).toEqual([]);
     const html = renderToStaticMarkup(renderTemplate(compile(template), vals, tr));
     expect(html).toContain(restore);
-    expect(html).toContain(`title="${tip}"`);
+    expect(html).toContain(`data-tip="${tip}"`);
+    expect(html).not.toContain(`title="${tip}"`);
     row.remove();
     expect(removeProject).toHaveBeenCalledWith("/p/app", "app");
   });
@@ -222,6 +224,14 @@ describe("sessions.logic controller regressions", () => {
     expect(row.canRemove).toBe(false);
     if (state === "sleeping") expect(row.nodes[0].sessions[0].slept).toBe(true);
     else expect(row.reopenText).toBe("Pokaż projekt");
+  });
+
+  it("the time of work does not count twice the seconds since the last reading", () => {
+    const { c } = makeController();
+    const work = { ...c.state.sessions[0], status: "working", elapsed: 60, readAt: Date.now() - 5000 };
+    c.state.tick = 100;
+    c.state.sessions = [work];
+    expect(JSON.stringify(c.renderVals())).toMatch(/Pracuje 1 min 0[56] s/);
   });
 
   it("keeps the worktree actions reachable in a project with no sessions", () => {
@@ -282,6 +292,18 @@ describe("sessions.logic controller regressions", () => {
     expect(rows[0].sessions.map((x: any) => x.id)).toEqual(["s1", "k", "o2", "g"]);
     // Its branch is still told, by the session itself.
     expect(rows[0].sessions[1].tooltip).toContain("feat/kid");
+  });
+
+  it("puts a swarm under the Manager that started it, and above the sessions once that one is closed", () => {
+    const { c } = makeController();
+    const projId = c.props.model.projects[0].id;
+    const row = vi.fn((id: string, shortcut: string, _on: boolean, _open: () => void, depth: number) => createElement("i", { key: id }, `${id} ${shortcut} ${depth}`));
+    c.props.swarms = { list: [{ id: "own", projId }, { id: "led", projId, manager: "s1" }, { id: "left", projId, manager: "gone" }], shown: null, row };
+    const text = (slot: any) => renderToStaticMarkup(createElement("div", null, slot));
+    const [main] = c.renderVals().hosts[0].projects[0].nodes;
+    expect(text(main.swarms)).toMatch(/own \S+ 0.*left \S+ 0/);
+    expect(text(main.swarms)).not.toContain("led");
+    expect(text(main.sessions[0].swarms)).toMatch(/^<div><i>led \S+ 1<\/i><\/div>$/);
   });
 
   it("crowns the avatar of a session in Manager mode instead of calling it the lead", () => {
@@ -731,6 +753,13 @@ describe("sessions.logic controller regressions", () => {
     expect(escape.defaultPrevented).toBe(false);
   });
 
+  it("brings back a closed session also from the field of a chat, which has the focus after closing", () => {
+    const restoreClosed = vi.fn();
+    const { c } = makeController({ restoreClosed });
+    c.handleKeyDown(makeKeyEvent({ key: "T", metaKey: true, shiftKey: true, target: { tagName: "TEXTAREA", value: "", closest: () => null } }));
+    expect(restoreClosed).toHaveBeenCalledTimes(1);
+  });
+
   it("⌘1–9 selects the matching session even if another tab is already selected", () => {
     const { c, actions } = makeController();
     const base = c.props.model;
@@ -1015,5 +1044,42 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.sessions[0].slept).toBe(true);
     expect(c.state.sessions[0].openWork).toBe(false);
     expect(c.lookOf(c.state.sessions[0])).toBe("idle");
+  });
+
+  it("restores the saved active session once it arrives after non-tmux startup restore instead of staying on a sleeping shell (N-5)", () => {
+    const homeProj: Project = { path: "/Users/tester", name: "tester", lastActiveMs: 1, isGit: false, worktreeOf: null, claudeSessions: 0 };
+    const sklepProj: Project = { path: "/Users/tester/sklep-test", name: "sklep-test", lastActiveMs: 2, isGit: true, worktreeOf: null, claudeSessions: 0 };
+    const sleptShell = { slug: "tester-shell-0", path: homeProj.path, agent: "shell", instance: 0 };
+    const restoredClaude: SessionInfo = { slug: "sklep-test-claude-1", path: sklepProj.path, agent: "claude", instance: 1 };
+    const layout = { lanes: [], autostart: [], titles: {}, colors: {}, runs: {}, slept: [sleptShell] } as unknown as Layout;
+
+    // Startup before restore_resume completes: only the sleeping shell is in the model.
+    const initialModel = buildSesModel({
+      projects: [homeProj, sklepProj],
+      sessions: [],
+      hidden: [],
+      states: [],
+      branches: new Map(),
+      layout,
+      now: 1000,
+    });
+    const { c } = makeController({}, { model: initialModel, activeSlug: restoredClaude.slug, startupRestoring: true });
+    c.sync();
+    expect(c.state.focusedSess).toBe(sleptShell.slug);
+
+    // Once restore_resume brings back the saved active session, focus must switch to it.
+    c.props.model = buildSesModel({
+      projects: [homeProj, sklepProj],
+      sessions: [restoredClaude],
+      hidden: [],
+      states: [],
+      branches: new Map([[sklepProj.path, "main"]]),
+      layout,
+      now: 2000,
+    });
+    c.props.startupRestoring = false;
+    c.sync();
+    expect(c.state.focusedSess).toBe(restoredClaude.slug);
+    expect(c.state.focusedProj).toBe(sklepProj.path);
   });
 });

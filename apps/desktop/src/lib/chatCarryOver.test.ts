@@ -52,7 +52,7 @@ const finishTurn = (store: ChatStore, id: string, answer: string, sessionId: str
 };
 
 const allTurnText = (store: ChatStore, id: string) =>
-  store.get(id)!.chat.turns.map((t) => (t.role === "user" ? t.text : t.blocks.map((b) => (b.kind === "text" ? b.text : "")).join(""))).join("\n");
+  store.get(id)!.chat.turns.map((t) => (t.role === "user" ? t.text : t.role === "shell" ? t.command : t.blocks.map((b) => (b.kind === "text" ? b.text : "")).join(""))).join("\n");
 
 afterEach(() => {
   vi.unstubAllGlobals();

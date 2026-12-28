@@ -1,4 +1,21 @@
 import type { FileChange, HistorySession } from "@desk2/protocol";
+import {
+  activeHistoryBackend,
+  ChatHistoryWriter,
+  clearHistoryWindow,
+  getHistoryWindow,
+  INITIAL_DISK_WINDOW,
+  LOAD_MORE_DISK_WINDOW,
+  readLocalIndex,
+  registerHistoryFlusher,
+  registerOlderLoader,
+  removeLocalIndex,
+  setHistoryWindow,
+  writeLocalIndex,
+  type ChatHistoryBackend,
+  type ChatHistoryIndexEntry,
+  type StoredConversation,
+} from "./chatHistory";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
@@ -33,13 +50,15 @@ interface Stored {
   owner?: SessionOwner;
   carryOver?: boolean;
   moveFrom?: { from: string | undefined };
+  /** Pointer to a full conversation file in `chat-history/` (used by closed/undo snapshots). */
+  historyId?: string;
 }
 
 type KeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
-const PREFIX = "desk2.loose.";
+export const LOOSE_STORAGE_PREFIX = "desk2.loose.";
+const PREFIX = LOOSE_STORAGE_PREFIX;
 const OPEN_KEY = "desk2.loose-open";
-const MAX_TURNS = 60;
 const MAX_OUTPUT = 4_000;
 /** Characters of changed lines in one conversation. */
 const MAX_CHANGES = 100_000;
@@ -52,8 +71,9 @@ const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id 
 const lastAt = (turns: Turn[], fallback: number) => turns.at(-1)?.at ?? fallback;
 
 /**
- * The last turns, short enough to keep. Tool output is only a preview in a reopened conversation (the agent has its own
- * full transcript), and the lines of file changes stay in the newest answers; the older ones keep their counts.
+ * Prepares turns for persistent storage. All turns are kept (no 60-turn cap);
+ * huge tool outputs keep a preview and changed file hunks stay in the newest
+ * answers while older edits keep their line counts.
  */
 export function keptTurns(turns: Turn[]): Turn[] {
   let left = MAX_CHANGES;
@@ -69,7 +89,7 @@ export function keptTurns(turns: Turn[]): Turn[] {
     const long = (b.output?.length ?? 0) > MAX_OUTPUT;
     return { ...b, ...(long && { output: b.output!.slice(0, MAX_OUTPUT) + "\n…" }), ...(b.changes && { changes: b.changes.map(shorter) }) };
   };
-  return newestFirst(turns.slice(-MAX_TURNS), (t) => (t.role === "agent" ? { ...t, blocks: newestFirst(t.blocks, slim) } : t));
+  return newestFirst(turns, (t) => (t.role === "agent" ? { ...t, blocks: newestFirst(t.blocks, slim) } : t));
 }
 /** `map` that starts at the end of the list. */
 const newestFirst = <T>(list: T[], fn: (item: T) => T): T[] => [...list].reverse().map(fn).reverse();
@@ -127,21 +147,42 @@ export function pastTiles(): PastTile[] {
   }
 }
 
+const forgetters = new Set<(id: string) => void>();
+
 /**
  * A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. Which conversation it was
  * stays written down, so that a mention of that session still leads to it in the history. `name`: given by the person.
  */
 export function forgetTileChat(slug: string, name?: string) {
+  const id = tileChatId(slug);
+  let sessionId: string | null = null;
+  let meta: Partial<Stored["meta"]> | undefined;
+  let firstTurnAt: number | undefined;
   try {
-    const key = PREFIX + tileChatId(slug);
+    const key = PREFIX + id;
     const stored = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
     localStorage.removeItem(key);
-    if (!stored?.sessionId) return;
-    const times = [stored.meta?.createdAt, stored.turns?.[0]?.at].filter((t): t is number => !!t);
-    const since = times.length ? Math.min(...times) : 0;
-    const past: PastTile = { slug, conversation: stored.sessionId, title: name || (stored.meta?.title ?? ""), since, choice: choiceOf(stored.meta) };
-    localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
+    if (stored) {
+      sessionId = stored.sessionId ?? null;
+      meta = stored.meta;
+      firstTurnAt = stored.turns?.[0]?.at;
+    }
+    const indexed = readLocalIndex(localStorage).get(id);
+    if (indexed) {
+      if (!sessionId) sessionId = indexed.sessionId ?? null;
+      if (!meta) meta = indexed.meta as unknown as Partial<Stored["meta"]>;
+      if (!firstTurnAt) firstTurnAt = indexed.firstTurnAt;
+      removeLocalIndex(localStorage, id);
+    }
+    if (sessionId) {
+      const times = [meta?.createdAt, firstTurnAt].filter((t): t is number => !!t);
+      const since = times.length ? Math.min(...times) : 0;
+      const past: PastTile = { slug, conversation: sessionId, title: name || (meta?.title ?? ""), since, choice: choiceOf(meta) };
+      localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
+    }
   } catch { /* no storage, or a full one: nothing is kept */ }
+  forgetters.forEach((fn) => fn(id));
+  void activeHistoryBackend()?.delete(id).catch(() => {});
 }
 
 export interface MoveTileChatOptions {
@@ -174,22 +215,89 @@ export function moveTileChat(from: string, to: string, account: string, opts?: M
   movers.forEach((move) => move(from, to, account, opts));
 }
 
+function indexEntryToStored(entry: ChatHistoryIndexEntry): Stored {
+  return {
+    meta: entry.meta as unknown as Stored["meta"],
+    sessionId: entry.sessionId,
+    usage: entry.usage,
+    turns: [],
+    ...(entry.owner && { owner: entry.owner }),
+    ...(entry.carryOver && { carryOver: true }),
+    ...(entry.moveFrom && { moveFrom: entry.moveFrom }),
+  };
+}
+
+function entryToRecord(entry: ChatHistoryIndexEntry): KeptRecord {
+  const meta = entry.meta as unknown as Stored["meta"];
+  const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
+  return {
+    id: entry.id,
+    title: meta.title ?? "",
+    projectName: meta.projectName ?? "",
+    tile: meta.tile ?? null,
+    sessionId: entry.sessionId,
+    at: entry.at || meta.createdAt || entry.updatedAt,
+    agent,
+    ...(meta.managerMode && { manager: true }),
+  };
+}
+
+function storedToIndexEntry(id: string, stored: Stored, turnCount: number, byteSize = 0): ChatHistoryIndexEntry {
+  const tile = stored.meta.tile ?? null;
+  const at = lastAt(stored.turns, stored.meta.createdAt);
+  const firstTurnAt = stored.turns[0]?.at;
+  return {
+    id,
+    kind: tile ? "tile" : "loose",
+    meta: stored.meta as unknown as Record<string, unknown>,
+    sessionId: stored.sessionId,
+    usage: stored.usage,
+    at,
+    turnCount,
+    ...(firstTurnAt !== undefined && { firstTurnAt }),
+    ...(stored.owner && { owner: stored.owner }),
+    ...(stored.carryOver && { carryOver: true }),
+    ...(stored.moveFrom && { moveFrom: stored.moveFrom }),
+    byteSize,
+    updatedAt: Date.now(),
+  };
+}
+
 /**
- * Keeps the conversations of Rozmowy and of the chats in Sesje tiles across a restart or a page reload: the last turns,
- * the settings and the agent session, so the next message continues the same conversation. Temporary conversations are
- * never written.
+ * Keeps the conversations of Rozmowy and of the chats in Sesje tiles across a restart or a page reload:
+ * full turns in per-conversation files (with a compact startup index in localStorage), settings, and
+ * the agent session so the next message continues the same conversation. Temporary conversations are never written.
  */
 export class KeptChats {
   private records = new Map<string, KeptRecord>();
-  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null; carryOver: boolean; moveFrom: string }>();
+  private index = new Map<string, ChatHistoryIndexEntry>();
+  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null; carryOver: boolean; moveFrom: string; shellSig: string }>();
   private listeners = new Set<() => void>();
   private snap: KeptRecord[] = [];
   private restored = false;
+  private writer: ChatHistoryWriter | null;
+  /** Number of earlier turns stored on disk before `store.get(id).chat.turns[0]`. */
+  private diskPrefix = new Map<string, number>();
+  /** Ids currently hydrating their tail from disk (never overwrite disk with empty turns while in flight). */
+  private hydrating = new Map<string, Promise<void>>();
+  /** Ids whose tail has been loaded from disk or created fresh during this session. */
+  private loadedFromDisk = new Set<string>();
+  /** `store.clearCount(id)` captured when `id` was opened/written, so `/clear` cancels stale async loads. */
+  private knownClear = new Map<string, number>();
+  /** Dirty threads waiting for hydration to finish before scheduling a write. */
+  private deferredWrite = new Set<string>();
+  /** Pending undo snapshots for deleted conversations. */
+  private undoFiles = new Map<string, string>();
   /** The cards of Rozmowy: not the same as the conversations in memory. */
   readonly tabs: TalkTabs;
 
-  constructor(private store: ChatStore, private storage: KeptStorage | null) {
+  constructor(
+    private store: ChatStore,
+    private storage: KeptStorage | null,
+    private history: ChatHistoryBackend | null = activeHistoryBackend(),
+  ) {
     this.tabs = new TalkTabs(store, storage);
+    this.writer = this.history ? new ChatHistoryWriter(this.history) : null;
   }
 
   /**
@@ -204,21 +312,255 @@ export class KeptChats {
       // The one looked at last may no longer be among them.
       const { active } = this.tabs.get();
       if (active && !this.open(active)) this.tabs.close(active);
+      if (this.history) void this.syncFromDisk();
     }
     this.onStore();
     movers.add(this.move);
     tileInspectors.add(this.inspectTile);
     tileReleasers.add(this.releaseTile);
+    forgetters.add(this.onForgotten);
+    const offFlusher = this.writer ? registerHistoryFlusher(() => this.flush()) : () => {};
     const off = this.store.subscribe(this.onStore);
     const offTabs = this.tabs.connect(this.latest);
     return () => {
       movers.delete(this.move);
       tileInspectors.delete(this.inspectTile);
       tileReleasers.delete(this.releaseTile);
+      forgetters.delete(this.onForgotten);
+      offFlusher();
+      this.writer?.dispose();
       off();
       offTabs();
     };
   }
+
+  /** Incorporates a conversation entry migrated from localStorage into the active index. */
+  ingestMigrated(entry: ChatHistoryIndexEntry) {
+    if (entry.kind !== "loose" && entry.kind !== "tile") return;
+    this.index.set(entry.id, entry);
+    this.records.set(entry.id, entryToRecord(entry));
+    this.publish();
+  }
+
+  /** Syncs metadata index from disk (recovers the list if WebKit cleared localStorage or another window wrote). */
+  async syncFromDisk(): Promise<void> {
+    if (!this.history) return;
+    const entries = await this.history.list().catch(() => null);
+    if (!entries) return;
+    let changed = false;
+    for (const entry of entries) {
+      if (entry.kind !== "loose" && entry.kind !== "tile") continue;
+      const prev = this.index.get(entry.id);
+      if (!prev || entry.updatedAt > prev.updatedAt || entry.turnCount > prev.turnCount) {
+        this.index.set(entry.id, entry);
+        this.records.set(entry.id, entryToRecord(entry));
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeLocalIndex(this.storage, this.index);
+      this.publish();
+    }
+  }
+
+  /** Flushes all pending debounced writes and active streaming threads to disk before quit, update, or sleep. */
+  async flush(): Promise<void> {
+    if (!this.writer) return;
+    for (const t of this.store.getSnapshot()) {
+      if (!(isLoose(t) || isTileChat(t)) || t.meta.temporary) continue;
+      if (!t.chat.turns.length || this.hydrating.has(t.meta.id)) continue;
+      // Busy turns stream text without tripping `onStore` on every token; capture their latest state on flush.
+      if (t.chat.busy) {
+        this.scheduleDiskWrite(t);
+      }
+    }
+    await this.writer.flush();
+  }
+
+  /** Awaits initial disk hydration for `id` if it is in flight (used by phone bridge and update resume). */
+  async ensureLoaded(id: string): Promise<void> {
+    if (!this.history) return;
+    const pending = this.hydrating.get(id);
+    if (pending) {
+      await pending;
+      return;
+    }
+    if (!this.loadedFromDisk.has(id) && this.index.has(id) && this.store.get(id)) {
+      await this.hydrate(id);
+    }
+  }
+
+  /** Loads the next older page of turns from disk (or the next transcript chunk) into `store`. */
+  async loadOlder(id: string): Promise<number> {
+    if (!this.history) return 0;
+    const inflight = this.hydrating.get(id);
+    if (inflight) await inflight;
+    const prefix = this.diskPrefix.get(id) ?? 0;
+    const expectedClear = this.store.clearCount(id);
+    if (prefix > 0) {
+      setHistoryWindow(id, { loading: true });
+      try {
+        const page = await this.history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
+        if (!page || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return 0;
+        const older = reopened(id, page.turns).turns;
+        this.diskPrefix.set(id, page.startOffset);
+        setHistoryWindow(id, {
+          diskPrefix: page.startOffset,
+          hasMoreTranscript: page.hasMoreInTranscript,
+          loading: false,
+        });
+        if (older.length) {
+          this.store.prependTurns(id, older);
+          this.markWrittenSnapshot(id);
+        }
+        return older.length;
+      } catch {
+        setHistoryWindow(id, { loading: false });
+        return 0;
+      }
+    }
+    const win = getHistoryWindow(id);
+    const thread = this.store.get(id);
+    const sessionId = thread?.chat.sessionId;
+    if (!win.hasMoreTranscript || !sessionId || !this.history.recover) return 0;
+    setHistoryWindow(id, { loading: true });
+    try {
+      const res = await this.history.recover({
+        id,
+        agent: recoveryAgentOf(thread.meta, this.store.sessionOwner(id)),
+        account: this.store.sessionOwner(id)?.account ?? thread.meta.account ?? null,
+        cwd: thread.meta.cwd || null,
+        sessionId,
+        olderChunk: true,
+        limit: LOAD_MORE_DISK_WINDOW,
+      });
+      if (!res || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return 0;
+      this.diskPrefix.set(id, res.startOffset);
+      setHistoryWindow(id, {
+        diskPrefix: res.startOffset,
+        hasMoreTranscript: res.hasMoreInTranscript,
+        loading: false,
+      });
+      if (res.prependedTurns.length) {
+        const older = reopened(id, res.prependedTurns).turns;
+        this.store.prependTurns(id, older);
+        this.markWrittenSnapshot(id);
+        return older.length;
+      }
+      return 0;
+    } catch {
+      setHistoryWindow(id, { loading: false });
+      return 0;
+    }
+  }
+
+  private markWrittenSnapshot(id: string) {
+    const t = this.store.get(id);
+    if (!t) return;
+    const carryOver = this.store.needsCarryOver(id);
+    const pendingMove = this.store.pendingMove(id);
+    const moveFrom = pendingMove ? `1:${pendingMove.from ?? ""}` : "0";
+    this.written.set(id, {
+      meta: t.meta,
+      length: t.chat.turns.length,
+      busy: t.chat.busy,
+      sessionId: t.chat.sessionId,
+      carryOver,
+      moveFrom,
+      shellSig: shellSignature(t.chat.turns),
+    });
+  }
+
+  private hydrate(id: string): Promise<void> {
+    if (!this.history) return Promise.resolve();
+    const existing = this.hydrating.get(id);
+    if (existing) return existing;
+    const expectedClear = this.store.clearCount(id);
+    this.knownClear.set(id, expectedClear);
+    let job: Promise<void> | undefined;
+    job = (async () => {
+      try {
+        const page = await this.history!.read(id, { limit: INITIAL_DISK_WINDOW });
+        if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
+        this.loadedFromDisk.add(id);
+        if (page) {
+          this.diskPrefix.set(id, page.startOffset);
+          setHistoryWindow(id, {
+            diskPrefix: page.startOffset,
+            hasMoreTranscript: page.hasMoreInTranscript,
+            loading: false,
+          });
+          registerOlderLoader(id, () => this.loadOlder(id));
+          if (page.turns.length) {
+            this.store.prependTurns(id, reopened(id, page.turns).turns);
+            this.markWrittenSnapshot(id);
+          }
+          const sessionId = page.sessionId ?? this.store.get(id)?.chat.sessionId ?? null;
+          if (sessionId && !page.recoveredComplete && page.startOffset === 0 && this.history!.recover) {
+            const cur = this.store.get(id);
+            if (cur && !cur.meta.temporary && !cur.meta.mirror) {
+              const res = await this.history!.recover({
+                id,
+                agent: recoveryAgentOf(cur.meta, page.owner ?? this.store.sessionOwner(id)),
+                account: page.owner?.account ?? this.store.sessionOwner(id)?.account ?? cur.meta.account ?? null,
+                cwd: cur.meta.cwd || null,
+                sessionId,
+                olderChunk: false,
+                limit: INITIAL_DISK_WINDOW,
+              }).catch(() => null);
+              if (res && this.store.get(id) && this.store.clearCount(id) === expectedClear) {
+                this.diskPrefix.set(id, res.startOffset);
+                setHistoryWindow(id, {
+                  diskPrefix: res.startOffset,
+                  hasMoreTranscript: res.hasMoreInTranscript,
+                  loading: false,
+                });
+                if (res.prependedTurns.length) {
+                  this.store.prependTurns(id, reopened(id, res.prependedTurns).turns);
+                  this.markWrittenSnapshot(id);
+                }
+                const idx = this.index.get(id);
+                if (idx) {
+                  this.index.set(id, {
+                    ...idx,
+                    turnCount: res.totalTurns,
+                    recoveredComplete: res.complete,
+                    hasMoreInTranscript: res.hasMoreInTranscript,
+                  });
+                  writeLocalIndex(this.storage, this.index);
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        /* locked or missing file: keep whatever metadata/turns are already seeded */
+      } finally {
+        if (this.hydrating.get(id) === job) this.hydrating.delete(id);
+        if (this.deferredWrite.delete(id)) {
+          const cur = this.store.get(id);
+          if (cur && cur.chat.turns.length && !cur.meta.temporary && this.store.clearCount(id) === expectedClear) {
+            this.scheduleDiskWrite(cur);
+          }
+        }
+      }
+    })();
+    this.hydrating.set(id, job);
+    return job;
+  }
+
+  private onForgotten = (id: string) => {
+    this.writer?.cancel(id);
+    this.hydrating.delete(id);
+    this.deferredWrite.delete(id);
+    this.loadedFromDisk.delete(id);
+    this.diskPrefix.delete(id);
+    clearHistoryWindow(id);
+    this.index.delete(id);
+    this.records.delete(id);
+    this.written.delete(id);
+    this.publish();
+  };
 
   private inspectTile = (slug: string): string | undefined => {
     const id = tileChatId(slug);
@@ -232,17 +574,44 @@ export class KeptChats {
   };
 
   private move = (from: string, to: string, account: string, opts?: MoveTileChatOptions) => {
+    const fromId = tileChatId(from);
+    const toId = tileChatId(to);
     const raw = this.pack(from);
     if (!raw) return;
-    if (from !== to) this.remove(tileChatId(from));
+    const prefix = this.diskPrefix.get(fromId) ?? 0;
+    const hadDisk = this.history && (this.index.has(fromId) || prefix > 0);
     const stored = JSON.parse(raw) as Stored;
     const sameAsTerminal = !!opts?.terminalResume && stored.sessionId === opts.terminalResume;
-    this.seed(tileChatId(to), {
+    const nextMeta = { ...stored.meta, tile: to, account };
+    const nextSessionId = sameAsTerminal ? null : stored.sessionId;
+    const nextOwner = stored.owner && !sameAsTerminal ? { ...stored.owner, account } : undefined;
+    if (this.history && hadDisk && from !== to) {
+      void this.writer?.flushOne(fromId).then(async () => {
+        await this.history!.copy(fromId, toId, "tile", {
+          meta: nextMeta as unknown as Record<string, unknown>,
+          sessionId: nextSessionId,
+          owner: nextOwner ?? null,
+        });
+        await this.history!.delete(fromId);
+      }).catch(() => {});
+    }
+    if (from !== to) this.remove(fromId);
+    if (prefix > 0) {
+      this.diskPrefix.set(toId, prefix);
+      setHistoryWindow(toId, { diskPrefix: prefix });
+      registerOlderLoader(toId, () => this.loadOlder(toId));
+    }
+    this.seed(toId, {
       ...stored,
-      sessionId: sameAsTerminal ? null : stored.sessionId,
-      meta: { ...stored.meta, tile: to, account },
-      ...(stored.owner && !sameAsTerminal ? { owner: { ...stored.owner, account } } : { owner: undefined }),
+      sessionId: nextSessionId,
+      meta: nextMeta,
+      ...(nextOwner ? { owner: nextOwner } : { owner: undefined }),
     });
+    if (this.history && !stored.turns.length && hadDisk) {
+      void this.hydrate(toId);
+    } else if (this.history) {
+      this.loadedFromDisk.add(toId);
+    }
   };
 
   /** The conversation of Rozmowy with the latest message, of those in memory. */
@@ -261,7 +630,13 @@ export class KeptChats {
   /** Names of the chats in tiles, by slug, also of those that nobody opened since Desk started. */
   tileNames = (): Map<string, string> =>
     // The record of a forgotten chat stays: its slug may belong to a new session now.
-    new Map(this.all().flatMap((r) => (r.tile && r.title && this.storage?.getItem(PREFIX + r.id) ? [[r.tile, r.title] as const] : [])));
+    new Map(
+      this.all().flatMap((r) =>
+        r.tile && r.title && (this.index.has(r.id) || this.storage?.getItem(PREFIX + r.id))
+          ? [[r.tile, r.title] as const]
+          : [],
+      ),
+    );
 
   /** The conversation that continues this agent session, in Rozmowy or in a tile. */
   find(sessionId: string): KeptRecord | undefined {
@@ -278,52 +653,210 @@ export class KeptChats {
 
   /** Puts a kept conversation back on the screen. False when it is not kept here. */
   open(id: string): boolean {
-    if (this.store.get(id)) return true;
-    const stored = this.read(id);
-    if (stored) this.seed(id, stored);
-    return !!stored;
+    if (this.store.get(id)) {
+      if (this.history && !this.loadedFromDisk.has(id) && !this.hydrating.has(id) && this.index.has(id)) {
+        void this.hydrate(id);
+      }
+      return true;
+    }
+    const legacy = this.readLegacy(id);
+    if (legacy) {
+      this.seed(id, legacy);
+      if (this.history && this.index.has(id)) void this.hydrate(id);
+      else if (this.history) this.loadedFromDisk.add(id);
+      return true;
+    }
+    const entry = this.index.get(id);
+    if (entry) {
+      this.seed(id, indexEntryToStored(entry));
+      if (this.history) void this.hydrate(id);
+      return true;
+    }
+    return false;
   }
 
   /** The chat of a tile that opens again and may get another slug: call the result with that slug. */
   carry(slug: string): (to: string) => void {
-    const stored = this.read(tileChatId(slug));
+    const fromId = tileChatId(slug);
+    const stored = this.read(fromId);
+    const hadDisk = !!this.history && this.index.has(fromId);
     return (to) => {
-      if (stored) this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to } });
+      if (!stored) return;
+      const toId = tileChatId(to);
+      if (this.history && hadDisk && to !== slug) {
+        void this.history.copy(fromId, toId, "tile", {
+          meta: { ...stored.meta, tile: to } as unknown as Record<string, unknown>,
+        }).then((entry) => {
+          if (entry) {
+            this.index.set(toId, entry);
+            writeLocalIndex(this.storage, this.index);
+          }
+          if (!stored.turns.length) void this.hydrate(toId);
+        }).catch(() => {});
+      }
+      this.seed(toId, { ...stored, meta: { ...stored.meta, tile: to } });
+      if (this.history && hadDisk && to === slug && !stored.turns.length) {
+        void this.hydrate(toId);
+      }
     };
   }
 
   /** What is kept of a tile's chat, with the answer being written now and settings chosen before the first message. */
   pack(slug: string): string | null {
-    const thread = this.store.get(tileChatId(slug));
-    return thread && isTileChat(thread) && !thread.meta.temporary
-      ? JSON.stringify(packed(thread, this.store))
-      : this.storage?.getItem(PREFIX + tileChatId(slug)) ?? null;
+    const id = tileChatId(slug);
+    const thread = this.store.get(id);
+    if (thread && isTileChat(thread) && !thread.meta.temporary) {
+      const p = packed(thread, this.store);
+      const hasDisk = !!this.history && (this.index.has(id) || (this.diskPrefix.get(id) ?? 0) > 0);
+      return JSON.stringify(hasDisk ? { ...p, historyId: id } : p);
+    }
+    const legacy = this.storage?.getItem(PREFIX + id);
+    if (legacy) return legacy;
+    const entry = this.index.get(id);
+    if (entry) return JSON.stringify({ ...indexEntryToStored(entry), historyId: id });
+    return null;
   }
 
-  /** Keeps what `pack` gave for the session that has this slug now; `revive` shows it once its tile is there. */
+  /**
+   * Snapshots a tile's full conversation file under a closed-record id so `localStorage["desk2.closed"]`
+   * only stores compact metadata + `historyId` instead of megabytes of turn JSON.
+   */
+  snapshotForClose(slug: string, recordId: string): string | null {
+    if (!this.history) return this.pack(slug);
+    const id = tileChatId(slug);
+    const closedId = `closed:${recordId}:${slug}`;
+    const thread = this.store.get(id);
+    if (thread && isTileChat(thread) && !thread.meta.temporary) {
+      const p = packed(thread, this.store);
+      const prefix = this.diskPrefix.get(id) ?? 0;
+      const stored = buildStoredConversation(id, "tile", p);
+      // Persist latest turns to `id` (preserving prefix), then copy full file to `closedId`.
+      void this.writer!.writeNow(id, stored, { keepPrefix: prefix, baseFirstTurnId: stored.turns[0]?.id })
+        .then(() => this.history!.copy(id, closedId, "closed"))
+        .catch(() => {});
+      return JSON.stringify({ ...p, turns: [], historyId: closedId });
+    }
+    const entry = this.index.get(id);
+    if (entry) {
+      void this.history.copy(id, closedId, "closed").catch(() => {});
+      return JSON.stringify({ ...indexEntryToStored(entry), historyId: closedId });
+    }
+    const legacy = this.readLegacy(id);
+    if (legacy) {
+      void this.history.write(buildStoredConversation(closedId, "closed", legacy)).catch(() => {});
+      return JSON.stringify({ ...legacy, turns: [], historyId: closedId });
+    }
+    return null;
+  }
+
+  /** Keeps what `pack` or `snapshotForClose` gave for the session that has this slug now; `revive` shows it once its tile is there. */
   unpack(slug: string, raw: string) {
     try {
       const stored = JSON.parse(raw) as Stored;
-      this.set(PREFIX + tileChatId(slug), JSON.stringify({ ...stored, meta: { ...stored.meta, tile: slug } }));
+      const id = tileChatId(slug);
+      const nextMeta = { ...stored.meta, tile: slug };
+      if (this.history) {
+        this.writer?.cancel(id);
+        this.loadedFromDisk.delete(id);
+        this.diskPrefix.delete(id);
+        const nextEntry = storedToIndexEntry(
+          id,
+          { ...stored, meta: nextMeta },
+          stored.turns?.length || this.index.get(id)?.turnCount || 0,
+        );
+        this.index.set(id, nextEntry);
+        this.records.set(id, entryToRecord(nextEntry));
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
+        if (stored.historyId && stored.historyId !== id) {
+          void this.history.copy(stored.historyId, id, "tile", {
+            meta: nextMeta as unknown as Record<string, unknown>,
+            sessionId: stored.sessionId,
+            usage: stored.usage,
+            owner: stored.owner ?? null,
+            carryOver: stored.carryOver,
+            moveFrom: stored.moveFrom ?? null,
+          }).then((entry) => {
+            if (entry) {
+              this.index.set(id, entry);
+              this.records.set(id, entryToRecord(entry));
+              writeLocalIndex(this.storage, this.index);
+              this.publish();
+            }
+            if (this.store.get(id) && !this.store.get(id)!.chat.turns.length) void this.hydrate(id);
+          }).catch(() => {});
+        } else if (stored.turns?.length) {
+          void this.writer!.writeNow(id, buildStoredConversation(id, "tile", { ...stored, meta: nextMeta })).then((entry) => {
+            if (entry) {
+              this.index.set(id, entry);
+              writeLocalIndex(this.storage, this.index);
+            }
+          });
+        } else {
+          // Sleeping an unopened tile: update metadata/sessionId without wiping turns on disk.
+          void this.history.patchMeta(id, {
+            meta: nextMeta as unknown as Record<string, unknown>,
+            sessionId: stored.sessionId,
+          }).catch(() => {});
+        }
+        return;
+      }
+      this.set(PREFIX + id, JSON.stringify({ ...stored, meta: nextMeta }));
     } catch { /* a damaged record: the session opens with an empty chat */ }
   }
 
   revive(slug: string) {
     const id = tileChatId(slug);
     const now = this.store.get(id)?.chat;
-    const stored = now?.turns.length || now?.sessionId ? null : this.read(id);
-    if (stored) this.seed(id, stored);
+    if (now?.turns.length || now?.sessionId) return;
+    const stored = this.read(id);
+    if (!stored) return;
+    this.seed(id, stored);
+    if (this.history && !stored.turns.length && this.index.has(id)) void this.hydrate(id);
   }
 
-  /** Takes a conversation off the list. Returns the way back. */
+  /** Takes a conversation off the list (and deletes its disk file). Returns the way back. */
   remove(id: string): () => void {
     const raw = this.storage?.getItem(PREFIX + id);
+    const prevEntry = this.index.get(id);
+    const undoId = `undo:${Date.now().toString(36)}:${id}`;
+    const hadDisk = !!this.history && !!prevEntry;
+    if (hadDisk) {
+      const prevUndo = this.undoFiles.get(id);
+      if (prevUndo) void this.history!.delete(prevUndo).catch(() => {});
+      this.undoFiles.set(id, undoId);
+      void this.writer!.flushOne(id)
+        .then(() => this.history!.copy(id, undoId, "closed"))
+        .then(() => this.history!.delete(id))
+        .catch(() => {});
+    } else {
+      this.writer?.cancel(id);
+      void this.history?.delete(id).catch(() => {});
+    }
     void this.store.close(id);
     this.storage?.removeItem(PREFIX + id);
+    this.hydrating.delete(id);
+    this.deferredWrite.delete(id);
+    this.loadedFromDisk.delete(id);
+    this.diskPrefix.delete(id);
+    clearHistoryWindow(id);
+    this.index.delete(id);
+    writeLocalIndex(this.storage, this.index);
     this.records.delete(id);
     this.written.delete(id);
     this.publish();
     return () => {
+      if (hadDisk && prevEntry) {
+        this.index.set(id, prevEntry);
+        this.records.set(id, entryToRecord(prevEntry));
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
+        const kind = prevEntry.kind === "tile" ? "tile" : "loose";
+        void this.history!.copy(undoId, id, kind)
+          .then(() => this.history!.delete(undoId))
+          .catch(() => {});
+        return;
+      }
       if (!raw) return;
       this.set(PREFIX + id, raw);
       this.load();
@@ -331,6 +864,7 @@ export class KeptChats {
   }
 
   private seed(id: string, { meta, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+    this.knownClear.set(id, this.store.clearCount(id));
     this.store.seed(
       { ...meta, id, started: false, tile: meta.tile ?? null, mirror: false },
       { ...reopened(id, turns), usage, sessionId },
@@ -339,26 +873,89 @@ export class KeptChats {
     );
   }
 
+  private scheduleDiskWrite(thread: Thread) {
+    if (!this.writer) return;
+    const id = thread.meta.id;
+    const kind = isTileChat(thread) ? "tile" : "loose";
+    this.writer.schedule(
+      id,
+      () => {
+        const cur = this.store.get(id);
+        if (!cur || cur.meta.temporary || !cur.chat.turns.length) return null;
+        const p = packed(cur, this.store);
+        const legacy = this.readLegacy(id);
+        // Race guard: if legacy localStorage still holds unmigrated earlier turns while this chat is
+        // already writing a new turn, merge them ahead of the live turns so nothing is ever lost.
+        const mergedTurns = legacy?.turns.length ? mergeLegacyPrefix(keptTurns(legacy.turns), p.turns) : p.turns;
+        const record = buildStoredConversation(id, kind, { ...p, turns: mergedTurns });
+        return {
+          record,
+          keepPrefix: this.diskPrefix.get(id) ?? 0,
+          baseFirstTurnId: record.turns[0]?.id,
+        };
+      },
+      (entry) => {
+        this.index.set(id, entry);
+        this.records.set(id, entryToRecord(entry));
+        writeLocalIndex(this.storage, this.index);
+        // Once verified on disk with all turns merged, legacy localStorage copy is safely retired.
+        try {
+          if (this.storage?.getItem(PREFIX + id) !== null && entry.turnCount >= (this.readLegacy(id)?.turns.length ?? 0)) {
+            this.storage?.removeItem(PREFIX + id);
+          }
+        } catch { /* ignore */ }
+      },
+    );
+  }
+
   private onStore = () => {
     const threads = this.store.getSnapshot().filter((t) => (isLoose(t) || isTileChat(t)) && !t.meta.temporary);
     let changed = false;
     for (const t of threads) {
-      const w = this.written.get(t.meta.id);
+      const id = t.meta.id;
+      const w = this.written.get(id);
+      const curClear = this.store.clearCount(id);
+      const wasCleared = curClear !== (this.knownClear.get(id) ?? 0);
+      if (wasCleared) {
+        this.knownClear.set(id, curClear);
+        this.writer?.cancel(id);
+        this.hydrating.delete(id);
+        this.deferredWrite.delete(id);
+        this.diskPrefix.delete(id);
+        this.loadedFromDisk.add(id);
+        clearHistoryWindow(id);
+        this.storage?.removeItem(PREFIX + id);
+        this.index.delete(id);
+        writeLocalIndex(this.storage, this.index);
+        this.records.delete(id);
+        this.written.delete(id);
+        void this.history?.delete(id).catch(() => {});
+        changed = true;
+      }
       if (!t.chat.turns.length) {
+        // Still hydrating from disk: never delete or overwrite with empty turns.
+        if (this.hydrating.has(id)) continue;
         // Nothing was said here yet, or "/clear" ended what is written: the old conversation must not come back.
         if (!w || t.chat.sessionId) continue;
-        this.storage?.removeItem(PREFIX + t.meta.id);
-        this.records.delete(t.meta.id);
-        this.written.delete(t.meta.id);
+        this.writer?.cancel(id);
+        this.diskPrefix.delete(id);
+        clearHistoryWindow(id);
+        this.storage?.removeItem(PREFIX + id);
+        this.index.delete(id);
+        writeLocalIndex(this.storage, this.index);
+        this.records.delete(id);
+        this.written.delete(id);
+        void this.history?.delete(id).catch(() => {});
         changed = true;
         continue;
       }
-      // Streamed text changes the turns many times a second: written when a message is added or a turn ends.
-      const carryOver = this.store.needsCarryOver(t.meta.id);
-      const pendingMove = this.store.pendingMove(t.meta.id);
+      // Streamed text changes the turns many times a second: written when a message is added, a turn ends, or a shell command finishes/delivers.
+      const carryOver = this.store.needsCarryOver(id);
+      const pendingMove = this.store.pendingMove(id);
       const moveFrom = pendingMove ? `1:${pendingMove.from ?? ""}` : "0";
-      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId && w.carryOver === carryOver && w.moveFrom === moveFrom) continue;
-      this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId, carryOver, moveFrom });
+      const shellSig = shellSignature(t.chat.turns);
+      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId && w.carryOver === carryOver && w.moveFrom === moveFrom && w.shellSig === shellSig) continue;
+      this.written.set(id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId, carryOver, moveFrom, shellSig });
       this.write(t);
       changed = true;
     }
@@ -369,9 +966,31 @@ export class KeptChats {
 
   private write(thread: Thread) {
     const { meta } = thread;
+    const id = meta.id;
     const stored = packed(thread, this.store);
-    this.records.set(meta.id, record(meta.id, stored));
-    this.set(PREFIX + meta.id, JSON.stringify(stored));
+    this.records.set(id, record(id, stored));
+    if (this.history) {
+      const existing = this.index.get(id);
+      const prefix = this.diskPrefix.get(id) ?? 0;
+      const entry = storedToIndexEntry(id, stored, prefix + stored.turns.length, existing?.byteSize ?? 0);
+      this.index.set(id, entry);
+      writeLocalIndex(this.storage, this.index);
+      if (this.hydrating.has(id)) {
+        // Wait for disk hydration before writing so unloaded earlier turns are never lost.
+        this.deferredWrite.add(id);
+        return;
+      }
+      if (!this.loadedFromDisk.has(id) && existing && existing.turnCount > stored.turns.length) {
+        // Seeded externally (e.g. update resume) with fewer turns than disk holds: hydrate first.
+        this.deferredWrite.add(id);
+        void this.hydrate(id);
+        return;
+      }
+      this.loadedFromDisk.add(id);
+      this.scheduleDiskWrite(thread);
+      return;
+    }
+    this.set(PREFIX + id, JSON.stringify(stored));
   }
 
   /**
@@ -387,7 +1006,7 @@ export class KeptChats {
       } catch {
         const id = oldest.shift()?.id;
         if (!id) return void keepRoom(this.storage, key, value);
-        const old = PREFIX + id === key || this.store.get(id) ? null : this.read(id);
+        const old = PREFIX + id === key || this.store.get(id) ? null : this.readLegacy(id);
         if (!old?.turns.length || !old.sessionId) continue;
         const at = lastAt(old.turns, old.meta.createdAt);
         try { this.storage.setItem(PREFIX + id, JSON.stringify({ ...old, turns: [], meta: { ...old.meta, createdAt: at } })); } catch { /* the next one may free enough */ }
@@ -395,13 +1014,20 @@ export class KeptChats {
     }
   }
 
-  private read(id: string): Stored | null {
+  private readLegacy(id: string): Stored | null {
     try {
       const v = JSON.parse(this.storage?.getItem(PREFIX + id) ?? "null") as Stored | null;
       return v?.meta && Array.isArray(v.turns) ? v : null;
     } catch {
       return null;
     }
+  }
+
+  private read(id: string): Stored | null {
+    const legacy = this.readLegacy(id);
+    if (legacy) return legacy;
+    const entry = this.index.get(id);
+    return entry ? indexEntryToStored(entry) : null;
   }
 
   private openIds(): string[] {
@@ -414,11 +1040,21 @@ export class KeptChats {
   }
 
   private load() {
+    // 1. Fast path: compact metadata index (no turn bodies parsed at startup).
+    if (this.history) {
+      for (const [id, entry] of readLocalIndex(this.storage)) {
+        if (entry.kind !== "loose" && entry.kind !== "tile") continue;
+        this.index.set(id, entry);
+        this.records.set(id, entryToRecord(entry));
+      }
+    }
+    // 2. Legacy keys still in localStorage (before migration finishes, or when no file backend is active).
     for (let i = 0; i < (this.storage?.length ?? 0); i++) {
       const key = this.storage!.key(i);
       if (!key?.startsWith(PREFIX)) continue;
       const id = key.slice(PREFIX.length);
-      const stored = this.read(id);
+      if (this.records.has(id)) continue;
+      const stored = this.readLegacy(id);
       if (stored) this.records.set(id, record(id, stored));
     }
     this.publish();
@@ -428,6 +1064,46 @@ export class KeptChats {
     this.snap = [...this.records.values()].filter((r) => !r.tile).sort((a, b) => b.at - a.at);
     this.listeners.forEach((l) => l());
   }
+}
+
+function recoveryAgentOf(meta: ThreadMeta, owner?: SessionOwner): string {
+  if (owner?.program === "agy") return "agy";
+  if (owner?.agent) return owner.agent;
+  if (meta.selectedModel?.program === "agy") return "agy";
+  if (meta.autoModel) return "auto";
+  return threadModel(meta).agent;
+}
+
+function shellSignature(turns: readonly Turn[]): string {
+  return turns
+    .filter((turn) => turn.role === "shell")
+    .map((turn) => (turn.status === "running" ? `${turn.id}:r` : `${turn.id}:${turn.status}:${turn.delivered ? 1 : 0}:${turn.endedAt ?? 0}`))
+    .join(",");
+}
+
+function mergeLegacyPrefix(legacyTurns: Turn[], liveTurns: Turn[]): Turn[] {
+  if (!legacyTurns.length) return liveTurns;
+  if (!liveTurns.length) return legacyTurns;
+  const liveIds = new Set(liveTurns.map((t) => t.id).filter(Boolean));
+  const missing = legacyTurns.filter((t) => !t.id || !liveIds.has(t.id));
+  if (!missing.length) return liveTurns;
+  return [...missing, ...liveTurns];
+}
+
+function buildStoredConversation(id: string, kind: "loose" | "tile" | "closed", stored: Stored): StoredConversation {
+  return {
+    version: 1,
+    id,
+    kind,
+    meta: stored.meta as unknown as Record<string, unknown>,
+    sessionId: stored.sessionId,
+    usage: stored.usage,
+    turns: stored.turns,
+    ...(stored.owner && { owner: stored.owner }),
+    ...(stored.carryOver && { carryOver: true }),
+    ...(stored.moveFrom && { moveFrom: stored.moveFrom }),
+    updatedAt: Date.now(),
+  };
 }
 
 function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {

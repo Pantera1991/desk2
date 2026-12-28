@@ -1,6 +1,7 @@
 // Shared protocol types for Desk 2.0 (Desktop, Mobile iOS/Android, Relay).
 
 import type { RunState } from "./report";
+import type { PhoneSwarmAction } from "./swarmPhone";
 
 export interface Project {
   path: string;
@@ -643,7 +644,11 @@ export type ChatEventBody =
   | { type: "models"; models: { id: string; name: string; efforts?: string[] }[]; current: string | null }
   | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
-  | { type: "persistent"; status: PersistentStatus };
+  | { type: "persistent"; status: PersistentStatus }
+  /** Owner-run shell command typed with "!" in the desktop composer (never wakes the agent). */
+  | { type: "shell_start"; id: string; command: string; cwd: string }
+  | { type: "shell_output"; id: string; output: string; truncatedChars?: number }
+  | { type: "shell_end"; id: string; ok: boolean; exitCode: number | null; stopped: boolean; output: string; truncatedChars?: number; ms: number };
 
 /** A "/" command as the agent's own CLI lists it (`chat_commands`). */
 export interface SlashCommand {
@@ -881,6 +886,29 @@ export interface FlowRole extends FlowSeat {
   access: "czyta" | "zmienia";
   /** Sessions with the same copy see each other's changes. */
   copy: string;
+  /** Every case it gets is a part: a session and a code copy of its own, `id~2` in `FlowRun.roles`. */
+  forEach?: boolean;
+  /** Hands out tasks while the workflow runs. */
+  leader?: boolean;
+  /** `@group` on the board. */
+  group?: string;
+  /** Does each case this many times, side by side; `pick` on a later session chooses one. */
+  versions?: number;
+  pick?: boolean;
+  /** A session the owner has open already: it is asked, never opened or closed. */
+  session?: string;
+}
+
+/** A piece of the work known before the start. */
+export interface FlowTask {
+  title: string;
+  detail: string;
+  /** The session with `forEach` that gets it. */
+  to: string;
+  /** Files and folders it changes. Tasks that share one go one after another. */
+  files: string[];
+  /** Numbers of the tasks on the list it waits for, from 1. */
+  after?: number[];
 }
 
 /** Work goes from one session to another after the result `on`. */
@@ -911,6 +939,19 @@ export interface FlowDef {
   limitAt?: number;
   /** When the owner wants it started; the card offers that hour. */
   startAt?: { at: string; daily: boolean };
+  /** The split into parts, when it is known before the start. Without it the sessions split the work as they go. */
+  tasks?: FlowTask[];
+  /** How many tasks the leader may hand out. Left out: 20. */
+  maxTasks?: number;
+  /** Commands that prove the joined work. Left out: the ones Desk finds in the project. */
+  tests?: string[];
+}
+
+/** What the owner changed on the card before the start. */
+export interface FlowStartOptions {
+  maxSessions?: number;
+  /** The latest hour it ends at, "18:00". */
+  endAt?: string;
 }
 
 /** The hour a workflow starts at by itself. */
@@ -951,18 +992,58 @@ export interface FlowHandover {
   items: { title: string; detail: string }[];
 }
 
+/** A case with a code copy of its own, worked on side by side with others. */
+export interface FlowPart {
+  no: number;
+  /** The session that got it first. */
+  role: string;
+  copy: string;
+  /** The copy it is joined into. */
+  into: string;
+  /** The last session that changed its files, and its agent. */
+  author: string | null;
+  agent: string | null;
+  /** Files in which it clashed with the joined work; its author has them now. */
+  conflict?: string[];
+  /** Files it changed outside of its own. */
+  strayed?: string[];
+  /** The commit that joined it. */
+  commit: string | null;
+}
+
+/** Why a case went back to work. Gone as soon as the repair is handed in. */
+export interface FlowTrouble {
+  /** `test`: the tests of the joined work; `check`: the session that checks; `conflict`: it clashed with the rest. */
+  kind: "test" | "check" | "conflict";
+  text: string;
+  try: number;
+  max: number;
+}
+
 /** A case on its way between the sessions. */
 export interface FlowJob {
+  abandoned?: boolean;
   id: number;
-  /** The session that has the case, or gets it next. */
+  /** The session that has the case, or gets it next. Its instance is `role~part.no` when the case is a part. */
   role: string;
-  state: "queued" | "active" | "split" | "saving" | "aside" | "done";
+  /** `waiting`: for the jobs in `after`, or the leader for its tasks. `merging`: checked, being joined. */
+  state: "queued" | "active" | "split" | "saving" | "aside" | "done" | "merging" | "waiting";
   round: number;
   item: number | null;
   parent: number | null;
   from: FlowHandover[];
   /** Branches with its unfinished changes. */
   branches: string[];
+  part?: FlowPart | null;
+  /** Files and folders it is about. */
+  files?: string[];
+  /** Jobs that have to end first: the leader said so, or they are about the same files. */
+  after?: number[];
+  trouble?: FlowTrouble | null;
+  /** One of several tries at the case `set`. `ready`: waits for the choice; `lost`: another one goes on. */
+  version?: { no: number; set: number; state: "open" | "ready" | "chosen" | "lost" } | null;
+  /** Chooses one of the versions of this case. */
+  chooses?: number | null;
 }
 
 export interface FlowItem {
@@ -991,18 +1072,98 @@ export interface FlowRoleRun {
   /** Cases this session has handed in. */
   done: number;
   notes: string[];
+  /** Stopped by the owner; the others go on. `flow_resume_session` continues it where it was. */
+  stopped?: boolean;
+}
+
+/** What one session has used up. Null: not known. */
+export interface FlowSession {
+  /** Its key in `FlowRun.roles`; a finished part has no entry there any more. */
+  role: string;
+  agent: string;
+  model: string | null;
+  account: string;
+  /** Of the whole session. */
+  tokens: number | null;
+  /** How much of the limit of its account went to this session. */
+  limitPercent: number | null;
+  openedMs: number;
+  closedMs: number | null;
+}
+
+/** From this moment on a session does this. The next entry of the same role ends it. */
+export interface FlowMark {
+  at: number;
+  /** A key of `FlowRun.roles`, or null for Desk: joining, tests, the merge. */
+  role: string | null;
+  tone: "work" | "repair" | "check" | "question" | "test" | "limit" | "merge" | "wait" | "stopped" | "done";
+  job: number | null;
+  /** The number of the part it is about. */
+  part: number | null;
+  agent: string | null;
+  account: string | null;
+  /** How much of its account's limit the session had used up by then. Null: not known. */
+  limitPercent?: number | null;
+  text?: string;
+}
+
+/** The tests of the joined work in one copy. */
+export interface FlowTests {
+  /** `missing`: nothing in the project that Desk knows how to run. */
+  state: "running" | "passed" | "failed" | "missing";
+  sinceMs: number;
+  endedMs: number | null;
+  /** The commands, in order. */
+  steps: string[];
+  /** The end of what the failed one wrote. */
+  output: string;
+  /** Repairs in a row that did not help. */
+  repairs: number;
+  /** Null: the output does not say. */
+  passed?: number | null;
+  total?: number | null;
+}
+
+export interface FlowFile {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/** What came out of the run: there once it is over and has changed something. */
+export interface FlowOutcome {
+  summary: string;
+  /** One line per finished case. */
+  done: string[];
+  /** Who checked; `found`: how many times something went back for a repair. */
+  checks: { role: string; agent: string; found: number }[];
+  files: FlowFile[];
+}
+
+/** The way of the finished change to the main branch. */
+export interface FlowMain {
+  /** `refused`: `reason` says why, and nothing was changed. */
+  state: "ready" | "testing" | "merged" | "undone" | "refused";
+  reason: string;
+  /** The branch it goes to. */
+  branch: string;
+  commit: string | null;
+  sinceMs: number;
 }
 
 export interface FlowBusMsg {
   seq: number;
   at: number;
-  kind: "round" | "handover" | "question" | "answer" | "owner" | "note" | "error";
+  /** `post`: a session wrote on the board. */
+  kind: "round" | "handover" | "question" | "answer" | "owner" | "note" | "error" | "post";
   from: string | null;
   to: string | null;
   text: string;
   result: string | null;
   items: string[];
   question: number | null;
+  /** Sessions a post is meant for. */
+  mentions?: string[];
 }
 
 export interface FlowQuestion {
@@ -1011,6 +1172,8 @@ export interface FlowQuestion {
   role: string;
   slug: string | null;
   text: string;
+  /** Why it asks. */
+  why?: string;
   options: string[];
   askedMs: number;
   answer: string | null;
@@ -1018,6 +1181,9 @@ export interface FlowQuestion {
 
 /** One run of a workflow; also the payload of `flow://run`. */
 export interface FlowRun {
+  /** The tile of the Manager that started it by itself; left out when the owner did. */
+  manager?: string;
+  resultName?: string | null;
   id: string;
   flowId: string;
   name: string;
@@ -1035,7 +1201,8 @@ export interface FlowRun {
   roles: Record<string, FlowRoleRun>;
   jobs: FlowJob[];
   items: FlowItem[];
-  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number }>;
+  /** `into`: the copy of a part and where it is joined. `untested`: joined since the last tests. */
+  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number; into?: string | null; tests?: FlowTests | null; untested?: boolean }>;
   bus: FlowBusMsg[];
   questions: FlowQuestion[];
   /** What is known about the limits of its accounts. */
@@ -1043,6 +1210,12 @@ export interface FlowRun {
   /** Goes up with every visible change; older ones are dropped. */
   seq: number;
   git: boolean;
+  /** By slug, also the closed ones. */
+  sessions?: Record<string, FlowSession>;
+  /** Who did what and when, from the start; survives restarts. */
+  log?: FlowMark[];
+  outcome?: FlowOutcome | null;
+  main?: FlowMain | null;
 }
 
 /** A session has put a workflow together: payload of `flow://draft`. */
@@ -1553,6 +1726,7 @@ export type ChangeApplies = "turn" | "step" | "message" | "stepAndMessage" | nul
 
 /** Everything a phone can ask for beyond the terminals and approvals. */
 export type PhoneAction =
+  | PhoneSwarmAction
   | { kind: "computer" }
   | { kind: "overview" }
   /** `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `dot:` with an id, or `team:`. */
@@ -2535,6 +2709,8 @@ export interface IncomingCallEvent {
   greeting?: string;
   /** A bot calls: the call goes on in its own conversation. */
   botId?: string;
+  /** The specific bot run whose report triggered the call. */
+  botRunId?: string | null;
   /** Desk core identified the configured bot recipient as OpenAI or unknown. */
   botWordsNeedOpenai?: boolean;
   cwd?: string | null;
@@ -2854,6 +3030,10 @@ export * from "./frontState";
 export * from "./chatCards";
 export * from "./liveBoard";
 export * from "./report";
+export * from "./swarm";
+export * from "./swarmDemo";
+export * from "./swarmPhone";
+export * from "./swarmWords";
 export interface AutomationChannels {
   smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;
   grokModel: string;

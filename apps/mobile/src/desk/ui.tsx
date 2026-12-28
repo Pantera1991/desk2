@@ -49,6 +49,11 @@ const RAYS = Array.from({ length: 12 }, (_, i) => {
   return `M12 12L${(12 + Math.sin(turn) * end).toFixed(2)} ${(12 - Math.cos(turn) * end).toFixed(2)}`;
 }).join('');
 
+const VIBE = [
+  ['#FFD800', 'M2 3h4v4H2zM18 3h4v4h-4z'], ['#FFAF00', 'M2 7h8v3.5H2zM14 7h8v3.5h-8z'], ['#FF8205', 'M2 10.5h20V14H2z'],
+  ['#FA500F', 'M2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4z'], ['#E10500', 'M2 17.5h4V21H2zM18 17.5h4V21h-4z'],
+];
+
 /** The sign of an agent, the same as on the computer (`AgentAvatar`). */
 export function AgentIcon({ agent, size = 17 }: { agent: string; size?: number }) {
   const line = { stroke: C.text, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -67,6 +72,7 @@ export function AgentIcon({ agent, size = 17 }: { agent: string; size?: number }
       case 'gemini': return shine('gemini', [['0', '#4F8CF7'], ['0.6', '#9B72F2'], ['1', '#D96570']], 'M12 1.5C12.6 7 17 11.4 22.5 12 17 12.6 12.6 17 12 22.5 11.4 17 7 12.6 1.5 12 7 11.4 11.4 7 12 1.5Z');
       case 'agy': case 'antigravity': return shine('agy', [['0', '#38BDF8'], ['0.55', '#818CF8'], ['1', '#34D399']], 'M5.5 19.5C8 14.5 10 5 12 5C14 5 16 14.5 18.5 19.5C16.2 16.8 14.2 15.2 12 15.2C9.8 15.2 7.8 16.8 5.5 19.5Z');
       case 'grok': return <Path {...line} strokeWidth={2.1} d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />;
+      case 'mistral': case 'mistral-vibe': case 'vibe': return VIBE.map(([fill, d]) => <Path key={fill} fill={fill} d={d} />);
       case 'opencode': return <><Rect x={4} y={4} width={16} height={16} rx={2.5} stroke={C.text} strokeWidth={2} /><Rect x={9} y={9} width={6} height={6} rx={0.8} fill={C.text} /></>;
       case 'auto': return <>{shine('auto', [['0', '#60A5FA'], ['0.55', '#A78BFA'], ['1', '#F472B6']], 'M12 2.5C12.5 7.4 16.6 11.5 21.5 12 16.6 12.5 12.5 16.6 12 21.5 11.5 16.6 7.4 12.5 2.5 12 7.4 11.5 11.5 7.4 12 2.5Z')}<Circle cx={19} cy={5} r={1.4} fill="#A78BFA" /></>;
       default: return <Path {...line} strokeWidth={2} d={ICON.terminal} />;

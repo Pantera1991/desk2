@@ -352,6 +352,7 @@ export const en: Record<MessageKey, string> = {
   "queue.send": "Send",
   "queue.edit": "Edit message",
   "queue.remove": "Remove from queue",
+  "queue.swarm": "Swarm",
   "queue.held": "Waiting, because the work was stopped.",
   "queue.answering": "Answering beside the chat…",
   "queue.failed": "Could not answer beside the chat.",

@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
+import { AnswerParts, hasActivePartShimmer, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { PriceMark } from "@/components/PriceMark";
@@ -30,9 +30,11 @@ import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chat
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
+import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
 import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
+import { canAskSwarm } from "@/lib/swarmAsk";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
 import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
@@ -89,11 +91,24 @@ export interface ChatPaneProps {
   /** Optional custom bot avatar/name override (used in Boty workspace). */
   botAvatar?: string;
   botName?: string;
+  /** Earlier turns still available on disk or in the agent's transcript beyond `thread.chat.turns`. */
+  hasMoreHistory?: boolean;
+  /** Known count of unloaded earlier turns on disk (0 when only an unmeasured transcript chunk remains). */
+  moreHistoryCount?: number;
+  /** True while an older history chunk is being fetched from disk/transcript. */
+  loadingOlderHistory?: boolean;
+  /** Fetches the next older history chunk into the store. */
+  onLoadOlderHistory?: () => void;
+  /** Desk's tools are on and this is no bot: the owner can hand a task to a swarm from here. */
+  swarms?: boolean;
   actions: {
-    send: (text: string, attachments: PickedAttachment[]) => void;
+    /** `swarm`: the owner turned the button "Rój" on for this message. */
+    send: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
-    enqueue?: (text: string, attachments: PickedAttachment[]) => void;
+    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
+    /** The owner clicked on a card in the conversation: its words come from the agent, so they are not the owner's own. */
+    sendFromCard?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     /** Answers to the agent's questions, by the question. False when they did not get there. */
@@ -138,6 +153,10 @@ export interface ChatPaneProps {
     fork?: (turnId: string) => void;
     copy?: (text: string) => Promise<void>;
     improve?: (text: string) => Promise<string>;
+    /** Runs a shell command typed by the owner with "!" in this window's composer. */
+    runShell?: (command: string) => Promise<void>;
+    /** Stops a running owner shell command by run id. */
+    stopShell?: (runId: string) => Promise<void>;
   };
   tr: (text: string, vars?: Record<string, string | number>) => string;
   lang: Lang;
@@ -170,6 +189,8 @@ const textOf = (blocks: Block[]) => blocks.filter((b) => b.kind === "text").map(
 interface PaneState {
   drafts: Record<string, string>;
   attachments: Record<string, PickedAttachment[]>;
+  /** Conversations whose next message goes to a swarm. */
+  swarm: Record<string, boolean>;
   menu: string;
   mcpRequest?: { operation?: McpOperation; invalid?: boolean };
   branches: string[];
@@ -265,6 +286,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private dropTimer: number | undefined;
   /** The sent message that the arrow up put in the field. It counts only as long as nothing in the field has changed. */
   private recalled: { turnId: string; text: string; attachments: PickedAttachment[] } | null = null;
+  /** Threads whose current draft arrived via voice dictation or programmatic insert without owner typing confirmation. */
+  private untypedDrafts = new Set<string>();
   private flowCardsCache: {
     turns: ChatPaneProps["thread"]["chat"]["turns"];
     tile: string | null;
@@ -294,6 +317,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.state = {
       drafts: { [id]: draft.text },
       attachments: { [id]: draft.attachments },
+      swarm: { [id]: !!draft.swarm },
       menu: "",
       branches: [],
       branchesLoading: false,
@@ -354,12 +378,31 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       this.scrollBound = null;
     }
     if (!this.historyEl || !this.turnsNode || this.scrollBound) return;
-    const attached = attachChatScroll(this.historyEl, this.turnsNode, (away) => {
-      if (!this.disposed && this.state.away !== away) this.setState({ away });
-    });
+    const attached = attachChatScroll(
+      this.historyEl,
+      this.turnsNode,
+      (away) => {
+        if (!this.disposed && this.state.away !== away) this.setState({ away });
+      },
+      () => this.maybeLoadOlder(),
+    );
     this.scrollKeeper = attached.keeper;
     this.scrollDispose = attached.dispose;
     this.scrollBound = { history: this.historyEl, turns: this.turnsNode };
+  }
+
+  private maybeLoadOlder() {
+    if (this.disposed) return;
+    const total = this.props.thread.chat.turns.length;
+    const startIdx = Math.max(0, total - this.state.visibleLimit);
+    if (startIdx > 0) {
+      this.setState((st) => ({ visibleLimit: st.visibleLimit + LOAD_MORE_TURNS }));
+      if (startIdx <= LOAD_MORE_TURNS && this.props.hasMoreHistory && !this.props.loadingOlderHistory) {
+        this.props.onLoadOlderHistory?.();
+      }
+    } else if (this.props.hasMoreHistory && !this.props.loadingOlderHistory) {
+      this.props.onLoadOlderHistory?.();
+    }
   }
 
   /** Smoothly shrinks a tall multi-line composer back to its base height right after sending. */
@@ -449,9 +492,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   /** What is written survives a switch to another conversation, which builds the composer anew. */
   setState(u: Parameters<DCLogic<ChatPaneProps, PaneState>["setState"]>[0]) {
-    const { drafts, attachments } = this.state;
+    const { drafts, attachments, swarm } = this.state;
     super.setState(u);
-    if (this.state.drafts !== drafts || this.state.attachments !== attachments) keepDraft(this.id, { text: this.draft, attachments: this.atts() });
+    if (this.state.drafts !== drafts || this.state.attachments !== attachments || this.state.swarm !== swarm) {
+      keepDraft(this.id, { text: this.draft, attachments: this.atts(), swarm: !!this.state.swarm[this.id] });
+    }
   }
 
   private outside = (e: MouseEvent) => {
@@ -597,7 +642,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Lines sent here from a file go into the message that is being written. */
   private bindDraft() {
     this.unregisterDraft?.();
-    this.unregisterDraft = registerComposer(this.id, (edit) => this.setDraft(edit(this.draft)));
+    this.unregisterDraft = registerComposer(this.id, (edit) => {
+      this.untypedDrafts.add(this.id);
+      this.setDraft(edit(this.draft));
+    });
   }
 
   componentDidMount() {
@@ -656,6 +704,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       this.clearAllSelected();
       this.bindDraft();
       this.resetThreadMotion(this.props);
+      if (this.state.visibleLimit !== INITIAL_VISIBLE_TURNS) {
+        this.setState({ visibleLimit: INITIAL_VISIBLE_TURNS });
+      }
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();
         void this.dictation?.dispose();
@@ -663,6 +714,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       }
     } else {
       if (prev.actions.queue !== this.props.actions.queue) this.bindQueueWatcher();
+      const prevTurns = prev.thread.chat.turns;
+      const nextTurns = this.props.thread.chat.turns;
+      if (prevTurns !== nextTurns && prevTurns.length > 0 && nextTurns.length > prevTurns.length) {
+        const prevFirstId = prevTurns[0]!.id;
+        const prepended = nextTurns.findIndex((turn) => turn.id === prevFirstId);
+        if (prepended > 0) {
+          this.setState((st) => ({ visibleLimit: st.visibleLimit + prepended }));
+        }
+      }
     }
     if (this.pendingSelectAll) {
       this.pendingSelectAll = false;
@@ -760,6 +820,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return this.agent === "claude" && (meta.mirror || meta.perm !== "read");
   }
 
+  private get canSwarm() {
+    return !!this.props.swarms && canAskSwarm(this.props.thread.meta);
+  }
+  /** The next message goes to a swarm. */
+  private get swarming() {
+    return this.canSwarm && !!this.state.swarm[this.id];
+  }
+
   /** What Desk does here for "/", or the terminal that this chat mirrors. */
   private ownCommands(): CommandRow[] {
     const { thread: { meta }, actions } = this.props;
@@ -771,6 +839,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       rename: !!actions.rename || terminal,
       model: !meta.mirror || terminal,
       mcp: true,
+      shell: !!actions.runShell,
     }, (text) => this.tr(text));
   }
   private allCommands(): CommandRow[] {
@@ -797,7 +866,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Takes a line of the "/" list. */
-  private pickCommand({ name, from }: CommandRow) {
+  private pickCommand({ name, from, prefix }: CommandRow) {
+    if (prefix === "!") {
+      this.untypedDrafts.delete(this.id);
+      this.setDraft("!", { menu: "" });
+      this.field?.focus();
+      return;
+    }
     this.setDraft(`/${name}${from === "desk" ? "" : " "}`, { menu: "" });
     this.field?.focus();
     // These only open a window of Desk. The rest waits for Enter: something can follow, and "/c" must not clear.
@@ -823,6 +898,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.setState((s) => ({
       drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
       attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
+      ...(m.swarm ? { swarm: { ...s.swarm, [this.id]: true } } : {}),
     }));
     this.field?.focus();
     // At its end, before what was written there already.
@@ -928,11 +1004,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Now, or after the answer that is being written. */
-  private deliver(text: string, attachments: PickedAttachment[]) {
+  private deliver(text: string, attachments: PickedAttachment[], swarm = false) {
     const { thread: { chat }, actions } = this.props;
+    const how = swarm ? [true] as const : [] as const;
     keepSentImages(attachments);
     this.animateComposerShrink();
-    if (chat.busy) return actions.enqueue?.(text, attachments);
+    if (chat.busy) return actions.enqueue?.(text, attachments, ...how);
     this.pendingLocalSend = { threadId: this.id, prevCount: chat.turns.length };
     if (this.scrollKeeper) {
       this.scrollKeeper.goToBottom(false);
@@ -940,11 +1017,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
       if (hist) hist.scrollTop = 0;
     }
-    actions.send(text, attachments);
+    actions.send(text, attachments, ...how);
   }
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
   private heard(text: string) {
+    this.untypedDrafts.add(this.id);
     this.setDraft((this.draft.trimEnd() + " " + text).trim(), { partialDraft: "" });
     if (this.lastWords !== undefined) this.sendHeard();
   }
@@ -971,18 +1049,39 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     // Pressed again, it does not wait any more.
     this.forgetLastWords();
     if (this.reading) return void this.reading.then(() => this.submit());
-    const combined = (this.state.partialDraft
+    const rawDraft = this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
-      : this.draft
-    ).trim();
+      : this.draft;
     const atts = this.atts();
+    const canShell = Boolean(actions.runShell) && !heard && !this.state.listening && !this.state.partialDraft && !this.untypedDrafts.has(this.id);
+    const parsedShell = canShell ? parseOwnerShell(rawDraft) : { kind: "normal" as const };
+    if (parsedShell.kind === "shell") {
+      if (!parsedShell.command) return;
+      if (this.props.blocked) return this.props.toast(this.props.blocked);
+      this.animateComposerShrink();
+      this.setState((s) => ({
+        drafts: { ...s.drafts, [this.id]: "" },
+        menu: "",
+        partialDraft: "",
+      }));
+      this.field?.focus();
+      void actions.runShell!(parsedShell.command).catch((e) => this.props.toast(String(e)));
+      return;
+    }
+    const combined = (parsedShell.kind === "escaped" ? parsedShell.text : rawDraft).trim();
     if (this.command(combined, atts.length > 0, asked)) return;
     if ((!combined && !atts.length) || meta.mcpChanging || (chat.busy && !actions.queue)) return;
     if (this.props.blocked) return this.props.toast(this.props.blocked);
     // Words that come later would land in the next message.
     if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
-    this.deliver(combined, atts);
+    this.untypedDrafts.delete(this.id);
+    // An agent takes a command only alone, without what Desk adds: the swarm waits for the next message.
+    const command = this.swarming ? parseCommand(combined) : null;
+    const swarm = this.swarming && !command;
+    if (command) this.props.toast(this.tr("„/{name}” poszło bez roju. Rój czeka na następną wiadomość.", { name: command.name }));
+    this.deliver(combined, atts, swarm);
     this.setState((s) => ({
+      ...(swarm ? { swarm: { ...s.swarm, [this.id]: false } } : {}),
       drafts: { ...s.drafts, [this.id]: "" },
       attachments: { ...s.attachments, [this.id]: [] },
       menu: "",
@@ -1093,6 +1192,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const askEnter = Boolean(pid && this.enteredAskIds.has(pid));
     const metaEnter = this.settledLiveTurns.has(t.id);
     return {
+      key: t.id,
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
       model: turnModel,
@@ -1225,7 +1325,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const focusEvent = this.props.focusRun ? events.find((event) => event.id === this.props.focusRun!.id) : undefined;
     const eventsBefore = (at: number): Vals[] => {
       const next = events.findIndex((e) => e.at >= at);
-      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, at: e.at, card: e.card }));
+      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ key: `ev:${e.id}`, user: false, agentTurn: false, event: true, at: e.at, card: e.card }));
     };
     let startIdx = Math.max(0, chat.turns.length - s.visibleLimit);
     if (focusEvent && startIdx > 0 && focusEvent.at < chat.turns[startIdx]!.at) {
@@ -1242,22 +1342,36 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const i = startIdx + offset;
       return [
         ...eventsBefore(t.at),
-        t.role === "user"
+        t.role === "shell"
           ? {
-              user: true,
+              key: t.id,
+              user: false,
               agentTurn: false,
-              userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
+              event: true,
               at: t.at,
-              text: t.text,
-              hasText: !!t.text,
-              files: t.attachments.filter((p) => !previewOf(p)).map(base),
-              images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-              hasImages: t.attachments.some(previewOf),
-              time: hhmm(t.at),
-              copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
-              quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+              card: createElement(OwnerShellCard, {
+                turn: t,
+                chatId: meta.id,
+                onStop: actions.stopShell ? () => void actions.stopShell!(t.id) : undefined,
+              }),
             }
-          : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
+          : t.role === "user"
+            ? {
+                key: t.id,
+                user: true,
+                agentTurn: false,
+                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
+                at: t.at,
+                text: t.text,
+                hasText: !!t.text,
+                files: t.attachments.filter((p) => !previewOf(p)).map(base),
+                images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+                hasImages: t.attachments.some(previewOf),
+                time: hhmm(t.at),
+                copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
+                quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+              }
+            : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
@@ -1343,7 +1457,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : this.listing && !s.commands ? this.tr("Wczytuję polecenia…")
       : "";
     const submittingMcp = /^\/mcp(?:\s|$)/.test(displayDraft.trim());
+    const shellParsed = actions.runShell && !s.listening && !partial && !this.untypedDrafts.has(this.id)
+      ? parseOwnerShell(draft)
+      : { kind: "normal" as const };
+    const shellMode = shellParsed.kind === "shell";
+    const shellCommand = shellMode ? shellParsed.command : "";
     const canCondense = this.ownCommands().some((c) => c.name === "compact");
+    const swarming = this.swarming;
 
     const originText = meta.projectName
       ? (branch ? this.tr("Start w {proj} · {branch}", { proj: meta.projectName, branch }) : this.tr("Start w {proj}", { proj: meta.projectName }))
@@ -1363,9 +1483,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
       suggestPlan: () => this.insert(this.tr("Ułóż plan pracy na dziś.") + " "),
       suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
-      hasOlderTurns: hiddenTurns > 0,
-      olderTurnsLabel: this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns }),
-      showOlderTurns: () => this.setState({ visibleLimit: s.visibleLimit + LOAD_MORE_TURNS }),
+      hasOlderTurns: hiddenTurns > 0 || Boolean(this.props.hasMoreHistory),
+      olderTurnsLabel: this.props.loadingOlderHistory
+        ? this.tr("Wczytuję wcześniejsze wiadomości…")
+        : hiddenTurns + (this.props.moreHistoryCount ?? 0) > 0
+          ? this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns + (this.props.moreHistoryCount ?? 0) })
+          : this.tr("Pokaż wcześniejsze wiadomości"),
+      showOlderTurns: () => this.maybeLoadOlder(),
       historyRef: this.setHistory,
       turnsRef: this.setTurns,
       showScrollDown: s.away ? "true" : "false",
@@ -1395,12 +1519,28 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hasPersistentToggle: !meta.mirror && Boolean(actions.togglePersistent),
       persistentActive,
       togglePersistent: () => actions.togglePersistent?.(),
+      hasSwarmToggle: this.canSwarm,
+      swarmActive: swarming,
+      toggleSwarm: () => {
+        this.setState((st) => ({ swarm: { ...st.swarm, [this.id]: !swarming } }));
+        this.field?.focus();
+      },
+      // A command of the shell runs without the agent, so then its own line stands there.
+      swarmMode: swarming && !shellMode,
       // composer
       draft: displayDraft,
       streamingDraft: Boolean(partial),
-      promptHint: s.listening ? this.tr("Mów teraz — słowa pojawią się tutaj…") : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
+      shellMode,
+      shellModeLabel: this.tr("Polecenie powłoki · wykona się lokalnie, bez agenta"),
+      shellModeCwd: meta.projectName || base(meta.cwd || cleanDir),
+      promptHint: s.listening
+        ? this.tr("Mów teraz — słowa pojawią się tutaj…")
+        : actions.runShell
+          ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
+          : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
       typeDraft: (e: { target: { value: string } }) => {
         const v = e.target.value;
+        this.untypedDrafts.delete(this.id);
         const typing = typedCommand(v) !== null ? "cmds" : MENTION.test(v) ? "plus" : "";
         this.setDraft(v, { partialDraft: "", chosen: "", menu: typing || (s.menu === "plus" || s.menu === "cmds" ? "" : s.menu) });
         if (typing !== "cmds" || s.menu === "cmds") return;
@@ -1705,9 +1845,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
-      showSend: submittingMcp || !chat.busy || queueing || (s.listening && !!actions.queue),
-      disabled: !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
-      sendLabel: submittingMcp ? this.tr("Pokaż serwery MCP") : chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
+      showSend: submittingMcp || shellMode || !chat.busy || queueing || (s.listening && !!actions.queue),
+      disabled: shellMode ? !shellCommand : !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
+      sendLabel: shellMode
+        ? this.tr("Uruchom polecenie (Enter)")
+        : submittingMcp
+          ? this.tr("Pokaż serwery MCP")
+          : chat.busy
+            ? this.tr("Dodaj do kolejki (Enter)")
+            : this.tr("Wyślij (Enter)"),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,

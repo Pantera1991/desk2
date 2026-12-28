@@ -99,10 +99,66 @@ describe("MessageQueue", () => {
     emit(id, { type: "text_delta", text: "Checked." });
     expect(q.list(id)).toEqual([]);
     const turns = s.get(id)!.chat.turns;
-    expect(turns.map((t) => (t.role === "user" ? t.text : t.blocks.map((b) => b.kind === "text" && b.text).join()))).toEqual(["first", "Working.", "also check the tests", "Checked."]);
+    expect(turns.map((t) => (t.role === "user" ? t.text : t.role === "shell" ? t.command : t.blocks.map((b) => b.kind === "text" && b.text).join()))).toEqual(["first", "Working.", "also check the tests", "Checked."]);
     expect(turns.map((t) => t.role === "agent" && t.running)).toEqual([false, false, false, true]);
     await end();
     expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
+  });
+
+  it("tells the agent about a swarm with the message it was turned on for and with no other", async () => {
+    const { s, q, id, calls, end, reads } = mk();
+    const swarmed = () => calls.filter((c) => c.includes("workflow_draft")).map((c) => c.split("</desk-note>\n\n")[1]);
+    await s.send(id, "first");
+    q.add(id, "zwykła", []);
+    q.add(id, "rojem", [], undefined, { swarm: true });
+    q.add(id, "następna", []);
+    await tick();
+    for (let n = 0; n < 3; n++) await end();
+    expect(calls.filter((c) => c.startsWith("send"))).toHaveLength(4);
+    expect(swarmed()).toEqual(["rojem"]);
+    // What the owner sees is what they wrote.
+    expect(s.get(id)!.chat.turns.filter((t) => t.role === "user").map((t) => t.role === "user" && t.text)).toEqual(["first", "zwykła", "rojem", "następna"]);
+    // The same into the work that goes on.
+    reads();
+    q.add(id, "w trakcie", []);
+    q.add(id, "w trakcie rojem", [], undefined, { swarm: true });
+    await tick();
+    expect(swarmed()).toEqual(["rojem", "w trakcie rojem"]);
+  });
+
+  // The core lets a Manager start a swarm on such a message, so one of Desk must never pass for it.
+  it("says of the owner's message alone that the owner wrote it, also after the queue and into the running work", async () => {
+    const { s, q, b, id, end, reads } = mk();
+    const owners = () => [
+      ...vi.mocked(b.send).mock.calls.map((c) => [c[1], c[4]]),
+      ...vi.mocked(b.steer!).mock.calls.map((c) => [c[2], c[5]]),
+    ].filter(([, owner]) => owner).map(([text]) => text);
+    reads();
+    await s.send(id, "raport Deska");
+    q.add(id, "w trakcie", [], undefined, { owner: true });
+    q.add(id, "zadanie z innej sesji", [], "after");
+    q.add(id, "/polecenie", [], undefined, { owner: true });
+    await tick();
+    expect(owners()).toEqual(["w trakcie"]);
+    s.handleEvent({ chatId: id, type: "message_taken", id: q.list(id)[0].givenId!, text: "w trakcie", attachments: [] } as ChatEvent);
+    q.take(id, q.list(id)[0].id);
+    await end();
+    await end();
+    expect(vi.mocked(b.send).mock.calls.map((c) => c[1])).toEqual(["raport Deska", "zadanie z innej sesji", "/polecenie"]);
+    expect(owners()).toEqual(["/polecenie", "w trakcie"]);
+  });
+
+  it("does not forget the swarm of a message that was kept for later or over a restart", async () => {
+    const storage = memory();
+    const before = mk(storage);
+    await before.s.send(before.id, "first");
+    before.q.add(before.id, "rojem", [], undefined, { swarm: true });
+    await tick();
+    await before.q.setMode(before.id, before.q.list(before.id)[0].id, "later");
+    const { q, b, id } = mk(storage);
+    q.sendNow(id, q.list(id)[0].id);
+    await tick();
+    expect(vi.mocked(b.send).mock.calls.at(-1)![1]).toMatch(/workflow_draft[\s\S]*<\/desk-note>\n\nrojem$/);
   });
 
   it("takes a given message back before the owner's choice is applied", async () => {

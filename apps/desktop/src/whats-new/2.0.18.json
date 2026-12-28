@@ -1,0 +1,92 @@
+{
+  "top": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Testy i kompilacje nie zajmują całego komputera",
+        "text": "Ciężkie polecenia agentów idą po kolei i z niższym priorytetem. Pełne testy jednego projektu biegną tylko raz naraz, a pojedyncze testy nie czekają.",
+        "limit": "Na Windows kolejka obejmuje na razie tylko Claude."
+      },
+      "en": {
+        "title": "Tests and builds leave your computer alone",
+        "text": "Heavy commands of agents run one after another at a lower priority. Only one full test run per project works at a time, and single tests do not wait.",
+        "limit": "On Windows the queue covers only Claude for now."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Agenci sprawdzają tylko to, co zmienili",
+        "text": "Nowe narzędzie uruchamia testy i kontrolę typów dla zmienionych plików. Działa w każdym projekcie i pamięta wyniki, które już przeszły.",
+        "limit": "Rusta to narzędzie nie kompiluje, tylko o nim informuje."
+      },
+      "en": {
+        "title": "Agents check only what they changed",
+        "text": "A new tool runs the tests and type checks of the changed files. It works in every project and remembers what has already passed.",
+        "limit": "It does not compile Rust, it only says so."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Po zamkniętej sesji nic nie zostaje",
+        "text": "Zatrzymanie, uśpienie albo zamknięcie sesji kończy też jej testy. Wcześniej potrafiły działać dalej i zajmować pamięć."
+      },
+      "en": {
+        "title": "A closed session leaves nothing behind",
+        "text": "Stopping a session, putting it to sleep or closing it also ends its tests. They used to go on and take memory."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Serwery MCP w czacie",
+        "text": "Wpisz /mcp, żeby zobaczyć serwery, zalogować się, połączyć ponownie albo któryś wyłączyć.",
+        "limit": "Pełne sterowanie działa w Claude. U innych agentów widać konfigurację."
+      },
+      "en": {
+        "title": "MCP servers in the chat",
+        "text": "Type /mcp to see the servers, sign in, reconnect or turn one off.",
+        "limit": "Full control works in Claude. For other agents you see the configuration."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Desk nie uruchamia już testów sam po odpowiedzi agenta, a karta z ich wynikiem zniknęła.",
+      "en": "Desk no longer runs tests by itself after an answer, and the card with their result is gone."
+    },
+    {
+      "pl": "Sesje w terminalu zajmują mniej pamięci: przeglądarka dla agenta uruchamia się dopiero, gdy jest potrzebna.",
+      "en": "Sessions in a terminal take less memory: the browser of an agent starts only when it is needed."
+    },
+    {
+      "pl": "Lista sesji nie skacze na górę po zamknięciu sesji albo projektu.",
+      "en": "The list of sessions does not jump to the top when you close a session or a project."
+    },
+    {
+      "pl": "Puste projekty usuniesz z listy, a „Cofnij” je przywróci.",
+      "en": "You can take empty projects off the list, and “Undo” brings them back."
+    },
+    {
+      "pl": "⌘⇧T przywraca zamkniętą sesję także wtedy, gdy kursor stoi w polu wiadomości.",
+      "en": "⌘⇧T brings back a closed session also when the cursor is in the message field."
+    },
+    {
+      "pl": "Rozmowa przekazana nowej sesji trwa dalej w jej czacie.",
+      "en": "A conversation handed over to a new session goes on in its chat."
+    },
+    {
+      "pl": "Czas pracy w nagłówku sesji się zgadza, a „W tle” nie pokazuje pomocników agenta.",
+      "en": "The time of work in the header is right, and “In the background” leaves out helpers of the agent."
+    },
+    {
+      "pl": "Na Macu zamknięcie Deska z Docka pyta o niezapisane pliki.",
+      "en": "On a Mac, quitting Desk from the Dock asks about unsaved files."
+    },
+    {
+      "pl": "Boty pytają o zgodę, zanim rozmowa głosowa wyśle słowa do OpenAI.",
+      "en": "Bots ask for consent before a voice call sends words to OpenAI."
+    }
+  ]
+}

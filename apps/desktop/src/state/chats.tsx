@@ -22,6 +22,8 @@ import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
 import { threadModel, tileChatId } from "@/lib/tileChat";
 import { followBots, keepBotThreads, withBotPermission } from "@/lib/botThread";
+import { activeHistoryBackend, flushAllChatHistory } from "@/lib/chatHistory";
+import { migrateLegacyChatStorage } from "@/lib/chatHistoryMigration";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
 import { useOwnerEvents } from "@/phone/useOwnerEvents";
@@ -30,6 +32,7 @@ import { useDesk } from "./deskContext";
 import { useNight } from "./evening";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
+import { useFlowRuns } from "@/routes/flow/flowData";
 
 import { ChatsCoreContext, type ChatsCoreValue } from "./chatsCoreContext";
 export type { ChatsCoreValue };
@@ -166,6 +169,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     });
   }, [nights, sessions, hiddenSessions, states, locked, layout?.autoSwitchAccounts, main, startupRestoring, night]);
   useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
+  const { data: flowRuns } = useFlowRuns();
+  useEffect(() => { if (main && flowRuns) reports.flows(flowRuns); }, [reports, main, flowRuns]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
@@ -184,11 +189,52 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const desk = useRef({ locked, sessions: [...sessions, ...hiddenSessions] });
   desk.current = { locked, sessions: [...sessions, ...hiddenSessions] };
   useEffect(() => {
+    if (!main || locked) return;
+    const backend = activeHistoryBackend();
+    if (!backend) return;
+    let cancelled = false;
+    void migrateLegacyChatStorage({
+      storage: storage(),
+      backend,
+      onMigrated: (entry) => kept.ingestMigrated(entry),
+      isCancelled: () => cancelled,
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [main, locked, kept]);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let offFlush: (() => void) | undefined;
+    let dead = false;
+    const flushNow = () => {
+      void flushAllChatHistory();
+    };
+    const onVis = () => {
+      if (document.hidden) void flushAllChatHistory();
+    };
+    void api
+      .onChatHistoryFlush(() => void flushAllChatHistory().finally(() => void api.chatHistoryFlushed().catch(() => {})))
+      .then((fn) => (dead ? fn() : (offFlush = fn)));
+    window.addEventListener("desk-goodbye", flushNow);
+    window.addEventListener("beforeunload", flushNow);
+    window.addEventListener("pagehide", flushNow);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      dead = true;
+      offFlush?.();
+      window.removeEventListener("desk-goodbye", flushNow);
+      window.removeEventListener("beforeunload", flushNow);
+      window.removeEventListener("pagehide", flushNow);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+  useEffect(() => {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
     let off: (() => void) | undefined;
     let dead = false;
     const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked, since: performance.timeOrigin });
-    void api.onUpdateLeaving(() => void api.updateResumeSave(snapshot()).catch(() => {}))
+    void api.onUpdateLeaving(() => void flushAllChatHistory().finally(() => void api.updateResumeSave(snapshot()).catch(() => {})))
       .then((fn) => (dead ? fn() : (off = fn)));
 
     // Crash-safe live checkpoint: persists working/queued/pending/manager state whenever
@@ -220,16 +266,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
     const unsubStore = store.subscribe(scheduleCheckpoint);
     const unsubQueue = queue.subscribe(scheduleCheckpoint);
-    const onLeaving = () => flushCheckpoint();
-    window.addEventListener("desk-goodbye", onLeaving);
-    window.addEventListener("beforeunload", onLeaving);
+    window.addEventListener("desk-goodbye", flushCheckpoint);
+    window.addEventListener("beforeunload", flushCheckpoint);
     return () => {
       dead = true;
       if (timer !== undefined) window.clearTimeout(timer);
       unsubStore();
       unsubQueue();
-      window.removeEventListener("desk-goodbye", onLeaving);
-      window.removeEventListener("beforeunload", onLeaving);
+      window.removeEventListener("desk-goodbye", flushCheckpoint);
+      window.removeEventListener("beforeunload", flushCheckpoint);
       off?.();
     };
   }, [store, queue, team, pauses]);
