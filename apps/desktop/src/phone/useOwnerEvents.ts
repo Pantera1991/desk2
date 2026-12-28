@@ -91,10 +91,14 @@ function flowSearch(id: string): string {
   return flow ? `?${new URLSearchParams({ flow: JSON.stringify(flow), project: JSON.stringify(project) })}` : "";
 }
 
+/** A session of another computer: `peer/peers.tsx` turns the screen to it. */
+export const OPEN_PEER = "desk2:open-peer";
+
 /** `chat` as in the events of `owner_events.rs`. */
 export function openChat(chat: string, showSession: (slug: string) => void, runId?: string) {
   const [, kind, id] = /^([a-z]+):(.*)$/s.exec(chat) ?? [];
   if (kind === undefined) showSession(chat);
+  else if (kind === "peer") window.dispatchEvent(new CustomEvent(OPEN_PEER, { detail: chat }));
   else if (kind === "talk") {
     showLoose(id);
     go("rozmowa");
