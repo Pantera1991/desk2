@@ -4,13 +4,14 @@
 //! - `storage`: 0700/0600 atomic storage in Desk's data folder, same-volume APFS copy placement
 //!   via `worktree_disk`, screenshot path validation, 2 GB LRU disk budget, 5 GB min-free check,
 //!   worktree map inheritance & removal cleanup.
+//! - `baseline`: script/config baseline hashing and safety brake validation for start commands.
 //! - `consent`: fast discovery cache, owner consent with script/config SHA-256 tamper detection,
-//!   safety brake enforcement on start commands, per-project auto-fix preference.
+//!   safety brake enforcement on start commands.
 //! - `process`: `process_guard` + pipe-EOF SIGKILL watchdog and startup orphan cleanup.
-//! - `sanitize`: untrusted page/log sanitization, `<<<DATA ... DATA>>>` framing, Desk message
-//!   tagging & human-vs-Desk sender classification, prompt builders.
+//! - `sanitize`: untrusted page/log sanitization, `<<<DATA ... DATA>>>` framing, prompt builders.
 //! - `engine`: Tauri-free `FrontEngine` with `Host` and `Runner` traits for deterministic testing.
 
+pub mod baseline;
 pub mod consent;
 pub mod engine;
 pub mod process;
@@ -30,10 +31,9 @@ use front_check::{
     SandboxStatus, detect_sandbox_status,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use std::path::Path;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const FRONT_EVENT: &str = "front://event";
 
@@ -144,14 +144,6 @@ pub struct FrontFixResult {
     pub session_id: String,
     pub opened_new: bool,
     pub problem_ids: Vec<String>,
-}
-
-/// Deferred "gotowe" notifications held briefly while post-turn auto-fix checks run (Point 16).
-/// Keyed strictly by canonical session slug (Point 2).
-static DEFERRED_DONE: OnceLock<Mutex<HashMap<String, crate::owner_events::News>>> = OnceLock::new();
-
-pub(crate) fn deferred_map() -> &'static Mutex<HashMap<String, crate::owner_events::News>> {
-    DEFERRED_DONE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Candidate session with its observed live state, used to select a fix target cleanly (Point 3).
@@ -342,17 +334,6 @@ impl Host for TauriFrontHost {
         crate::routing_runtime::limited(&avail, agent_key, &account.unwrap_or_default(), "-")
             .is_some()
     }
-
-    fn deliver_deferred_done(&self, session_slug: &str, _cwd: &Path) {
-        let slug = canonical_session_slug(session_slug);
-        let held = deferred_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&slug);
-        if let Some(news) = held {
-            crate::owner_events::deliver_deferred(&self.app, news);
-        }
-    }
 }
 
 fn pick_default_agent(app: &AppHandle) -> Result<String, String> {
@@ -394,166 +375,6 @@ pub fn setup(app: &AppHandle, support: &Path) {
         support.to_path_buf(),
         host,
     ))));
-}
-
-// --------------------------------------------------------- Lifecycle hooks ----
-
-/// Optional test-only session->folder lookup table managed on a `tauri::test::MockRuntime` app
-/// so real wiring hooks (`intercept_finished`, `on_chat_turn_end`, `on_human_chat_message`,
-/// `on_terminal_hook`) can be tested end-to-end without tmux.
-#[cfg(test)]
-pub(crate) struct TestSessionPaths(pub Mutex<HashMap<String, PathBuf>>);
-
-/// Resolve the canonical session slug and folder of a chat or terminal session.
-fn session_cwd<R: Runtime>(app: &AppHandle<R>, session_or_chat_id: &str) -> Option<(String, PathBuf)> {
-    let slug = canonical_session_slug(session_or_chat_id);
-    if slug.is_empty() {
-        return None;
-    }
-    #[cfg(test)]
-    if let Some(map) = app.try_state::<TestSessionPaths>()
-        && let Some(path) = map.0.lock().unwrap_or_else(|e| e.into_inner()).get(&slug)
-    {
-        return Some((slug, path.clone()));
-    }
-    let app_state = app.try_state::<crate::App>()?;
-    let chats = app.try_state::<crate::chat::Chats>()?;
-    let tile = app_state
-        .tiles(&chats)
-        .into_iter()
-        .find(|t| t.info.slug == slug)?;
-    if tile.info.path.is_empty() {
-        return None;
-    }
-    Some((slug, PathBuf::from(tile.info.path)))
-}
-
-/// A message was written to a chat tile (`chat::send_message` / `chat::chat_steer`).
-/// Points 1 & 2: passes the message text so Desk's own auto-fix messages NEVER reset the 2-round cap.
-pub fn on_human_chat_message<R: Runtime>(app: &AppHandle<R>, chat_id: &str, text: &str) {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return;
-    };
-    if let Some((slug, cwd)) = session_cwd(app, chat_id) {
-        front.0.on_human_turn(&cwd, &slug, text);
-    }
-}
-
-/// Terminal hook event observed in `state_watch.rs`.
-/// Points 1, 2, 4, 7: reads `payload.prompt` on `UserPromptSubmit` (ignoring Desk's own auto-fix
-/// messages!), flushes deferred "gotowe" on `Exited` / `StopFailure`, and passes `slug` on `Working`.
-pub fn on_terminal_hook<R: Runtime>(
-    app: &AppHandle<R>,
-    file: &Path,
-    state: &crate::hooks::SessionState,
-) {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return;
-    };
-    let slug = canonical_session_slug(&state.slug);
-    if state.state == crate::hooks::State::Exited {
-        front.0.on_session_ended_or_closed(&slug, true);
-        return;
-    }
-    if state.event == "StopFailure" {
-        front.0.on_session_ended_or_closed(&slug, false);
-        return;
-    }
-    let Some((slug, cwd)) = session_cwd(app, &slug) else {
-        return;
-    };
-    if state.event == "UserPromptSubmit" {
-        let record = std::fs::read(file)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .unwrap_or_default();
-        if record["event"] == "UserPromptSubmit" {
-            let prompt = record["payload"]["prompt"].as_str().unwrap_or_default();
-            front.0.on_human_turn(&cwd, &slug, prompt);
-        }
-    } else if state.state == crate::hooks::State::Working {
-        front.0.on_agent_turn_start(&cwd, &slug);
-    }
-}
-
-/// Chat backend emitted `TurnStart` — interrupts only THIS session's active check (Points 2, 7, 10).
-pub fn on_chat_turn_start<R: Runtime>(app: &AppHandle<R>, chat_id: &str) {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return;
-    };
-    if let Some((slug, cwd)) = session_cwd(app, chat_id) {
-        front.0.on_agent_turn_start(&cwd, &slug);
-    }
-}
-
-/// Chat backend emitted `TurnEnd` (works even if the Desk window is closed — Points 2, 4, 10).
-/// If the turn was interrupted or errored (e.g. during an auto-fix round), immediately flushes any
-/// held "gotowe" notification so it is never lost.
-pub fn on_chat_turn_end<R: Runtime>(
-    app: &AppHandle<R>,
-    chat_id: &str,
-    interrupted: bool,
-    errored: bool,
-) {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return;
-    };
-    let slug = canonical_session_slug(chat_id);
-    if interrupted || errored {
-        front.0.on_session_ended_or_closed(&slug, false);
-        return;
-    }
-    if let Some((slug, cwd)) = session_cwd(app, &slug) {
-        let _ = front.0.on_agent_turn_end(&cwd, &slug, false);
-    }
-}
-
-/// Called when a chat or terminal tile session is closed (`chat_close` / `close_tile_session`).
-/// Immediately flushes any deferred "gotowe" held for that session (Point 4).
-pub fn on_session_closed<R: Runtime>(app: &AppHandle<R>, session_or_chat_id: &str) {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return;
-    };
-    let slug = canonical_session_slug(session_or_chat_id);
-    front.0.on_session_ended_or_closed(&slug, true);
-}
-
-/// Intercepts a `What::Finished` ("gotowe") notification in `owner_events::tell` (Points 2, 4, 10, 16).
-/// Normalizes `news.entry.chat` to its canonical slug so `on_chat_turn_end`, `DEFERRED_DONE`,
-/// `auto_fix_sessions`, and `assign` all use the exact same key.
-/// Returns `Some(news)` to deliver immediately, or `None` if held while post-turn check +
-/// auto-fix evaluates (in which case `deliver_deferred_done` will release it).
-pub fn intercept_finished<R: Runtime>(
-    app: &AppHandle<R>,
-    news: crate::owner_events::News,
-) -> Option<crate::owner_events::News> {
-    let Some(front) = app.try_state::<AppFront>() else {
-        return Some(news);
-    };
-    let slug = canonical_session_slug(&news.entry.chat);
-    let cwd = session_cwd(app, &slug)
-        .map(|(_, p)| p)
-        .or_else(|| {
-            (!news.entry.project.is_empty()).then(|| PathBuf::from(&news.entry.project))
-        });
-    let Some(cwd) = cwd else {
-        return Some(news);
-    };
-
-    // Store before triggering so a synchronous/fast completion always finds the held entry.
-    {
-        let mut map = deferred_map().lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(slug.clone(), news);
-    }
-    let deferred = front.0.on_agent_turn_end(&cwd, &slug, true);
-    if deferred {
-        None
-    } else {
-        deferred_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&slug)
-    }
 }
 
 /// Called whenever Desk removes a git worktree so its front cache, shots, and copies are deleted.
@@ -691,18 +512,4 @@ pub fn front_prepare_mocks(
 ) -> Result<FrontFixResult, String> {
     crate::unlocked(&lock)?;
     front.0.prepare_mocks(Path::new(&cwd), dir.as_deref())
-}
-
-#[tauri::command(async)]
-pub fn front_set_auto_fix(
-    lock: State<crate::lock::Lock>,
-    front: State<AppFront>,
-    cwd: String,
-    dir: Option<String>,
-    enabled: bool,
-) -> Result<FrontStateEnvelope, String> {
-    crate::unlocked(&lock)?;
-    front
-        .0
-        .set_auto_fix(Path::new(&cwd), dir.as_deref(), enabled)
 }

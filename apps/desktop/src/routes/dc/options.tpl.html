@@ -263,18 +263,6 @@
 
 <div class="surface card opt-orca-row between wrap">
   <div class="stack" style="gap: 2px">
-    <h2 class="section">Sprawdzanie kodu po pracy agenta</h2>
-    <span class="opt-hint" style="margin: 0">{{proofModeHint}}</span>
-  </div>
-  <div class="seg" role="group" aria-label="Sprawdzanie kodu po pracy agenta">
-    <sc-for list="{{proofModes}}" as="pm" hint-placeholder-count="3">
-      <button type="button" aria-pressed="{{pm.selected}}" onClick="{{pm.pick}}">{{pm.name}}</button>
-    </sc-for>
-  </div>
-</div>
-
-<div class="surface card opt-orca-row between wrap">
-  <div class="stack" style="gap: 2px">
     <h2 class="section">Aktualizacje CLI agentów</h2>
     <span class="opt-hint" style="margin: 0">{{cliUpdatesHint}}</span>
   </div>

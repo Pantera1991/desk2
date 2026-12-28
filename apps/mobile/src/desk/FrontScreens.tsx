@@ -543,7 +543,7 @@ export function FrontMobileFlow({
 }
 
 /**
- * Compact entry row shown in a project session list or under a "gotowe" reply.
+ * Compact entry row shown in a project session list to open the Screens map.
  * Returns null when `state` is null (older Desk or project without a recognized front).
  */
 export function FrontSummaryEntry({

@@ -1,25 +1,24 @@
 //! Core `FrontEngine` orchestrating discovery, owner consent, safety brake checks,
-//! Smooth work queuing, live ~200 ms ordered event batching, post-turn incremental runs,
-//! auto-fix before "gotowe", worktree map inheritance, and phone/MCP queries.
+//! Smooth work queuing, live ~200 ms ordered event batching, manual/MCP runs,
+//! worktree map inheritance, and phone/MCP queries.
 //!
-//! Designed with `Host` and `Runner` traits (same pattern as `src/proof/mod.rs`) so all
-//! unit tests execute deterministically without Tauri or Chrome.
+//! Designed with `Host` and `Runner` traits so all unit tests execute deterministically
+//! without Tauri or Chrome.
 
 use super::consent::{ConsentStatus, ConsentStore, DetectCache, check_start_brake};
 use super::process::{FrontProcessGuard, cleanup_orphans_on_startup};
 use super::sanitize::{
-    build_fix_prompt, build_fix_start_prompt, build_prepare_mocks_prompt, is_human_message,
-    message_fingerprint, sanitize_untrusted,
+    build_fix_prompt, build_fix_start_prompt, build_prepare_mocks_prompt, sanitize_untrusted,
 };
 use super::storage::{
-    DEFAULT_DISK_BUDGET_BYTES, WorkspaceMeta, canonical_key, canonical_path, cleanup_worktree,
+    DEFAULT_DISK_BUDGET_BYTES, canonical_key, canonical_path, cleanup_worktree,
     copy_base_dir_for, enforce_disk_budget, inherit_repo_map, load_map, load_meta,
     load_validated_mock_path, low_disk_warning, map_path, meta_path, mock_config_path,
     prune_workspace_shots, read_shot_data_url, resolve_shot_path, save_map_atomic,
-    save_meta_atomic, shots_dir, touch_viewed, validate_shot_name, workspace_key,
+    shots_dir, touch_viewed, validate_shot_name, workspace_key,
 };
 use super::{
-    FrontAutoFixRecord, FrontAutoFixSummary, FrontConsentChange, FrontEventBatch, FrontFixResult,
+    FrontAutoFixSummary, FrontConsentChange, FrontEventBatch, FrontFixResult,
     FrontMeta, FrontSandboxInfo, FrontStateEnvelope,
 };
 use front_check::resources::CancelToken;
@@ -31,20 +30,16 @@ use front_check::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DEFAULT_BATCH_INTERVAL: Duration = Duration::from_millis(200);
 const DEFAULT_SLOT_POLL: Duration = Duration::from_millis(250);
-const DEFAULT_MAX_DONE_WAIT: Duration = Duration::from_secs(60);
-const MAX_AUTO_FIX_ROUNDS: u32 = 2;
 const MAX_STORED_EVENTS_PER_WS: usize = 64;
-const MAX_SENT_FINGERPRINTS: usize = 8;
 const PHONE_SUBSCRIPTION_TTL_MS: u64 = 120_000;
 
 /// Normalize any Desk chat/tile/terminal identifier (`seschat:foo`, `tile:foo`, `foo`)
-/// into a single canonical session slug used across all maps, locks, and `DEFERRED_DONE`.
+/// into a single canonical session slug.
 pub fn canonical_session_slug(raw: &str) -> String {
     let mut s = raw.trim();
     loop {
@@ -86,7 +81,6 @@ pub trait Host: Send + Sync + 'static {
         text: &str,
     ) -> Result<(String, bool), String>;
     fn ai_limit_exhausted(&self, session_slug: &str) -> bool;
-    fn deliver_deferred_done(&self, _session_slug: &str, _cwd: &Path) {}
 }
 
 pub struct RunRequest {
@@ -252,216 +246,6 @@ pub struct PhoneFrontEventsPage {
     pub events: Vec<FrontEventBatch>,
 }
 
-/// RAII guarantee that a deferred "gotowe" notification is delivered at least once and at most
-/// once across every path (normal completion, cancellation, superseding by another session,
-/// missing workspace, worktree removal, thread panic, spawn error, shutdown, and 60s timeout).
-#[derive(Clone)]
-struct DeferredDoneTicket {
-    host: Arc<dyn Host>,
-    session_slug: String,
-    cwd: PathBuf,
-    started_at: Instant,
-    max_wait: Duration,
-    armed: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-    delivered: Arc<AtomicBool>,
-    timed_out: Arc<AtomicBool>,
-    watcher_started: Arc<AtomicBool>,
-    stop_signal: Arc<(Mutex<bool>, Condvar)>,
-}
-
-impl DeferredDoneTicket {
-    fn new(
-        host: Arc<dyn Host>,
-        session_slug: String,
-        cwd: PathBuf,
-        started_at: Instant,
-        max_wait: Duration,
-        initially_armed: bool,
-    ) -> Self {
-        let ticket = Self {
-            host,
-            session_slug,
-            cwd,
-            started_at,
-            max_wait,
-            armed: Arc::new(AtomicBool::new(initially_armed)),
-            closed: Arc::new(AtomicBool::new(false)),
-            delivered: Arc::new(AtomicBool::new(false)),
-            timed_out: Arc::new(AtomicBool::new(false)),
-            watcher_started: Arc::new(AtomicBool::new(false)),
-            stop_signal: Arc::new((Mutex::new(false), Condvar::new())),
-        };
-        if initially_armed {
-            ticket.ensure_deadline_watcher();
-        }
-        ticket
-    }
-
-    /// Arm this ticket to deliver a deferred "gotowe" when the run completes (or times out).
-    /// Returns `false` if the run already closed/finished, so the caller MUST deliver immediately!
-    fn arm(&self) -> bool {
-        if self.closed.load(Ordering::SeqCst) || self.delivered.load(Ordering::SeqCst) {
-            return false;
-        }
-        self.armed.store(true, Ordering::SeqCst);
-        if self.closed.load(Ordering::SeqCst) {
-            // Lost the race against `deliver_now` / `disarm_without_delivery`.
-            return false;
-        }
-        self.ensure_deadline_watcher();
-        true
-    }
-
-    fn ensure_deadline_watcher(&self) {
-        if self.watcher_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let remaining = self.max_wait.saturating_sub(self.started_at.elapsed());
-        if remaining.is_zero() {
-            self.timed_out.store(true, Ordering::SeqCst);
-            self.deliver_now();
-            return;
-        }
-        let armed = self.armed.clone();
-        let delivered = self.delivered.clone();
-        let timed_out = self.timed_out.clone();
-        let stop_signal = self.stop_signal.clone();
-        let host = self.host.clone();
-        let slug = self.session_slug.clone();
-        let cwd = self.cwd.clone();
-        let spawn_res = std::thread::Builder::new()
-            .name("desk-front-done-timer".into())
-            .spawn(move || {
-                let (lock, cv) = &*stop_signal;
-                let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
-                let deadline = Instant::now() + remaining;
-                while !*stopped {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        break;
-                    }
-                    let (g, res) = cv
-                        .wait_timeout(stopped, deadline.saturating_duration_since(now))
-                        .unwrap_or_else(|e| e.into_inner());
-                    stopped = g;
-                    if res.timed_out() {
-                        break;
-                    }
-                }
-                if !*stopped && armed.load(Ordering::SeqCst) && !delivered.swap(true, Ordering::SeqCst) {
-                    timed_out.store(true, Ordering::SeqCst);
-                    host.deliver_deferred_done(&slug, &cwd);
-                }
-            });
-        if spawn_res.is_err() {
-            // If we cannot even spawn the deadline timer, deliver immediately so "gotowe" never hangs.
-            self.timed_out.store(true, Ordering::SeqCst);
-            self.deliver_now();
-        }
-    }
-
-    fn is_armed(&self) -> bool {
-        self.armed.load(Ordering::SeqCst)
-    }
-
-    fn has_timed_out(&self) -> bool {
-        self.timed_out.load(Ordering::SeqCst)
-            || self.started_at.elapsed() >= self.max_wait
-    }
-
-    fn stop_watcher(&self) {
-        let (lock, cv) = &*self.stop_signal;
-        let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
-        *stopped = true;
-        cv.notify_all();
-    }
-
-    fn was_delivered(&self) -> bool {
-        self.delivered.load(Ordering::SeqCst)
-    }
-
-    /// Deliver the deferred "gotowe" right now (idempotent; runs at most once).
-    fn deliver_now(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.stop_watcher();
-        if self.armed.load(Ordering::SeqCst) && !self.delivered.swap(true, Ordering::SeqCst) {
-            self.host
-                .deliver_deferred_done(&self.session_slug, &self.cwd);
-        }
-    }
-
-    /// Consciously disarm without delivering (ONLY when auto-fix successfully sent a repair task
-    /// to the same session, or when a newer run for the exact same session replaces this one).
-    fn disarm_without_delivery(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.armed.store(false, Ordering::SeqCst);
-        self.stop_watcher();
-    }
-}
-
-/// Drop guard held on the worker thread stack so panics, early returns, or thread spawn failures
-/// ALWAYS deliver any armed deferred "gotowe" notification!
-struct WorkerDoneGuard(Option<DeferredDoneTicket>);
-
-impl WorkerDoneGuard {
-    fn new(ticket: Option<DeferredDoneTicket>) -> Self {
-        Self(ticket)
-    }
-
-    fn ticket(&self) -> Option<&DeferredDoneTicket> {
-        self.0.as_ref()
-    }
-
-    fn disarm(&mut self) {
-        if let Some(t) = self.0.take() {
-            t.disarm_without_delivery();
-        }
-    }
-
-    fn deliver_now(&mut self) {
-        if let Some(t) = self.0.take() {
-            t.deliver_now();
-        }
-    }
-}
-
-impl Drop for WorkerDoneGuard {
-    fn drop(&mut self) {
-        if let Some(t) = self.0.take() {
-            t.deliver_now();
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct AutoFixSessionState {
-    rounds: u32,
-    /// Hard cap lock: once 2 auto-fix messages have been sent, stays locked until a genuinely
-    /// verified human message arrives (independent of sender heuristics on Desk messages).
-    locked_at_cap: bool,
-    summary_emitted: bool,
-    fixed_records: Vec<FrontAutoFixRecord>,
-    /// Problem IDs currently being fixed by the agent so we can detect which ones get fixed.
-    fixing_ids: BTreeSet<String>,
-    /// Fingerprints of recent auto-fix messages Desk sent to this session (recognizes queued
-    /// delivery or terminal hook echo).
-    sent_fingerprints: VecDeque<String>,
-}
-
-impl AutoFixSessionState {
-    fn record_sent(&mut self, fp: String) {
-        self.sent_fingerprints.push_back(fp);
-        while self.sent_fingerprints.len() > MAX_SENT_FINGERPRINTS {
-            self.sent_fingerprints.pop_front();
-        }
-    }
-
-    fn matches_sent(&self, fp: &str) -> bool {
-        self.sent_fingerprints.iter().any(|x| x == fp)
-    }
-}
-
 #[derive(Clone, Debug)]
 struct LiveWorkspace {
     root: String,
@@ -470,7 +254,6 @@ struct LiveWorkspace {
     map: FrontMap,
     waiting_reason: Option<FrontText>,
     disk_warning: Option<FrontText>,
-    last_auto_fix: Option<FrontAutoFixSummary>,
     preexisting_open_ids: BTreeSet<String>,
     recent_batches: VecDeque<FrontEventBatch>,
 }
@@ -478,10 +261,6 @@ struct LiveWorkspace {
 struct ActiveRun {
     run_id: String,
     cancel: CancelToken,
-    started_at: Instant,
-    /// Canonical session slug if triggered by an agent turn completion.
-    turn_session: Option<String>,
-    done_ticket: Option<DeferredDoneTicket>,
 }
 
 struct EngineInner {
@@ -491,10 +270,6 @@ struct EngineInner {
     active_runs: HashMap<String, ActiveRun>,
     /// Tracks which workspace currently holds the single computer-wide execution slot.
     running_ws: Option<String>,
-    /// Per-session (canonical slug) auto-fix round tracking & hard 2-round cap.
-    auto_fix_sessions: HashMap<String, AutoFixSessionState>,
-    /// Sessions currently mid-auto-fix round whose "gotowe" is held (slug -> cwd).
-    held_between_rounds: HashMap<String, PathBuf>,
     /// Phone nodes watching a specific `(ws_key)` -> expiry timestamp in ms.
     phone_watchers: HashMap<String, HashMap<String, u64>>,
 }
@@ -503,7 +278,6 @@ pub struct EngineConfig {
     pub disk_budget_bytes: u64,
     pub batch_interval: Duration,
     pub slot_poll: Duration,
-    pub max_done_wait: Duration,
     pub sandbox_override: Option<FrontSandboxInfo>,
 }
 
@@ -513,7 +287,6 @@ impl Default for EngineConfig {
             disk_budget_bytes: DEFAULT_DISK_BUDGET_BYTES,
             batch_interval: DEFAULT_BATCH_INTERVAL,
             slot_poll: DEFAULT_SLOT_POLL,
-            max_done_wait: DEFAULT_MAX_DONE_WAIT,
             sandbox_override: None,
         }
     }
@@ -576,8 +349,6 @@ impl FrontEngine {
                 workspaces: HashMap::new(),
                 active_runs: HashMap::new(),
                 running_ws: None,
-                auto_fix_sessions: HashMap::new(),
-                held_between_rounds: HashMap::new(),
                 phone_watchers: HashMap::new(),
             }),
             emit_lock: Mutex::new(()),
@@ -663,7 +434,6 @@ impl FrontEngine {
                 .as_ref()
                 .map(|m| m.preexisting_open_ids.iter().cloned().collect())
                 .unwrap_or_default();
-            let last_auto_fix = saved_meta.and_then(|m| m.last_auto_fix);
 
             g.workspaces.insert(
                 ws_key.clone(),
@@ -674,7 +444,6 @@ impl FrontEngine {
                     map,
                     waiting_reason: None,
                     disk_warning: None,
-                    last_auto_fix,
                     preexisting_open_ids,
                     recent_batches: VecDeque::new(),
                 },
@@ -704,7 +473,7 @@ impl FrontEngine {
 
         let mut snapshot = ws.map.to_snapshot();
         snapshot.project.allowed = allowed;
-        let meta = self.build_meta_locked(g, ws, repo_root, consent_changed);
+        let meta = self.build_meta_locked(ws, repo_root, consent_changed);
 
         FrontStateEnvelope {
             epoch: self.epoch.clone(),
@@ -716,7 +485,6 @@ impl FrontEngine {
 
     fn build_meta_locked(
         &self,
-        g: &EngineInner,
         ws: &LiveWorkspace,
         repo_root: &Path,
         consent_changed: Option<FrontConsentChange>,
@@ -738,8 +506,8 @@ impl FrontEngine {
             disk_warning: ws.disk_warning.clone(),
             sandbox: self.sandbox_info(),
             consent_changed,
-            auto_fix: g.consent.auto_fix_enabled(repo_root, &ws.dir),
-            last_auto_fix: ws.last_auto_fix.clone(),
+            auto_fix: false,
+            last_auto_fix: None,
             unanswered_requests: ws.map.unanswered_requests.len(),
             has_mock_config,
             preexisting_open_problems,
@@ -819,22 +587,14 @@ impl FrontEngine {
             } else {
                 FrontRunScope::Map
             };
-            self.start_run(
-                &cwd_canon,
-                Some(&front_dir),
-                scope,
-                Vec::new(),
-                None,
-                false,
-                false,
-            )
+            self.start_run(&cwd_canon, Some(&front_dir), scope, Vec::new())
         } else {
             self.state(&cwd_canon, Some(&front_dir))
                 .ok_or_else(|| "Frontend disappeared".into())
         }
     }
 
-    /// Start a run (`map` | `all` | `changed`).
+    /// Start a run (`map` | `all` | `changed`) triggered explicitly by the human or MCP tool.
     pub fn run(
         self: &Arc<Self>,
         cwd: &Path,
@@ -842,36 +602,18 @@ impl FrontEngine {
         scope: FrontRunScope,
         changed_files: Vec<String>,
     ) -> Result<FrontStateEnvelope, String> {
-        self.start_run(cwd, dir, scope, changed_files, None, false, false)
+        self.start_run(cwd, dir, scope, changed_files)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_run(
         self: &Arc<Self>,
         cwd: &Path,
         dir: Option<&str>,
         scope: FrontRunScope,
         changed_files: Vec<String>,
-        turn_session: Option<String>,
-        deferred_done: bool,
-        adopt_held: bool,
     ) -> Result<FrontStateEnvelope, String> {
         let cwd_canon = canonical_path(cwd);
         let repo_root = Self::repo_root_of(&cwd_canon);
-        let turn_slug = turn_session.map(|s| canonical_session_slug(&s));
-        let started_instant = Instant::now();
-
-        let done_ticket = turn_slug.as_ref().map(|slug| {
-            DeferredDoneTicket::new(
-                self.host.clone(),
-                slug.clone(),
-                cwd_canon.clone(),
-                started_instant,
-                self.config.max_done_wait,
-                deferred_done,
-            )
-        });
-        let done_guard = WorkerDoneGuard::new(done_ticket.clone());
 
         let (
             ws_key,
@@ -882,7 +624,6 @@ impl FrontEngine {
             run_id,
             cancel,
             copy_base,
-            replaced_prev_ticket,
         ) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.detect_cache.invalidate(&cwd_canon);
@@ -963,46 +704,19 @@ impl FrontEngine {
             }
 
             // Cancel any previous run in this workspace.
-            // Point 4: if the previous run belonged to a DIFFERENT session (or this run is manual),
-            // deliver the previous session's deferred "gotowe" cleanly! If it belonged to the
-            // exact SAME session, consciously replace its deferred ticket with our newer one.
-            let mut replaced_prev_ticket: Option<DeferredDoneTicket> = None;
             if let Some(prev) = g.active_runs.remove(&ws_key) {
                 prev.cancel.cancel();
-                if let Some(prev_ticket) = prev.done_ticket {
-                    let same_session = prev.turn_session.is_some() && prev.turn_session == turn_slug;
-                    if same_session && deferred_done {
-                        prev_ticket.disarm_without_delivery();
-                    } else {
-                        replaced_prev_ticket = Some(prev_ticket);
-                    }
-                }
-            }
-
-            if let Some(ref slug) = turn_slug {
-                let had_held = g.held_between_rounds.remove(slug).is_some();
-                if had_held && adopt_held && !deferred_done
-                    && let Some(ref t) = done_ticket
-                {
-                    let _ = t.arm();
-                }
             }
 
             let now = now_unix_ms();
             let run_id = format!("fr-{now}-{:06x}", rand::random::<u32>() & 0xff_ffff);
             let cancel = CancelToken::new();
 
-            let in_auto_fix_cycle = turn_slug.as_deref().is_some_and(|slug| {
-                g.auto_fix_sessions
-                    .get(slug)
-                    .is_some_and(|s| s.rounds > 0 && !s.summary_emitted)
-            });
-
             let ws = g.workspaces.get_mut(&ws_key).unwrap();
             ws.disk_warning = None;
             ws.waiting_reason = None;
 
-            if effective_scope == FrontRunScope::Changed && !in_auto_fix_cycle {
+            if effective_scope == FrontRunScope::Changed {
                 ws.preexisting_open_ids = ws
                     .map
                     .problems
@@ -1054,9 +768,6 @@ impl FrontEngine {
                 ActiveRun {
                     run_id: run_id.clone(),
                     cancel: cancel.clone(),
-                    started_at: started_instant,
-                    turn_session: turn_slug.clone(),
-                    done_ticket: done_ticket.clone(),
                 },
             );
 
@@ -1069,14 +780,8 @@ impl FrontEngine {
                 run_id,
                 cancel,
                 copy_base,
-                replaced_prev_ticket,
             )
         };
-
-        // Deliver any superseded session's deferred "gotowe" outside the lock.
-        if let Some(prev_ticket) = replaced_prev_ticket {
-            prev_ticket.deliver_now();
-        }
 
         // Emit the initial Starting event cleanly.
         let envelope = {
@@ -1100,8 +805,6 @@ impl FrontEngine {
             env
         };
 
-        // Move `done_guard` into the worker thread: if spawn fails, `done_guard` drops right here
-        // and delivers any armed "gotowe" immediately (Point 4)!
         let engine = Arc::clone(self);
         let cwd_bg = cwd_canon.clone();
         let repo_bg = repo_root.clone();
@@ -1110,7 +813,6 @@ impl FrontEngine {
         let spawn_res = std::thread::Builder::new()
             .name("desk-front".into())
             .spawn(move || {
-                let guard = done_guard;
                 engine.worker(
                     &ws_key,
                     &run_id,
@@ -1122,8 +824,6 @@ impl FrontEngine {
                     existing_map,
                     copy_base,
                     cancel,
-                    turn_slug,
-                    guard,
                 );
             });
 
@@ -1133,12 +833,7 @@ impl FrontEngine {
                 .get(&ws_key_err)
                 .is_some_and(|a| a.run_id == run_id_err)
             {
-                if let Some(removed) = g.active_runs.remove(&ws_key_err)
-                    && let Some(t) = removed.done_ticket
-                {
-                    drop(g);
-                    t.deliver_now();
-                }
+                g.active_runs.remove(&ws_key_err);
             }
             return Err(format!("Failed to start front worker thread: {e}"));
         }
@@ -1166,8 +861,6 @@ impl FrontEngine {
         existing_map: Option<FrontMap>,
         copy_base: PathBuf,
         cancel: CancelToken,
-        turn_session: Option<String>,
-        mut done_guard: WorkerDoneGuard,
     ) {
         let slot_id = format!("front:{run_id}");
         let cwd_key = canonical_key(cwd);
@@ -1176,16 +869,8 @@ impl FrontEngine {
         //    heavy slot (`Guard::try_take_desk_test`) — Point 11.
         let serial_guard = loop {
             if cancel.is_cancelled() || !self.is_run_current(ws_key, run_id) {
-                self.finish_cancelled(ws_key, run_id, cwd, repo_root, &mut done_guard);
+                self.finish_cancelled(ws_key, run_id, cwd, repo_root);
                 return;
-            }
-            // Point 5: if 60s wait expired while queued, release "gotowe" immediately while
-            // letting the check continue waiting for its slot.
-            if let Some(t) = done_guard.ticket()
-                && t.is_armed()
-                && t.has_timed_out()
-            {
-                t.deliver_now();
             }
             match self.run_serial.try_lock() {
                 Ok(guard) => break guard,
@@ -1209,14 +894,8 @@ impl FrontEngine {
         loop {
             if cancel.is_cancelled() || !self.is_run_current(ws_key, run_id) {
                 drop(serial_guard);
-                self.finish_cancelled(ws_key, run_id, cwd, repo_root, &mut done_guard);
+                self.finish_cancelled(ws_key, run_id, cwd, repo_root);
                 return;
-            }
-            if let Some(t) = done_guard.ticket()
-                && t.is_armed()
-                && t.has_timed_out()
-            {
-                t.deliver_now();
             }
             match self.host.try_take_slot(&slot_id, &cwd_key) {
                 Ok(()) => break,
@@ -1358,9 +1037,6 @@ impl FrontEngine {
                 };
 
                 if !committed_current {
-                    // Superseded or workspace deleted: leave newer run & disk untouched, and let
-                    // `done_guard` deliver any armed "gotowe" cleanly!
-                    done_guard.deliver_now();
                     return;
                 }
 
@@ -1382,25 +1058,7 @@ impl FrontEngine {
                         run: final_run.clone(),
                     },
                 ];
-                // Emit final events unconditionally now that we already cleanly took ownership off
-                // `active_runs` (still guarded by `ws` existence).
                 self.commit_and_emit(ws_key, cwd, repo_root, post_events, true);
-
-                // Point 16 + Point 5: Evaluate auto-fix before "gotowe" if this was a post-turn run!
-                if let Some(ref slug) = turn_session {
-                    self.maybe_auto_fix_after_turn(
-                        ws_key,
-                        cwd,
-                        repo_root,
-                        &project.dir,
-                        slug,
-                        &final_map,
-                        &final_run,
-                        &mut done_guard,
-                    );
-                } else {
-                    done_guard.deliver_now();
-                }
             }
             Err(err) => {
                 let reason = classify_error_reason(&err);
@@ -1462,7 +1120,6 @@ impl FrontEngine {
                         true,
                     );
                 }
-                done_guard.deliver_now();
             }
         }
     }
@@ -1473,7 +1130,6 @@ impl FrontEngine {
         run_id: &str,
         cwd: &Path,
         repo_root: &Path,
-        done_guard: &mut WorkerDoneGuard,
     ) {
         let stopped_run_opt = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1509,8 +1165,6 @@ impl FrontEngine {
                     run
                 })
             } else {
-                // Point 4 & 6: superseded by a newer run -> do NOT clobber newer run's state,
-                // AND deliver our armed ticket cleanly if it belonged to a different session!
                 None
             }
         };
@@ -1523,233 +1177,6 @@ impl FrontEngine {
                 true,
             );
         }
-        // Always deliver if still armed (if replaced by same session, it was already disarmed!).
-        done_guard.deliver_now();
-    }
-
-    /// Points 1, 3, 5, 16: After a post-turn `changed` run completes, if NEW problems appeared in
-    /// changed views and auto-fix is enabled (strict hard cap of 2 rounds until a genuine human
-    /// message, AI limit not exhausted, 60s done-wait did NOT expire), send them back ONLY to the
-    /// exact same session; otherwise deliver "gotowe".
-    #[allow(clippy::too_many_arguments)]
-    fn maybe_auto_fix_after_turn(
-        &self,
-        ws_key: &str,
-        cwd: &Path,
-        repo_root: &Path,
-        front_dir: &str,
-        session_slug: &str,
-        final_map: &FrontMap,
-        final_run: &FrontRun,
-        done_guard: &mut WorkerDoneGuard,
-    ) {
-        let slug = canonical_session_slug(session_slug);
-        let done_timed_out = done_guard
-            .ticket()
-            .is_some_and(DeferredDoneTicket::has_timed_out);
-
-        let (auto_fix_on, preexisting, rounds, locked_at_cap, prev_fixing) = {
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let enabled = g.consent.auto_fix_enabled(repo_root, front_dir);
-            let pre = g
-                .workspaces
-                .get(ws_key)
-                .map(|w| w.preexisting_open_ids.clone())
-                .unwrap_or_default();
-            let sess = g.auto_fix_sessions.get(&slug);
-            let rounds = sess.map(|s| s.rounds).unwrap_or(0);
-            let locked = sess.is_some_and(|s| s.locked_at_cap);
-            let prev_fixing = sess.map(|s| s.fixing_ids.clone()).unwrap_or_default();
-            (enabled, pre, rounds, locked, prev_fixing)
-        };
-
-        // Record any previously-sent problems that are now `Fixed`.
-        if !prev_fixing.is_empty() {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = g.auto_fix_sessions.entry(slug.clone()).or_default();
-            for pid in &prev_fixing {
-                if let Some(p) = final_map.problems.get(pid)
-                    && p.status == FrontProblemStatus::Fixed
-                    && !entry.fixed_records.iter().any(|r| r.problem_id == p.id)
-                {
-                    entry.fixed_records.push(FrontAutoFixRecord {
-                        problem_id: p.id.clone(),
-                        title: p.title.clone(),
-                        kind: p.kind,
-                    });
-                }
-            }
-            entry.fixing_ids.clear();
-        }
-
-        // Collect NEW open problems (not preexisting before the turn, and on views in this run).
-        let changed_set: BTreeSet<&str> =
-            final_run.changed_files.iter().map(String::as_str).collect();
-        let touched_state_ids: BTreeSet<&str> = if changed_set.is_empty() {
-            final_map.states.iter().map(|s| s.id.as_str()).collect()
-        } else {
-            final_map
-                .states
-                .iter()
-                .filter(|s| s.files.iter().any(|f| changed_set.contains(f.as_str())))
-                .map(|s| s.id.as_str())
-                .collect()
-        };
-
-        let new_problems: Vec<&FrontProblem> = final_map
-            .problems
-            .values()
-            .filter(|p| {
-                matches!(p.status, FrontProblemStatus::New | FrontProblemStatus::Back)
-                    && !preexisting.contains(&p.id)
-                    && (p.places.is_empty()
-                        || p.places.iter().any(|pl| {
-                            final_map
-                                .views
-                                .get(&pl.view)
-                                .is_some_and(|v| touched_state_ids.contains(v.state.as_str()))
-                        }))
-            })
-            .collect();
-
-        // Point 5: if "gotowe" already timed out (60s), do NOT send an automatic fix in this turn.
-        // Point 1: hard cap `rounds < MAX_AUTO_FIX_ROUNDS && !locked_at_cap`.
-        if auto_fix_on
-            && !done_timed_out
-            && final_run.phase == FrontPhase::Done
-            && !new_problems.is_empty()
-            && rounds < MAX_AUTO_FIX_ROUNDS
-            && !locked_at_cap
-            && !self.host.ai_limit_exhausted(&slug)
-        {
-            let prompt = build_fix_prompt(final_map, &new_problems, true);
-            let fp = message_fingerprint(&prompt);
-
-            // Reserve round + record fingerprint BEFORE calling `dispatch_to_session`, so even a
-            // synchronous re-entrant `chat_send` / `UserPromptSubmit` immediately recognizes this
-            // as Desk's own message and NEVER resets the counter!
-            let was_armed_and_undelivered = done_guard
-                .ticket()
-                .is_some_and(|t| t.is_armed() && !t.was_delivered());
-            {
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let sess = g.auto_fix_sessions.entry(slug.clone()).or_default();
-                sess.rounds += 1;
-                if sess.rounds >= MAX_AUTO_FIX_ROUNDS {
-                    sess.locked_at_cap = true;
-                }
-                sess.summary_emitted = false;
-                sess.record_sent(fp);
-                if was_armed_and_undelivered {
-                    g.held_between_rounds
-                        .insert(slug.clone(), canonical_path(cwd));
-                }
-            }
-
-            // Point 3: send EXCLUSIVELY to `ExactOnly(&slug)` — never another session!
-            if self
-                .host
-                .dispatch_to_session(cwd, DispatchTarget::ExactOnly(&slug), &prompt)
-                .is_ok()
-            {
-                let ids: Vec<String> = new_problems.iter().map(|p| p.id.clone()).collect();
-                let updated_problems = {
-                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    let sess = g.auto_fix_sessions.entry(slug.clone()).or_default();
-                    sess.fixing_ids = ids.iter().cloned().collect();
-
-                    if let Some(ws) = g.workspaces.get_mut(ws_key) {
-                        for id in &ids {
-                            if let Some(p) = ws.map.problems.get_mut(id) {
-                                p.status = FrontProblemStatus::Fixing;
-                            }
-                        }
-                        let _ = save_map_atomic(
-                            &map_path(&self.support_dir, cwd, &ws.dir),
-                            &ws.map,
-                        );
-                        ws.map
-                            .problems
-                            .values()
-                            .filter(|p| ids.contains(&p.id))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    } else {
-                        Vec::new()
-                    }
-                };
-                if !updated_problems.is_empty() {
-                    self.commit_and_emit(
-                        ws_key,
-                        cwd,
-                        repo_root,
-                        vec![FrontEvent::Problems {
-                            run: final_run.id.clone(),
-                            problems: updated_problems,
-                        }],
-                        true,
-                    );
-                }
-                // Keep "gotowe" held until the agent finishes this repair round (or aborts/closes).
-                done_guard.disarm();
-                return;
-            } else {
-                // Dispatch failed (session closed / waiting for human) -> roll back reservation
-                // and show problems + deliver "gotowe" right away (Point 3)!
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.held_between_rounds.remove(&slug);
-                if let Some(sess) = g.auto_fix_sessions.get_mut(&slug) {
-                    sess.rounds = sess.rounds.saturating_sub(1);
-                    if sess.rounds < MAX_AUTO_FIX_ROUNDS {
-                        sess.locked_at_cap = false;
-                    }
-                }
-            }
-        }
-
-        // Either clean, auto-fix disabled, timed out, rounds exhausted (2), dispatch failed,
-        // or AI limit exhausted: emit summary (once) WITHOUT removing the hard cap lock,
-        // and deliver "gotowe"!
-        let summary_opt = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            g.held_between_rounds.remove(&slug);
-            let summary_opt = g.auto_fix_sessions.get_mut(&slug).and_then(|s| {
-                if s.rounds > 0 && !s.summary_emitted {
-                    s.summary_emitted = true;
-                    let fixed = std::mem::take(&mut s.fixed_records);
-                    Some(FrontAutoFixSummary {
-                        session_id: slug.clone(),
-                        rounds: s.rounds,
-                        fixed,
-                        remaining: new_problems.len(),
-                        at_ms: now_unix_ms(),
-                    })
-                } else {
-                    None
-                }
-            });
-            if let Some(ref summary) = summary_opt
-                && let Some(ws) = g.workspaces.get_mut(ws_key)
-            {
-                ws.last_auto_fix = Some(summary.clone());
-                let mp = meta_path(&self.support_dir, cwd, &ws.dir);
-                let mut m = load_meta(&mp).unwrap_or_else(|| WorkspaceMeta {
-                    cwd: canonical_key(cwd),
-                    repo_root: canonical_key(repo_root),
-                    dir: ws.dir.clone(),
-                    last_viewed_at: now_unix_ms(),
-                    last_auto_fix: None,
-                    preexisting_open_ids: Vec::new(),
-                });
-                m.last_auto_fix = Some(summary.clone());
-                let _ = save_meta_atomic(&mp, &m);
-            }
-            summary_opt
-        };
-        if summary_opt.is_some() {
-            self.commit_and_emit(ws_key, cwd, repo_root, Vec::new(), true);
-        }
-        done_guard.deliver_now();
     }
 
     fn set_waiting_reason(
@@ -2111,287 +1538,11 @@ impl FrontEngine {
         })
     }
 
-    /// Toggle auto-fix before "gotowe" for a project (Point 16).
-    pub fn set_auto_fix(
-        &self,
-        cwd: &Path,
-        dir: Option<&str>,
-        enabled: bool,
-    ) -> Result<FrontStateEnvelope, String> {
-        let cwd_canon = canonical_path(cwd);
-        let repo_root = Self::repo_root_of(&cwd_canon);
-        let ws_key = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let project = self
-                .resolve_project_locked(&mut g, &cwd_canon, dir)
-                .ok_or("No web frontend in this folder")?;
-            let ws_key = self.ensure_workspace_locked(&mut g, &cwd_canon, &repo_root, &project);
-            g.consent.set_auto_fix(&repo_root, &project.dir, enabled);
-            g.consent.save(&self.support_dir)?;
-            ws_key
-        };
-        self.commit_and_emit(&ws_key, &cwd_canon, &repo_root, Vec::new(), true);
-        self.state(&cwd_canon, dir)
-            .ok_or_else(|| "Frontend state unavailable".into())
-    }
-
-    /// Called when a message is written to `session_id` (chat or terminal `UserPromptSubmit`).
-    /// Points 1, 2, 7:
-    /// - Ignores Desk's own auto-fix messages (by `[Desk:` header AND saved message fingerprint),
-    ///   other automated messages, and empty text.
-    /// - Only resets the 2-round auto-fix budget for THIS canonical session slug.
-    /// - Only cancels an active front run owned by THIS same session (never another session!).
-    pub fn on_human_turn(&self, cwd: &Path, session_id: &str, text: &str) {
-        if !is_human_message(text) {
-            return;
-        }
-        let slug = canonical_session_slug(session_id);
-        let fp = message_fingerprint(text);
-        let cwd_canon = canonical_path(cwd);
-        let prefix = canonical_key(&cwd_canon);
-
-        let held_to_deliver = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if g.auto_fix_sessions
-                .get(&slug)
-                .is_some_and(|s| s.matches_sent(&fp))
-            {
-                return;
-            }
-            // Genuine human message: unlock the hard 2-round cap for this session!
-            g.auto_fix_sessions.remove(&slug);
-            let held = g.held_between_rounds.remove(&slug);
-            for (ws_key, active) in &g.active_runs {
-                if active.turn_session.as_deref() == Some(slug.as_str())
-                    && g.workspaces
-                        .get(ws_key)
-                        .is_some_and(|w| w.root == prefix)
-                {
-                    active.cancel.cancel_for(FrontReason::Turn);
-                }
-            }
-            held
-        };
-        if let Some(held_cwd) = held_to_deliver {
-            self.host.deliver_deferred_done(&slug, &held_cwd);
-        }
-    }
-
-    /// Called when an agent begins a new turn in `cwd` — interrupts ONLY an active front check
-    /// owned by THIS same session (Points 2, 7, 10). Never disrupts another session's check.
-    pub fn on_agent_turn_start(&self, cwd: &Path, session_id: &str) {
-        let slug = canonical_session_slug(session_id);
-        let cwd_canon = canonical_path(cwd);
-        let prefix = canonical_key(&cwd_canon);
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for (ws_key, active) in &g.active_runs {
-            if active.turn_session.as_deref() == Some(slug.as_str())
-                && g.workspaces
-                    .get(ws_key)
-                    .is_some_and(|w| w.root == prefix)
-            {
-                active.cancel.cancel_for(FrontReason::Turn);
-            }
-        }
-    }
-
-    /// Called when a session finishes a turn with an error/interruption OR is closed (Point 4).
-    /// Immediately flushes any deferred "gotowe" held for this session so it is never lost.
-    pub fn on_session_ended_or_closed(&self, session_id: &str, closed: bool) {
-        let slug = canonical_session_slug(session_id);
-        let (held_cwd, tickets) = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let held = g.held_between_rounds.remove(&slug);
-            if closed {
-                g.auto_fix_sessions.remove(&slug);
-            }
-            let mut tickets = Vec::new();
-            for active in g.active_runs.values() {
-                if active.turn_session.as_deref() == Some(slug.as_str()) {
-                    if closed {
-                        active.cancel.cancel_for(FrontReason::Closed);
-                    }
-                    if let Some(ref t) = active.done_ticket {
-                        tickets.push(t.clone());
-                    }
-                }
-            }
-            (held, tickets)
-        };
-        for t in tickets {
-            t.deliver_now();
-        }
-        if let Some(cwd) = held_cwd {
-            self.host.deliver_deferred_done(&slug, &cwd);
-        }
-    }
-
-    /// Called from the core turn-completion path (`chat.rs::TurnEnd` and `owner_events::tell`).
-    /// `defer_done` is `true` when called from `intercept_finished` (holding a `News` card)
-    /// and `false` when called from `chat.rs::TurnEnd` (background check when window may be closed).
-    /// Returns `true` if "gotowe" should remain held until this check + auto-fix cycle finishes.
-    pub fn on_agent_turn_end(
-        self: &Arc<Self>,
-        cwd: &Path,
-        session_id: &str,
-        defer_done: bool,
-    ) -> bool {
-        let slug = canonical_session_slug(session_id);
-        let cwd_canon = canonical_path(cwd);
-        let repo_root = Self::repo_root_of(&cwd_canon);
-        let projects = self.detect(&cwd_canon);
-        if projects.is_empty() {
-            let held = {
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.held_between_rounds.remove(&slug)
-            };
-            // If called from `chat::TurnEnd` (`defer_done == false`) and a previous round held
-            // "gotowe", flush it now because the workspace no longer has a frontend (Point 4).
-            // If `defer_done == true`, returning `false` tells `intercept_finished` to deliver immediately.
-            if !defer_done && let Some(held_cwd) = held {
-                self.host.deliver_deferred_done(&slug, &held_cwd);
-            }
-            return false;
-        }
-
-        let mut started_any_deferred = false;
-        let mut touched_any_run = false;
-        for proj in projects {
-            if !proj.allowed {
-                continue;
-            }
-            let (
-                ws_key,
-                has_map,
-                should_defer,
-                already_joined,
-                joined_armed,
-                checking_probs,
-                run_id,
-            ) = {
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let ws_key = self.ensure_workspace_locked(&mut g, &cwd_canon, &repo_root, &proj);
-                let auto_on = g.consent.auto_fix_enabled(&repo_root, &proj.dir);
-                let sess = g.auto_fix_sessions.get(&slug);
-                let rounds = sess.map(|s| s.rounds).unwrap_or(0);
-                let locked = sess.is_some_and(|s| s.locked_at_cap);
-                let has_map = !g.workspaces[&ws_key].map.states.is_empty();
-                let should_defer = defer_done
-                    && !started_any_deferred
-                    && auto_on
-                    && has_map
-                    && rounds < MAX_AUTO_FIX_ROUNDS
-                    && !locked;
-
-                // Point 2: deduplicate `chat.rs::TurnEnd` and `owner_events::tell` for the exact
-                // same canonical slug within 3 seconds without cancelling/restarting the run!
-                if let Some(active) = g.active_runs.get(&ws_key)
-                    && active.turn_session.as_deref() == Some(slug.as_str())
-                    && active.started_at.elapsed() < Duration::from_secs(3)
-                {
-                    let defer_this = should_defer && !self.host.ai_limit_exhausted(&slug);
-                    let armed_ok = if defer_this {
-                        active.done_ticket.as_ref().is_some_and(|t| t.arm())
-                    } else {
-                        if defer_done {
-                            // `intercept_finished` is about to deliver this turn's newer "gotowe"
-                            // synchronously -> disarm any adopted ticket so it is never delivered twice.
-                            if let Some(ref t) = active.done_ticket {
-                                t.disarm_without_delivery();
-                            }
-                            g.held_between_rounds.remove(&slug);
-                        }
-                        false
-                    };
-                    (
-                        ws_key,
-                        has_map,
-                        armed_ok,
-                        true,
-                        armed_ok,
-                        Vec::new(),
-                        String::new(),
-                    )
-                } else {
-                    let ws = g.workspaces.get_mut(&ws_key).unwrap();
-                    let mut moved = Vec::new();
-                    for p in ws.map.problems.values_mut() {
-                        if p.status == FrontProblemStatus::Fixing {
-                            p.status = FrontProblemStatus::Checking;
-                            moved.push(p.clone());
-                        }
-                    }
-                    let run_id = ws
-                        .map
-                        .last_run
-                        .as_ref()
-                        .map(|r| r.id.clone())
-                        .unwrap_or_default();
-                    (ws_key, has_map, should_defer, false, false, moved, run_id)
-                }
-            };
-
-            if already_joined {
-                touched_any_run = true;
-                if joined_armed {
-                    started_any_deferred = true;
-                }
-                continue;
-            }
-
-            if !checking_probs.is_empty() {
-                self.commit_and_emit(
-                    &ws_key,
-                    &cwd_canon,
-                    &repo_root,
-                    vec![FrontEvent::Problems {
-                        run: run_id,
-                        problems: checking_probs,
-                    }],
-                    false,
-                );
-            }
-
-            if !has_map {
-                continue;
-            }
-            let defer_this = should_defer && !self.host.ai_limit_exhausted(&slug);
-            let adopt_held = !defer_done;
-            if self
-                .start_run(
-                    &cwd_canon,
-                    Some(&proj.dir),
-                    FrontRunScope::Changed,
-                    Vec::new(),
-                    Some(slug.clone()),
-                    defer_this,
-                    adopt_held,
-                )
-                .is_ok()
-            {
-                touched_any_run = true;
-                if defer_this {
-                    started_any_deferred = true;
-                }
-            }
-        }
-        if !touched_any_run {
-            let held = {
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.held_between_rounds.remove(&slug)
-            };
-            if !defer_done && let Some(held_cwd) = held {
-                self.host.deliver_deferred_done(&slug, &held_cwd);
-            }
-        }
-        started_any_deferred
-    }
-
-    /// Clean up all cached maps, shots, and copies for a removed worktree (Points 4, 12).
+    /// Clean up all cached maps, shots, and copies for a removed worktree.
     pub fn on_worktree_removed(&self, worktree_cwd: &Path) {
         let cwd_canon = canonical_path(worktree_cwd);
         let key_prefix = canonical_key(&cwd_canon);
-        let (tickets, held_sessions) = {
+        {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let ws_keys: Vec<String> = g
                 .workspaces
@@ -2399,33 +1550,13 @@ impl FrontEngine {
                 .filter(|(_, w)| w.root == key_prefix)
                 .map(|(k, _)| k.clone())
                 .collect();
-            let mut tickets = Vec::new();
             for k in ws_keys {
                 if let Some(active) = g.active_runs.remove(&k) {
                     active.cancel.cancel();
-                    if let Some(t) = active.done_ticket {
-                        tickets.push(t);
-                    }
                 }
                 g.workspaces.remove(&k);
             }
-            let held: Vec<(String, PathBuf)> = g
-                .held_between_rounds
-                .iter()
-                .filter(|(_, p)| canonical_key(p) == key_prefix)
-                .map(|(s, p)| (s.clone(), p.clone()))
-                .collect();
-            for (s, _) in &held {
-                g.held_between_rounds.remove(s);
-            }
             g.detect_cache.invalidate(&cwd_canon);
-            (tickets, held)
-        };
-        for t in tickets {
-            t.deliver_now();
-        }
-        for (slug, cwd) in held_sessions {
-            self.host.deliver_deferred_done(&slug, &cwd);
         }
         let _ = cleanup_worktree(&self.support_dir, &cwd_canon);
     }
@@ -2568,32 +1699,17 @@ impl FrontEngine {
         map.keys().cloned().collect()
     }
 
-    /// Shutdown all active runs, flush all deferred "gotowe" notifications, and kill any remaining
-    /// child process groups on Desk exit (Points 4, 9).
+    /// Shutdown all active runs and kill any remaining child process groups on Desk exit.
     pub fn shutdown(&self) {
-        let (tokens, tickets, held) = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let tokens: Vec<CancelToken> = g
-                .active_runs
+        let tokens: Vec<CancelToken> = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.active_runs
                 .values()
                 .map(|a| a.cancel.clone())
-                .collect();
-            let tickets: Vec<DeferredDoneTicket> = g
-                .active_runs
-                .values()
-                .filter_map(|a| a.done_ticket.clone())
-                .collect();
-            let held: Vec<(String, PathBuf)> = g.held_between_rounds.drain().collect();
-            (tokens, tickets, held)
+                .collect()
         };
         for tok in tokens {
             tok.cancel_for(FrontReason::Closed);
-        }
-        for t in tickets {
-            t.deliver_now();
-        }
-        for (slug, cwd) in held {
-            self.host.deliver_deferred_done(&slug, &cwd);
         }
         self.process_guard.shutdown_all();
     }

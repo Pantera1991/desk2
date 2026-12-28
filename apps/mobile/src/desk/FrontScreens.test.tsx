@@ -77,7 +77,7 @@ function makePhoneFrontState(overrides: Partial<PhoneFrontState> = {}): PhoneFro
       },
     ],
     waitingReason: null,
-    autoFix: true,
+    autoFix: false,
     lastAutoFix: null,
     preexistingOpenProblems: 0,
     ...overrides,
@@ -262,5 +262,14 @@ describe('Mobile Front real phone.rs wire contract (items 3, 13-15)', () => {
     expect(enSnap.problems[0].title.en).toContain('Pay');
     expect(getDemoMobileShot('demo-cart-before')).toContain('data:image/svg+xml');
     expect(getDemoMobileShot('demo-cart-after')).toContain('data:image/svg+xml');
+  });
+
+  it('hydrates PhoneFrontState cleanly when autoFix is false and lastAutoFix is null or omitted', async () => {
+    const emptyAutoFix = makePhoneFrontState({ autoFix: false, lastAutoFix: null });
+    const { transport } = makeNativeTransport(() => ({ type: 'done', data: emptyAutoFix }));
+    const res = await fetchFrontSnapshot(transport, '/proj/shop');
+    expect(res).not.toBeNull();
+    expect(res!.state.project.root).toBe('/proj/shop');
+    expect(Object.keys(res!.state.problems)).toEqual(['p-1']);
   });
 });

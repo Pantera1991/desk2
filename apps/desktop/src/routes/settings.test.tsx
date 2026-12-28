@@ -267,35 +267,19 @@ describe("Options", () => {
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
   });
 
-  it("lets the owner choose between the three code check modes in Opcje → Agenci (PL and EN)", async () => {
+  it("does not show the removed code checks setting in Opcje → Agenci or match 'dowód'/'proof' in options search", async () => {
     await open("/settings?tab=agents");
-    const group = host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]');
-    expect(group).not.toBeNull();
-    const buttons = [...group!.querySelectorAll("button")];
-    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["Sprawdzaj sam", "true"],
-      ["Pytaj, gdy zmieni się sprawdzenie", "false"],
-      ["Tylko na przycisk", "false"],
-    ]);
+    expect(host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]')).toBeNull();
+    expect(host.textContent).not.toContain("Sprawdzanie kodu po pracy agenta");
 
-    await act(async () => buttons[1].click());
-    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "ask" });
-
-    await act(async () => buttons[2].click());
-    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "manual" });
-
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    setPrefs({ lang: "en" });
-    desk.layout = { ...desk.layout, proofMode: "ask" };
-    await open("/settings?tab=agents");
-    const enGroup = host.querySelector('[aria-label="Code checks after agent work"]');
-    expect(enGroup).not.toBeNull();
-    const enButtons = [...enGroup!.querySelectorAll("button")];
-    expect(enButtons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["Check automatically", "false"],
-      ["Ask when a check changes", "true"],
-      ["Button only", "false"],
-    ]);
+    const search = host.querySelector<HTMLInputElement>(".opt-search")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const q of ["dowód", "proof"]) {
+      await act(async () => {
+        setValue.call(search, q);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(host.querySelector("nav")?.textContent ?? "").not.toContain("Agenci");
+    }
   });
 });

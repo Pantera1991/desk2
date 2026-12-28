@@ -31,14 +31,12 @@
       <sc-if value="{{t.agentTurn}}">
         <article class="agent-turn">
           <div class="turn-body">
-            <sc-if value="{{t.hasFrontAutoFix}}"><sc-slot value="{{t.frontAutoFix}}"></sc-slot></sc-if>
             <sc-slot value="{{t.parts}}"></sc-slot>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>
             <sc-for list="{{t.flowCards}}" as="fc">
               <sc-if value="{{fc.full}}"><sc-slot value="{{fc.card}}"></sc-slot></sc-if>
               <sc-if value="{{fc.old}}"><span class="mono muted" style="font-size:11px">Wcześniejsza wersja</span></sc-if>
             </sc-for>
-            <sc-if value="{{t.hasProofCard}}"><sc-slot value="{{t.proofCard}}"></sc-slot></sc-if>
             <sc-if value="{{t.ask}}">
               <div class="{{t.askBarClass}}">
                 <div class="stack" style="gap:6px; min-width:0; flex:1 1 100%">

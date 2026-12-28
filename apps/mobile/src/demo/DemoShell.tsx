@@ -7,7 +7,7 @@ import { Toast } from '../components/Toast';
 import { ComputerScreen, computerState, RemoteScreen } from '../desk/ComputerScreens';
 import { EveningCard, EveningRow, EveningSheet } from '../desk/Evening';
 import { nightOf, planOf } from '../desk/eveningPlan';
-import { FrontMobileFlow, FrontSummaryEntry } from '../desk/FrontScreens';
+import { FrontMobileFlow } from '../desk/FrontScreens';
 import { HomeScreen } from '../desk/Home';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
 import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
@@ -199,19 +199,9 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     const mine = written[id] ?? NONE;
     const ask: Ask | null = id === CART && !decision ? { id: 'demo-ask', view: { full: ASK }, block: null, reason: null, where } : null;
     const traces: Trace[] = id === CART && decision ? [{ allow: decision === 'allow', what: ASK, at: decidedAt }] : NONE;
-    const projFront = row?.session.project?.path ? frontByProject[row.session.project.path] : undefined;
     return (
       <ChatScreen
         key={`${id}:${look}`} w={w} locale={locale} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onTabs={() => toTab('sessions')}
-        frontEntry={
-          projFront && row?.session.project ? (
-            <FrontSummaryEntry
-              state={projFront}
-              locale={locale}
-              onPress={() => open({ k: 'front', path: row.session.project!.path, name: row.session.project!.name })}
-            />
-          ) : null
-        }
         // The clipboard of the phone is not touched here either.
         onCopy={async () => { notHere(); return false; }} onQuote={(text) => setQuotes((all) => ({ ...all, [id]: quoteOf(text) }))} onStop={notHere} onRetry={notHere} onModel={notHere}
         reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}

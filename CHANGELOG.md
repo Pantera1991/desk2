@@ -12,7 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Bot calls ask for consent when the recipient may send words to OpenAI. After a limit, Desk can switch to a provider outside OpenAI without consent. OpenAI audio still requires consent. Revoke a bot’s consent in Chat and Voice settings.
 - The gesture library and shortcuts show gestures that Desk recognizes on this system.
 - On macOS, system quit asks about unsaved files and warns which drafts will be lost. Repeated quit requests share the dialog, unresponsive pages time out, and update restarts proceed directly. A locked Desk does not hold up logout when nothing would be lost.
-- Proof cards show appearance as unchecked when the worktree lacks a launch command or dependencies.
+
+### Removed
+- Automatic post-turn verification checks (`proof`) and the proof card under replies, on Start, on the morning page, in "Done for today", and on the phone. Desk no longer runs project test, lint, or typecheck scripts automatically after an agent finishes, and the related setting in Options -> Agents has been removed. Existing `proofMode`, `proof-config.json`, and `proof-runs.json` files are ignored without being modified or deleted.
+- Automatic post-turn frontend screen checking and auto-fix before "done", along with the appearance summary rows under replies. The Screens map remains available on demand when opened and started manually, and the `front_problems` and `front_check_changed` MCP tools still work when explicitly invoked.
 
 ## [2.0.17] - 2026-12-28
 

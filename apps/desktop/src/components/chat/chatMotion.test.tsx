@@ -2,16 +2,14 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FileChange, ProofView } from "@desk2/protocol";
+import type { FileChange } from "@desk2/protocol";
 import { DcView } from "@/dc/logic";
 import { answerParts } from "@/lib/answerParts";
-import { api } from "@/lib/api";
 import { emptyChat, type Block, type ToolBlock } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 import { MessageQueue, type QueuedMessage } from "@/lib/messageQueue";
 import { registerVisibleChat } from "@/lib/visibleChats";
 import { setPrefs } from "@/state/prefs";
-import { ProofCard } from "@/components/ProofCard";
 import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
 import { Component as ChatLogic, type ChatPaneProps } from "./chat.logic";
 import chatTpl from "./chat.tpl.html?raw";
@@ -60,32 +58,6 @@ const makeEdit = (path: string, lineCount: number, status: ToolBlock["status"] =
   const lines = Array.from({ length: lineCount }, (_, i) => `+line ${i + 1}`);
   const change: FileChange = { path, kind: "update", added: lineCount, removed: 0, hunks: [{ old: 1, new: 1, lines }] };
   return { kind: "tool", id: path, name: "Edit", input: JSON.stringify({ file_path: path }), status, changes: [change] };
-};
-
-/** A proof that passed so many milliseconds ago. */
-const passedProof = (agoMs: number): ProofView => {
-  const codeState = { head: "abc", dirty: false, fingerprint: "abc", label: "main" };
-  return {
-    projectRoot: "/p",
-    cwd: "/p",
-    codeState,
-    discovered: [],
-    confirmed: [],
-    scriptChanges: {},
-    needsConfirmation: false,
-    overall: "passed",
-    stale: false,
-    run: {
-      runId: "r1",
-      projectRoot: "/p",
-      cwd: "/p",
-      codeState,
-      startedAtMs: Date.now() - agoMs - 5_000,
-      finishedAtMs: Date.now() - agoMs,
-      checks: [],
-    },
-    testAudit: { baseRef: null, warnings: [] },
-  };
 };
 
 describe("streaming text split and cleanup", () => {
@@ -286,27 +258,18 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     spy.mockRestore();
   });
 
-  it("jumps diff counts immediately under reduced motion and skips entrance on old ProofCard", async () => {
+  it("jumps diff counts immediately under reduced motion and renders no proof card after an edit turn", async () => {
     reducedMotion = true;
     mockMatchMedia();
     await act(async () => root.render(<Counts added={2} removed={1} animate />));
     await act(async () => root.render(<Counts added={9} removed={3} animate />));
     expect(host.textContent).toBe("+9−3");
 
-    reducedMotion = false;
-    mockMatchMedia();
-    await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={passedProof(55_000)} />));
-    expect(host.querySelector(".dw")?.classList.contains("dw-enter")).toBe(false);
-  });
-
-  it("keeps the proof card standing when its answer comes after the first render", async () => {
-    let answer: (view: ProofView) => void = () => {};
-    vi.spyOn(api, "proofView").mockImplementation(() => new Promise((done) => { answer = done; }));
-    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
-    await act(async () => root.render(<ProofCard cwd="/p" inChat />));
+    await draw([makeEdit("src/app.ts", 3), { kind: "text", text: "Zmieniono plik." }], { running: false });
     expect(host.querySelector(".dw")).toBeNull();
-    await act(async () => answer(passedProof(1_000)));
-    expect(host.querySelector(".dw")?.classList.contains("dw-enter")).toBe(true);
+    expect(host.querySelector(".dw-autofix")).toBeNull();
+    expect(host.textContent).not.toContain("Bez dowodu");
+    expect(host.textContent).not.toContain("Sprawdzone przez Desk");
   });
 
   it("never remounts a loaded image or an expanded card across tile hide, window minimize, and response end", async () => {
@@ -365,39 +328,6 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     expect(host.querySelector(".cx-out")).toBe(outEl);
     expect(host.querySelector(".cx-card")).toBe(cardEl);
     expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("handles ProofCard transitioning from null (loading) to a populated ProofView without hook-order errors", async () => {
-    vi.spyOn(api, "proofView").mockResolvedValue(null as unknown as ProofView);
-    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
-    const codeState = { head: "abc", dirty: false, fingerprint: "abc", label: "main" };
-    const populated: ProofView = {
-      projectRoot: "/p",
-      cwd: "/p",
-      codeState,
-      discovered: [],
-      confirmed: [],
-      scriptChanges: {},
-      needsConfirmation: false,
-      overall: "passed",
-      stale: false,
-      run: {
-        runId: "r-new",
-        projectRoot: "/p",
-        cwd: "/p",
-        codeState,
-        startedAtMs: Date.now() - 500,
-        finishedAtMs: Date.now() - 100,
-        checks: [],
-      },
-      testAudit: { baseRef: null, warnings: [] },
-    };
-    // First render returns null (no data yet), second render gets a ProofView: hook count must remain constant.
-    await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={null} />));
-    expect(host.querySelector(".dw")).toBeNull();
-    await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={populated} />));
-    expect(host.querySelector(".dw")).not.toBeNull();
-    expect(host.querySelector(".dw")?.classList.contains("dw-enter")).toBe(true);
   });
 
   it("animates only locally sent messages, handles first-frame approval with focus recovery, and keeps one shimmer across AnswerParts + WorkStatusLine", async () => {
