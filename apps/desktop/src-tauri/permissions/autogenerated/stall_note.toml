@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stall-note"
+description = "Enables the stall_note command without any pre-configured scope."
+commands.allow = ["stall_note"]
+
+[[permission]]
+identifier = "deny-stall-note"
+description = "Denies the stall_note command without any pre-configured scope."
+commands.deny = ["stall_note"]
