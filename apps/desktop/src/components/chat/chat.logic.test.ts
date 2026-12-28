@@ -815,6 +815,67 @@ it.each(["/mcp", "/mcp reconnect demo", "/mcp enable demo", "/mcp disable demo"]
   expect(s.html()).toContain('aria-label="Serwery MCP"');
 });
 
+describe("the button of a swarm", () => {
+  type SwarmVals = { hasSwarmToggle: boolean; swarmActive: boolean; toggleSwarm: () => void; typeDraft: (e: { target: { value: string } }) => void; send: () => void };
+  const label = "Rój · Desk pokaże podział pracy, zanim cokolwiek ruszy";
+  function setup(id: string, patch: Partial<ThreadMeta> = {}, mirror = false) {
+    const s = screen(mirror, { id, ...patch });
+    s.actions.enqueue = vi.fn();
+    s.actions.runShell = vi.fn(async () => {});
+    s.logic.props.swarms = true;
+    const vals = () => s.logic.renderVals() as unknown as SwarmVals;
+    const send = (value: string) => { vals().typeDraft({ target: { value } }); vals().send(); };
+    return { ...s, vals, send };
+  }
+
+  it("goes with one message and turns itself off", () => {
+    const s = setup("roj-1");
+    expect(s.html()).not.toContain(label);
+    s.vals().toggleSwarm();
+    expect(s.html()).toContain(label);
+    expect(s.html()).toMatch(/aria-pressed="true"[^>]*aria-label="Rój"/);
+    s.send("Zrób dwa ekrany");
+    expect(s.actions.send).toHaveBeenLastCalledWith("Zrób dwa ekrany", [], true);
+    expect(s.vals().swarmActive).toBe(false);
+    s.send("dalej");
+    expect(s.actions.send).toHaveBeenLastCalledWith("dalej", []);
+    s.logic.props.thread.chat.busy = true;
+    s.logic.props.actions.queue = { list: () => [], subscribe: () => () => {} } as never;
+    s.vals().toggleSwarm();
+    s.send("w trakcie");
+    expect(s.actions.enqueue).toHaveBeenLastCalledWith("w trakcie", [], true);
+  });
+
+  it("waits through a command of the shell or the agent, which cannot carry it", () => {
+    const s = setup("roj-2");
+    s.vals().toggleSwarm();
+    s.vals().typeDraft({ target: { value: "!ls" } });
+    expect(s.html()).not.toContain(label);
+    s.vals().send();
+    expect(s.actions.runShell).toHaveBeenCalledWith("ls");
+    expect(s.vals().swarmActive).toBe(true);
+    s.logic.props.skills = ["przeglad"];
+    s.send("/przeglad kasy");
+    expect(s.actions.send).toHaveBeenLastCalledWith("/przeglad kasy", []);
+    expect(s.toast).toHaveBeenCalledWith("„/przeglad” poszło bez roju. Rój czeka na następną wiadomość.");
+    expect(s.vals().swarmActive).toBe(true);
+  });
+
+  it("stays with its own conversation, also when the owner comes back to it", () => {
+    setup("roj-3").vals().toggleSwarm();
+    expect(setup("roj-4").vals().swarmActive).toBe(false);
+    expect(setup("roj-3").vals().swarmActive).toBe(true);
+  });
+
+  it("is only where the agent has the tools for it", () => {
+    const has = (patch: Partial<ThreadMeta>, mirror = false) => setup("roj-5", patch, mirror).vals().hasSwarmToggle;
+    const by = (agent: string) => ({ selectedModel: { agent, id: "m", name: "M", efforts: [], effort: null } }) as Partial<ThreadMeta>;
+    expect([has({}), has(by("codex")), has(by("gemini"))]).toEqual([true, true, true]);
+    expect([has({ perm: "read" }), has({ projectPath: null }), has(by("opencode")), has({}, true)]).toEqual([false, false, false, false]);
+    expect(screen(false).logic.renderVals()).toMatchObject({ hasSwarmToggle: false });
+  });
+});
+
 describe("owner shell commands (!)", () => {
   type ShellVals = {
     shellMode: boolean;

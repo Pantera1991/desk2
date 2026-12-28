@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
+import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -237,12 +238,15 @@ export function ChatPane({
       keys: layout?.keys,
       botAvatar,
       botName,
+      swarms: !botName && layout?.mcpEnabled !== false,
       blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {
         // While the disk of the chat is away the message waits in the queue.
-        send: (text, attachments) => told(text, () => (store.isSuspended(id) ? queue.add(id, text, attachments) : store.send(id, text, attachments))),
+        send: (text, attachments, swarm) => told(text, () => (store.isSuspended(id)
+          ? queue.add(id, text, attachments, undefined, swarm)
+          : store.send(id, text, attachments, false, swarm ? SWARM_NOTE : undefined))),
         queue,
-        enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
+        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm)),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),

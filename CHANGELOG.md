@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- A "Swarm" button in the message field, next to Persistent mode: the next message goes to a swarm, and Desk shows how the work is split on a card before anything starts. It turns itself off after sending and stays with its own conversation. A message that waits in the queue keeps its swarm and says so. The button is there in session tiles and in conversations with a project folder, for agents that have Desk's tools (Claude, Codex, Gemini and Antigravity), not in "Read only", in bots or in the view of a terminal.
+- Agents understand the words too: "swarm", "rój" or "several agents at once" now mean Desk's own swarm, not the helpers of the agent, which Desk does not show. The guide for agents has a short example of two parts done at once and checked by somebody else.
+
+### Fixed
+- When an account reached its limit right after a message was sent, the next account got the message without what Desk had told the agent about it.
+
 ## [2.0.18] - 2026-12-28
 
 ### Added

@@ -894,4 +894,8 @@ export const tplEn = {
   "sh.5": "exit {code}",
   "sh.6": "stopped",
   "sh.8": "Choose a conversation folder to run a command.",
+  "roj.1": "Swarm",
+  "roj.2": "Swarm: several agents do this task at once",
+  "roj.3": "Swarm · Desk shows how the work is split before anything starts",
+  "roj.4": "\"/{name}\" went without the swarm. The swarm waits for your next message.",
 } as const;

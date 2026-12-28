@@ -352,6 +352,7 @@ export const pl = {
   "queue.send": "Wyślij",
   "queue.edit": "Popraw wiadomość",
   "queue.remove": "Usuń z kolejki",
+  "queue.swarm": "Rój",
   "queue.held": "Czeka, bo praca została przerwana.",
   "queue.answering": "Odpowiadam obok…",
   "queue.failed": "Nie udało się odpowiedzieć obok.",

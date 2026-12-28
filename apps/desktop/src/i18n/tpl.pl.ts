@@ -895,4 +895,8 @@ export const tplPl = {
   "sh.5": "kod {code}",
   "sh.6": "zatrzymano",
   "sh.8": "Wybierz folder rozmowy, aby uruchomić polecenie.",
+  "roj.1": "Rój",
+  "roj.2": "Rój: kilku agentów robi to zadanie naraz",
+  "roj.3": "Rój · Desk pokaże podział pracy, zanim cokolwiek ruszy",
+  "roj.4": "„/{name}” poszło bez roju. Rój czeka na następną wiadomość.",
 } as const;

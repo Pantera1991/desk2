@@ -986,8 +986,9 @@ export class ChatStore {
       failoverRoute,
     };
     this.autoAttempt.set(id, nextAttempt);
-    const botCall = this.lastSent.get(id)?.botCall;
-    this.lastSent.set(id, { gen: g, userTurnId: nextUserTurnId, text: sendText, attachments: sendAttachments, again: false, botCall });
+    const { botCall, hint } = this.lastSent.get(id) ?? {};
+    // The same message goes out again, so what belongs to it goes along.
+    this.lastSent.set(id, { gen: g, userTurnId: nextUserTurnId, text: sendText, attachments: sendAttachments, again: false, botCall, ...(hint && !resuming ? { hint } : {}) });
     this.threads.set(id, {
       meta: nextMeta,
       chat: { ...t.chat, sessionId: nextSessionId, turns, busy: true, error: null, claudeQuota: null, pending: null },
@@ -1590,13 +1591,13 @@ export class ChatStore {
     return !!this.backend.steer && !!t.meta.started && !t.meta.apiFallback && threadModel(t.meta).agent === "claude";
   }
 
-  /** `messageId`: a new UUID, which `message_taken` repeats. False: the agent did not get it. */
-  async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = [], botCall?: true): Promise<boolean> {
+  /** `messageId`: a new UUID, which `message_taken` repeats. `hint`: as in `send`. False: the agent did not get it. */
+  async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = [], botCall?: true, hint?: string): Promise<boolean> {
     if (!this.canSteer(id)) return false;
     const t = this.threads.get(id);
     const shells = t ? undeliveredShells(t.chat.turns) : [];
     const shellNote = formatOwnerShellNote(shells);
-    const payload = shellNote ? withNotes([shellNote], text) : text;
+    const payload = withNotes([hint, shellNote].filter((n): n is string => !!n), text);
     try {
       await this.backend.steer!(id, messageId, payload, attachments, ...(botCall ? [botCall] as const : []));
       if (shells.length) {

@@ -105,6 +105,40 @@ describe("MessageQueue", () => {
     expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
   });
 
+  it("tells the agent about a swarm with the message it was turned on for and with no other", async () => {
+    const { s, q, id, calls, end, reads } = mk();
+    const swarmed = () => calls.filter((c) => c.includes("workflow_draft")).map((c) => c.split("</desk-note>\n\n")[1]);
+    await s.send(id, "first");
+    q.add(id, "zwykła", []);
+    q.add(id, "rojem", [], undefined, true);
+    q.add(id, "następna", []);
+    await tick();
+    for (let n = 0; n < 3; n++) await end();
+    expect(calls.filter((c) => c.startsWith("send"))).toHaveLength(4);
+    expect(swarmed()).toEqual(["rojem"]);
+    // What the owner sees is what they wrote.
+    expect(s.get(id)!.chat.turns.filter((t) => t.role === "user").map((t) => t.role === "user" && t.text)).toEqual(["first", "zwykła", "rojem", "następna"]);
+    // The same into the work that goes on.
+    reads();
+    q.add(id, "w trakcie", []);
+    q.add(id, "w trakcie rojem", [], undefined, true);
+    await tick();
+    expect(swarmed()).toEqual(["rojem", "w trakcie rojem"]);
+  });
+
+  it("does not forget the swarm of a message that was kept for later or over a restart", async () => {
+    const storage = memory();
+    const before = mk(storage);
+    await before.s.send(before.id, "first");
+    before.q.add(before.id, "rojem", [], undefined, true);
+    await tick();
+    await before.q.setMode(before.id, before.q.list(before.id)[0].id, "later");
+    const { q, b, id } = mk(storage);
+    q.sendNow(id, q.list(id)[0].id);
+    await tick();
+    expect(vi.mocked(b.send).mock.calls.at(-1)![1]).toMatch(/workflow_draft[\s\S]*<\/desk-note>\n\nrojem$/);
+  });
+
   it("takes a given message back before the owner's choice is applied", async () => {
     const { s, q, b, id, calls, end, reads } = mk();
     const given = reads();

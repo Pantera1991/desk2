@@ -34,6 +34,7 @@ import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
 import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
+import { canAskSwarm } from "@/lib/swarmAsk";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
 import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
@@ -90,11 +91,14 @@ export interface ChatPaneProps {
   /** Optional custom bot avatar/name override (used in Boty workspace). */
   botAvatar?: string;
   botName?: string;
+  /** Desk's tools are on and this is no bot: the owner can hand a task to a swarm from here. */
+  swarms?: boolean;
   actions: {
-    send: (text: string, attachments: PickedAttachment[]) => void;
+    /** `swarm`: the owner turned the button "Rój" on for this message. */
+    send: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
-    enqueue?: (text: string, attachments: PickedAttachment[]) => void;
+    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     /** Answers to the agent's questions, by the question. False when they did not get there. */
@@ -175,6 +179,8 @@ const textOf = (blocks: Block[]) => blocks.filter((b) => b.kind === "text").map(
 interface PaneState {
   drafts: Record<string, string>;
   attachments: Record<string, PickedAttachment[]>;
+  /** Conversations whose next message goes to a swarm. */
+  swarm: Record<string, boolean>;
   menu: string;
   mcpRequest?: { operation?: McpOperation; invalid?: boolean };
   branches: string[];
@@ -301,6 +307,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.state = {
       drafts: { [id]: draft.text },
       attachments: { [id]: draft.attachments },
+      swarm: { [id]: !!draft.swarm },
       menu: "",
       branches: [],
       branchesLoading: false,
@@ -456,9 +463,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   /** What is written survives a switch to another conversation, which builds the composer anew. */
   setState(u: Parameters<DCLogic<ChatPaneProps, PaneState>["setState"]>[0]) {
-    const { drafts, attachments } = this.state;
+    const { drafts, attachments, swarm } = this.state;
     super.setState(u);
-    if (this.state.drafts !== drafts || this.state.attachments !== attachments) keepDraft(this.id, { text: this.draft, attachments: this.atts() });
+    if (this.state.drafts !== drafts || this.state.attachments !== attachments || this.state.swarm !== swarm) {
+      keepDraft(this.id, { text: this.draft, attachments: this.atts(), swarm: !!this.state.swarm[this.id] });
+    }
   }
 
   private outside = (e: MouseEvent) => {
@@ -770,6 +779,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return this.agent === "claude" && (meta.mirror || meta.perm !== "read");
   }
 
+  private get canSwarm() {
+    return !!this.props.swarms && canAskSwarm(this.props.thread.meta);
+  }
+  /** The next message goes to a swarm. */
+  private get swarming() {
+    return this.canSwarm && !!this.state.swarm[this.id];
+  }
+
   /** What Desk does here for "/", or the terminal that this chat mirrors. */
   private ownCommands(): CommandRow[] {
     const { thread: { meta }, actions } = this.props;
@@ -840,6 +857,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.setState((s) => ({
       drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
       attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
+      ...(m.swarm ? { swarm: { ...s.swarm, [this.id]: true } } : {}),
     }));
     this.field?.focus();
     // At its end, before what was written there already.
@@ -945,11 +963,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Now, or after the answer that is being written. */
-  private deliver(text: string, attachments: PickedAttachment[]) {
+  private deliver(text: string, attachments: PickedAttachment[], swarm = false) {
     const { thread: { chat }, actions } = this.props;
+    const how = swarm ? [true] as const : [] as const;
     keepSentImages(attachments);
     this.animateComposerShrink();
-    if (chat.busy) return actions.enqueue?.(text, attachments);
+    if (chat.busy) return actions.enqueue?.(text, attachments, ...how);
     this.pendingLocalSend = { threadId: this.id, prevCount: chat.turns.length };
     if (this.scrollKeeper) {
       this.scrollKeeper.goToBottom(false);
@@ -957,7 +976,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
       if (hist) hist.scrollTop = 0;
     }
-    actions.send(text, attachments);
+    actions.send(text, attachments, ...how);
   }
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
@@ -1015,8 +1034,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     // Words that come later would land in the next message.
     if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
     this.untypedDrafts.delete(this.id);
-    this.deliver(combined, atts);
+    // An agent takes a command only alone, without what Desk adds: the swarm waits for the next message.
+    const command = this.swarming ? parseCommand(combined) : null;
+    const swarm = this.swarming && !command;
+    if (command) this.props.toast(this.tr("„/{name}” poszło bez roju. Rój czeka na następną wiadomość.", { name: command.name }));
+    this.deliver(combined, atts, swarm);
     this.setState((s) => ({
+      ...(swarm ? { swarm: { ...s.swarm, [this.id]: false } } : {}),
       drafts: { ...s.drafts, [this.id]: "" },
       attachments: { ...s.attachments, [this.id]: [] },
       menu: "",
@@ -1395,6 +1419,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const shellMode = shellParsed.kind === "shell";
     const shellCommand = shellMode ? shellParsed.command : "";
     const canCondense = this.ownCommands().some((c) => c.name === "compact");
+    const swarming = this.swarming;
 
     const originText = meta.projectName
       ? (branch ? this.tr("Start w {proj} · {branch}", { proj: meta.projectName, branch }) : this.tr("Start w {proj}", { proj: meta.projectName }))
@@ -1446,6 +1471,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hasPersistentToggle: !meta.mirror && Boolean(actions.togglePersistent),
       persistentActive,
       togglePersistent: () => actions.togglePersistent?.(),
+      hasSwarmToggle: this.canSwarm,
+      swarmActive: swarming,
+      toggleSwarm: () => {
+        this.setState((st) => ({ swarm: { ...st.swarm, [this.id]: !swarming } }));
+        this.field?.focus();
+      },
+      // A command of the shell runs without the agent, so then its own line stands there.
+      swarmMode: swarming && !shellMode,
       // composer
       draft: displayDraft,
       streamingDraft: Boolean(partial),

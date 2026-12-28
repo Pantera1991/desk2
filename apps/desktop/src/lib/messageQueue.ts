@@ -2,6 +2,7 @@ import type { ChatEvent } from "@desk2/protocol";
 import { chatReducer, describeTool, emptyChat, type ChatState, type Turn } from "./chatModel";
 import { schedule, startArgs, type ChatBackend, type ChatStore, type PickedAttachment, type ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
+import { SWARM_NOTE } from "./swarmAsk";
 import { isAcp, threadModel } from "./tileChat";
 
 /**
@@ -17,6 +18,8 @@ export interface QueuedMessage {
   text: string;
   attachments: PickedAttachment[];
   mode: QueueMode;
+  /** Written with the button "Rój": the agent is told so together with this message. */
+  swarm?: true;
   /** `after`, but the owner stopped the agent or the turn failed: it does not start by itself. */
   held?: boolean;
   /** Side answer (`now`); `sent`: a `during` message given to the working agent, which has not read it yet. */
@@ -50,6 +53,8 @@ const spoken = (m: QueuedMessage) => m.text || m.attachments.map((a) => a.path.s
 
 const quoted = (text: string) => text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => "> " + line).join("\n");
 
+const hintOf = (m: QueuedMessage) => (m.swarm ? SWARM_NOTE : undefined);
+
 const isTalk = (m: QueuedMessage) => m.mode === "now" && m.state === "done";
 
 /** Every line of an answer is quoted: nothing in it can pass for the owner's words. */
@@ -65,7 +70,7 @@ function joined(items: QueuedMessage[]): QueuedMessage[] {
   const talk = items.filter(isTalk);
   // A question still being answered belongs to the same conversation.
   if (!talk.length || items.some((m) => m.mode === "now" && m.state === "running")) return items;
-  const one: QueuedMessage = { id: talk[0].id, text: talkText(talk), attachments: talk.flatMap((m) => m.attachments), mode: "after", held: false };
+  const one: QueuedMessage = { id: talk[0].id, text: talkText(talk), attachments: talk.flatMap((m) => m.attachments), mode: "after", held: false, ...(talk.some((m) => m.swarm) ? { swarm: true } : {}) };
   return items.flatMap((m) => (m === talk[0] ? [one] : talk.includes(m) ? [] : [m]));
 }
 
@@ -184,14 +189,17 @@ export class MessageQueue {
     keepRoom({ getItem: (k) => storage.getItem(k), setItem: (k, v) => storage.setItem(k, v), key: (i) => storage.key?.(i) ?? null, get length() { return storage.length ?? 0; } }, STORAGE_KEY, JSON.stringify(all));
   }
 
-  /** `mode`: a task from another session, which starts a turn of its own and has no part in the talk beside the work. Returns its id. */
-  add(threadId: string, text: string, attachments: PickedAttachment[], mode?: "after"): string {
+  /**
+   * `mode`: a task from another session, which starts a turn of its own and has no part in the talk beside the work.
+   * `swarm`: see `QueuedMessage`; it is work, so it has no part in that talk either. Returns its id.
+   */
+  add(threadId: string, text: string, attachments: PickedAttachment[], mode?: "after", swarm?: true): string {
     // Written under a side answer: it goes on with that conversation.
     const before = this.list(threadId).findLast((m) => m.mode !== "later");
-    const beside = !mode && before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
+    const beside = !mode && !swarm && before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
     // The agent runs a command only as the start of a turn.
     const ownTurn = !!mode || text.trimStart().startsWith("/");
-    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: ownTurn ? "after" : "during" }) };
+    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: ownTurn ? "after" : "during" }), ...(swarm ? { swarm } : {}) };
     this.set(threadId, [...this.list(threadId), item]);
     if (beside) this.askNext(threadId);
     else {
@@ -250,7 +258,7 @@ export class MessageQueue {
         // Marked first: the agent can read it before the call returns.
         const givenId = crypto.randomUUID();
         this.patch(threadId, item.id, { state: "sent", givenId });
-        if (await this.store.steer(threadId, givenId, item.text, item.attachments)) continue;
+        if (await this.store.steer(threadId, givenId, item.text, item.attachments, undefined, hintOf(item))) continue;
         this.patch(threadId, item.id, { state: undefined, givenId: undefined });
         // The turn may have ended meanwhile.
         this.pumpSoon(threadId);
@@ -265,7 +273,7 @@ export class MessageQueue {
   sendNow(threadId: string, itemId: string) {
     const item = this.take(threadId, itemId);
     if (!item) return;
-    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "during" }, ...this.list(threadId)]);
+    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "during", ...(item.swarm ? { swarm: item.swarm } : {}) }, ...this.list(threadId)]);
     this.pumpSoon(threadId);
   }
 
@@ -433,7 +441,7 @@ export class MessageQueue {
     // The agent goes on by itself with what it was given last.
     if (this.list(threadId).some((m) => m.state === "sent")) return;
     this.set(threadId, this.list(threadId).filter((m) => m !== item));
-    void this.store.send(threadId, item.text, item.attachments);
+    void this.store.send(threadId, item.text, item.attachments, false, hintOf(item));
   }
 
   private patch(threadId: string, itemId: string, p: Partial<QueuedMessage>) {
