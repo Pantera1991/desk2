@@ -12,3 +12,10 @@ export function deciding<W extends { group?: string }>(windows: readonly W[], us
 
 /** `deciding` of the readings as they come from the backend. */
 export const decidingWindows = <W extends { group?: string; usedPercent: number }>(windows: readonly W[]): W[] => deciding(windows, (w) => w.usedPercent);
+
+/** The Antigravity group is determined by the CLI model ID, including Gemini Orchestrator variants. */
+export function antigravityWindows<W extends { group?: string; usedPercent: number }>(windows: readonly W[], model?: string): W[] {
+  if (!model) return decidingWindows(windows);
+  const isGemini = model.toLowerCase().includes("gemini");
+  return windows.filter((w) => !w.group || w.group.toLowerCase().includes("gemini") === isGemini);
+}

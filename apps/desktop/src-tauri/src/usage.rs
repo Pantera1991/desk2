@@ -245,7 +245,9 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
                     .filter(|w| !w.is_empty()),
                 "codex" => Some(codex(home, None, now).windows.into_iter().filter(|w| w.group.is_none()).collect::<Vec<_>>())
                     .filter(|w| !w.is_empty()),
-                "agy" => agy_usage_json().and_then(|v| agy_windows(&v, now)),
+                "agy" => agy_usage_json()
+                    .map(|v| agy_windows(&v, now))
+                    .filter(|w| !w.is_empty()),
                 _ => None,
             }?;
             Some(Usage {
@@ -351,32 +353,9 @@ pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
         .collect()
 }
 
-/// The worst group per window label, for where there is room for one number each.
-pub fn agy_windows(v: &Value, now: u64) -> Option<Vec<Window>> {
-    let mut worst: Vec<Window> = vec![];
-    for (_, ws) in agy_groups(v, now) {
-        for w in ws.into_iter().map(|w| Window { group: None, ..w }) {
-            match worst.iter_mut().find(|x| x.label == w.label) {
-                Some(x) if x.used_percent >= w.used_percent => {}
-                Some(x) => *x = w,
-                None => worst.push(w),
-            }
-        }
-    }
-    worst.sort_by(|a, b| a.label.cmp(&b.label));
-    (!worst.is_empty()).then_some(worst)
-}
-
-/// Spent groups of Antigravity as router keys (`agy/gemini`, `agy/other`).
-pub fn agy_spent(v: &Value, now: u64) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for (name, ws) in agy_groups(v, now) {
-        if let Some(w) = ws.iter().find(|w| w.used_percent >= 99.5) {
-            let key = if name.to_ascii_lowercase().contains("gemini") { "agy/gemini" } else { "agy/other" };
-            out.insert(key.to_string(), format!("{} window full", w.label));
-        }
-    }
-    out
+/// Keep Antigravity's model groups on the usage API, including in compact views.
+fn agy_windows(v: &Value, now: u64) -> Vec<Window> {
+    agy_groups(v, now).into_iter().flat_map(|(_, windows)| windows).collect()
 }
 
 #[cfg(not(test))]
@@ -576,7 +555,7 @@ pub fn account_usage(agent: &str, dir: &Path, is_default: bool, state_dir: &Path
         "codex" => codex(home, (!is_default).then_some(dir), now),
         "agy" => match agy_read() {
             (Ok(v), at) => {
-                let windows: Vec<Window> = agy_groups(&v, now).into_iter().flat_map(|(_, w)| w).collect();
+                let windows = agy_windows(&v, now);
                 let problem = windows.is_empty().then_some(Problem::Unavailable);
                 Read { checked_at: (!windows.is_empty()).then_some(at), windows, problem }
             }
@@ -1043,9 +1022,11 @@ mod tests {
         assert_eq!(got, ["Gemini 7d 100", "Gemini 5h 9", "Claude and GPT 7d 0", "Claude and GPT 5h 0"]);
         // The other group has room, so the account does.
         assert!(deciding(&windows).iter().all(|w| w.used_percent == 0.0 && w.group.as_deref() == Some("Claude and GPT")));
-        // Where there is one number per window, the worst group counts.
-        let worst = usage(&["agy".into()], tmp.path(), tmp.path()).pop().unwrap().windows;
-        assert_eq!(worst.iter().map(|w| (w.name(), w.used_percent.round())).collect::<Vec<_>>(), [("5h".to_string(), 9.0), ("7d".to_string(), 100.0)]);
+        let generic = usage(&["agy".into()], tmp.path(), tmp.path()).pop().unwrap();
+        assert_eq!(generic.windows, windows);
+        let spent = crate::router::spent_from_usage(&[generic]);
+        assert_eq!(spent.len(), 1);
+        assert_eq!(spent.get("agy/gemini").map(String::as_str), Some("7d window full"));
         fake::AGY.set(None);
         assert_eq!(account_usage("agy", tmp.path(), true, tmp.path(), tmp.path()).problem, Some(Problem::NoCli));
     }
@@ -1221,7 +1202,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_quota_groups_become_windows_and_spent_keys() {
+    fn agy_quota_groups_keep_reset_times() {
         let v = json!({"command": {"data": {"groups": [
             {"name": "Gemini Models", "buckets": [
                 {"window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-26T15:43:31Z"},
@@ -1231,10 +1212,6 @@ mod tests {
                 {"window": "5h", "remaining_fraction": 1}]}
         ]}}});
         let now = 1_700_000_000;
-        let w = agy_windows(&v, now).unwrap();
-        assert_eq!(w.len(), 2);
-        let weekly = w.iter().find(|x| x.label == "7d").unwrap();
-        assert_eq!(weekly.used_percent, 100.0);
         let groups = agy_groups(&v, now);
         let other = groups.iter().find(|(n, _)| n == "Claude and GPT").unwrap();
         assert_eq!(other.1.iter().find(|x| x.label == "5h").unwrap().resets_at, 0, "untouched bucket keeps unknown reset time");
@@ -1243,7 +1220,5 @@ mod tests {
         let after = agy_groups(&v, past_now);
         let gemini = after.iter().find(|(n, _)| n == "Gemini").unwrap();
         assert_eq!(gemini.1.iter().map(|x| x.label.as_str()).collect::<Vec<_>>(), ["7d"]);
-        let spent = agy_spent(&v, now);
-        assert!(spent.contains_key("agy/gemini") && !spent.contains_key("agy/other"));
     }
 }

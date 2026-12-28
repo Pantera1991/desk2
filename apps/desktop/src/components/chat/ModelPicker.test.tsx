@@ -332,6 +332,37 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
     expect(await slide("claude-opus-5-6")).toEqual([["low", undefined]]);
   });
 
+  it("keeps Gemini selectable in the Antigravity picker when the Claude group runs out", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["usage"], [{ agent: "agy", windows: [
+      { label: "5h", usedPercent: 6, resetsAt: 1_900_000_000, group: "Gemini" },
+      { label: "5h", usedPercent: 100, resetsAt: 1_900_000_000, group: "Claude and GPT" },
+    ] }]);
+    const known: DiscoveredModel[] = [
+      { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: [] },
+      { agent: "gemini", program: "agy", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: [] },
+    ];
+    const onPick = vi.fn();
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(
+        <QueryClientProvider client={qc}>
+          <ModelPicker cwd="/project" agent="gemini" known={known} onPick={onPick} onClose={vi.fn()} />
+        </QueryClientProvider>,
+      ));
+      const row = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".model-row")]
+        .find((button) => button.textContent?.includes(name));
+      await vi.waitFor(() => {
+        expect(row("Gemini Neon")?.disabled).toBe(false);
+        expect(row("Claude Sonnet 5.5")?.disabled).toBe(true);
+      });
+      await act(async () => row("Gemini Neon")!.click());
+      expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: "gemini-4-neon", program: "agy" }));
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("shows the effort slider for Antigravity models with discovered efforts and hides it for orchestrators without efforts", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const known = [

@@ -160,14 +160,18 @@ pub struct Availability {
     pub spent: BTreeMap<String, String>,
 }
 
+fn agy_quota_key(group_or_model: &str) -> &'static str {
+    if group_or_model.to_ascii_lowercase().contains("gemini") { "agy/gemini" } else { "agy/other" }
+}
+
 impl Availability {
     pub(crate) fn spent_reason(&self, agent: &str, model: &str) -> Option<&String> {
-        if agent == "agy" {
-            if model.is_empty() { return self.spent.get("agy").or_else(|| self.spent.get("agy/gemini")).or_else(|| self.spent.get("agy/other")); }
-            let group = if model.to_ascii_lowercase().contains("gemini") { "agy/gemini" } else { "agy/other" };
-            return self.spent.get(group);
+        if agent != "agy" { return self.spent.get(agent); }
+        if model.is_empty() {
+            // Without a model we don't know which group the CLI will use.
+            return self.spent.get("agy").or_else(|| self.spent.get("agy/gemini")).or_else(|| self.spent.get("agy/other"));
         }
-        self.spent.get(agent)
+        self.spent.get(agy_quota_key(model))
     }
 
     /// Why the account cannot take work with this model. `account:<id>/<word>` counts only for models with that word.
@@ -409,13 +413,18 @@ pub fn profile_from_prompt(prompt: &str) -> Profile {
 
 // ── Limits ──────────────────────────────────────────────────────────────────
 
-/// Marks an agent spent when any of its windows is full. A reset in the past
-/// is never stored by `usage` (such windows are dropped), so no clock check.
+/// Marks a full window against the agent or the Antigravity group it applies to.
+/// The usage readings already omit expired windows.
 pub fn spent_from_usage(usage: &[crate::usage::Usage]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for u in usage {
-        if let Some(w) = u.windows.iter().find(|w| w.used_percent >= SPENT_PERCENT) {
-            out.insert(u.agent.clone(), format!("{} window full", w.label));
+        for w in u.windows.iter().filter(|w| w.used_percent >= SPENT_PERCENT) {
+            let key = match (u.agent.as_str(), w.group.as_deref()) {
+                ("agy", Some(group)) => agy_quota_key(group),
+                (_, None) => u.agent.as_str(),
+                (_, Some(_)) => continue,
+            };
+            out.entry(key.to_string()).or_insert_with(|| format!("{} window full", w.label));
         }
     }
     out
@@ -871,6 +880,10 @@ mod tests {
         let a = av(&["agy"], &[("agy/gemini", "weekly window full")]);
         let d = route(&Profile::default(), &rules, &a, &[]).unwrap();
         assert_eq!(d.model, "claude-sonnet");
+
+        let a = av(&["agy"], &[("agy/other", "5h window full")]);
+        let d = route(&Profile::default(), &rules, &a, &[]).unwrap();
+        assert_eq!(d.model, "gemini-neon");
     }
 
     #[test]

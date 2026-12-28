@@ -124,11 +124,6 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
     }
     let account_readings = crate::accounts::usage(&support, &home, &state, &ids);
     apply_account_readings(&mut av, &account_readings);
-    if ids.iter().any(|id| id == "agy") {
-        if let Some(snapshot) = crate::usage::agy_usage_json() {
-            av.spent.extend(crate::usage::agy_spent(&snapshot, chrono::Utc::now().timestamp().max(0) as u64));
-        }
-    }
     apply_runtime_spent(&mut av);
     // What the agents said themselves, with the time: also for the accounts that nothing measures.
     av.spent.extend(crate::spent::current(&support).into_iter().map(|s| (s.key(), s.why())));
@@ -176,7 +171,11 @@ fn apply_account_readings(av: &mut Availability, readings: &[crate::accounts::Ac
         }
     }
     for a in readings {
-        if let Some(w) = crate::usage::deciding(&a.windows).into_iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
+        // Antigravity group limits already have their own routing keys, even with no reading for the other group.
+        let agy = a.agent == "agy";
+        if let Some(w) = crate::usage::deciding(&a.windows).into_iter()
+            .find(|w| (!agy || w.group.is_none()) && w.used_percent >= router::SPENT_PERCENT)
+        {
             av.spent.insert(
                 format!("account:{}", a.account_id),
                 format!("wykorzystany limit konta ({})", w.label),
@@ -241,23 +240,6 @@ fn push_unique(list: &mut Vec<String>, item: String) {
 fn is_account_available(av: &Availability, excluded: &[String], account_id: &str) -> bool {
     let key = format!("account:{account_id}");
     !av.spent.contains_key(&key) && !excluded.iter().any(|e| e == &key)
-}
-
-fn is_agent_spent(av: &Availability, agent: &str, model: &str) -> bool {
-    if agent == "agy" {
-        if model.is_empty() {
-            return av.spent.contains_key("agy")
-                || av.spent.contains_key("agy/gemini")
-                || av.spent.contains_key("agy/other");
-        }
-        let group = if model.to_ascii_lowercase().contains("gemini") {
-            "agy/gemini"
-        } else {
-            "agy/other"
-        };
-        return av.spent.contains_key("agy") || av.spent.contains_key(group);
-    }
-    av.spent.contains_key(agent)
 }
 
 fn record_failed_attempt(av: &Availability, decision: &Decision, excluded: &mut Vec<String>) {
@@ -340,7 +322,8 @@ fn resolve_manual_failover(
                 av.installed.is_empty() || av.installed.contains(&s.fallback_agent);
             if fallback_installed
                 && !excluded.iter().any(|e| e == &s.fallback_agent)
-                && !is_agent_spent(av, &s.fallback_agent, &s.fallback_model)
+                && !av.spent.contains_key(&s.fallback_agent)
+                && av.spent_reason(&s.fallback_agent, &s.fallback_model).is_none()
             {
                 let fb_account = match av.accounts.get(&s.fallback_agent) {
                     Some(ids) if !ids.is_empty() => ids

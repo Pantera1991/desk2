@@ -1,5 +1,5 @@
 import type {AccountUsage,ChatAgent,ChatPermission,Usage} from "@desk2/protocol";
-import {decidingWindows} from "./limits";
+import {antigravityWindows,decidingWindows} from "./limits";
 /** `full`: the name behind a short id, "claude-haiku-5-5" of "haiku". */
 export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string;full?:string}
 export interface Catalog {models:DiscoveredModel[];errors:string[];programs?:Record<string,string>}
@@ -28,7 +28,9 @@ export function catalogRows(
  return models
   .filter(m=>(provider==="all"||m.agent===provider)&&(m.name+" "+m.id).toLowerCase().includes(search.toLowerCase()))
   .map(m=>{
-   const usageAgent=m.agent==="gemini"&&(m.program??programs.gemini)==="agy"?"agy":m.agent;
+   const program = m.program ?? programs.gemini;
+   const usageAgent = m.agent === "gemini" && (program === "agy" || program === "antigravity") ? "agy" : m.agent;
+   const modelWindows = (windows: Usage["windows"]) => usageAgent === "agy" ? antigravityWindows(windows, m.id) : windows;
    // If the user picked a specific account for this provider (e.g. secondary Claude profile),
    // evaluate exhaustion strictly against THAT profile rather than locking out all profiles.
    if (selectedAccount && accountUsage && accountUsage.length > 0) {
@@ -36,17 +38,19 @@ export function catalogRows(
        (u) => u.agent === usageAgent && (u.accountId === selectedAccount || (!selectedAccount && u.accountId.endsWith("-default"))),
      );
      if (mine && mine.windows.length > 0) {
-       const hit = decidingWindows(mine.windows)
+       const hit = (usageAgent === "agy" ? modelWindows(mine.windows) : decidingWindows(mine.windows))
          .filter((w) => w.usedPercent >= 99.5)
          .sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0];
        return { ...m, disabled: Boolean(hit), resetsAt: hit?.resetsAt ?? null };
      }
    }
-   const providerEntries=usage.filter(u=>u.agent===usageAgent && u.windows.length>0);
-   // Only disable if EVERY detected account for this provider has hit 100% on a window.
-   const allExhausted=providerEntries.length>0 && providerEntries.every(u=>u.windows.some(w=>w.usedPercent>=99.5));
-   const exhaustedWindow=allExhausted
-    ? providerEntries.flatMap(u=>u.windows).filter(w=>w.usedPercent>=99.5).sort((a,b)=>(a.resetsAt||Infinity)-(b.resetsAt||Infinity))[0]
+   const providerWindows = usage
+     .filter((u) => u.agent === usageAgent && u.windows.length > 0)
+     .map((u) => modelWindows(u.windows));
+   // Only disable if every reported account has reached the limit for this model.
+   const allExhausted = providerWindows.length > 0 && providerWindows.every((windows) => windows.some((w) => w.usedPercent >= 99.5));
+   const exhaustedWindow = allExhausted
+    ? providerWindows.flat().filter((w) => w.usedPercent >= 99.5).sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0]
     : undefined;
    return {...m,disabled:Boolean(exhaustedWindow),resetsAt:exhaustedWindow?.resetsAt??null};
   });

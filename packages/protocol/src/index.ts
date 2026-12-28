@@ -530,6 +530,8 @@ export interface UsageWindow {
   label: string;
   usedPercent: number;
   resetsAt: number;
+  /** Set when the quota applies to a model group. */
+  group?: string;
 }
 
 export interface Usage {

@@ -48,6 +48,20 @@ describe("Auto and the real status bar", () => {
     });
     expect(single[0]).toMatchObject({ agent: "codex", text: "7d 100%", maxPercent: 100 });
   });
+  it("names the Antigravity quota shown on the bar and lists both groups with their own numbers", () => {
+    const [agy] = statusSegments({
+      usage: [{ agent: "agy", windows: [
+        { label: "5h", group: "Gemini", usedPercent: 6, resetsAt: 0 },
+        { label: "7d", group: "Gemini", usedPercent: 29, resetsAt: 0 },
+        { label: "5h", group: "Claude and GPT", usedPercent: 100, resetsAt: 0 },
+        { label: "7d", group: "Claude and GPT", usedPercent: 62, resetsAt: 0 },
+      ] }],
+      active: 0, coffee: "off", ports: [], servers: 0, containers: 0, downloaded: null,
+    });
+    expect(agy).toMatchObject({ text: "Gemini 5h 6% · 7d 29%", maxPercent: 29 });
+    expect(agy.title).toContain("Gemini 5h 6%");
+    expect(agy.title).toContain("Claude and GPT 5h 100%");
+  });
   it("rejects malformed or option-like routing rules", () => {
     expect(() => validateRoutingRules(JSON.stringify([{ agent: "claude", model: "--bad" }]))).toThrow();
     expect(validateRoutingRules(JSON.stringify([{ agent: "claude", model: "sonnet", effort: "high" }]))[0].model).toBe("sonnet");

@@ -35,6 +35,25 @@ it("does not apply Gemini CLI limits to the Antigravity account",()=>{
  expect(catalogRows(models,"","all",[{...full[0],agent:"agy"}],{gemini:"agy"})[0].disabled).toBe(true);
 });
 
+it("applies each Antigravity quota only to the models in its group", () => {
+  const models = [
+    { agent: "gemini" as const, id: "gemini-4-neon", name: "Gemini Neon", efforts: [] },
+    { agent: "gemini" as const, id: "gemini-pro-orchestrator", name: "Orchestrator", efforts: [] },
+    { agent: "gemini" as const, id: "claude-sonnet-5-5", name: "Claude Sonnet", efforts: [] },
+    { agent: "gemini" as const, id: "", name: "Antigravity", efforts: [] },
+  ];
+  const windows = [
+    { label: "5h", group: "Gemini", usedPercent: 6, resetsAt: 1_798_495_229 },
+    { label: "5h", group: "Claude and GPT", usedPercent: 100, resetsAt: 1_798_486_669 },
+  ];
+  const rows = catalogRows(models, "", "gemini", [{ agent: "agy", windows }], { gemini: "agy" });
+  expect(rows.map((row) => row.disabled)).toEqual([false, false, true, false]);
+  expect(rows[2].resetsAt).toBe(windows[1].resetsAt);
+  const inverse = windows.map((w) => ({ ...w, usedPercent: w.group === "Gemini" ? 100 : 6 }));
+  expect(catalogRows(models, "", "gemini", [{ agent: "agy", windows: inverse }], { gemini: "agy" })
+    .map((row) => row.disabled)).toEqual([true, true, false, false]);
+});
+
 it("preserves the concrete Auto runtime and rejects unsupported Antigravity accounts",()=>{
  const d={agent:"agy",accountId:"agy-default",model:"pool-gpt",effort:"",reason:"rule",skipped:[]};
  expect(routedModel(d)).toMatchObject({agent:"gemini",program:"agy",id:"pool-gpt"});

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Usage } from "@desk2/protocol";
 import { isTauriRuntime } from "./runtime";
+import { decidingWindows } from "./limits";
 
 export type RoutingKind = "code" | "review" | "research" | "writing" | "quick";
 export type RoutingSize = "small" | "medium" | "large";
@@ -84,13 +85,17 @@ export function statusSegments(r: StatusReadings, tr: (text: string) => string =
       return bMax - aMax;
     });
     const worst = sorted[0];
-    const maxPercent = Math.round(Math.max(...worst.windows.map(w => w.usedPercent)));
-    const ordered = [...worst.windows].sort((a, b) => (a.label === "5h" ? 0 : 1) - (b.label === "5h" ? 0 : 1));
+    const visible = decidingWindows(worst.windows);
+    const maxPercent = Math.round(Math.max(...visible.map(w => w.usedPercent)));
+    const ordered = visible.sort((a, b) => (a.label === "5h" ? 0 : 1) - (b.label === "5h" ? 0 : 1));
     const compact = ordered.map(w => `${w.label} ${Math.round(w.usedPercent)}%`).join(" · ");
+    const group = ordered[0]?.group;
     const tooltipLines = sorted.map((entry, idx) => {
       const winText = entry.windows.map(w => {
         const reset = formatResetTime(w.resetsAt);
-        return reset ? `${w.label} ${Math.round(w.usedPercent)}% (${tr("odnowienie")} ${reset})` : `${w.label} ${Math.round(w.usedPercent)}%`;
+        const name = w.group ? `${w.group} ${w.label}` : w.label;
+        const percent = `${name} ${Math.round(w.usedPercent)}%`;
+        return reset ? `${percent} (${tr("odnowienie")} ${reset})` : percent;
       }).join(" · ");
       return sorted.length > 1 ? `${agent} #${idx + 1}: ${winText}` : `${agent}: ${winText}`;
     });
@@ -98,7 +103,7 @@ export function statusSegments(r: StatusReadings, tr: (text: string) => string =
       id: `usage-${agent}`,
       agent,
       maxPercent,
-      text: compact,
+      text: group ? `${group} ${compact}` : compact,
       title: tooltipLines.join("\n"),
     });
   }

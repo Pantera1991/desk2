@@ -41,6 +41,29 @@ export const CHATS = [
       type(FIELD, "/mcp"), key("Enter"),
     ] },
   ] },
+  {
+    id: "czat: limity modeli Antigravity", ...about,
+    storage: { "desk2.chatCatalog.cache.v3": JSON.stringify({ "all::": {
+      fetchedAt: Date.parse("2026-10-14T08:30:00Z"),
+      catalog: { programs: { gemini: "agy" }, errors: [], models: [
+        { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: [] },
+        { agent: "gemini", program: "agy", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: [] },
+      ] },
+    } }) },
+    setup: { answers: {
+      listAgents: [
+        { id: "claude", name: "Claude Code", command: "claude", installed: true, builtin: true },
+        { id: "gemini", name: "Antigravity", command: "agy", installed: true, builtin: true, acp: true },
+      ],
+      usage: [{ agent: "agy", windows: [
+        { label: "5h", usedPercent: 6, resetsAt: 0, group: "Gemini" },
+        { label: "5h", usedPercent: 100, resetsAt: 0, group: "Claude and GPT" },
+      ] }],
+    } },
+    states: [{ name: "Gemini ma dostępny limit", steps: [
+      click("css:.model-pick"), click('css:.model-provider-icon[aria-label="Antigravity"]'),
+    ] }],
+  },
   { id: "czat: pole pisania", ...about, weight: 4, states: [
     { name: "polecenia po ukośniku", steps: [type(FIELD, "/")] },
     { name: "długi tekst", steps: [key("Escape"), type(FIELD, "Pierwsza linia.\n".repeat(14))] },
