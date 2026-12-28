@@ -42,6 +42,8 @@ pub enum NotRunReason {
     ScriptChanged,
     BrakeBlocked,
     MissingDir,
+    /// The program of the check, or what it needs from node_modules, is not here: that says nothing about the change.
+    ToolMissing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,12 +359,12 @@ pub fn execute(
         Ok(c) => c,
         Err(e) => {
             return ExecResult {
-                status: CheckStatus::Failed,
+                status: CheckStatus::NotRun,
                 exit_code: None,
                 timed_out: false,
                 duration_ms: started.elapsed().as_millis() as u64,
                 output: crate::automations::redact(&e.to_string()),
-                not_run_reason: None,
+                not_run_reason: Some(NotRunReason::ToolMissing),
             };
         }
     };
@@ -458,6 +460,16 @@ pub fn execute(
             duration_ms,
             output: combined,
             not_run_reason: Some(NotRunReason::NoTests),
+        };
+    }
+    if !passed && detect_tool_missing(code, &combined, run_dir) {
+        return ExecResult {
+            status: CheckStatus::NotRun,
+            exit_code: code,
+            timed_out: false,
+            duration_ms,
+            output: combined,
+            not_run_reason: Some(NotRunReason::ToolMissing),
         };
     }
     ExecResult {
@@ -600,6 +612,33 @@ fn has_failure_signal(clean: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether `dir` is in a project of Node whose packages are not installed. Node looks for them in every folder above.
+fn packages_missing(dir: &Path) -> bool {
+    dir.ancestors().any(|d| d.join("package.json").is_file())
+        && !dir.ancestors().any(|d| d.join("node_modules").is_dir() || d.join(".pnp.cjs").is_file())
+}
+
+/// Whether a check that did not pass could not be done at all: the shell did not find its program (127, on Windows
+/// 9009), or the packages of the project are not installed. A new worktree has no node_modules (M-40).
+pub fn detect_tool_missing(exit_code: Option<i32>, output: &str, dir: &Path) -> bool {
+    if matches!(exit_code, Some(127 | 9009)) {
+        return true;
+    }
+    let clean = strip_ansi(output).to_lowercase();
+    // A package manager can answer with its own code, so the words of the shell count too.
+    let no_program = [
+        "command not found",
+        "is not recognized as an internal or external command",
+        "nie jest rozpoznawana jako polecenie",
+        "node_modules missing",
+    ]
+    .iter()
+    .any(|words| clean.contains(words))
+        || clean.lines().any(|l| l.contains("sh: ") && l.trim_end().ends_with(": not found"));
+    let no_package = ["cannot find module", "cannot find package", "err_module_not_found"].iter().any(|words| clean.contains(words));
+    (no_program || no_package) && packages_missing(dir)
 }
 
 /// Detects an unambiguous "zero tests found / 0 tests ran" outcome from known test runners,
@@ -984,6 +1023,25 @@ mod tests {
         assert_eq!(aborted.status, CheckStatus::Aborted);
         assert!(!aborted.timed_out);
         assert!(c0.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_check_without_its_program_is_not_a_failure_of_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        let oxlint = "> app@1.0.0 lint\n> oxlint\n\nsh: oxlint: command not found\n";
+        assert!(detect_tool_missing(Some(127), oxlint, root));
+        assert!(detect_tool_missing(Some(9009), "", root));
+        // The code of the package manager, without node_modules.
+        assert!(detect_tool_missing(Some(1), oxlint, root));
+        assert!(detect_tool_missing(Some(1), "sh: 1: oxlint: not found\n", root));
+        assert!(detect_tool_missing(Some(1), "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest'", root));
+        assert!(!detect_tool_missing(Some(1), "FAIL src/app.test.ts\nAssertionError: expected 1 to be 2", root));
+        // With the packages it is a mistake in the code, as in a project of another kind.
+        std::fs::create_dir(root.join("node_modules")).unwrap();
+        assert!(!detect_tool_missing(Some(1), "Error: Cannot find module './helper'", root));
+        assert!(!detect_tool_missing(Some(101), "error: command not found in table", tempfile::tempdir().unwrap().path()));
     }
 
     #[test]

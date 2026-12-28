@@ -2448,4 +2448,7 @@ export const screensEn: Record<string, string> = {
   "Odrzuć moją i wczytaj z dysku": "Discard mine and load from disk",
   "Tych zmian nie ma jeszcze w plikach. Desk zachowa je i pokaże po ponownym uruchomieniu.": "These changes are not in the files yet. Desk keeps them and shows them after the next start.",
   "przepadnie po zamknięciu": "will be lost when Desk closes",
+  "Nie dało się sprawdzić": "Could not be checked",
+  "brak programu albo zależności": "a program or dependencies are missing",
+  "nie dało się sprawdzić: brak programu albo zależności": "could not be checked: a program or dependencies are missing",
 };
