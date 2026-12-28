@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
+import { hasFollowUp, LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
 import type { LiveAction, LiveHistoryEntry, LookItem } from "./screenLive";
 import type { QuickIntent } from "./quickCommands";
 import type { QuickPlan, QuickReport } from "./quickBar";
@@ -983,6 +983,15 @@ describe("LiveSession", () => {
     await until(() => tMore.prompts.length === 2 && tMore.session.getState().outcome !== null);
     expect(tMore.prompts).toHaveLength(2);
     tMore.session.stop();
+  });
+
+  it("a further step in the sentence is seen also when its word ends with a Polish letter", () => {
+    for (const more of ["otwórz Safari i znajdź pogodę", "otwórz Safari, wejdź na onet.pl", "otwórz Notatki i zrób listę"])
+      expect(hasFollowUp(more, "app"), more).toBe(true);
+    for (const more of ["wejdź na allegro.pl i znajdź lampę", "wejdź na allegro.pl, sprawdź koszyk"])
+      expect(hasFollowUp(more, "url"), more).toBe(true);
+    expect(hasFollowUp("otwórz przeglądarkę", "app")).toBe(false);
+    expect(hasFollowUp("otwórz Brave'a i wejdź na allegro.pl", "url")).toBe(false);
   });
 
   it("attributes local rule steps to Desk and model steps to the model name only when the model worked", async () => {

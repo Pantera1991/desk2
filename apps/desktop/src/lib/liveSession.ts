@@ -259,18 +259,17 @@ const CALM_MS = 4500;
 /** How long Desk waits to confirm an opened app or page natively before falling back to another model turn. */
 const OPEN_CONFIRM_MS = 2500;
 
-const AFTER_OPEN = /(?:^|[\s,;])(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+(?:kliknij|naciśnij|nacisnij|wciśnij|wcisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zobacz|zaloguj|wyślij|wyslij|usuń|usun|kup|zapłać|zaplac|otwórz|otworz|utwórz|utworz|stwórz|stworz|dodaj|przewiń|przewin|zamknij|wybierz|zaznacz|pobierz|pokaż|pokaz|przejdź|przejdz|wejdź|wejdz)\b/iu;
-const AFTER_PAGE = /(?:^|[\s,;])(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+(?:kliknij|naciśnij|nacisnij|wciśnij|wcisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zobacz|zaloguj|wyślij|wyslij|usuń|usun|kup|zapłać|zaplac|utwórz|utworz|stwórz|stworz|dodaj|przewiń|przewin|zamknij|wybierz|zaznacz|pobierz|pokaż|pokaz)\b/iu;
-const COMMA_OPEN = /[,;]\s*(?:kliknij|naciśnij|nacisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zaloguj|wyślij|wyslij|usuń|usun|kup|utwórz|utworz|dodaj|przewiń|przewin|wybierz|wejdź|wejdz|przejdź|przejdz)\b/iu;
-const COMMA_PAGE = /[,;]\s*(?:kliknij|naciśnij|nacisnij|wpisz|napisz|wyszukaj|szukaj|znajdź|znajdz|sprawdź|sprawdz|zaloguj|wyślij|wyslij|usuń|usun|kup|utwórz|utworz|dodaj|przewiń|przewin|wybierz)\b/iu;
+/** What joins a further step to the first one: a comma or a word such as "i", "potem", "żeby"; then the word after it. */
+const NEXT_STEP = /(?:[,;]\s*|(?:^|\s)(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+)+(\p{L}+)/giu;
+/** Leads to the page itself ("otwórz Brave'a i wejdź na allegro.pl"), so an opened page is the end of it. */
+const LEADS_TO_PAGE = /^(?:wejdź|wejdz|przejdź|przejdz|otwórz|otworz|idź|idz)$/iu;
 
 /** True when the utterance asks for another step after opening an app or page, so native confirmation must not end the task early. */
 export function hasFollowUp(utterance: string, opened: "app" | "url"): boolean {
   const text = utterance.trim();
   if (!text) return false;
-  return opened === "app"
-    ? AFTER_OPEN.test(text) || COMMA_OPEN.test(text)
-    : AFTER_PAGE.test(text) || COMMA_PAGE.test(text);
+  // In doubt it is a further step: one more look of the model is better than a task left half done.
+  return [...text.matchAll(NEXT_STEP)].some(([, word]) => opened === "app" || !LEADS_TO_PAGE.test(word));
 }
 
 const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
