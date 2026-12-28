@@ -93,8 +93,19 @@ pub fn pick(known: &[(PathBuf, Vec<String>)], said: &str, alias: Option<&str>) -
     if fit.is_empty() {
         fit = alias.map(named).unwrap_or_default();
     }
+    let trimmed = super::judge::strip_asr_tail(said);
+    if fit.is_empty()
+        && let Some(base) = trimmed
+    {
+        fit = named(base);
+        if fit.is_empty()
+            && let Some(alias) = super::super::resolve_app_alias(base)
+        {
+            fit = named(&alias);
+        }
+    }
     if fit.is_empty() {
-        let said = said.to_lowercase().replace(['\'', '’', 'ʼ'], "");
+        let said = trimmed.unwrap_or(said).to_lowercase().replace(['\'', '’', 'ʼ'], "");
         for suffix in ["owi", "em", "ie", "a", "u", "y"] {
             if let Some(base) = said.strip_suffix(suffix).filter(|base| base.chars().count() >= 3) {
                 fit.extend(named(base));
@@ -191,6 +202,10 @@ mod tests {
         assert_eq!(find("editor", None), None);
         assert_eq!(find("raport", Some("raport")), None);
         assert_eq!(find("Music’a", None).as_deref(), Some("/A/Music.app"));
+        assert_eq!(find("Notatki.pl", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Notatki Per", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Notatki?", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Nieznany Per", None), None);
         assert_eq!(find("Editora", None), None);
         assert_eq!(find("Chrome’a", None), None);
     }

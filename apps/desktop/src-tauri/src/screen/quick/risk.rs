@@ -179,7 +179,7 @@ pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessm
     let mut hit = Vec::new();
     let mut window = None;
     let mut next = app_of(pid).and_then(|app| app.at(x, y));
-    while let Some(node) = next.take().filter(|_| chain.len() < 7 && Instant::now() < until) {
+    while let Some(node) = next.take().filter(|_| chain.len() < 12 && Instant::now() < until) {
         let node = node.answer_within(0.2);
         let role = node.text("AXRole");
         let (mut names, mut all) = names(&node);
@@ -193,8 +193,11 @@ pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessm
             return Assessment::Local { local, opens: Some(opens), plain: false };
         }
         let press = node.can_press();
-        if names.is_empty() && press {
+        if names.is_empty() && (press || matches!(role.as_str(), "AXRow" | "AXCell")) {
             (names, all) = written_in(&node, 40);
+            if names.is_empty() {
+                names = chain.iter().flat_map(|u| u.names.iter().cloned()).collect();
+            }
         }
         window = window.or_else(|| node.node("AXWindow")).or_else(|| (role == "AXWindow").then(|| node.clone()));
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
@@ -214,17 +217,32 @@ pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessm
         if !single_left || chain.first().is_none_or(|under| under.role.is_empty()) {
             return None;
         }
-        let i = chain.iter().position(|u| judge::takes_press(u) || matches!(u.role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"))?;
+        let in_list = chain.iter().any(|u| matches!(u.role.as_str(), "AXOutline" | "AXTable" | "AXList"));
+        let in_outline = chain.iter().any(|u| u.role == "AXOutline");
+        let control = chain.iter().position(|u| {
+            judge::takes_press(u) || matches!(u.role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox")
+        });
+        let (i, row_item) = match control {
+            Some(i) => (i, false),
+            None => {
+                // Sidebar or list item (e.g. macOS System Settings AXOutline): AXRow, AXCell, or AXStaticText in it.
+                let is_row = |u: &Under| matches!(u.role.as_str(), "AXRow" | "AXCell") || (in_list && u.role == "AXStaticText");
+                (chain.iter().position(|u| is_row(u) && !u.names.is_empty())?, true)
+            }
+        };
         let under = &chain[i];
         let (node, all) = &hit[i];
         if !all || under.names.is_empty() || node.secret()
-            || !matches!(under.role.as_str(), "AXButton" | "AXLink" | "AXTab" | "AXCheckBox" | "AXRadioButton" | "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox")
+            || !(row_item || matches!(under.role.as_str(), "AXButton" | "AXLink" | "AXTab" | "AXCheckBox" | "AXRadioButton" | "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"))
         {
             return None;
         }
-        local_mark(pid, Some(window), node, &under.role, &under.names, Some(at))
+        let local = local_mark(pid, Some(window), node, &under.role, &under.names, Some(at))?;
+        // Selecting an ordinary sidebar row in a native outline (outside a web page) only switches view.
+        let plain = row_item && in_outline && !in_page(node);
+        Some(Assessment::Local { local, opens: None, plain })
     });
-    Assessment::local(local)
+    local.unwrap_or_else(|| Assessment::local(None))
 }
 
 /// The name that made it risky, and only without one the first name there is.

@@ -352,6 +352,20 @@ fn near_name(query: &str, cand: &str) -> bool {
     diffs == 1
 }
 
+/// Strips a stray ASR tail ("?", ".pl", " per") so callers can try an exact match without it.
+pub fn strip_asr_tail(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let without_q = trimmed.trim_end_matches('?').trim_end();
+    let tail = if without_q.len() >= 3 && without_q.as_bytes()[without_q.len() - 3..].eq_ignore_ascii_case(b".pl") {
+        without_q[..without_q.len() - 3].trim_end()
+    } else if without_q.len() >= 4 && without_q.as_bytes()[without_q.len() - 4..].eq_ignore_ascii_case(b" per") {
+        without_q[..without_q.len() - 4].trim_end()
+    } else {
+        without_q
+    };
+    (!tail.is_empty() && tail != trimmed).then_some(tail)
+}
+
 impl View {
     pub fn inside(&self, thing: usize, of: usize) -> bool {
         let mut at = self.things[thing].parent;
@@ -366,8 +380,8 @@ impl View {
 
     /// The one thing of this kind with exactly this name, or — when no exact match exists —
     /// the single safe non-risky control within a small speech typo on words of 5+ characters.
-    fn only(&self, name: &str, fits: impl Fn(&Thing) -> bool) -> Option<usize> {
-        let name = norm(name);
+    fn only(&self, raw_name: &str, fits: impl Fn(&Thing) -> bool) -> Option<usize> {
+        let name = norm(raw_name);
         if name.is_empty() || !self.complete {
             return None;
         }
@@ -377,11 +391,20 @@ impl View {
             let found = *own.next()?;
             (own.next().is_none() && self.things[found].enabled && !self.things[found].secure).then_some(found)
         };
-        let exact: Vec<usize> = (0..self.things.len())
-            .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| norm(n) == name))
-            .collect();
-        if !exact.is_empty() {
-            return one(exact);
+        let exact = |target: &str| -> Vec<usize> {
+            (0..self.things.len())
+                .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| norm(n) == target))
+                .collect()
+        };
+        let found = exact(&name);
+        if !found.is_empty() {
+            return one(found);
+        }
+        if let Some(base) = strip_asr_tail(raw_name).map(norm).filter(|b| !b.is_empty() && b != &name) {
+            let trimmed = exact(&base);
+            if !trimmed.is_empty() {
+                return one(trimmed);
+            }
         }
         let near: Vec<usize> = (0..self.things.len())
             .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| near_name(&name, &norm(n))))
@@ -1261,6 +1284,18 @@ mod tests {
         assert_eq!(at(&[under("AXTextArea", "", false)]), None);
         assert_eq!(at(&[under("AXStaticText", "Przepis na chleb", false), under("AXWebArea", "", false)]), None);
         assert_eq!(at(&[under("AXStaticText", "faktura.pdf", false), under("AXRow", "", false)]), None);
+        assert_eq!(
+            at(&[under("AXStaticText", "Bateria", false), under("AXCell", "Bateria", false), under("AXRow", "Bateria", false), under("AXOutline", "", false)]),
+            None
+        );
+        assert_eq!(
+            at(&[under("AXImage", "", false), under("AXCell", "Bateria", false), under("AXRow", "Bateria", false), under("AXOutline", "", false)]),
+            None
+        );
+        assert_eq!(
+            at(&[under("AXImage", "", false), under("AXCell", "Usuń konto", false), under("AXRow", "Usuń konto", false), under("AXOutline", "", false)]),
+            Some(Kind::Delete)
+        );
         for blind in [&[][..], &[under("AXGroup", "", false)], &[under("AXWindow", "Gra", false)], &[under("AXImage", "", false)]] {
             assert_eq!(at(blind), Some(Kind::Unnamed), "{blind:?}");
         }

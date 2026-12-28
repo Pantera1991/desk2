@@ -177,10 +177,29 @@ const SITES = new Map(Object.entries({
   wikipedia: "pl.wikipedia.org", "mapy google": "maps.google.com", tlumacz: "translate.google.com",
   olx: "olx.pl", onet: "onet.pl", wp: "wp.pl", netflix: "netflix.com", spotify: "open.spotify.com",
 }));
+/** Entries in SITES that are also desktop apps: "Otwórz Spotify" opens the app, "Wejdź na Spotify" opens the site. */
+const APP_SITES = new Set(["spotify", "messenger", "chatgpt", "claude"]);
+/** Known desktop app names and Polish aliases (folded), so a stray ASR ".pl" or " per" tail does not turn them into a URL. */
+const KNOWN_APPS = new Set([
+  "safari", "przegladarka", "przegladarke", "przegladarki", "chrome", "google chrome", "brave", "brave browser",
+  "arc", "firefox", "finder", "pliki mac", "terminal", "konsola", "konsole", "terminala", "iterm", "iterm2",
+  "notatki", "notatek", "notatnik", "notatnika", "notes", "kalkulator", "kalkulatora", "calculator",
+  "kalendarz", "kalendarza", "calendar", "poczta", "poczte", "poczty", "mail", "maila",
+  "wiadomosci", "messages", "ustawienia", "ustawien", "ustawienia systemowe", "ustawien systemowych", "system settings",
+  "spotify", "muzyka", "word", "slack", "discord", "figma", "cursor", "vscode", "vs code", "visual studio code", "code",
+  "xcode", "whatsapp", "telegram", "notion", "linear", "messenger", "chatgpt", "claude",
+]);
 const BROWSE = /^(?:(?:wejdz|przejdz) na|otworz (?:strone|witryne)(?: internetowa)?) (.+)$/du;
 const SEARCH = /^wyszukaj (.+?)(?: w google)?$/du;
 const TWO_STEPS = /^(otworz .+?)(?: i |[,;] *(?:i )?| )(?:a )?((?:wejdz na|przejdz na|otworz strone|wyszukaj) .+)$/du;
 const OTHER_STEP = /(?:^| )(?:otworz|wejdz|przejdz|wyszukaj|kliknij|wpisz|wyslij|usun|opublikuj|zaplac)(?: |$)/u;
+
+/** Strips a stray ASR tail ("?", ".pl", " per") so callers can check an exact match without it. */
+function stripAsrTail(label: string): string | null {
+  const trimmed = label.trim();
+  const next = trimmed.replace(/\?+$/u, "").trim().replace(/(?:\.pl| per)$/iu, "").trim();
+  return next && next !== trimmed ? next : null;
+}
 
 export function webAddress(label: string): string | null {
   if (!/^(?:https:\/\/)?[\p{L}\d-]+(?:\.[\p{L}\d-]+)+(?::\d+)?(?:[/?#][^\s\\]*)?$/iu.test(label)) return null;
@@ -202,8 +221,17 @@ function browse(said: string, browser?: string): QuickIntent | null {
   // Do not execute the first half of a longer instruction.
   if (OTHER_STEP.test(fold(label)) || (!search && SENTENCE.test(fold(label)))) return null;
   const known = SITES.get(fold(label));
-  const url = !search && (known ? `https://${known}/` : webAddress(label));
-  if (url) return { kind: "browse", url, label, ...(browser && { browser }) };
+  let url = !search && (known ? `https://${known}/` : webAddress(label));
+  let shownLabel = label;
+  if (!search && !url) {
+    const bare = stripAsrTail(label);
+    const bareKnown = bare ? SITES.get(fold(bare)) : undefined;
+    if (bare && bareKnown) {
+      url = `https://${bareKnown}/`;
+      shownLabel = bare;
+    }
+  }
+  if (url) return { kind: "browse", url, label: shownLabel, ...(browser && { browser }) };
   if (!search && (browser || /[.@:/\\]/u.test(label))) return null;
   const google = new URL("https://www.google.com/search");
   google.searchParams.set("q", label);
@@ -299,6 +327,21 @@ export function parseQuick(raw: string): QuickCommand | null {
     return app && isName(app) ? run(browse(named(navigation, paired, 2)!, app)) : null;
   }
   if (BROWSE.test(fold(navigation)) || SEARCH.test(fold(navigation))) return run(browse(navigation));
+  // Known website ("Otwórz Allegro", "Otwórz Allegro Per") or a known desktop app with a stray ASR tail ("Otwórz przeglądarkę.pl").
+  const openNav = OPEN.exec(fold(navigation));
+  if (openNav) {
+    const target = named(navigation, openNav, 1)!;
+    const foldedTarget = fold(target);
+    const bare = stripAsrTail(target);
+    const foldedBare = bare ? fold(bare) : "";
+    const siteName = SITES.has(foldedTarget) && !APP_SITES.has(foldedTarget)
+      ? target
+      : bare && SITES.has(foldedBare) && !APP_SITES.has(foldedBare) && !webAddress(target)
+        ? bare
+        : null;
+    if (siteName) return run({ kind: "browse", url: `https://${SITES.get(fold(siteName))}/`, label: siteName });
+    if (bare && KNOWN_APPS.has(foldedBare)) return run({ kind: "open", app: bare });
+  }
   // "Otwórz onet.pl" is also an address, while "Otwórz Spotify" opens the app.
   const address = /^otworz (\S+\.\S+)$/du.exec(fold(navigation));
   if (address) return run(browse(`otwórz stronę ${named(navigation, address, 1)}`));
