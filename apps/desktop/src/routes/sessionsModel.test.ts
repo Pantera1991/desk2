@@ -198,10 +198,10 @@ describe("sessions model", () => {
     waitingRun.roles.naprawia = { ...waitingRun.roles.naprawia, phase: "approval", turn: "approval" };
     const waited = buildSesModel({
       ...input,
-      states: [{ slug: "sklep-codex", state: "idle", event: "Notification", ts: Math.floor(now / 1000) }],
+      states: [{ slug: "sklep-claude", state: "idle", event: "Notification", ts: Math.floor(now / 1000), message: null, sessionId: null }],
       flows: flowSessions([waitingRun]),
     });
-    expect(waited.sessions.find((s) => s.slug === "sklep-codex")?.status).toBe("waiting");
+    expect(waited.sessions.find((s) => s.slug === "sklep-claude")?.status).toBe("waiting");
   });
 
   it("shows a branch once, also when two folders are on it", () => {
