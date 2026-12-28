@@ -1660,16 +1660,8 @@ fn start_session(
     let lock_epoch = lock.begin_unlocked()?;
     let st = app.state::<TranscriptionState>();
     let settings = load_settings(&st.support);
-    if !app.state::<super::model::WhisperModel>().installed()
-        && !app.state::<Model>().installed()
-        && !(app.state::<super::model::TinyAsrModel>().installed()
-            && super::stt::find_stt_helper().is_some())
-    {
-        return Err(tr!(
-            "Najpierw pobierz model mowy (Whisper, Parakeet lub TinyASR)",
-            "Download a speech model (Whisper, Parakeet or TinyASR) first"
-        )
-        .into());
+    if !super::stt::Stt::has_local_model(app) {
+        return Err(super::stt::Stt::readiness_error(app));
     }
 
     let chosen_source = source.unwrap_or(settings.default_source);

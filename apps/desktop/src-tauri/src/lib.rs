@@ -3206,7 +3206,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         remote_audio_codex::notify_call_voice_policy_changed();
     }
     #[cfg(feature = "voice")]
-    if prev.local_stt_engine != normalized.local_stt_engine
+    if (prev.local_stt_engine != normalized.local_stt_engine || prev.language != normalized.language)
         && let Some(stt) = handle.try_state::<voice::stt::Stt>()
     {
         stt.on_setting_changed();
@@ -5365,6 +5365,10 @@ pub fn run() {
             #[cfg(feature = "voice")]
             voice::model::voice_model_cancel,
             #[cfg(feature = "voice")]
+            voice::model::voice_remove_legacy_models,
+            #[cfg(feature = "voice")]
+            voice::stt::voice_retry_last,
+            #[cfg(feature = "voice")]
             voice::voice_start,
             #[cfg(feature = "voice")]
             voice::voice_stop,
@@ -6433,6 +6437,8 @@ mod acl_tests {
             "voice_model_status",
             "voice_model_download",
             "voice_model_cancel",
+            "voice_remove_legacy_models",
+            "voice_retry_last",
             "voice_start",
             "voice_stop",
             "voice_speak",

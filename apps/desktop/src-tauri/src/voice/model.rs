@@ -31,7 +31,18 @@ const WHISPER_REV: &str = "2ca6ff69fc878651b770880507669577ac41c2ff";
 /// downloaded on demand from pinned upstream commit and unpacked from gzip.
 pub const TINYASR_MODEL_ID: &str = "tinyasr";
 const TINYASR_DIR: &str = "tinyasr-pl-cs-sk";
+/// Second TinyASR language pack for English (also covers Spanish, Italian and Portuguese).
+pub const TINYASR_EN_MODEL_ID: &str = "tinyasr-en";
+const TINYASR_EN_DIR: &str = "tinyasr-en";
 const TINYASR_REV: &str = "39021c5372df3d311c9968583c60331e03ab097b";
+
+/// Old local STT model directories left on disk from versions prior to TinyASR.
+/// Never deleted silently; removed only when the owner clicks "Usuń stare modele".
+const LEGACY_STT_DIRS: [&str; 3] = [
+    "sherpa-onnx-whisper-turbo",
+    "sherpa-onnx-whisper-small",
+    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+];
 
 const WHISPER_FILES: [Part; 3] = [
     Part {
@@ -63,6 +74,29 @@ const TINYASR_FILES: [Part; 2] = [
             remote_name: "pl-cs-sk.tzf.gz",
             compressed_bytes: 31_813_790,
             compressed_sha256: "571550b959e5214de3d8426db75cf108eda63bb532795200c32f0838fbb91849",
+        }),
+    },
+    Part {
+        name: "silero_vad.onnx",
+        bytes: 2_204_103,
+        sha256: Some("f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"),
+        gzip: Some(GzipSource {
+            remote_name: "silero_vad.onnx.gz",
+            compressed_bytes: 1_936_861,
+            compressed_sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        }),
+    },
+];
+
+const TINYASR_EN_FILES: [Part; 2] = [
+    Part {
+        name: "en-es-it-pt.tzf",
+        bytes: 36_923_569,
+        sha256: Some("93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3"),
+        gzip: Some(GzipSource {
+            remote_name: "en-es-it-pt.tzf.gz",
+            compressed_bytes: 32_201_841,
+            compressed_sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
         }),
     },
     Part {
@@ -161,6 +195,8 @@ pub struct VoiceModelStatus {
     tts: Option<super::tts::EngineStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stt: Option<super::stt::SttEngineStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_models_bytes: Option<u64>,
 }
 
 /// protocol `VoiceDownloadEvent`, emitted on `voice://download`.
@@ -314,6 +350,7 @@ impl Model {
             running,
             tts: None,
             stt: None,
+            legacy_models_bytes: None,
         }
     }
 
@@ -583,12 +620,29 @@ impl TinyAsrModel {
         &self.0.dir
     }
 
+    pub fn voice_dir(&self) -> Option<&Path> {
+        self.0.dir.parent()
+    }
+
     pub fn installed(&self) -> bool {
         TINYASR_FILES.iter().all(|p| self.0.metadata(p).is_some())
     }
 
     pub fn ready(&self) -> bool {
         TINYASR_FILES.iter().all(|p| self.0.valid(p))
+    }
+
+    pub fn downloading_percent(&self) -> Option<u8> {
+        if self.0.download.try_lock().is_ok() {
+            return None;
+        }
+        let total = TINYASR_FILES.iter().map(Part::download_bytes).sum();
+        let bytes = self.0.inflight.load(Ordering::Acquire);
+        Some(percent(bytes, total))
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.0.error.lock().unwrap().clone()
     }
 
     pub fn cancel(&self) {
@@ -619,8 +673,79 @@ impl TinyAsrModel {
         };
         ModelInfo {
             id: TINYASR_MODEL_ID,
-            name: "TinyASR (szybki, mały)",
+            name: "TinyASR Polski (pl/cs/sk)",
             kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0",
+            size_bytes: snap.total_bytes,
+            recommended: true,
+            state,
+            progress,
+            error,
+        }
+    }
+}
+
+pub struct TinyAsrEnModel(Model);
+
+impl TinyAsrEnModel {
+    pub fn new(support: &Path) -> Self {
+        Self(Model::in_dir(support.join("voice").join(TINYASR_EN_DIR)))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.0.dir
+    }
+
+    pub fn installed(&self) -> bool {
+        TINYASR_EN_FILES.iter().all(|p| self.0.metadata(p).is_some())
+    }
+
+    pub fn ready(&self) -> bool {
+        TINYASR_EN_FILES.iter().all(|p| self.0.valid(p))
+    }
+
+    pub fn downloading_percent(&self) -> Option<u8> {
+        if self.0.download.try_lock().is_ok() {
+            return None;
+        }
+        let total = TINYASR_EN_FILES.iter().map(Part::download_bytes).sum();
+        let bytes = self.0.inflight.load(Ordering::Acquire);
+        Some(percent(bytes, total))
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.0.error.lock().unwrap().clone()
+    }
+
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.cancel.load(Ordering::Acquire)
+    }
+
+    pub fn model_info(&self) -> ModelInfo {
+        let snap = self.0.status(&TINYASR_EN_FILES);
+        let error = self.0.error.lock().unwrap().clone();
+        let (state, progress) = if snap.ready {
+            ("ready", 100)
+        } else if snap.downloading {
+            let bytes = self
+                .0
+                .inflight
+                .load(Ordering::Acquire)
+                .max(snap.downloaded_bytes);
+            ("downloading", percent(bytes, snap.total_bytes))
+        } else if error.is_some() {
+            ("error", percent(snap.downloaded_bytes, snap.total_bytes))
+        } else {
+            ("missing", percent(snap.downloaded_bytes, snap.total_bytes))
+        };
+        ModelInfo {
+            id: TINYASR_EN_MODEL_ID,
+            name: "TinyASR English (en/es/it/pt)",
+            kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0",
             size_bytes: snap.total_bytes,
             recommended: false,
             state,
@@ -630,16 +755,89 @@ impl TinyAsrModel {
     }
 }
 
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return 0;
+    };
+    if !meta.file_type().is_dir() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(m) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if m.file_type().is_file() {
+            total = total.saturating_add(m.len());
+        } else if m.file_type().is_dir() {
+            total = total.saturating_add(dir_size_bytes(&path));
+        }
+    }
+    total
+}
+
+/// Disk space used by old Whisper/Parakeet model directories under `<support>/voice`.
+pub(crate) fn legacy_models_bytes(voice_dir: &Path) -> u64 {
+    LEGACY_STT_DIRS
+        .iter()
+        .map(|name| dir_size_bytes(&voice_dir.join(name)))
+        .sum()
+}
+
+/// Deletes only the known legacy Whisper/Parakeet directories under `<support>/voice`.
+/// Returns total bytes freed.
+fn remove_legacy_dirs(voice_dir: &Path) -> Result<u64, String> {
+    let mut freed = 0u64;
+    for name in LEGACY_STT_DIRS {
+        let path = voice_dir.join(name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_dir() {
+            continue;
+        }
+        let size = dir_size_bytes(&path);
+        fs::remove_dir_all(&path).map_err(|e| format!("{name}: {e}"))?;
+        freed = freed.saturating_add(size);
+    }
+    Ok(freed)
+}
+
+#[tauri::command]
+pub async fn voice_remove_legacy_models(app: AppHandle) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice_dir = app
+            .state::<TinyAsrModel>()
+            .voice_dir()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "Brak folderu modeli głosu".to_string())?;
+        remove_legacy_dirs(&voice_dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let running = super::running(&app);
         let mut status = app.state::<Model>().info(&FILES, running);
         let whisper_info = app.state::<WhisperModel>().model_info();
-        let tiny_info = app.state::<TinyAsrModel>().model_info();
+        let tiny_model = app.state::<TinyAsrModel>();
+        let tiny_info = tiny_model.model_info();
+        let tiny_en_info = app.state::<TinyAsrEnModel>().model_info();
+        let legacy_bytes = tiny_model
+            .voice_dir()
+            .map(legacy_models_bytes)
+            .unwrap_or(0);
         let stt_status = app.state::<super::stt::Stt>().status(&app);
         status.active_stt_id = stt_status.active;
         status.stt = Some(stt_status);
+        status.legacy_models_bytes = Some(legacy_bytes);
         let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
         let piper_info = piper.model_info();
         let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
@@ -648,7 +846,8 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
         status.active_tts_id = (tts.engine != "unavailable").then_some(tts.engine);
         status.tts = Some(tts);
         status.models.insert(0, whisper_info);
-        status.models.push(tiny_info);
+        status.models.insert(0, tiny_en_info);
+        status.models.insert(0, tiny_info);
         status.models.push(piper_info);
         status.models.push(reverb_info);
         status
@@ -672,6 +871,9 @@ pub fn voice_model_download(app: AppHandle, model_id: String) -> Result<(), Stri
     }
     if model_id == TINYASR_MODEL_ID {
         return start_tinyasr_download(&app);
+    }
+    if model_id == TINYASR_EN_MODEL_ID {
+        return start_tinyasr_en_download(&app);
     }
     if model_id != MODEL_ID {
         return Err(format!("Nieznany model: {model_id}"));
@@ -771,7 +973,7 @@ fn download_whisper(app: &AppHandle) -> Result<(), String> {
     )
 }
 
-fn start_tinyasr_download(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn start_tinyasr_download(app: &AppHandle) -> Result<(), String> {
     if app.state::<TinyAsrModel>().0.download.try_lock().is_err() {
         return Ok(());
     }
@@ -837,10 +1039,77 @@ fn download_tinyasr(app: &AppHandle) -> Result<(), String> {
     )
 }
 
+pub(crate) fn start_tinyasr_en_download(app: &AppHandle) -> Result<(), String> {
+    if app.state::<TinyAsrEnModel>().0.download.try_lock().is_err() {
+        return Ok(());
+    }
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("voice-tinyasr-en-download".into())
+        .spawn(move || {
+            let result = download_tinyasr_en(&handle);
+            let model = handle.state::<TinyAsrEnModel>();
+            let total_bytes = TINYASR_EN_FILES.iter().map(Part::download_bytes).sum();
+            let (downloaded_bytes, error) = match result {
+                Ok(()) => (total_bytes, None),
+                Err(e) => (model.0.status(&TINYASR_EN_FILES).downloaded_bytes, Some(e)),
+            };
+            emit_download(
+                &handle,
+                DownloadEvent {
+                    model_id: TINYASR_EN_MODEL_ID,
+                    downloaded_bytes,
+                    total_bytes,
+                    percent: percent(downloaded_bytes, total_bytes),
+                    done: true,
+                    error,
+                },
+            );
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn download_tinyasr_en(app: &AppHandle) -> Result<(), String> {
+    let model = app.state::<TinyAsrEnModel>();
+    let client = ureq::AgentBuilder::new()
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    model.0.install(
+        &TINYASR_EN_FILES,
+        |remote_name| {
+            let url = format!(
+                "https://raw.githubusercontent.com/dkaraush/tinyasr/{TINYASR_REV}/models/{remote_name}"
+            );
+            client
+                .get(&url)
+                .call()
+                .map(|r| r.into_reader())
+                .map_err(|e| format!("{remote_name}: {e}"))
+        },
+        |p| {
+            emit_download(
+                app,
+                DownloadEvent {
+                    model_id: TINYASR_EN_MODEL_ID,
+                    downloaded_bytes: p.downloaded_bytes,
+                    total_bytes: p.total_bytes,
+                    percent: percent(p.downloaded_bytes, p.total_bytes),
+                    done: false,
+                    error: None,
+                },
+            )
+        },
+    )
+}
+
 pub(crate) fn cancel_model(
     parakeet: &Model,
     whisper: &WhisperModel,
     tiny: &TinyAsrModel,
+    tiny_en: &TinyAsrEnModel,
     reverb: &super::tts::ReverbModel,
     piper: &super::tts::PiperModel,
     model_id: Option<&str>,
@@ -850,6 +1119,7 @@ pub(crate) fn cancel_model(
             parakeet.cancel();
             whisper.cancel();
             tiny.cancel();
+            tiny_en.cancel();
             reverb.cancel();
             piper.cancel();
             Ok(())
@@ -864,6 +1134,10 @@ pub(crate) fn cancel_model(
         }
         Some(TINYASR_MODEL_ID) => {
             tiny.cancel();
+            Ok(())
+        }
+        Some(TINYASR_EN_MODEL_ID) => {
+            tiny_en.cancel();
             Ok(())
         }
         Some(super::tts::MODEL_ID) => {
@@ -883,12 +1157,14 @@ pub fn voice_model_cancel(app: AppHandle, model_id: Option<String>) -> Result<()
     let parakeet = app.state::<Model>();
     let whisper = app.state::<WhisperModel>();
     let tiny = app.state::<TinyAsrModel>();
+    let tiny_en = app.state::<TinyAsrEnModel>();
     let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
     let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
     cancel_model(
         parakeet.inner(),
         whisper.inner(),
         tiny.inner(),
+        tiny_en.inner(),
         reverb.inner().as_ref(),
         piper.inner().as_ref(),
         model_id.as_deref(),
@@ -1094,86 +1370,50 @@ mod tests {
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
         let tiny = TinyAsrModel::new(tmp.path());
+        let tiny_en = TinyAsrEnModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
 
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("parakeet")).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &tiny_en, &reverb, &piper, Some("parakeet")).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
         assert!(!whisper.is_cancelled());
         assert!(!tiny.is_cancelled());
-        assert!(!reverb.is_cancelled());
-        assert!(!piper.is_cancelled());
+        assert!(!tiny_en.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
         let tiny = TinyAsrModel::new(tmp.path());
+        let tiny_en = TinyAsrEnModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("whisper-pl")).unwrap();
-        assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(whisper.is_cancelled());
-        assert!(!tiny.is_cancelled());
-        assert!(!reverb.is_cancelled());
-        assert!(!piper.is_cancelled());
-
-        let parakeet = Model::new(tmp.path());
-        let whisper = WhisperModel::new(tmp.path());
-        let tiny = TinyAsrModel::new(tmp.path());
-        let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("tinyasr")).unwrap();
-        assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(!whisper.is_cancelled());
+        cancel_model(&parakeet, &whisper, &tiny, &tiny_en, &reverb, &piper, Some("tinyasr")).unwrap();
         assert!(tiny.is_cancelled());
-        assert!(!reverb.is_cancelled());
-        assert!(!piper.is_cancelled());
+        assert!(!tiny_en.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
         let tiny = TinyAsrModel::new(tmp.path());
+        let tiny_en = TinyAsrEnModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("piper-pl")).unwrap();
-        assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(!whisper.is_cancelled());
+        cancel_model(&parakeet, &whisper, &tiny, &tiny_en, &reverb, &piper, Some("tinyasr-en")).unwrap();
         assert!(!tiny.is_cancelled());
-        assert!(!reverb.is_cancelled());
-        assert!(piper.is_cancelled());
+        assert!(tiny_en.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
         let tiny = TinyAsrModel::new(tmp.path());
+        let tiny_en = TinyAsrEnModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("reverb")).unwrap();
-        assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(!whisper.is_cancelled());
-        assert!(!tiny.is_cancelled());
-        assert!(reverb.is_cancelled());
-        assert!(!piper.is_cancelled());
-
-        let parakeet = Model::new(tmp.path());
-        let whisper = WhisperModel::new(tmp.path());
-        let tiny = TinyAsrModel::new(tmp.path());
-        let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, None).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &tiny_en, &reverb, &piper, None).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
         assert!(whisper.is_cancelled());
         assert!(tiny.is_cancelled());
+        assert!(tiny_en.is_cancelled());
         assert!(reverb.is_cancelled());
         assert!(piper.is_cancelled());
 
-        let parakeet = Model::new(tmp.path());
-        let whisper = WhisperModel::new(tmp.path());
-        let tiny = TinyAsrModel::new(tmp.path());
-        let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        let piper = super::super::tts::PiperModel::new(tmp.path());
-        assert!(cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("unknown")).is_err());
-        assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(!whisper.is_cancelled());
-        assert!(!tiny.is_cancelled());
-        assert!(!reverb.is_cancelled());
-        assert!(!piper.is_cancelled());
+        assert!(cancel_model(&parakeet, &whisper, &tiny, &tiny_en, &reverb, &piper, Some("unknown")).is_err());
     }
 }

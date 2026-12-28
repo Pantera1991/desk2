@@ -1,9 +1,12 @@
 //! One recognizer serves all holds. Keep inference off the realtime callback
 //! and the capture thread. Never queue a backlog of speculative transcripts.
 use super::{
-    MicOwner, Session, capture_error,
+    MicOwner, Session, capture_error, capture_error_retryable,
     diarize::{AudioChannel, Embedding},
-    model::{MODEL_ID, Model, TINYASR_MODEL_ID, TinyAsrModel, WHISPER_PL_MODEL_ID, WhisperModel},
+    model::{
+        MODEL_ID, Model, TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel,
+        WHISPER_PL_MODEL_ID, WhisperModel,
+    },
     transcription_flow::CaptureDrain,
     tts::kill_process_tree,
 };
@@ -30,7 +33,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub const RATE: u32 = 16_000;
 const TINY_TIMEOUT: Duration = Duration::from_secs(2);
-const TINY_MAX_FAILURES: u8 = 3;
 const MAX_HINTS: usize = 64;
 
 const BASE_DESK_HINTS: &[&str] = &[
@@ -105,16 +107,6 @@ enum ActiveSttKind {
     Parakeet,
 }
 
-impl ActiveSttKind {
-    fn model_id(self) -> &'static str {
-        match self {
-            Self::Tiny => TINYASR_MODEL_ID,
-            Self::WhisperTurbo | Self::WhisperSmall => WHISPER_PL_MODEL_ID,
-            Self::Parakeet => MODEL_ID,
-        }
-    }
-}
-
 enum ActiveRecognizer {
     Tiny(TinyRecognizer),
     Whisper(WhisperRecognizer),
@@ -143,17 +135,27 @@ struct HelperReply {
     message: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TinyMode {
+    Partial,
+    Final,
+    Retry,
+}
+
 struct TinyRecognizer {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     replies: mpsc::Receiver<HelperReply>,
     next_id: u64,
+    lang: &'static str,
+    model_dir: PathBuf,
 }
 
 impl TinyRecognizer {
     fn start(
         helper: &Path,
         model_dir: &Path,
+        lang: &'static str,
         hints: &[String],
         timeout: Duration,
     ) -> Result<Self, String> {
@@ -165,7 +167,7 @@ impl TinyRecognizer {
             .arg("--model-dir")
             .arg(model_dir)
             .arg("--lang")
-            .arg("pl")
+            .arg(lang)
             .arg("--threads")
             .arg(threads.to_string())
             .stdin(Stdio::piped())
@@ -217,6 +219,8 @@ impl TinyRecognizer {
             stdin: Some(stdin),
             replies,
             next_id: 0,
+            lang,
+            model_dir: model_dir.to_path_buf(),
         };
         let ready = this
             .replies
@@ -231,6 +235,10 @@ impl TinyRecognizer {
             this.send_hints(hints, timeout)?;
         }
         Ok(this)
+    }
+
+    fn matches(&self, lang: &'static str, model_dir: &Path) -> bool {
+        self.lang == lang && self.model_dir == model_dir
     }
 
     fn send_hints(&mut self, hints: &[String], timeout: Duration) -> Result<(), String> {
@@ -262,7 +270,7 @@ impl TinyRecognizer {
     fn recognize_checked(
         &mut self,
         samples: &[f32],
-        partial: bool,
+        mode: TinyMode,
         timeout: Duration,
     ) -> Result<String, String> {
         if samples.is_empty() {
@@ -270,7 +278,11 @@ impl TinyRecognizer {
         }
         self.next_id += 1;
         let id = self.next_id;
-        let cmd = if partial { "PARTIAL" } else { "UTTERANCE" };
+        let cmd = match mode {
+            TinyMode::Partial => "PARTIAL",
+            TinyMode::Final => "UTTERANCE",
+            TinyMode::Retry => "RETRY",
+        };
         let header = format!("{cmd} {id} {}\n", samples.len());
         let mut payload = Vec::with_capacity(samples.len() * 4);
         for &s in samples {
@@ -321,7 +333,7 @@ impl TinyRecognizer {
 
 impl Recognizer for TinyRecognizer {
     fn transcribe(&mut self, _sample_rate: u32, samples: &[f32]) -> String {
-        self.recognize_checked(samples, false, TINY_TIMEOUT)
+        self.recognize_checked(samples, TinyMode::Final, TINY_TIMEOUT)
             .unwrap_or_default()
     }
 }
@@ -337,33 +349,29 @@ impl Drop for TinyRecognizer {
 
 #[derive(Default)]
 struct TinyRuntimeState {
-    failures: u8,
-    disabled_until_restart: bool,
+    restarts: u8,
     last_reason: Option<&'static str>,
 }
 
 impl TinyRuntimeState {
-    fn record_failure(&mut self) {
-        self.failures = self.failures.saturating_add(1);
-        if self.failures >= TINY_MAX_FAILURES {
-            self.disabled_until_restart = true;
-            self.last_reason = Some("fallback_after_errors");
-        } else {
-            self.last_reason = Some("fallback_error");
-        }
+    fn record_restart(&mut self) {
+        self.restarts = self.restarts.saturating_add(1);
+        self.last_reason = Some("restarted");
     }
 
-    fn record_empty_fallback(&mut self) {
-        if !self.disabled_until_restart {
-            self.last_reason = Some("fallback_empty");
-        }
+    fn record_unheard(&mut self) {
+        self.last_reason = Some("unheard");
     }
 
     fn record_success(&mut self) {
-        if !self.disabled_until_restart {
-            self.last_reason = None;
-        }
+        self.last_reason = None;
     }
+}
+
+#[derive(Clone)]
+struct SavedRecording {
+    session: Session,
+    samples: Vec<f32>,
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -460,10 +468,37 @@ pub(crate) fn find_stt_helper() -> Option<PathBuf> {
     )
 }
 
-fn tiny_enabled_in_layout() -> bool {
+fn preferred_ui_lang() -> &'static str {
     let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
     let layout = crate::layout::load(&layout_path);
-    layout.local_stt_engine.trim().eq_ignore_ascii_case(TINYASR_MODEL_ID)
+    if layout.language.trim().eq_ignore_ascii_case("en") {
+        "en"
+    } else {
+        "pl"
+    }
+}
+
+fn active_tiny_target(app: &AppHandle) -> Option<(&'static str, PathBuf, &'static str)> {
+    let want_en = preferred_ui_lang() == "en";
+    let pl = app.try_state::<TinyAsrModel>();
+    let en = app.try_state::<TinyAsrEnModel>();
+    if want_en
+        && let Some(model) = &en
+        && model.installed()
+    {
+        return Some(("en", model.dir().to_path_buf(), TINYASR_EN_MODEL_ID));
+    }
+    if let Some(model) = &pl
+        && model.installed()
+    {
+        return Some(("pl", model.dir().to_path_buf(), TINYASR_MODEL_ID));
+    }
+    if let Some(model) = &en
+        && model.installed()
+    {
+        return Some(("en", model.dir().to_path_buf(), TINYASR_EN_MODEL_ID));
+    }
+    None
 }
 
 fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String> {
@@ -519,40 +554,83 @@ fn has_speech_energy(samples: &[f32]) -> bool {
     samples.iter().any(|&s| s.is_finite() && s.abs() > 0.002)
 }
 
-/// Coordinates TinyASR recognition with automatic fallback to Whisper/Parakeet on
-/// helper failure, timeout, or empty result despite speech, and disables TinyASR
-/// until restart after 3 helper failures. Never holds the mutex during inference.
-fn recognize_with_fallback<E>(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TinyStep {
+    Run(TinyMode),
+    Restart,
+}
+
+/// Runs TinyASR on the same recording with zero silent drops:
+/// 1. If the helper crashes or times out (> 2 s), restarts it once and retries the same audio.
+/// 2. If the first pass returns empty despite speech, runs a second `RETRY` pass (padded +
+///    normalized + boosted Desk hints) on the same audio (restarting once if the helper dies).
+/// 3. Never invents or guesses text when speech is still unheard.
+fn recognize_tiny_resilient(
     runtime: &Mutex<TinyRuntimeState>,
-    try_tiny: impl FnOnce() -> Result<String, E>,
-    try_fallback: impl FnOnce() -> Result<String, String>,
-    allow_empty_fallback: bool,
+    initial_mode: TinyMode,
+    allow_empty_retry: bool,
+    mut exec: impl FnMut(TinyStep) -> Result<String, String>,
 ) -> Result<String, String> {
-    let disabled = runtime.lock().unwrap().disabled_until_restart;
-    if !disabled {
-        match try_tiny() {
-            Ok(raw) => {
-                let text = raw.trim();
-                if !silence(text) {
-                    runtime.lock().unwrap().record_success();
-                    return Ok(text.to_string());
-                }
-                if !allow_empty_fallback {
-                    return Ok(String::new());
-                }
-                runtime.lock().unwrap().record_empty_fallback();
-            }
+    let mut attempt = |mode: TinyMode| -> Result<String, String> {
+        match exec(TinyStep::Run(mode)) {
+            Ok(raw) => Ok(raw),
             Err(_) => {
-                runtime.lock().unwrap().record_failure();
+                runtime.lock().unwrap().record_restart();
+                let _ = exec(TinyStep::Restart)?;
+                exec(TinyStep::Run(mode))
             }
         }
+    };
+
+    let first = attempt(initial_mode)?;
+    let trimmed = first.trim();
+    if !trimmed.is_empty() && !silence(trimmed) {
+        runtime.lock().unwrap().record_success();
+        return Ok(trimmed.to_string());
     }
-    let raw = try_fallback()?;
-    let text = raw.trim();
-    Ok(if silence(text) {
-        String::new()
-    } else {
-        text.to_string()
+    if !allow_empty_retry || initial_mode == TinyMode::Retry {
+        if allow_empty_retry {
+            runtime.lock().unwrap().record_unheard();
+        }
+        return Ok(String::new());
+    }
+
+    let second = attempt(TinyMode::Retry)?;
+    let trimmed2 = second.trim();
+    if !trimmed2.is_empty() && !silence(trimmed2) {
+        runtime.lock().unwrap().record_success();
+        return Ok(trimmed2.to_string());
+    }
+    runtime.lock().unwrap().record_unheard();
+    Ok(String::new())
+}
+
+fn run_tiny_audio(
+    app: &AppHandle,
+    tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+    runtime: &Arc<Mutex<TinyRuntimeState>>,
+    samples: &[f32],
+    initial_mode: TinyMode,
+    allow_empty_retry: bool,
+) -> Result<String, String> {
+    recognize_tiny_resilient(runtime, initial_mode, allow_empty_retry, |step| match step {
+        TinyStep::Restart => {
+            *tiny = None;
+            ensure_tiny_recognizer(app, tiny).map(|_| String::new())
+        }
+        TinyStep::Run(mode) => {
+            let (_, engine) = ensure_tiny_recognizer(app, tiny)?;
+            let res = match engine {
+                ActiveRecognizer::Tiny(helper) => {
+                    helper.recognize_checked(samples, mode, TINY_TIMEOUT)
+                }
+                _ => Err("Nieprawidłowy silnik TinyASR".into()),
+            };
+            if res.is_err() {
+                *tiny = None;
+            }
+            res
+        }
     })
 }
 
@@ -589,6 +667,7 @@ impl DictJob {
         tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
         legacy: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
         runtime: &Arc<Mutex<TinyRuntimeState>>,
+        last_recording: &Arc<Mutex<Option<SavedRecording>>>,
         pause: &mut Pause,
     ) {
         if self.stale() {
@@ -607,51 +686,27 @@ impl DictJob {
             Some(text) => text,
             None => {
                 let watched = self.session.owner.is_some_and(MicOwner::shows_words);
-                let use_tiny = should_try_tiny(&self.app, runtime);
+                let speech = !self.samples.is_empty() && has_speech_energy(&self.samples);
+                let use_tiny = tiny_ready_to_run(&self.app);
                 let recognized = if use_tiny {
-                    let allow_empty_fallback = !self.partial && has_speech_energy(&self.samples);
-                    let result = recognize_with_fallback(
-                        runtime,
-                        || {
-                            let (kind, engine) = ensure_tiny_recognizer(&self.app, tiny)?;
-                            debug_assert_eq!(*kind, ActiveSttKind::Tiny);
-                            let res = match engine {
-                                ActiveRecognizer::Tiny(helper) => {
-                                    helper.recognize_checked(&self.samples, self.partial, TINY_TIMEOUT)
-                                }
-                                _ => Err("Nieprawidłowy silnik TinyASR".into()),
-                            };
-                            if res.is_err() {
-                                *tiny = None;
-                            }
-                            res
-                        },
-                        || {
-                            if self.partial && self.spoken.is_none() {
-                                // Mid-utterance partials do not block on slow Whisper after a helper hiccup.
-                                return Ok(String::new());
-                            }
-                            ensure_legacy_recognizer(&self.app, legacy)?;
-                            let Some((kind, engine)) = legacy else {
-                                return Ok(String::new());
-                            };
-                            if self.stale() {
-                                return Ok(String::new());
-                            }
-                            if self.partial
-                                && (*kind == ActiveSttKind::WhisperSmall
-                                    || (*kind == ActiveSttKind::WhisperTurbo && !watched))
-                            {
-                                return Ok(String::new());
-                            }
-                            Ok(Recognizer::transcribe(engine, RATE, &self.samples))
-                        },
-                        allow_empty_fallback,
-                    );
-                    match result {
+                    let mode = if self.partial {
+                        TinyMode::Partial
+                    } else {
+                        TinyMode::Final
+                    };
+                    let allow_retry = !self.partial && speech;
+                    match run_tiny_audio(&self.app, tiny, runtime, &self.samples, mode, allow_retry) {
                         Ok(t) => t,
                         Err(e) => {
-                            capture_error(&self.app, &self.session, e);
+                            if !self.partial && speech {
+                                *last_recording.lock().unwrap() = Some(SavedRecording {
+                                    session: self.session.clone(),
+                                    samples: self.samples.clone(),
+                                });
+                                capture_error_retryable(&self.app, &self.session, e, true);
+                            } else {
+                                capture_error(&self.app, &self.session, e);
+                            }
                             return;
                         }
                     }
@@ -663,8 +718,6 @@ impl DictJob {
                     if self.stale() {
                         return;
                     }
-                    // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
-                    // WhisperTurbo when nobody watches the words appear.
                     if self.partial
                         && (*kind == ActiveSttKind::WhisperSmall
                             || (*kind == ActiveSttKind::WhisperTurbo && !watched))
@@ -682,8 +735,23 @@ impl DictJob {
                 if self.stale() {
                     return;
                 }
+                if !self.partial && !recognized.is_empty() {
+                    *last_recording.lock().unwrap() = None;
+                }
+                if !self.partial && recognized.is_empty() && speech && use_tiny {
+                    *last_recording.lock().unwrap() = Some(SavedRecording {
+                        session: self.session.clone(),
+                        samples: self.samples.clone(),
+                    });
+                    capture_error_retryable(
+                        &self.app,
+                        &self.session,
+                        tr!("Nie dosłyszałem", "Couldn't hear that").into(),
+                        true,
+                    );
+                }
                 // Kept also when the key was let go meanwhile: the last sentence comes next.
-                // Never cache an empty TinyASR pause so the final pass can still fall back.
+                // Never cache an empty TinyASR pause so the final pass can still run RETRY.
                 if let (true, Some(spoken)) = (self.partial, self.spoken)
                     && (!use_tiny || !recognized.is_empty())
                 {
@@ -728,8 +796,13 @@ pub(super) struct TranscriptJob {
 enum Job {
     /// The model is read into memory while the person begins to speak.
     Warm(AppHandle),
-    /// User changed the local STT engine preference in Settings.
+    /// User changed UI language or speech model settings.
     Reload,
+    /// Re-run the last unheard recording through TinyASR without losing audio.
+    RetryLast {
+        app: AppHandle,
+        recording: SavedRecording,
+    },
     Dictation(DictJob),
     Transcript(TranscriptJob),
     /// Synchronous one-shot recognition for live remote phone audio streams.
@@ -745,6 +818,7 @@ pub struct Stt {
     partial_pending: Arc<AtomicBool>,
     transcript_partial_pending: Arc<AtomicBool>,
     runtime: Arc<Mutex<TinyRuntimeState>>,
+    last_recording: Arc<Mutex<Option<SavedRecording>>>,
 }
 
 impl Stt {
@@ -753,9 +827,11 @@ impl Stt {
         let pending = Arc::new(AtomicBool::new(false));
         let tr_pending = Arc::new(AtomicBool::new(false));
         let runtime = Arc::new(Mutex::new(TinyRuntimeState::default()));
+        let last_recording = Arc::new(Mutex::new(None));
         let partial_pending = pending.clone();
         let transcript_partial_pending = tr_pending.clone();
         let worker_runtime = runtime.clone();
+        let worker_last = last_recording.clone();
         thread::Builder::new()
             .name("voice-stt".into())
             .spawn(move || {
@@ -766,7 +842,7 @@ impl Stt {
                     match job {
                         // What goes wrong is told with the first sentence.
                         Job::Warm(app) => {
-                            if should_try_tiny(&app, &worker_runtime) {
+                            if tiny_ready_to_run(&app) {
                                 drop(ensure_tiny_recognizer(&app, &mut tiny));
                             } else {
                                 tiny = None;
@@ -774,28 +850,100 @@ impl Stt {
                             }
                         }
                         Job::Reload => {
-                            if !tiny_enabled_in_layout() {
-                                tiny = None;
+                            // Restart on next job so a language switch (PL <-> EN) takes effect cleanly.
+                            tiny = None;
+                        }
+                        Job::RetryLast { app, recording } => {
+                            if app.state::<crate::lock::Lock>().is_locked() {
+                                continue;
+                            }
+                            let res = run_tiny_audio(
+                                &app,
+                                &mut tiny,
+                                &worker_runtime,
+                                &recording.samples,
+                                TinyMode::Retry,
+                                true,
+                            );
+                            match res {
+                                Ok(text) if !text.is_empty() => {
+                                    *worker_last.lock().unwrap() = None;
+                                    let ms = recording.samples.len() as u64 * 1000 / RATE as u64;
+                                    publish(
+                                        &app,
+                                        &text,
+                                        false,
+                                        ms,
+                                        Some(recording.session.id),
+                                        recording.session.owner,
+                                        recording.session.hold_id,
+                                    );
+                                }
+                                Ok(_) => {
+                                    *worker_last.lock().unwrap() = Some(recording.clone());
+                                    capture_error_retryable(
+                                        &app,
+                                        &recording.session,
+                                        tr!("Nie dosłyszałem", "Couldn't hear that").into(),
+                                        true,
+                                    );
+                                }
+                                Err(e) => {
+                                    *worker_last.lock().unwrap() = Some(recording.clone());
+                                    capture_error_retryable(&app, &recording.session, e, true);
+                                }
                             }
                         }
                         Job::Dictation(job) => {
-                            if !tiny_enabled_in_layout() {
-                                tiny = None;
-                            }
-                            job.recognize(&mut tiny, &mut legacy, &worker_runtime, &mut pause);
+                            job.recognize(
+                                &mut tiny,
+                                &mut legacy,
+                                &worker_runtime,
+                                &worker_last,
+                                &mut pause,
+                            );
                             if job.partial && job.spoken.is_none() {
                                 pending.store(false, Ordering::Release);
                             }
                         }
                         Job::Transcript(job) => {
-                            // Long meeting transcriptions stay on the legacy engine (Whisper/Parakeet)
-                            // whenever one is installed; TinyASR is only used if no legacy model exists.
+                            // Long transcriptions are sliced on silence by `Vad` in transcription.rs
+                            // with timestamps and speaker embeddings preserved; each slice runs on TinyASR.
                             let mut recognized = None;
                             let locked = job.app.state::<crate::lock::Lock>().is_locked();
                             if !locked
                                 && !super::transcription::is_cancelled(&job.app, &job.session_id)
                             {
-                                if has_legacy_model(&job.app) {
+                                if tiny_ready_to_run(&job.app) {
+                                    let mode = if job.partial {
+                                        TinyMode::Partial
+                                    } else {
+                                        TinyMode::Final
+                                    };
+                                    let allow_retry =
+                                        !job.partial && has_speech_energy(&job.samples);
+                                    match run_tiny_audio(
+                                        &job.app,
+                                        &mut tiny,
+                                        &worker_runtime,
+                                        &job.samples,
+                                        mode,
+                                        allow_retry,
+                                    ) {
+                                        Ok(text)
+                                            if !text.is_empty()
+                                                && !job.app.state::<crate::lock::Lock>().is_locked()
+                                                && !super::transcription::is_cancelled(
+                                                    &job.app,
+                                                    &job.session_id,
+                                                ) =>
+                                        {
+                                            recognized = Some(text);
+                                        }
+                                        Ok(_) => {}
+                                        Err(e) => super::transcription::report_error(&job.app, &e),
+                                    }
+                                } else {
                                     if let Err(e) = ensure_legacy_recognizer(&job.app, &mut legacy) {
                                         super::transcription::report_error(&job.app, &e);
                                     }
@@ -811,25 +959,6 @@ impl Stt {
                                         if !silence(text) {
                                             recognized = Some(text.to_string());
                                         }
-                                    }
-                                } else {
-                                    match ensure_tiny_recognizer(&job.app, &mut tiny) {
-                                        Ok((_, engine))
-                                            if !job.app.state::<crate::lock::Lock>().is_locked()
-                                                && !super::transcription::is_cancelled(
-                                                    &job.app,
-                                                    &job.session_id,
-                                                ) =>
-                                        {
-                                            let raw =
-                                                Recognizer::transcribe(engine, RATE, &job.samples);
-                                            let text = raw.trim();
-                                            if !silence(text) {
-                                                recognized = Some(text.to_string());
-                                            }
-                                        }
-                                        Ok(_) => {}
-                                        Err(e) => super::transcription::report_error(&job.app, &e),
                                     }
                                 }
                             }
@@ -859,35 +988,15 @@ impl Stt {
                                 // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
                                 let audio =
                                     super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
-                                if !tiny_enabled_in_layout() {
-                                    tiny = None;
-                                }
-                                if should_try_tiny(&app, &worker_runtime) {
-                                    let allow_empty_fallback = has_speech_energy(&samples);
-                                    recognize_with_fallback(
+                                if tiny_ready_to_run(&app) {
+                                    let allow_retry = has_speech_energy(&samples);
+                                    run_tiny_audio(
+                                        &app,
+                                        &mut tiny,
                                         &worker_runtime,
-                                        || {
-                                            let (_, engine) =
-                                                ensure_tiny_recognizer(&app, &mut tiny)?;
-                                            let res = match engine {
-                                                ActiveRecognizer::Tiny(helper) => helper
-                                                    .recognize_checked(&audio, false, TINY_TIMEOUT),
-                                                _ => Err("Nieprawidłowy silnik TinyASR".into()),
-                                            };
-                                            if res.is_err() {
-                                                tiny = None;
-                                            }
-                                            res
-                                        },
-                                        || {
-                                            ensure_legacy_recognizer(&app, &mut legacy)?;
-                                            if let Some((_, engine)) = &mut legacy {
-                                                Ok(Recognizer::transcribe(engine, RATE, &audio))
-                                            } else {
-                                                Err("Brak modelu rozpoznawania mowy".into())
-                                            }
-                                        },
-                                        allow_empty_fallback,
+                                        &audio,
+                                        TinyMode::Final,
+                                        allow_retry,
                                     )
                                 } else if let Err(e) = ensure_legacy_recognizer(&app, &mut legacy) {
                                     Err(e)
@@ -900,7 +1009,7 @@ impl Stt {
                                         text.to_string()
                                     })
                                 } else {
-                                    Err("Brak modelu rozpoznawania mowy".into())
+                                    Err(Self::readiness_error(&app))
                                 }
                             };
                             let _ = reply.send(res);
@@ -914,6 +1023,7 @@ impl Stt {
             partial_pending,
             transcript_partial_pending,
             runtime,
+            last_recording,
         }
     }
 
@@ -922,54 +1032,114 @@ impl Stt {
         let _ = self.queue.try_send(Job::Warm(app.clone()));
     }
 
-    /// Releases the TinyASR helper process promptly when the user turns it off in Settings.
+    /// Restarts the helper on next utterance (for example after changing UI language).
     pub(crate) fn on_setting_changed(&self) {
         let _ = self.queue.try_send(Job::Reload);
     }
 
-    /// Reports the configured local STT choice and which engine is actually working right now.
-    pub(crate) fn status(&self, app: &AppHandle) -> SttEngineStatus {
-        let configured_tiny = tiny_enabled_in_layout();
-        let helper_available = find_stt_helper().is_some();
-        let tiny_ready = app
+    pub(crate) fn clear_last_recording(&self) {
+        *self.last_recording.lock().unwrap() = None;
+    }
+
+    pub(crate) fn retry_last(&self, app: &AppHandle) -> Result<(), String> {
+        app.state::<crate::lock::Lock>().require_unlocked()?;
+        let recording = self
+            .last_recording
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| tr!("Brak nagrania do ponowienia", "No recording to retry").to_string())?;
+        self.queue
+            .try_send(Job::RetryLast {
+                app: app.clone(),
+                recording,
+            })
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "Kolejka rozpoznawania mowy jest pełna".to_string(),
+                mpsc::TrySendError::Disconnected(_) => {
+                    "Rozpoznawanie mowy zakończyło pracę".to_string()
+                }
+            })
+    }
+
+    /// Plain-language reason why local speech recognition cannot start yet.
+    pub(crate) fn readiness_error(app: &AppHandle) -> String {
+        if find_stt_helper().is_none() {
+            return tr!(
+                "Brak programu pomocniczego desk-stt-helper w tej paczce Deska.",
+                "The desk-stt-helper binary is missing from this Desk build."
+            )
+            .into();
+        }
+        if let Some(pct) = app
             .try_state::<TinyAsrModel>()
-            .is_some_and(|m| m.ready());
-        let legacy_id = preferred_legacy_kind(app).map(ActiveSttKind::model_id);
+            .and_then(|m| m.downloading_percent())
+            .or_else(|| {
+                app.try_state::<TinyAsrEnModel>()
+                    .and_then(|m| m.downloading_percent())
+            })
+        {
+            return tr!(
+                "Pobieram nowy model mowy TinyASR (34 MB, {pct}%)… Za chwilę dyktowanie będzie gotowe.",
+                "Downloading the new TinyASR speech model (34 MB, {pct}%)… Dictation will be ready shortly."
+            )
+            .replace("{pct}", &pct.to_string());
+        }
+        if app
+            .try_state::<TinyAsrModel>()
+            .and_then(|m| m.last_error())
+            .is_some()
+        {
+            return tr!(
+                "Brak internetu — nie można jeszcze pobrać nowego modelu mowy TinyASR (34 MB). Połącz się z siecią, aby włączyć lokalne dyktowanie.",
+                "No internet connection — cannot download the new TinyASR speech model (34 MB) yet. Connect to the internet to enable local dictation."
+            )
+            .into();
+        }
+        tr!(
+            "Najpierw pobierz model mowy TinyASR (34 MB) w ustawieniach Głosu.",
+            "Download the TinyASR speech model (34 MB) in Voice settings first."
+        )
+        .into()
+    }
+
+    /// Reports which local TinyASR model is active and ready.
+    pub(crate) fn status(&self, app: &AppHandle) -> SttEngineStatus {
+        let helper_available = find_stt_helper().is_some();
+        let target = active_tiny_target(app);
+        let downloading = app
+            .try_state::<TinyAsrModel>()
+            .and_then(|m| m.downloading_percent())
+            .is_some();
+        let download_failed = app
+            .try_state::<TinyAsrModel>()
+            .and_then(|m| m.last_error())
+            .is_some();
         let rt = self.runtime.lock().unwrap();
-        let (active, reason) = if configured_tiny {
-            if rt.disabled_until_restart {
-                (legacy_id, Some("fallback_after_errors"))
-            } else if !helper_available {
-                (legacy_id, Some("helper_missing"))
-            } else if !tiny_ready {
-                (legacy_id, Some("model_missing"))
-            } else {
-                (Some(TINYASR_MODEL_ID), rt.last_reason)
-            }
+        let (active, reason) = if !helper_available {
+            (None, Some("helper_missing"))
+        } else if let Some((_, _, model_id)) = target {
+            (Some(model_id), rt.last_reason)
+        } else if downloading {
+            (None, Some("downloading"))
+        } else if download_failed {
+            (None, Some("offline"))
         } else {
-            (legacy_id, None)
+            (None, Some("model_missing"))
         };
         SttEngineStatus {
-            configured: if configured_tiny {
-                TINYASR_MODEL_ID
-            } else {
-                "auto"
-            },
+            configured: TINYASR_MODEL_ID,
             active,
             helper_available,
-            disabled: rt.disabled_until_restart,
-            failures: rt.failures,
+            disabled: false,
+            failures: rt.restarts,
             reason,
         }
     }
 
-    /// True when at least one local offline STT model (Whisper Turbo, legacy Whisper, Parakeet, or usable TinyASR) is installed.
+    /// True when TinyASR (PL or EN) + helper (or a legacy model before removal) is installed.
     pub(crate) fn has_local_model(app: &AppHandle) -> bool {
-        has_legacy_model(app)
-            || (app
-                .try_state::<TinyAsrModel>()
-                .is_some_and(|m| m.installed())
-                && find_stt_helper().is_some())
+        tiny_ready_to_run(app) || has_legacy_model(app)
     }
 
     /// Runs local STT on 16 kHz mono `f32` PCM on the shared recognizer thread (reusing warm weights).
@@ -1070,38 +1240,37 @@ fn preferred_legacy_kind(app: &AppHandle) -> Option<ActiveSttKind> {
     None
 }
 
-fn should_try_tiny(app: &AppHandle, runtime: &Arc<Mutex<TinyRuntimeState>>) -> bool {
-    if !tiny_enabled_in_layout() {
-        return false;
-    }
-    if runtime.lock().unwrap().disabled_until_restart {
-        return false;
-    }
-    app.state::<TinyAsrModel>().installed() && find_stt_helper().is_some()
+#[tauri::command]
+pub fn voice_retry_last(app: AppHandle) -> Result<(), String> {
+    app.state::<Stt>().retry_last(&app)
+}
+
+fn tiny_ready_to_run(app: &AppHandle) -> bool {
+    active_tiny_target(app).is_some() && find_stt_helper().is_some()
 }
 
 fn ensure_tiny_recognizer<'a>(
     app: &AppHandle,
     current: &'a mut Option<(ActiveSttKind, ActiveRecognizer)>,
 ) -> Result<&'a mut (ActiveSttKind, ActiveRecognizer), String> {
-    if current.is_none() {
-        let tiny = app.state::<TinyAsrModel>();
-        if !tiny.ready() {
-            return Err(tr!(
-                "Pobierz model TinyASR (szybki, mały)",
-                "Download TinyASR (fast, small) first"
-            )
-            .into());
+    let (lang, model_dir, _) =
+        active_tiny_target(app).ok_or_else(|| Stt::readiness_error(app))?;
+    let matches_current = matches!(
+        current.as_ref(),
+        Some((_, ActiveRecognizer::Tiny(helper))) if helper.matches(lang, &model_dir)
+    );
+    if !matches_current {
+        let ready = if lang == "en" {
+            app.try_state::<TinyAsrEnModel>().is_some_and(|m| m.ready())
+        } else {
+            app.try_state::<TinyAsrModel>().is_some_and(|m| m.ready())
+        };
+        if !ready {
+            return Err(Stt::readiness_error(app));
         }
-        let helper = find_stt_helper().ok_or_else(|| {
-            tr!(
-                "Brak programu pomocniczego desk-stt-helper w tej paczce Deska.",
-                "The desk-stt-helper binary is not bundled in this Desk build."
-            )
-            .to_string()
-        })?;
+        let helper = find_stt_helper().ok_or_else(|| Stt::readiness_error(app))?;
         let hints = collect_desk_hints();
-        let engine = TinyRecognizer::start(&helper, tiny.dir(), &hints, TINY_TIMEOUT)?;
+        let engine = TinyRecognizer::start(&helper, &model_dir, lang, &hints, TINY_TIMEOUT)?;
         *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
     }
     Ok(current.as_mut().unwrap())
@@ -1657,75 +1826,53 @@ mod tests {
     }
 
     #[test]
-    fn tinyasr_fallback_preserves_recording_and_disables_after_three_failures() {
+    fn tinyasr_restarts_on_crash_retries_on_empty_and_never_guesses() {
         let rt = Mutex::new(TinyRuntimeState::default());
-        let mut tiny_calls = 0usize;
-        let mut fallback_calls = 0usize;
 
-        // 1. Empty output despite speech falls back without counting as a helper crash.
-        let text = recognize_with_fallback(
-            &rt,
-            || -> Result<String, &str> {
-                tiny_calls += 1;
+        // 1. Helper crashes on first try -> restarted once and succeeds on the exact same audio.
+        let mut attempts = 0usize;
+        let mut restarts = 0usize;
+        let text = recognize_tiny_resilient(&rt, TinyMode::Final, true, |step| match step {
+            TinyStep::Restart => {
+                restarts += 1;
                 Ok(String::new())
-            },
-            || {
-                fallback_calls += 1;
-                Ok("Napraw branch w worktree".into())
-            },
-            true,
-        )
+            }
+            TinyStep::Run(_) => {
+                attempts += 1;
+                if attempts == 1 {
+                    Err("helper exited".into())
+                } else {
+                    Ok("Zrób commit na tym branchu".into())
+                }
+            }
+        })
         .unwrap();
-        assert_eq!(text, "Napraw branch w worktree");
-        {
-            let guard = rt.lock().unwrap();
-            assert_eq!(guard.failures, 0);
-            assert!(!guard.disabled_until_restart);
-            assert_eq!(guard.last_reason, Some("fallback_empty"));
-        }
+        assert_eq!(text, "Zrób commit na tym branchu");
+        assert_eq!(attempts, 2);
+        assert_eq!(restarts, 1);
 
-        // 2. Three helper failures preserve every recording via fallback, then disable TinyASR.
-        for expected in 1..=TINY_MAX_FAILURES {
-            let text = recognize_with_fallback(
-                &rt,
-                || -> Result<String, &str> {
-                    tiny_calls += 1;
-                    Err("timeout")
-                },
-                || {
-                    fallback_calls += 1;
-                    Ok(format!("nagranie {expected}"))
-                },
-                true,
-            )
+        // 2. Empty first pass -> second RETRY pass rescues the recording.
+        let mut modes = Vec::new();
+        let text = recognize_tiny_resilient(&rt, TinyMode::Final, true, |step| match step {
+            TinyStep::Restart => Ok(String::new()),
+            TinyStep::Run(mode) => {
+                modes.push(mode);
+                if mode == TinyMode::Final {
+                    Ok(String::new())
+                } else {
+                    Ok("worktree".into())
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(text, "worktree");
+        assert_eq!(modes, vec![TinyMode::Final, TinyMode::Retry]);
+
+        // 3. Still empty after RETRY -> returns empty (never inserts guessed text) and marks unheard.
+        let text = recognize_tiny_resilient(&rt, TinyMode::Final, true, |_| Ok(String::new()))
             .unwrap();
-            assert_eq!(text, format!("nagranie {expected}"));
-            assert_eq!(rt.lock().unwrap().failures, expected);
-        }
-        {
-            let guard = rt.lock().unwrap();
-            assert!(guard.disabled_until_restart);
-            assert_eq!(guard.last_reason, Some("fallback_after_errors"));
-        }
-
-        // 3. After 3 failures, TinyASR is bypassed directly until restart.
-        let calls_before = tiny_calls;
-        let text = recognize_with_fallback(
-            &rt,
-            || -> Result<String, &str> {
-                tiny_calls += 1;
-                Ok("should not run".into())
-            },
-            || {
-                fallback_calls += 1;
-                Ok("nagranie 4".into())
-            },
-            true,
-        )
-        .unwrap();
-        assert_eq!(text, "nagranie 4");
-        assert_eq!(tiny_calls, calls_before);
-        assert_eq!(fallback_calls, 5);
+        assert!(text.is_empty());
+        assert_eq!(rt.lock().unwrap().last_reason, Some("unheard"));
     }
 
     /// What the local models hear of short commands read by synthesizers.

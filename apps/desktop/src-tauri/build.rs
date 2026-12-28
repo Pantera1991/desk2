@@ -41,6 +41,8 @@ const COMMANDS: &[&str] = &[
     "voice_model_status",
     "voice_model_download",
     "voice_model_cancel",
+    "voice_remove_legacy_models",
+    "voice_retry_last",
     "voice_start",
     "voice_stop",
     "voice_speak",

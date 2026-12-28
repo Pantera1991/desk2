@@ -42,6 +42,8 @@
     "allow-voice-model-status",
     "allow-voice-model-download",
     "allow-voice-model-cancel",
+    "allow-voice-remove-legacy-models",
+    "allow-voice-retry-last",
     "allow-voice-start",
     "allow-voice-stop",
     "allow-voice-speak",
