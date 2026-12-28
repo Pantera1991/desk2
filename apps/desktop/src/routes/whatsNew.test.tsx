@@ -29,7 +29,8 @@ const show = async () => {
   setPrefs({ lang: "pl" });
   const { WhatsNewView } = await import("./whatsNew");
   await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><WhatsNewView /></QueryClientProvider>));
-  await flush();
+  // The texts come by dynamic imports, which a busy computer brings later than in one tick.
+  await vi.waitFor(async () => { await flush(); expect(host.querySelector(".wn-panel")).not.toBeNull(); }, 5000);
   await flush();
 };
 const text = () => host.querySelector(".wn-panel")!.textContent;

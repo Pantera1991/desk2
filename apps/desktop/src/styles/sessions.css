@@ -358,8 +358,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-tools .vsep{display:none}
 }
 @container deskSessions (max-width:810px){
-  .se .se-changes-word{display:none}
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
+  .se .se-changes-word{display:none}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
   .se .se-open-tree,.se :is(.se-bar,.rj) .se-open-tree[data-hidden="true"]{display:flex}
