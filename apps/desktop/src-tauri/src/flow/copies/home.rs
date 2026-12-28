@@ -171,6 +171,8 @@ mod tests {
         git(&top, &["config", "user.name", "Desk Test"]).unwrap();
         git(&top, &["config", "user.email", "desk@example.test"]).unwrap();
         git(&top, &["config", "commit.gpgsign", "false"]).unwrap();
+        // Git for Windows would write the file back with other ends of lines.
+        git(&top, &["config", "core.autocrlf", "false"]).unwrap();
         std::fs::write(top.join("file"), "first\n").unwrap();
         git(&top, &["add", "file"]).unwrap();
         git(&top, &["commit", "-m", "start"]).unwrap();
