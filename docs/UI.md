@@ -1,6 +1,6 @@
 # Wygląd i ruch Deska
 
-> Zaakceptowane przez właściciela 28.12.2026 (makieta „Desk: wygodniej i spokojniej”). Obowiązuje każdy nowy element. Stare ekrany przechodzą na te zasady etapami: etapy 1 (kolory, rogi, pismo), 2 (zwykłe części, ruch) i 3 (czat) są w kodzie. Rogów, pisma i nowych ręcznych kolorów pilnuje `apps/desktop/src/lib/layoutSpacing.test.ts`.
+> Zaakceptowane przez właściciela 28.12.2026 (makieta „Desk: wygodniej i spokojniej”). Obowiązuje każdy nowy element. Stare ekrany przechodzą na te zasady etapami: etapy 1 (kolory, rogi, pismo), 2 (zwykłe części, ruch), 3 (czat) i 4 (Sesje) są w kodzie. Rogów, pisma i nowych ręcznych kolorów pilnuje `apps/desktop/src/lib/layoutSpacing.test.ts`.
 
 Zasady dla każdego nowego elementu w oknie na komputerze. Odstępy i układ są w [LAYOUT.md](LAYOUT.md). Pasek nad systemem i telefon mają własne makiety.
 
@@ -106,6 +106,13 @@ To jedyne miejsce, w którym wygląd wpływa na bezpieczeństwo.
 - **Zwijany wiersz trzyma miejsce przy klikaniu**: jego przycisk musi być na liście w `onToggleDown` (`lib/chatScroll.ts`).
 - Wyniku testów nie pokazujemy pod poleceniem (właściciel 28.12.2026: bez kart z testami).
 
+## Sesje
+
+- **Kto czeka, stoi nad drzewem** (`WaitingList`, wiersze układa `waitingRows` w `routes/sessionsWaiting.ts`): sesje i roje ze wszystkich projektów, także ze zwiniętych, najdłużej czekający pierwszy. Sesja zostaje też na swoim miejscu w drzewie. Wiersz tylko otwiera: zgody nie daje się z listy, bo nie widać tam całego żądania. Błąd to nie czekanie i tu nie wchodzi. Gdy nikt nie czeka, bloku nie ma. Gdy drzewo jest schowane, liczba czekających stoi na przycisku, który je pokazuje.
+- **Stan ma jeden kolor**: pracuje zielony, czeka na właściciela bursztynowy, gotowe szary. Kropka gałęzi mówi to samo o jej sesjach.
+- **Nazwa sesji ma cały pierwszy wiersz.** Wszystko, co ją opisuje („główna”, model, czas), stoi w drugim. Karta u góry jest tak szeroka jak nazwa, od 140 do 280 px.
+- **Słowo agenta nie rysuje drzewa.** Rozmowy czyta się przez `useQuietChats`, sekundy liczy `EverySecond`, a znak w pętli ma `restOutOfView`. Nowy wiersz nie dostaje własnego zegara ani obserwatora.
+
 ## Skąd bierzemy elementy
 
 Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmiary i polskie słowa. Własny robimy tylko wtedy, gdy zamiana zabrałaby funkcję albo wygodę, i zapisujemy powód.
@@ -116,7 +123,7 @@ Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmi
 | [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, pole pisania, podpowiedzi, plakietka narzędzia, kolejka, pytanie | `styles/rozmowa.css`, `parts.css`, `queue.css` i `questions.css` w `components/chat` |
 | [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | ikona kopiowania; skrzynka decyzji i kroki postępu przyjdą ze Startem | `components/chat/CopyButton.tsx` |
 
-Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Czat używa wszystkich poza „Czeka na Ciebie”, które przyjdzie z Sesjami (etap 4). Opis: `docs/mockups/elementy-premium.md`.
+Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Czat używa wszystkich poza „Czeka na Ciebie”, które stoi w Sesjach. Opis: `docs/mockups/elementy-premium.md`.
 
 - Skopiowany kod ma na górze pliku źródło, licencję i to, co zmieniliśmy, oraz wpis w `THIRD_PARTY_NOTICES.md`.
 - Zachowanie (klawisze, Escape, fokus) jest nasze. Nowa biblioteka wymaga zgody właściciela.
