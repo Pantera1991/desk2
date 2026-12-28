@@ -67,13 +67,7 @@ pub(crate) fn detect_session(
 }
 
 /// Builds `Permissions` for Linux based on session type and live probe results.
-pub(crate) fn permissions_for_linux(
-    session: LinuxSession,
-    atspi_ok: bool,
-    xtest_ok: bool,
-    portal_ok: bool,
-    has_portal_token: bool,
-) -> Permissions {
+pub(crate) fn permissions_for_linux(session: LinuxSession, atspi_ok: bool, xtest_ok: bool) -> Permissions {
     match session {
         LinuxSession::X11 => {
             let reason = match (atspi_ok, xtest_ok) {
@@ -108,94 +102,26 @@ pub(crate) fn permissions_for_linux(
                 reason,
                 platform: Some("linux"),
                 session: Some(session.as_str()),
-                capabilities: Some(Capabilities {
-                    read: atspi_ok,
-                    click: xtest_ok,
-                    stop: true,
-                    portal_consent: None,
-                    portal_supported: None,
-                }),
+                capabilities: Some(Capabilities { read: atspi_ok, click: xtest_ok, stop: true }),
             }
         }
-        LinuxSession::WaylandGnome | LinuxSession::WaylandKde => {
-            let reason = match (atspi_ok, portal_ok, has_portal_token) {
-                (true, true, true) => None,
-                (true, true, false) => Some(
-                    tr!(
-                        "Przy pierwszym kliknięciu system poprosi o jednorazową zgodę w oknie zdalnego pulpitu.",
-                        "On the first click, the system will ask once for Remote Desktop portal permission."
-                    )
-                    .into(),
-                ),
-                (false, true, _) => Some(
-                    tr!(
-                        "Włącz ułatwienia dostępu (AT-SPI) w ustawieniach systemu, aby Desk mógł czytać przyciski okien.",
-                        "Enable accessibility (AT-SPI) in system settings so Desk can read window controls."
-                    )
-                    .into(),
-                ),
-                (_, false, _) => Some(
-                    tr!(
-                        "Portal zdalnego pulpitu Wayland (RemoteDesktop) jest niedostępny — Desk nie może klikać.",
-                        "The Wayland RemoteDesktop portal is unavailable — Desk cannot click."
-                    )
-                    .into(),
-                ),
-            };
-            Permissions {
-                supported: true,
-                accessibility: atspi_ok && portal_ok,
-                screen_recording: false,
-                input_monitoring: true,
-                reason,
-                platform: Some("linux"),
-                session: Some(session.as_str()),
-                capabilities: Some(Capabilities {
-                    read: atspi_ok,
-                    click: portal_ok,
-                    stop: true,
-                    portal_consent: Some(has_portal_token),
-                    portal_supported: Some(portal_ok),
-                }),
-            }
-        }
-        LinuxSession::WaylandOther => {
-            let reason = if !portal_ok {
-                Some(
-                    tr!(
-                        "To środowisko Wayland nie obsługuje portalu RemoteDesktop, więc Desk nie może tu klikać.",
-                        "This Wayland desktop does not support the RemoteDesktop portal, so Desk cannot click here."
-                    )
-                    .into(),
+        // Only reading: see `guard::escape_is_heard`.
+        LinuxSession::WaylandGnome | LinuxSession::WaylandKde | LinuxSession::WaylandOther => Permissions {
+            supported: true,
+            accessibility: false,
+            screen_recording: false,
+            input_monitoring: false,
+            reason: Some(
+                tr!(
+                    "Na Wayland Desk tylko czyta okna i nie klika. Przy logowaniu wybierz sesję X11.",
+                    "On Wayland Desk only reads windows and does not click. Choose an X11 session when you log in."
                 )
-            } else if !atspi_ok {
-                Some(
-                    tr!(
-                        "Włącz ułatwienia dostępu (AT-SPI), aby Desk mógł czytać okna.",
-                        "Enable accessibility (AT-SPI) so Desk can read windows."
-                    )
-                    .into(),
-                )
-            } else {
-                None
-            };
-            Permissions {
-                supported: portal_ok || atspi_ok,
-                accessibility: atspi_ok && portal_ok,
-                screen_recording: false,
-                input_monitoring: true,
-                reason,
-                platform: Some("linux"),
-                session: Some(session.as_str()),
-                capabilities: Some(Capabilities {
-                    read: atspi_ok,
-                    click: portal_ok,
-                    stop: true,
-                    portal_consent: Some(has_portal_token),
-                    portal_supported: Some(portal_ok),
-                }),
-            }
-        }
+                .into(),
+            ),
+            platform: Some("linux"),
+            session: Some(session.as_str()),
+            capabilities: Some(Capabilities { read: atspi_ok, click: false, stop: false }),
+        },
         LinuxSession::Unknown => Permissions {
             supported: false,
             accessibility: false,
@@ -210,13 +136,7 @@ pub(crate) fn permissions_for_linux(
             ),
             platform: Some("linux"),
             session: Some(session.as_str()),
-            capabilities: Some(Capabilities {
-                read: false,
-                click: false,
-                stop: false,
-                portal_consent: None,
-                portal_supported: None,
-            }),
+            capabilities: Some(Capabilities { read: false, click: false, stop: false }),
         },
     }
 }
@@ -575,19 +495,15 @@ mod tests {
     }
 
     #[test]
-    fn reports_clear_capabilities_for_x11_gnome_kde_and_unsupported_wayland() {
-        let x11 = permissions_for_linux(LinuxSession::X11, true, true, false, false);
+    fn wayland_reads_and_never_promises_a_click_or_a_stop() {
+        let x11 = permissions_for_linux(LinuxSession::X11, true, true);
         assert!(x11.supported && x11.accessibility && x11.reason.is_none());
         assert_eq!(x11.session, Some("x11"));
-
-        let gnome_wait = permissions_for_linux(LinuxSession::WaylandGnome, true, false, true, false);
-        assert!(gnome_wait.supported && gnome_wait.accessibility);
-        assert!(gnome_wait.reason.is_some());
-        assert_eq!(gnome_wait.capabilities.as_ref().unwrap().portal_consent, Some(false));
-
-        let sway_no_portal = permissions_for_linux(LinuxSession::WaylandOther, true, false, false, false);
-        assert!(!sway_no_portal.accessibility);
-        assert!(sway_no_portal.reason.as_deref().unwrap_or("").contains("RemoteDesktop"));
+        for session in [LinuxSession::WaylandGnome, LinuxSession::WaylandKde, LinuxSession::WaylandOther] {
+            let wayland = permissions_for_linux(session, true, false);
+            assert!(!wayland.accessibility && wayland.reason.is_some());
+            assert_eq!(wayland.capabilities, Some(Capabilities { read: true, click: false, stop: false }));
+        }
     }
 
     #[test]

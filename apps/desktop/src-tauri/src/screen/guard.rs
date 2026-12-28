@@ -161,7 +161,23 @@ fn takeover(app: &AppHandle) {
     }
 }
 
+/// On Wayland the global shortcut reaches Desk only from windows of the old kind (XWayland), so Esc Esc would often do
+/// nothing. There Desk moves and types nothing.
+#[cfg(target_os = "linux")]
+pub(super) fn escape_is_heard() -> Result<(), String> {
+    if !super::linux::on_wayland() {
+        return Ok(());
+    }
+    Err(tr!(
+        "Na Wayland Desk tylko czyta okna: nie usłyszałby zatrzymania klawiszem Esc Esc i nie wie, w które okno trafi klik. Przy logowaniu wybierz sesję X11.",
+        "On Wayland Desk only reads windows: it would not hear the stop with Esc Esc and cannot tell which window gets a click. Choose an X11 session when you log in."
+    )
+    .into())
+}
+
 fn install_fallback(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    escape_is_heard()?;
     let manager = app.global_shortcut();
     if manager.is_registered(escape()) {
         return Err(tr!(
@@ -266,6 +282,8 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
         if live_task()? != task {
             return Err(stopped());
         }
+        #[cfg(target_os = "linux")]
+        escape_is_heard()?;
         if VIA_SHORTCUT.load(Ordering::SeqCst) {
             return Ok(());
         }

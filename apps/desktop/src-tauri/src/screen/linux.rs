@@ -2,8 +2,8 @@
 //! - Reading windows & controls: AT-SPI2 (`atspi` + `zbus`) on both X11 and Wayland.
 //! - Clicking & typing on X11: `x11rb` + `XTest` (pure Rust, Unicode keysyms).
 //! - Clicking & typing on Wayland (GNOME, KDE): `xdg-desktop-portal` `RemoteDesktop`
-//!   (`ashpd`) with persisted `restore_token` consent; unsupported operations return
-//!   a clear single-sentence explanation and never pretend to have clicked.
+//!   (`ashpd`) with persisted `restore_token` consent. Held back by `guard::escape_is_heard`
+//!   until Desk can hear Esc Esc there and can tell which window gets a click.
 use super::{
     Activity, Button, Element, Front, Permissions, Snapshot,
     frame::{self, Rect},
@@ -136,6 +136,10 @@ fn current_session() -> LinuxSession {
     )
 }
 
+pub(super) fn on_wayland() -> bool {
+    current_session().is_wayland()
+}
+
 fn token_path() -> PathBuf {
     crate::env::support_dir().join("screen-portal-token")
 }
@@ -221,16 +225,6 @@ async fn atspi_is_enabled() -> bool {
         return true;
     }
     AccessibilityConnection::new().await.is_ok()
-}
-
-async fn portal_is_available() -> bool {
-    let Ok(rd) = RemoteDesktop::new().await else {
-        return false;
-    };
-    rd.available_device_types()
-        .await
-        .map(|d| d.contains(DeviceType::Pointer) && d.contains(DeviceType::Keyboard))
-        .unwrap_or(false)
 }
 
 async fn bus_pid(conn: &zbus::Connection, bus_name: &str) -> Option<u32> {
@@ -1373,14 +1367,13 @@ impl ScreenPlatform for LinuxPlatform {
         let session = current_session();
         let atspi_ok = within(STATUS_LIMIT, atspi_is_enabled()).unwrap_or(false);
         let xtest_ok = session == LinuxSession::X11 && x11::xtest_available();
-        let portal_ok = session.is_wayland() && within(STATUS_LIMIT, portal_is_available()).unwrap_or(false);
-        let has_token = load_portal_token().is_some();
-        permissions_for_linux(session, atspi_ok, xtest_ok, portal_ok, has_token)
+        permissions_for_linux(session, atspi_ok, xtest_ok)
     }
 
     fn require_access(&self) -> Result<(), String> {
+        // To read. What presses and types is held by the guard (`guard::escape_is_heard`) and by X11 itself.
         let perms = self.permissions();
-        if perms.accessibility {
+        if perms.capabilities.as_ref().is_some_and(|can| can.read) {
             return Ok(());
         }
         Err(perms.reason.unwrap_or_else(|| {

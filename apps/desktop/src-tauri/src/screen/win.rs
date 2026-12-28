@@ -625,8 +625,6 @@ impl ScreenPlatform for WindowsPlatform {
                 read: true,
                 click: true,
                 stop: true,
-                portal_consent: None,
-                portal_supported: None,
             }),
         }
     }

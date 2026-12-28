@@ -126,10 +126,6 @@ pub struct Capabilities {
     pub read: bool,
     pub click: bool,
     pub stop: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub portal_consent: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub portal_supported: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -149,7 +145,9 @@ pub struct Permissions {
     pub capabilities: Option<Capabilities>,
 }
 
-#[tauri::command]
+// On Linux this asks other programs, which must not hold the window of Desk.
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn screen_permissions() -> Permissions {
     platform::backend().permissions()
 }
@@ -367,7 +365,10 @@ pub async fn screen_click(
 #[tauri::command]
 pub async fn screen_front(app: AppHandle) -> Result<Front, String> {
     unlocked(&app)?;
-    platform::backend().front()
+    #[cfg(target_os = "macos")]
+    return platform::backend().front();
+    #[cfg(not(target_os = "macos"))]
+    tauri::async_runtime::spawn_blocking(|| platform::backend().front()).await.map_err(|e| e.to_string())?
 }
 
 /// The window that a click at this point goes to, for the question about it.
@@ -396,8 +397,17 @@ pub fn look(app: &AppHandle, whole: bool) -> Result<capture::Capture, String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (epoch, whole);
-        Err(UNSUPPORTED.into())
+        Err(no_pictures())
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn no_pictures() -> String {
+    tr!(
+        "Na tym systemie Desk nie robi jeszcze zrzutów ekranu, więc agent nic nie widzi. Działają krótkie polecenia, na przykład „kliknij Zapisz”.",
+        "On this system Desk does not take pictures of the screen yet, so an agent sees nothing. Short commands work, for example \"click Save\"."
+    )
+    .into()
 }
 
 /// What the person points at now, for a remark said in a live conversation. Nothing goes to the disk. Blocking.
@@ -431,7 +441,9 @@ pub async fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
 /// - If Desk itself is frontmost, returns `Ok(false)` so the Desk webview inserts into the focused input.
 /// - If any other app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
 ///   types the cleaned Unicode Polish text directly at the cursor and returns `Ok(true)`.
-#[tauri::command]
+// Outside macOS the question what has the keyboard goes to another program, which may take its time.
+#[cfg_attr(target_os = "macos", tauri::command)]
+#[cfg_attr(not(target_os = "macos"), tauri::command(async))]
 pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, String> {
     unlocked(&app)?;
     if text.trim().is_empty() {
@@ -439,6 +451,11 @@ pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, Strin
     }
     let backend = platform::backend();
     if !backend.supported() || backend.desk_is_frontmost() {
+        return Ok(false);
+    }
+    // Nothing is typed there, so the words stay in Desk.
+    #[cfg(target_os = "linux")]
+    if linux::on_wayland() {
         return Ok(false);
     }
     backend.type_text(&text, &|| unlocked(&app))?;
@@ -450,7 +467,8 @@ pub async fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
     act(app, move |_, check| platform::backend().press_key(&combo, check)).await
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
     crate::computer::require_live_watch(&app)?;
