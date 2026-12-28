@@ -66,6 +66,24 @@ describe("quick commands", () => {
     expect(parseQuick("wpisz moje hasło")).toEqual(does({ kind: "type", text: "moje hasło" }));
   });
 
+  it("routes websites and encodes searches without opening other schemes or credentials", () => {
+    for (const [said, label, url] of [
+      ["Wejdź na Allegro", "Allegro", "https://allegro.pl/"],
+      ["Otwórz stronę onet.pl", "onet.pl", "https://onet.pl/"],
+      ["Wejdź na YouTube", "YouTube", "https://youtube.com/"],
+      ["Wejdź na Bursztynowy Sklep", "Bursztynowy Sklep", "https://www.google.com/search?q=Bursztynowy+Sklep"],
+      ["Wyszukaj C++ & Rust w Google", "C++ & Rust", "https://www.google.com/search?q=C%2B%2B+%26+Rust"],
+    ]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "browse", url, label }));
+    }
+    for (const said of [
+      "wejdź na http://onet.pl", "wejdź na https://user:pass@onet.pl", "wejdź na onet.pl@allegro.pl",
+      "otwórz Brave i wejdź na Bursztynowy Sklep", "otwórz Brave, wejdź na Allegro i usuń konto",
+    ]) {
+      expect(parseQuick(said), said).toBeNull();
+    }
+  });
+
   it("knows the menu of the program in front and its tabs", () => {
     for (const said of ["nowa karta", "Otwórz nową kartę.", "otwórz kartę"]) {
       expect(parseQuick(said), said).toEqual(does({ kind: "menu", item: "newTab" }));

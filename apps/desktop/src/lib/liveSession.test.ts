@@ -416,21 +416,32 @@ describe("LiveSession", () => {
   }
 
   it("does what it can by itself, without a screenshot and without the agent", async () => {
-    const r = rules({ open: planned() });
+    const r = rules({ open: planned(), browse: planned() });
     let captures = 0;
     const t = setup([reply([], true, "Tu jest raport.")], { rules: r.deps, capture: async () => (captures++, shot) });
     await t.session.start(opts);
-    t.session.say("otwórz Safari");
+    t.session.say("Otwórz przeglądarkę");
     await until(() => t.session.getState().outcome !== null);
     expect(r.ran).toEqual([1]);
     expect(captures).toBe(0);
     expect(t.prompts).toEqual([]);
     expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true });
+    for (const said of ["Halo, wejdź w Notatnik", "Otwórz Brave'a, wejdź na Allegro", "otwórz Brave i wejdź na Allegro"]) {
+      t.session.say(said);
+      await until(() => t.session.getState().outcome?.say === "Zrobione");
+    }
+    expect(r.asked.slice(2)).toEqual([
+      { kind: "browse", url: "https://allegro.pl/", label: "Allegro", browser: "Brave'a" },
+      { kind: "browse", url: "https://allegro.pl/", label: "Allegro", browser: "Brave" },
+    ]);
+    expect(r.ran).toHaveLength(4);
+    expect(t.prompts).toEqual([]);
+    expect(captures).toBe(0);
     t.session.say("co tu widać");
     await until(() => t.session.getState().outcome?.say === "Tu jest raport.");
-    // The agent has not heard anything yet, so it gets the protocol now, and what Desk has done meanwhile.
+    // The first prompt starts the protocol without sharing the local commands.
     expect(t.prompts[0]).toContain('"say"');
-    expect(t.prompts[0]).toContain("Desk sam wykonał „otwórz Safari”: Zrobione");
+    expect(t.prompts[0]).not.toMatch(/przeglądarkę|Notatnik|Brave|Allegro|Zrobione/u);
     t.session.stop();
   });
 

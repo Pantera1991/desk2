@@ -191,7 +191,7 @@ mod desk {
     pub fn plan(app: &AppHandle, intent: &Intent) -> Result<Json, String> {
         let epoch = begin_unlocked(app)?;
         crate::computer::require_not_paused(app)?;
-        let needs_window = !matches!(intent, Intent::Volume { .. } | Intent::Open { .. } | Intent::Arrange { .. });
+        let needs_window = !matches!(intent, Intent::Volume { .. } | Intent::Open { .. } | Intent::Browse { .. } | Intent::Arrange { .. });
         if needs_window || matches!(intent, Intent::Arrange { .. }) {
             input::require_access()?;
         }

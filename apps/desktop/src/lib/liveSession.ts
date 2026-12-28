@@ -675,7 +675,7 @@ export class LiveSession {
    * step whose end nobody knows there is no second try.
    */
   private async command(
-    id: number, epoch: number, text: string, task: { say: string; acted: number; denied: boolean }, notes: string[],
+    id: number, epoch: number, text: string, task: { say: string; acted: number; denied: boolean },
   ): Promise<"done" | "agent" | "interrupted"> {
     const rules = this.deps.rules;
     const command = rules && parseQuick(text);
@@ -722,7 +722,6 @@ export class LiveSession {
         if (verdict === "deny") {
           task.denied = true;
           if (!this.pending) this.set({ outcome: { ...task, done: true } });
-          notes.push(`użytkownik odrzucił: ${text}`);
           return "done";
         }
         if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
@@ -762,7 +761,6 @@ export class LiveSession {
       this.handsOff();
       task.acted++;
       const note = `Desk sam wykonał „${text}”: ${report.text}`;
-      notes.push(note);
       this.log.push(note);
       this.set({ actions: this.state.actions + 1 });
       // Whatever nobody could check has not passed for done.
@@ -844,9 +842,12 @@ export class LiveSession {
 
         if (fresh && unsent) {
           this.set({ labels: [] });
-          const ran = await this.command(id, epoch, unsent, task, notes);
+          const ran = await this.command(id, epoch, unsent, task);
           if (!this.alive(id)) return;
-          if (ran === "done") continue;
+          if (ran === "done") {
+            unsent = null;
+            continue;
+          }
           if (ran === "interrupted") {
             if (!(await goOn())) return;
             continue;
