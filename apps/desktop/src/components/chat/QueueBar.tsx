@@ -145,6 +145,7 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   );
   return (
     <section className="queue" aria-label={t("queue.title")}>
+      {active.length > 0 && <div className="queue-title">{t("queue.title")} <span>{active.length}</span></div>}
       {(active.length > 0 || leaving.length > 0) && (
         <ul ref={listRef} className="queue-list">
           {active.map(row)}
