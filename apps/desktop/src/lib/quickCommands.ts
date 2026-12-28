@@ -182,9 +182,7 @@ const SEARCH = /^wyszukaj (.+?)(?: w google)?$/du;
 const TWO_STEPS = /^(otworz .+?)(?: i |[,;] *(?:i )?| )(?:a )?((?:wejdz na|przejdz na|otworz strone|wyszukaj) .+)$/du;
 const OTHER_STEP = /(?:^| )(?:otworz|wejdz|przejdz|wyszukaj|kliknij|wpisz|wyslij|usun|opublikuj|zaplac)(?: |$)/u;
 
-function siteUrl(label: string): string | null {
-  const known = SITES.get(fold(label));
-  if (known) return `https://${known}/`;
+export function webAddress(label: string): string | null {
   if (!/^(?:https:\/\/)?[\p{L}\d-]+(?:\.[\p{L}\d-]+)+(?::\d+)?(?:[/?#][^\s\\]*)?$/iu.test(label)) return null;
   try {
     const url = new URL(/^https:\/\//iu.test(label) ? label : `https://${label}`);
@@ -203,7 +201,8 @@ function browse(said: string, browser?: string): QuickIntent | null {
   const label = named(said, match, 1)!;
   // Do not execute the first half of a longer instruction.
   if (OTHER_STEP.test(fold(label)) || (!search && SENTENCE.test(fold(label)))) return null;
-  const url = !search && siteUrl(label);
+  const known = SITES.get(fold(label));
+  const url = !search && (known ? `https://${known}/` : webAddress(label));
   if (url) return { kind: "browse", url, label, ...(browser && { browser }) };
   if (!search && (browser || /[.@:/\\]/u.test(label))) return null;
   const google = new URL("https://www.google.com/search");

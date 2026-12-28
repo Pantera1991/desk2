@@ -95,7 +95,7 @@ const again = (item: LookItem, look: ScreenLook): LookItem | undefined => {
   return same.length === 1 ? same[0] : same.find((i) => near(i, item, SHIFT));
 };
 
-const isCalled = (app: string, names: string[]) => names.some((n) => norm(n) === norm(app));
+export const isCalled = (app: string, names: string[]) => names.some((n) => norm(n) === norm(app));
 
 /** Whether `after` shows what the action was for. `item`: what was clicked. `opened`: names of the application to open. */
 export function worked(action: LiveAction, before: ScreenLook, after: ScreenLook, item: LookItem | null, opened: string[] | null = null): boolean {

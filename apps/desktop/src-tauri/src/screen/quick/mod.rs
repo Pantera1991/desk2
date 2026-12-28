@@ -317,6 +317,29 @@ mod desk {
         })
     }
 
+    /// Checks the active document against the expected address without returning browser history or page text.
+    pub fn page_matches(app: &AppHandle, url: &str) -> Result<bool, String> {
+        use crate::screen::ax::{Node, string};
+
+        let epoch = begin_unlocked(app)?;
+        crate::computer::require_not_paused(app)?;
+        input::require_access()?;
+        let read = || {
+            let expected = apps::web_url(url)?;
+            let front = apps::front().filter(|front| apps::is_browser(&front.id))?;
+            let application = Node::application(front.pid)?.answer_within(0.2);
+            let window = application.node("AXFocusedWindow")?;
+            let document = window.answer_within(0.2).get("AXDocument")?;
+            let actual = apps::web_url(&string(&document)?)?;
+            let same = apps::front().is_some_and(|now| now.pid == front.pid)
+                && application.node("AXFocusedWindow").is_some_and(|now| now.key() == window.key());
+            Some(same && expected == actual)
+        };
+        let matches = read().unwrap_or(false);
+        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        Ok(matches)
+    }
+
     /// What the menu bar and the Dock leave free of the screen with the keyboard.
     fn free_area(app: &AppHandle) -> Result<Rect, String> {
         on_main(app, |main| {
@@ -467,8 +490,19 @@ pub async fn screen_quick_plan(app: AppHandle, intent: Json) -> Result<Json, Str
 
 /// The front window as a list of its controls and texts, or null. Changes nothing.
 #[tauri::command]
-pub async fn screen_quick_look(app: AppHandle) -> Result<Json, String> {
-    tauri::async_runtime::spawn_blocking(move || look(&app))
+pub async fn screen_quick_look(app: AppHandle, expected_url: Option<String>) -> Result<Json, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(url) = expected_url {
+            #[cfg(target_os = "macos")]
+            return desk::page_matches(&app, &url).map(Json::from);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = url;
+                return Ok(Json::Bool(false));
+            }
+        }
+        look(&app)
+    })
         .await
         .map_err(|e| e.to_string())?
 }

@@ -3,8 +3,8 @@
 // only when a step did not work, something unexpected came up, or nobody could check the end.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import { isBusy, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
-import { parseQuick, type QuickIntent } from "./quickCommands";
+import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
+import { parseQuick, webAddress, type QuickIntent } from "./quickCommands";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
   actionNote,
@@ -58,7 +58,7 @@ export interface LiveRisk {
 }
 
 /** Native proof of an ordinary step's receiver, separate from a risky step's full window mark. */
-export type LiveAssessment = LiveRisk | { local: string };
+export type LiveAssessment = LiveRisk | { local: string; opens?: string };
 
 /**
  * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "yielded": the person has
@@ -68,6 +68,8 @@ export type LiveAssessment = LiveRisk | { local: string };
 export type LiveGuard = "off" | "listening" | "working" | "yielded" | "returning";
 
 export interface LiveDeps {
+  /** True when a supported browser's active document matches this address. */
+  pageMatches?(url: string): Promise<boolean>;
   capture(): Promise<ScreenCapture>;
   /**
    * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
@@ -168,6 +170,8 @@ export interface LiveState {
   /** Set while the session waits after a task, until the next one. */
   outcome: LiveOutcome | null;
   lines: LiveLine[];
+  /** Who is responsible for the current step. */
+  source: string | null;
   steps: number;
   actions: number;
   stopReason: StopReason | null;
@@ -191,6 +195,7 @@ export const IDLE_STATE: LiveState = {
   doing: null,
   outcome: null,
   lines: [],
+  source: null,
   steps: 0,
   actions: 0,
   stopReason: null,
@@ -278,7 +283,10 @@ class Incoming {
   };
   finish = (text: string) => {
     if (this.ended) return;
-    if (text) this.heard = true;
+    if (text && !this.heard) {
+      this.began();
+      this.heard = true;
+    }
     this.reply.end(text);
     this.ended = true;
     this.nudge();
@@ -327,12 +335,21 @@ interface Run {
   acted: number;
   /** Desk has seen the effect of the last step. */
   verified: boolean;
+  opened: Opened | null;
   /**
    * What ended it before the plan did: "cut" by the person or a setting, "view" for the agent to look again, "refused" by
    * the Mac, "denied" by the person.
    */
   stopped: "cut" | "view" | "refused" | "denied" | null;
 }
+
+type Opened = { apps: string[] } | { url: string; target: LiveTarget };
+type LiveTask = {
+  say: string;
+  acted: number;
+  denied: boolean;
+  address: { url: string; target: LiveTarget } | null;
+};
 
 export class LiveSession {
   private state: LiveState = IDLE_STATE;
@@ -459,7 +476,7 @@ export class LiveSession {
     const t = text.trim();
     if (!t || !this.active) return;
     this.pending = this.pending ? `${this.pending} ${t}` : t;
-    if (this.state.status === "listening") this.set({ status: "looking", outcome: null });
+    if (this.state.status === "listening") this.set({ status: "looking", outcome: null, source: null });
     else if (this.state.phase === "running") this.cut("words");
     this.wake?.();
   }
@@ -680,20 +697,20 @@ export class LiveSession {
    * step whose end nobody knows there is no second try.
    */
   private async command(
-    id: number, epoch: number, text: string, task: { say: string; acted: number; denied: boolean },
+    id: number, epoch: number, text: string, task: LiveTask,
   ): Promise<"done" | "agent" | "interrupted"> {
     const rules = this.deps.rules;
     const command = rules && parseQuick(text);
     if (!rules || command?.kind !== "do") return "agent";
     // Reading the window takes a moment too: the person sees it at once, not silence.
-    this.set({ status: "looking", doing: null });
+    this.set({ status: "looking", doing: null, source: "Desk" });
     const found = await rules.plan(command.intent).catch(() => null);
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
     const finish = (say: string, done = true) => {
-      this.line("Agent", say, "ln-a");
-      this.set({ doing: null, ...(!this.pending && { outcome: { ...task, say, done } }) });
+      this.line("Desk", say, "ln-a");
+      this.set({ doing: null, ...(!this.pending && { outcome: this.outcome(task, done, say) }) });
       return "done" as const;
     };
     if ("refused" in found) return finish(found.refused);
@@ -716,8 +733,8 @@ export class LiveSession {
       }
       if (this.opts.preview) {
         if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
-        this.line("Agent", `Podgląd: ${text}`, "ln-a");
-        this.set({ outcome: { ...task, say: "", done: true } });
+        this.line("Desk", `Podgląd: ${text}`, "ln-a");
+        this.set({ outcome: this.outcome(task, true, "") });
         return "done";
       }
       if (needed && shot) {
@@ -726,7 +743,7 @@ export class LiveSession {
         if (!this.alive(id)) return "done";
         if (verdict === "deny") {
           task.denied = true;
-          if (!this.pending) this.set({ outcome: { ...task, done: true } });
+          if (!this.pending) this.set({ outcome: this.outcome(task, true) });
           return "done";
         }
         if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
@@ -806,7 +823,7 @@ export class LiveSession {
     let idleSteps = 0;
     let badReplies = 0;
     let picture = false;
-    let task = { say: "", acted: 0, denied: false };
+    let task: LiveTask = { say: "", acted: 0, denied: false, address: null };
     /** What the person said and the agent has not heard yet. */
     let unsent: string | null = null;
     /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
@@ -827,7 +844,7 @@ export class LiveSession {
           if (!this.title) this.title = unsent.slice(0, 52);
           this.line("Ty", unsent, "ln-u");
           idleSteps = 0;
-          task = { say: "", acted: 0, denied: false };
+          task = { say: "", acted: 0, denied: false, address: null };
           this.refusals = 0;
           this.handsOff();
           if (!(await this.untilRunning(id))) return;
@@ -859,7 +876,7 @@ export class LiveSession {
           }
         }
 
-        this.set({ status: "looking", labels: [], consent: null, doing: null });
+        this.set({ status: "looking", labels: [], consent: null, doing: null, source: null });
         const view = await this.view(id, epoch);
         if (!this.alive(id)) return;
         if (!view || !this.current(id, epoch)) {
@@ -916,7 +933,8 @@ export class LiveSession {
         let done = false;
         if (!run.stopped && reply.done) {
           // Nothing was touched after the look on which the agent says so, or Desk sees it for itself.
-          const open = !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
+          const confirmed = run.opened && await this.confirmOpening(id, epoch, run.opened);
+          const open = confirmed || !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
             this.set({ doing: null });
@@ -940,7 +958,7 @@ export class LiveSession {
         const refusedByPerson = run.stopped === "denied" && reply.done;
         continuing = !done && !refusedByPerson && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
         // Something new said in the meantime replaces the task: it goes on without an ending.
-        if (!continuing && !this.pending) this.set({ outcome: { ...task, done: done || refusedByPerson } });
+        if (!continuing && !this.pending) this.set({ outcome: this.outcome(task, done || refusedByPerson) });
         if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {
@@ -957,8 +975,31 @@ export class LiveSession {
   }
 
   private hearWords(say: string, task: { say: string }) {
-    this.line("Agent", say, "ln-a");
+    this.line(this.opts.model || "Agent", say, "ln-a");
     if (say) task.say = say;
+  }
+
+  private outcome(task: LiveTask, done: boolean, say = task.say): LiveOutcome {
+    return { say, acted: task.acted, denied: task.denied, done };
+  }
+
+  /** For the last step of a finished plan, a native check can replace another model turn. */
+  private async confirmOpening(id: number, epoch: number, opened: Opened): Promise<boolean> {
+    if (!this.deps.target || ("url" in opened && !this.deps.pageMatches)) return false;
+    const began = this.deps.now();
+    while (this.current(id, epoch)) {
+      const current = await this.deps.target().catch(() => null);
+      if (!this.current(id, epoch)) return false;
+      if ("apps" in opened) {
+        if (current && isCalled(current.app, opened.apps)) return true;
+      } else {
+        if (!sameTarget(opened.target, current)) return false;
+        if (await this.deps.pageMatches!(opened.url).catch(() => false)) return this.current(id, epoch);
+      }
+      if (this.deps.now() - began >= 1000) return false;
+      await this.deps.sleep(LOOK_AGAIN_MS);
+    }
+    return false;
   }
 
   /** The picture and the list of the front window, taken at the same time; null when the work was cut short. */
@@ -981,7 +1022,9 @@ export class LiveSession {
     this.ahead = null;
     const incoming = new Incoming(new LiveReply(view.shot, list?.items), () => {
       // The first step will want to know what is there now: this look is ready when the step is.
-      if (list && this.current(id, epoch)) this.ahead = { at: this.deps.now(), glance: this.glance(view.shot) };
+      if (!this.current(id, epoch)) return;
+      this.set({ source: this.opts.model || "Agent" });
+      if (list) this.ahead = { at: this.deps.now(), glance: this.glance(view.shot) };
     });
     this.streamWake = incoming.nudge;
     void this.deps
@@ -1137,10 +1180,10 @@ export class LiveSession {
    * Carries out the steps of an answer, each as soon as it is whole. Every one passes the same checks right before it
    * runs, whenever it was written.
    */
-  private async carryOut(id: number, epoch: number, incoming: Incoming, view: View, task: { say: string; acted: number; denied: boolean }, notes: string[]): Promise<Run> {
+  private async carryOut(id: number, epoch: number, incoming: Incoming, view: View, task: LiveTask, notes: string[]): Promise<Run> {
     const { reply } = incoming;
     const { asked } = view;
-    const run: Run = { executed: 0, acted: 0, verified: false, stopped: null };
+    const run: Run = { executed: 0, acted: 0, verified: false, opened: null, stopped: null };
     const end = (stopped: Run["stopped"], why?: string): Run => {
       if (why) notes.push(why);
       run.stopped = stopped;
@@ -1295,6 +1338,13 @@ export class LiveSession {
         oldShot = true;
         run.verified = false;
         this.ownHand = false;
+        const target = view.target;
+        const submittedAddress = !risk && action.type === "key" && /^(?:enter|return)$/.test(action.key)
+          && target?.id != null && task.address && sameTarget(task.address.target, target) ? task.address : null;
+        const address = action.type === "type" ? webAddress(action.text) : null;
+        task.address = address && target?.id != null ? { url: address, target } : null;
+        const dockApp = !risk && assessment && "local" in assessment ? assessment.opens : undefined;
+        run.opened = view.opened ? { apps: view.opened } : dockApp ? { apps: [dockApp] } : submittedAddress;
         if (!asked || !before) continue;
         const failed = await this.verify(id, epoch, action, item, before, view, asked);
         if (!here() || failed === "cut") return end("cut");
