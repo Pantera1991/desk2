@@ -168,8 +168,11 @@ pub struct Layout {
     /// Show a 5-minute Claude prompt cache expiration countdown in the sidebar when idle.
     pub prompt_cache_timer: bool,
     /// Dictation provider used globally (`Fn` / `⌥⇧D`) and in chats:
-    /// `""` / `"local"` (Whisper Turbo PL), `"claude"`, or `"antigravity"`.
+    /// `""` / `"local"` (TinyASR), `"claude"`, `"codex"`, or `"antigravity"`.
     pub dictation_provider: String,
+    /// Speech recognition language chosen manually in Voice settings: `""` / `"pl"` (Polish, default)
+    /// or `"en"` (English). Independent of UI/OS language and preserved across restarts and updates.
+    pub speech_language: String,
     /// Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local),
     /// `"codex"` (ChatGPT via Codex), or `"local"` (Whisper + Reverb on this computer).
     pub call_voice: String,
@@ -445,6 +448,7 @@ impl Default for Layout {
             agent_cli_updates: DEFAULT_CLI_UPDATES.into(),
             prompt_cache_timer: false,
             dictation_provider: String::new(),
+            speech_language: String::new(),
             call_voice: crate::remote_audio_codex::CALL_VOICE_AUTO.into(),
             call_voice_consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET.into(),
             bot_call_openai: Vec::new(),

@@ -258,6 +258,8 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
+  /** Speech recognition language chosen manually in Voice settings: `"pl"` (default) or `"en"`. */
+  speechLanguage?: "pl" | "en" | string;
   /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
@@ -1474,7 +1476,7 @@ export interface VoiceEvents {
     /** It has ended by itself after a sentence, and the sentence is still on its way. */
     bySilence?: boolean;
   };
-  "voice://error": { message: string; owner?: MicOwner | null; captureId?: number };
+  "voice://error": { message: string; owner?: MicOwner | null; captureId?: number; retryable?: boolean };
   "voice://live": VoiceLiveEvent;
   "call://incoming": IncomingCallEvent;
   /** Payload: the call id. A paired phone answered or declined the ring. */
@@ -1564,6 +1566,8 @@ export interface VoiceScreenCommands {
   /** Returns at once; progress and the outcome arrive on voice://download. */
   voice_model_download(args: { modelId: string }): void;
   voice_model_cancel(): void;
+  voice_remove_legacy_models(): number;
+  voice_retry_last(): void;
   /** The number of the recording: `captureId` in the events about it. */
   voice_start(args?: { language?: string | null; modelId?: string | null; wakeWord?: string | null }): number;
   voice_stop(): void;
@@ -2603,12 +2607,32 @@ export interface VoiceModelInfo {
   error: string | null;
 }
 
+export interface VoiceSttStatus {
+  configured: "tinyasr";
+  language?: "pl" | "en";
+  active: string | null;
+  helperAvailable: boolean;
+  disabled: boolean;
+  failures: number;
+  reason:
+    | "helper_missing"
+    | "model_missing"
+    | "downloading"
+    | "offline"
+    | "restarted"
+    | "unheard"
+    | null;
+}
+
 export interface VoiceModelStatus {
   models: VoiceModelInfo[];
   activeSttId: string | null;
   activeTtsId: string | null;
   running: boolean;
   tts?: VoiceEngineStatus;
+  stt?: VoiceSttStatus;
+  /** Bytes occupied on disk by legacy Whisper/Parakeet model folders (never removed silently). */
+  legacyModelsBytes?: number;
 }
 
 export interface VoiceEngineStatus {

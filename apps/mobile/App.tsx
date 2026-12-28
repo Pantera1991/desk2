@@ -808,7 +808,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const dictation = useDictation(active && (inChat || remote), (text) => {
     if (remote) setDictated((d) => ({ text, id: (d?.id ?? 0) + 1 }));
     else if (slug) setDraft(slug, (old) => `${old.trimEnd()} ${text}`.trimStart());
-  }, remote ? 'remote' : slug);
+  }, remote ? 'remote' : slug, { transport, online: online === true });
   useEffect(() => { if (dictation.error) notify(w.noDictation); }, [dictation.error]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each error
 
   const setting = (what: 'model' | 'effort'): string => {
@@ -1248,7 +1248,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             w={w} hint={hint} draft={draft} onDraft={(text) => setDraft(at1.slug, () => text)} files={files.map((f) => ({ name: f.name, busy: !f.path, image: f.image }))}
             onRemoveFile={(i) => setFiles(at1.slug, (old) => old.filter((_, j) => j !== i))} quote={quote || undefined} onDropQuote={() => setQuote(at1.slug, '')} onAdd={() => setSheet({ k: 'options' })}
             when={canWait ? { label: w.queue[moment], onPress: () => setSheet({ k: 'when' }) } : undefined}
-            dictating={dictation.recording} interim={dictation.interim} onDictate={() => { void dictation.toggle(); }} sending={sending || files.some((f) => !f.path)} onSend={submit}
+            dictating={dictation.recording} interim={dictation.interim} dictationSource={dictation.source} onDictate={() => { void dictation.toggle(); }} sending={sending || files.some((f) => !f.path)} onSend={submit}
           />
         )}
         queue={!flat && queue.length ? (
@@ -1430,7 +1430,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'remote': return (
         <RemoteScreen
           w={w} frame={frame} pointer={pointer} error={screenNote ?? (screenError && (online === false ? w.noConnection : w.failed(screenError)))} onMove={move} onSend={send} onSharp={setSharp} onClipboard={() => setSheet({ k: 'clipboard' })} onClose={back}
-          dictating={dictation.recording} onDictate={() => { void dictation.toggle(); }} dictated={dictated}
+          dictating={dictation.recording} dictationSource={dictation.source} onDictate={() => { void dictation.toggle(); }} dictated={dictated}
         />
       );
       case 'call': return (

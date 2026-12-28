@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { VoiceEngineStatus } from "@desk2/protocol";
-import { isTauriRuntime } from "@/lib/api";
+import type { VoiceEngineStatus, VoiceEvents, VoiceModelInfo } from "@desk2/protocol";
+import { api, isTauriRuntime } from "@/lib/api";
 import { voiceEngineView } from "@/lib/voiceEngine";
+import { useTr } from "@/dc/useTr";
 import { usePrefs, useT } from "@/state/prefs";
 import { useToast } from "./ui/toast";
 import { ReverbDownloadPanel } from "./ReverbDownloadPanel";
-import type { VoiceModelInfo } from "@desk2/protocol";
 
 export function VoiceEnginePanel({ status, refresh, model }: { status?: VoiceEngineStatus; model?: VoiceModelInfo; refresh(): Promise<unknown> }) {
   const { lang } = usePrefs();
@@ -33,14 +33,15 @@ export function VoiceEnginePanel({ status, refresh, model }: { status?: VoiceEng
   </section>;
 }
 
-/** A fallback must be visible even when the voice settings screen is closed. */
+/** A fallback or unheard retryable recording must be visible even when voice settings are closed. */
 export function VoiceEngineNotice() {
   const { lang } = usePrefs();
+  const tr = useTr();
   const toast = useToast();
   const last = useRef<string | null>(null);
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const off = listen<VoiceEngineStatus>("voice://engine", ({ payload }) => {
+    const offEngine = listen<VoiceEngineStatus>("voice://engine", ({ payload }) => {
       const signature = `${payload.engine}:${payload.reason}`;
       if (signature === last.current) return;
       last.current = signature;
@@ -49,7 +50,16 @@ export function VoiceEngineNotice() {
         toast(`${view.label}. ${view.detail}`);
       }
     });
-    return () => { void off.then((unsubscribe) => unsubscribe()).catch(() => {}); };
-  }, [lang, toast]);
+    const offError = listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => {
+      if (!payload.retryable) return;
+      toast(payload.message, tr("Ponów ostatnie nagranie"), () => {
+        void api.voiceRetryLast().catch((e) => toast(String(e)));
+      });
+    });
+    return () => {
+      void offEngine.then((unsubscribe) => unsubscribe()).catch(() => {});
+      void offError.then((unsubscribe) => unsubscribe()).catch(() => {});
+    };
+  }, [lang, toast, tr]);
   return null;
 }

@@ -16,7 +16,7 @@ it("says nothing about a Mac, Finder, Fn or Reverb outside macOS (L-20, L-12)", 
   const seen = [
     "Kod nie wychodzi z tego Maca.", "Przenieś na tego Maca", "Mac był zajęty, a {service} miał zapas limitu.", "Dzwoni na Macu.",
     "Miejsca na Macu są zajęte. Zadania, które mogą, idą do chmury.", "Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", "Finder", "Pokaż w Finderze",
-    "Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS", "{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji",
+    "Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS", "{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji",
   ];
   for (const lang of ["pl", "en"] as const) {
     const tr = screenTranslator(lang, false);

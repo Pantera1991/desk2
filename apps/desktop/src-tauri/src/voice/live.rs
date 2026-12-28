@@ -1510,14 +1510,7 @@ fn current_status(app: &AppHandle) -> EngineStatus {
     let hub = app.state::<EngineHub>();
     let choice = *hub.choice.lock().unwrap();
     let cost = hub.cost.lock().unwrap().clone();
-    let local_ready = app
-        .try_state::<super::model::WhisperModel>()
-        .map(|m| m.installed())
-        .unwrap_or(false)
-        || app
-            .try_state::<super::model::Model>()
-            .map(|m| m.installed())
-            .unwrap_or(false);
+    let local_ready = super::stt::Stt::has_local_model(app);
     status(
         choice,
         hub.keys.as_ref(),

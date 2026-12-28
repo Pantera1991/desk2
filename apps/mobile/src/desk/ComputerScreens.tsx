@@ -188,7 +188,7 @@ export function usePad({ turned, onMove, onSend, onPinch }: {
   }, []);
 }
 
-export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, onSend, onSharp, onClipboard, onFull, onClose, dictating, onDictate, dictated }: {
+export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, onSend, onSharp, onClipboard, onFull, onClose, dictating, dictationSource, onDictate, dictated }: {
   w: Words; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
   /** In place of the live picture, and what is said about it. */
   drawn?: ReactNode; note?: string;
@@ -197,7 +197,7 @@ export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, on
   onMove: (dx: number, dy: number) => void; onSend: (...events: PhoneInput[]) => void; onClipboard: () => void; onClose: () => void;
   /** Zoomed in, the picture needs more detail. */
   onSharp: (on: boolean) => void;
-  dictating: boolean; onDictate: () => void;
+  dictating: boolean; dictationSource?: 'desk' | 'phone' | null; onDictate: () => void;
   /** What was just said, with a number so that the same words can come twice. */
   dictated: { text: string; id: number } | null;
 }) {
@@ -299,16 +299,23 @@ export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, on
             <KeyButton name="→" label={w.keys.Right} onPress={() => key('right')} />
           </View>
           {typing ? (
-            <View style={s.box}>
-              <TextInput
-                autoFocus value={text} onChangeText={change} autoCapitalize="none" autoCorrect={false} submitBehavior="submit"
-                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !text) key('backspace'); }}
-                onSubmitEditing={() => { key('return'); setText(''); }}
-                accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10 }]}
-              />
-              <IconButton d={dictating ? ICON.stop : ICON.mic} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
-              <IconButton d={ICON.close} label={w.close} onPress={() => setTyping(false)} />
-              <Send d={ICON.enter} label="Enter" onPress={() => { key('return'); setText(''); }} />
+            <View style={{ gap: 4 }}>
+              {dictating && dictationSource ? (
+                <T look="sm" color={C.subtle} style={{ paddingHorizontal: 6 }}>
+                  {dictationSource === 'desk' ? w.dictationDesk : w.dictationPhone}
+                </T>
+              ) : null}
+              <View style={s.box}>
+                <TextInput
+                  autoFocus value={text} onChangeText={change} autoCapitalize="none" autoCorrect={false} submitBehavior="submit"
+                  onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !text) key('backspace'); }}
+                  onSubmitEditing={() => { key('return'); setText(''); }}
+                  accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10 }]}
+                />
+                <IconButton d={dictating ? ICON.stop : ICON.mic} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
+                <IconButton d={ICON.close} label={w.close} onPress={() => setTyping(false)} />
+                <Send d={ICON.enter} label="Enter" onPress={() => { key('return'); setText(''); }} />
+              </View>
             </View>
           ) : (
             <View style={{ flexDirection: 'row', gap: 8 }}>

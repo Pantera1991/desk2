@@ -44,7 +44,7 @@ const DEFAULT_SETTINGS: TranscriptionSettings = {
  * Full live transcription workspace inside Głos:
  * - Privacy reminder modal on every start (participants must be informed)
  * - Source selector (mic vs mic + macOS ScreenCaptureKit system audio)
- * - Chunked local Parakeet STT with live timestamps, pause/resume & speaker renaming
+ * - Chunked local TinyASR STT with live timestamps, pause/resume & speaker renaming
  * - Local-first summary with explicit consent gate for cloud agents
  * - "Co z tym robimy?" action screen (session / workflow / plan task / note / skip / phone / delete)
  * - Searchable archive with re-summarize & transcript Q&A
@@ -656,7 +656,7 @@ export function TranscriptionPanel() {
             )}
             <div className="tr-feed" aria-live="polite">
               {live.segments.length === 0 && !live.partialText && (
-                <p className="muted caption">Czekam na pierwszą wypowiedź… Przetwarzanie w kawałkach przez Parakeet.</p>
+                <p className="muted caption">Czekam na pierwszą wypowiedź… Przetwarzanie w kawałkach przez TinyASR.</p>
               )}
               {live.segments.map((seg) => (
                 <div key={seg.id} className="tr-seg">
@@ -1042,7 +1042,7 @@ export function TranscriptionPanel() {
               Przed włączeniem transkrypcji upewnij się, że <b>wszyscy uczestnicy rozmowy wiedzą</b>, że rozmowa jest spisywana.
             </p>
             <ul className="stack muted" style={{ gap: 6, paddingLeft: 16, listStyle: "disc" }}>
-              <li>Rozpoznawanie mowy (Parakeet) działa lokalnie i bez internetu.</li>
+              <li>Rozpoznawanie mowy (TinyASR) działa lokalnie i bez internetu.</li>
               <li>Domyślnie zapisywany jest wyłącznie tekst Markdown - nagranie audio jest wyłączone.</li>
               <li>Nic nie opuszcza komputera bez Twojej wyraźnej zgody (podsumowanie w chmurze wymaga zaznaczenia zgody).</li>
               <li>Możesz usuwać archiwum automatycznie po wybranej liczbie dni. Kopie wyeksportowane do projektu zostają.</li>

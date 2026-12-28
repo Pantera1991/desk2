@@ -67,6 +67,7 @@ import { HeatSettings } from "@/components/HeatSettings";
 import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
+import { formatModelSize, localSttStatusLine, normalizeSpeechLanguage, SPEECH_LANGUAGE_OPTIONS, type SpeechLanguage } from "./glosModel";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "pl", label: "Polski" },
@@ -104,7 +105,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie tinyasr claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
@@ -194,9 +195,40 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const toast = useToast();
   const qc = useQueryClient();
   const { layout, updateLayout } = useDesk();
   const mac = isMac();
+  const speechLang = normalizeSpeechLanguage(layout?.speechLanguage);
+  const { data: voiceModels } = useQuery({
+    queryKey: ["voice-models"],
+    queryFn: () => api.voiceModelStatus(),
+    refetchInterval: 2500,
+    retry: false,
+  });
+  const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
+  const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
+  const selectedTinyModel = speechLang === "en" ? tinyEnModel : tinyPlModel;
+  const tinyHelperMissing = voiceModels?.stt?.helperAvailable === false;
+  const legacyBytes = voiceModels?.legacyModelsBytes ?? 0;
+  const pickSpeechLanguage = (next: SpeechLanguage) => {
+    void updateLayout({ speechLanguage: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const downloadTinyPack = (modelId: "tinyasr" | "tinyasr-en") => {
+    void api.voiceModelDownload(modelId)
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const removeLegacyModels = () => {
+    void api.voiceRemoveLegacyModels()
+      .then((freed) => {
+        void qc.invalidateQueries({ queryKey: ["voice-models"] });
+        toast(tr("Usunięto stare modele (zwolniono {size}).").replace("{size}", formatModelSize(freed)));
+      })
+      .catch((e) => toast(String(e)));
+  };
   const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
   const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
   const { data: callVoiceStatus } = useQuery({
@@ -386,6 +418,52 @@ function VoiceAndDictationSettings() {
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
+            <span>{tr("4a. Lokalne rozpoznawanie mowy (TinyASR)")}</span>
+            <span className="opt-hint" data-local-stt-status="">
+              {localSttStatusLine(voiceModels, tr)}
+            </span>
+            <span className="opt-hint">
+              {tr("Polski jest domyślny niezależnie od języka interfejsu i systemu. Pakiet angielski (34 MB) pobiera się dopiero po jego wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów.")}
+            </span>
+          </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Seg
+              label={tr("Język rozpoznawania mowy")}
+              value={speechLang}
+              onChange={(v) => pickSpeechLanguage(v as SpeechLanguage)}
+              options={SPEECH_LANGUAGE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+            {!tinyHelperMissing && selectedTinyModel && selectedTinyModel.state !== "ready" && (
+              selectedTinyModel.state === "downloading" ? (
+                <span className="mono opt-hint">
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(selectedTinyModel.progress)))}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => downloadTinyPack(speechLang === "en" ? "tinyasr-en" : "tinyasr")}
+                >
+                  {tr(speechLang === "en" ? "Pobierz TinyASR English (34 MB)" : "Pobierz TinyASR Polski (34 MB)")}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {legacyBytes > 0 && (
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <span className="opt-hint">
+              {tr("Stare modele rozpoznawania mowy zajmują na dysku {size}. Możesz je bezpiecznie usunąć.").replace("{size}", formatModelSize(legacyBytes))}
+            </span>
+            <button type="button" className="btn-ghost btn-sm" onClick={removeLegacyModels}>
+              {tr("Usuń stare modele")}
+            </button>
+          </div>
+        )}
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
             <span>{tr("Rozmowy z telefonu: kto słucha i mówi")}</span>
             <span className="opt-hint">
               {callVoice === "local"
@@ -443,7 +521,7 @@ function VoiceAndDictationSettings() {
         </div>
       </div>
 
-      <DictationSettingsCard />
+      <DictationSettingsCard voiceModels={voiceModels} />
     </div>
   );
 }

@@ -25,7 +25,7 @@ pub mod tts;
 pub(crate) mod vad;
 mod wake;
 
-use model::{Model, WhisperModel};
+use model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel};
 use std::{
     path::Path,
     sync::{
@@ -212,8 +212,8 @@ impl Session {
 struct Mic(Mutex<Controls>);
 
 pub fn setup(app: &AppHandle, support: &Path) {
-    app.manage(Model::new(support));
-    app.manage(WhisperModel::new(support));
+    app.manage(TinyAsrModel::new(support));
+    app.manage(TinyAsrEnModel::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
     let piper = Arc::new(tts::PiperModel::new(support));
     let reverb_check = reverb.clone();
@@ -237,9 +237,21 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(native_dictate::NativeDictateHub::default());
     transcription::setup(app, support);
     shortcuts::setup(app, support);
-    // About 1 GB for as long as Desk runs, so only when asked for; otherwise it is read while the key is held.
+    // About 60 MB for as long as Desk runs, so only when asked for; otherwise it is read while the key is held.
     if std::env::var_os("DESK_WARM_SPEECH").is_some() {
         app.state::<stt::Stt>().warm(app);
+    }
+    // Seamless upgrade for people who had Whisper or Parakeet on disk: fetch the configured
+    // TinyASR language pack (Polish by default; preserves any manually chosen speech language)
+    // automatically in the background while leaving old model files untouched until deleted.
+    if model::legacy_models_bytes(&support.join("voice")) > 0 && stt::find_stt_helper().is_some() {
+        if stt::configured_speech_lang() == "en" {
+            if !app.state::<TinyAsrEnModel>().installed() {
+                let _ = model::start_tinyasr_en_download(app);
+            }
+        } else if !app.state::<TinyAsrModel>().installed() {
+            let _ = model::start_tinyasr_download(app);
+        }
     }
 }
 
@@ -252,8 +264,15 @@ fn error(app: &AppHandle, message: String) {
 }
 
 fn capture_error(app: &AppHandle, session: &Session, message: String) {
+    capture_error_retryable(app, session, message, false);
+}
+
+fn capture_error_retryable(app: &AppHandle, session: &Session, message: String, retryable: bool) {
     let _ = app.emit_to("main", "voice://error", serde_json::json!({
-        "message": message, "owner": session.owner, "captureId": session.id,
+        "message": message,
+        "owner": session.owner,
+        "captureId": session.id,
+        "retryable": retryable,
     }));
 }
 
@@ -377,12 +396,8 @@ fn start_with_wake_and_provider(
         listening(app, true, cur.held, Some(cur.id), cur.owner, cur.hold_id);
         return Ok(cur.id);
     }
-    if !app.state::<WhisperModel>().installed() && !app.state::<Model>().installed() {
-        return Err(tr!(
-            "Najpierw pobierz model mowy (Whisper Small PL lub Parakeet)",
-            "Download a speech model (Whisper Small PL or Parakeet) first"
-        )
-        .into());
+    if !stt::Stt::has_local_model(app) {
+        return Err(stt::Stt::readiness_error(app));
     }
     // A background listener never steals a call/hold, including a start racing its ready event.
     if owner == Some(MicOwner::Wake) && controls.current.as_ref().is_some_and(|s| s.owner != Some(MicOwner::Wake)) {
@@ -457,8 +472,19 @@ fn stop_one(app: &AppHandle, which: Which) {
 
 pub fn cancel(app: &AppHandle) {
     app.state::<tts::Tts>().stop();
+    if let Some(stt) = app.try_state::<stt::Stt>() {
+        stt.clear_last_recording();
+    }
     transcription::cancel(app);
     forget_page(app);
+}
+
+/// Stops every active capture and terminates the TinyASR helper before Desk exits.
+pub fn shutdown(app: &AppHandle) {
+    cancel(app);
+    if let Some(stt) = app.try_state::<stt::Stt>() {
+        stt.shutdown();
+    }
 }
 
 /// Desk's page has started anew: what the last one was recording is for nobody.
@@ -496,10 +522,10 @@ pub fn voice_start(
     owner: Option<MicOwner>,
     provider: Option<String>,
 ) -> Result<u64, String> {
-    let _ = language; // The current local recognizer detects language itself.
+    let _ = language; // Speech language is set manually in Voice settings (Polish by default), never guessed from audio.
     if let Some(id) = model_id
-        && id != model::MODEL_ID
-        && id != model::WHISPER_PL_MODEL_ID
+        && id != TINYASR_MODEL_ID
+        && id != TINYASR_EN_MODEL_ID
     {
         return Err(format!("Nieznany model: {id}"));
     }

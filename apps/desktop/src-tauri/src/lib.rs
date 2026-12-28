@@ -1026,6 +1026,31 @@ impl remote::Bridge for AppBridge {
         }
     }
 
+    fn dictation_audio_ready(&self) -> bool {
+        #[cfg(feature = "voice")]
+        {
+            voice::stt::Stt::has_local_model(&self.app)
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    fn dictation_audio_partial(&self, samples: Vec<f32>) -> Result<String, String> {
+        #[cfg(feature = "voice")]
+        {
+            let stt = self
+                .app
+                .try_state::<voice::stt::Stt>()
+                .ok_or_else(|| "Rozpoznawanie mowy nie jest gotowe".to_string())?;
+            return stt.transcribe_pcm_partial(&self.app, samples);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = samples;
+            Err("Rozpoznawanie mowy nie jest dostępne".into())
+        }
+    }
+
     fn call_audio_synthesize(
         &self,
         call_id: &str,
@@ -3231,6 +3256,27 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     {
         remote_audio_codex::notify_call_voice_policy_changed();
     }
+    #[cfg(feature = "voice")]
+    if prev.speech_language != normalized.speech_language {
+        if let Some(stt) = handle.try_state::<voice::stt::Stt>() {
+            stt.on_setting_changed();
+        }
+        if voice::stt::find_stt_helper().is_some() {
+            if normalized.speech_language.trim().eq_ignore_ascii_case("en") {
+                if handle
+                    .try_state::<voice::model::TinyAsrEnModel>()
+                    .is_some_and(|m| !m.installed())
+                {
+                    let _ = voice::model::start_tinyasr_en_download(&handle);
+                }
+            } else if handle
+                .try_state::<voice::model::TinyAsrModel>()
+                .is_some_and(|m| !m.installed())
+            {
+                let _ = voice::model::start_tinyasr_download(&handle);
+            }
+        }
+    }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
         mcp.0.set_manager_yolo(normalized.manager_yolo);
@@ -4943,7 +4989,7 @@ pub(crate) fn end_work(handle: &AppHandle) {
     handle.state::<agent_browser::AgentBrowser>().shutdown();
     agent_calls::talk::hang_up_all(handle);
     #[cfg(feature = "voice")]
-    voice::cancel(handle);
+    voice::shutdown(handle);
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.shutdown();
     }
@@ -5390,6 +5436,10 @@ pub fn run() {
             voice::model::voice_model_download,
             #[cfg(feature = "voice")]
             voice::model::voice_model_cancel,
+            #[cfg(feature = "voice")]
+            voice::model::voice_remove_legacy_models,
+            #[cfg(feature = "voice")]
+            voice::stt::voice_retry_last,
             #[cfg(feature = "voice")]
             voice::voice_start,
             #[cfg(feature = "voice")]
@@ -6461,6 +6511,8 @@ mod acl_tests {
             "voice_model_status",
             "voice_model_download",
             "voice_model_cancel",
+            "voice_remove_legacy_models",
+            "voice_retry_last",
             "voice_start",
             "voice_stop",
             "voice_speak",
