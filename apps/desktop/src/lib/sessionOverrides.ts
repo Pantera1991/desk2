@@ -5,7 +5,7 @@ import { sessionTileViews } from "./chatUi";
 import { subagentCards } from "./chatModel";
 import type { Thread, ThreadMeta } from "./chatStore";
 import { modelTitle, pricedModel } from "./modelPrice";
-import { threadEffort, threadModel, tileChatId, tileChatOptions } from "./tileChat";
+import { supportsTileChat, threadEffort, threadModel, tileChatId, tileChatOptions } from "./tileChat";
 
 const KEPT_PREFIX = "desk2.loose.";
 
@@ -76,7 +76,7 @@ function overrideFromMeta(
 }
 
 export interface UnopenedTileContext {
-  sessions: readonly Pick<SessionInfo, "slug" | "path" | "agent" | "account">[];
+  sessions: readonly { slug: string; path: string; agent: string; account?: string | null; view?: SessionInfo["view"] }[];
   layout: Layout | null;
   flows?: ReadonlyMap<string, unknown>;
   storage?: Pick<Storage, "getItem"> | null;
@@ -120,9 +120,11 @@ export function sessionOverrides(
     }
     if (
       unopened.layout &&
+      supportsTileChat(s.agent) &&
+      s.view !== "term" &&
       sessionTileViews.peek(s.slug, s.agent, unopened.layout, unopened.flows?.has(s.slug) ?? false) === "chat"
     ) {
-      const defaults = tileChatOptions(s, unopened.layout, agentList);
+      const defaults = tileChatOptions({ ...s, account: s.account ?? undefined }, unopened.layout, agentList);
       map.set(s.slug, overrideFromMeta({
         modelIdx: defaults.modelIdx,
         selectedModel: defaults.selectedModel,
