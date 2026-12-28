@@ -427,7 +427,10 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 .se .se-bar{flex:none;gap:6px;padding:var(--space-1\.5) var(--space-2);min-height:46px;border-bottom:1px solid var(--hairline);background:var(--rail);flex-wrap:nowrap;position:relative;z-index:6}
 .se .se-bar .ftabs{display:flex;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
-.se .se-bar .ftab{width:auto;min-width:140px;max-width:300px;flex:0 0 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
+.se .se-bar .ftab{width:auto;min-width:min-content;max-width:none;flex:0 1 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
+/* Tabs give up their shortcuts first; the row scrolls only when the names alone do not fit. */
+.se .se-bar .ftab>button.grow{min-width:108px}
+.se .se-bar .ftab .se-fit>.cut{max-width:200px}
 .se .se-bar .ftab[data-on=true]{background:var(--elevated-2);border-color:var(--hairline-strong)}
 .se .se-bar .se-views button{padding:var(--space-1\.5) var(--space-2)}
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
