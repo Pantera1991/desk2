@@ -17,7 +17,6 @@
 use super::{
     diarize::{AudioChannel, Diarizer, Embedding, extract_embedding},
     mic,
-    model::Model,
     stt::{RATE, Stt, TranscriptJob},
     system_audio::{self, SystemAudioStream, SystemAudioSupport},
     transcription_agent::{SummaryAgent, run_cli_readonly},

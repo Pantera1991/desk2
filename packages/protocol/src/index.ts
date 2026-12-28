@@ -258,8 +258,6 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
-  /** Local STT engine choice: `""` / `"auto"` (Whisper/Parakeet, default) or `"tinyasr"`. */
-  localSttEngine?: "auto" | "tinyasr" | string;
   /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
@@ -2588,7 +2586,7 @@ export interface VoiceModelInfo {
 }
 
 export interface VoiceSttStatus {
-  configured: "auto" | "tinyasr";
+  configured: "tinyasr";
   active: string | null;
   helperAvailable: boolean;
   disabled: boolean;
@@ -2600,9 +2598,6 @@ export interface VoiceSttStatus {
     | "offline"
     | "restarted"
     | "unheard"
-    | "fallback_after_errors"
-    | "fallback_error"
-    | "fallback_empty"
     | null;
 }
 

@@ -24,8 +24,8 @@ const stateListeners = new Set<Listener<VoiceEvents["voice://state"]>>();
 
 const MB = 1024 * 1024;
 const models: VoiceModelInfo[] = [
-  { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * MB, recommended: true, state: "ready", progress: 100, error: null },
-  { id: "tinyasr", name: "TinyASR (szybki, mały)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", sizeBytes: 34 * MB, recommended: false, state: "missing", progress: 0, error: null },
+  { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", sizeBytes: 34 * MB, recommended: true, state: "ready", progress: 100, error: null },
+  { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", sizeBytes: 34 * MB, recommended: false, state: "missing", progress: 0, error: null },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "ready", progress: 100, error: null },
 ];
 
@@ -133,10 +133,11 @@ export function voiceFixtureModelStatus(): VoiceModelStatus {
   assertBrowserPreview();
   return {
     models: models.map((m) => ({ ...m })),
-    activeSttId: "parakeet",
+    activeSttId: "tinyasr",
     activeTtsId: "reverb",
     tts: { engine: "reverb", reason: null },
-    stt: { configured: "auto", active: "parakeet", helperAvailable: true, disabled: false, failures: 0, reason: null },
+    stt: { configured: "tinyasr", active: "tinyasr", helperAvailable: true, disabled: false, failures: 0, reason: null },
+    legacyModelsBytes: 0,
     running,
   };
 }

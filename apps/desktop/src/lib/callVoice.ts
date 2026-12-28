@@ -19,7 +19,7 @@ export function normalizeCallVoiceConsent(raw?: string | null): CallVoiceConsent
 
 /** Platform-aware local option label: omits the word "Mac" on Windows and Linux. */
 export function localCallVoiceLabel(mac: boolean = isMac()): string {
-  return mac ? "Na tym Macu (Whisper i Reverb)" : "Na tym komputerze (Whisper i Piper)";
+  return mac ? "Na tym Macu (TinyASR i Reverb)" : "Na tym komputerze (TinyASR i Piper)";
 }
 
 /** Three settings choices in order: Auto (default), ChatGPT via Codex, Local. */

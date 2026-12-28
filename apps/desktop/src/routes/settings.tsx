@@ -67,7 +67,7 @@ import { HeatSettings } from "@/components/HeatSettings";
 import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
-import { localSttStatusLine, normalizeLocalSttChoice, type LocalSttChoice } from "./glosModel";
+import { formatModelSize, localSttStatusLine } from "./glosModel";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "pl", label: "Polski" },
@@ -105,7 +105,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie tinyasr claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
@@ -197,25 +197,30 @@ function VoiceAndDictationSettings() {
   const tr = useTr();
   const toast = useToast();
   const qc = useQueryClient();
+  const { lang } = usePrefs();
   const { layout, updateLayout } = useDesk();
   const mac = isMac();
-  const localStt = normalizeLocalSttChoice(layout?.localSttEngine);
   const { data: voiceModels } = useQuery({
     queryKey: ["voice-models"],
     queryFn: () => api.voiceModelStatus(),
     refetchInterval: 2500,
     retry: false,
   });
-  const tinyModel = voiceModels?.models.find((m) => m.id === "tinyasr");
+  const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
+  const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
   const tinyHelperMissing = voiceModels?.stt?.helperAvailable === false;
-  const pickLocalStt = (next: LocalSttChoice) => {
-    void updateLayout({ localSttEngine: next === "tinyasr" ? "tinyasr" : "" })
+  const legacyBytes = voiceModels?.legacyModelsBytes ?? 0;
+  const downloadTinyPack = (modelId: "tinyasr" | "tinyasr-en") => {
+    void api.voiceModelDownload(modelId)
       .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
       .catch((e) => toast(String(e)));
   };
-  const downloadTinyAsr = () => {
-    void api.voiceModelDownload("tinyasr")
-      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+  const removeLegacyModels = () => {
+    void api.voiceRemoveLegacyModels()
+      .then((freed) => {
+        void qc.invalidateQueries({ queryKey: ["voice-models"] });
+        toast(tr("Usunięto stare modele (zwolniono {size}).").replace("{size}", formatModelSize(freed)));
+      })
       .catch((e) => toast(String(e)));
   };
   const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
@@ -407,34 +412,47 @@ function VoiceAndDictationSettings() {
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
-            <span>{tr("4a. Lokalne rozpoznawanie mowy (STT)")}</span>
+            <span>{tr("4a. Lokalne rozpoznawanie mowy (TinyASR)")}</span>
             <span className="opt-hint" data-local-stt-status="">
               {localSttStatusLine(voiceModels, tr)}
             </span>
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
-            <Seg
-              label={tr("Silnik rozpoznawania mowy")}
-              value={localStt}
-              onChange={(v) => pickLocalStt(v as LocalSttChoice)}
-              options={[
-                { id: "auto", label: tr("Domyślny (Whisper / Parakeet)") },
-                { id: "tinyasr", label: tr("TinyASR (szybki, mały)") },
-              ]}
-            />
-            {localStt === "tinyasr" && !tinyHelperMissing && tinyModel && tinyModel.state !== "ready" && (
-              tinyModel.state === "downloading" ? (
+            {!tinyHelperMissing && tinyPlModel && tinyPlModel.state !== "ready" && (
+              tinyPlModel.state === "downloading" ? (
                 <span className="mono opt-hint">
-                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyModel.progress)))}
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyPlModel.progress)))}
                 </span>
               ) : (
-                <button type="button" className="btn-ghost btn-sm" onClick={downloadTinyAsr}>
-                  {tr("Pobierz TinyASR (34 MB)")}
+                <button type="button" className="btn-ghost btn-sm" onClick={() => downloadTinyPack("tinyasr")}>
+                  {tr("Pobierz TinyASR Polski (34 MB)")}
+                </button>
+              )
+            )}
+            {!tinyHelperMissing && lang === "en" && tinyEnModel && tinyEnModel.state !== "ready" && (
+              tinyEnModel.state === "downloading" ? (
+                <span className="mono opt-hint">
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyEnModel.progress)))}
+                </span>
+              ) : (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => downloadTinyPack("tinyasr-en")}>
+                  {tr("Pobierz TinyASR English (34 MB)")}
                 </button>
               )
             )}
           </div>
         </div>
+
+        {legacyBytes > 0 && (
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <span className="opt-hint">
+              {tr("Stare modele rozpoznawania mowy zajmują na dysku {size}. Możesz je bezpiecznie usunąć.").replace("{size}", formatModelSize(legacyBytes))}
+            </span>
+            <button type="button" className="btn-ghost btn-sm" onClick={removeLegacyModels}>
+              {tr("Usuń stare modele")}
+            </button>
+          </div>
+        )}
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>

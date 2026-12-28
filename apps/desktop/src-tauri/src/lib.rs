@@ -3206,7 +3206,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         remote_audio_codex::notify_call_voice_policy_changed();
     }
     #[cfg(feature = "voice")]
-    if (prev.local_stt_engine != normalized.local_stt_engine || prev.language != normalized.language)
+    if prev.language != normalized.language
         && let Some(stt) = handle.try_state::<voice::stt::Stt>()
     {
         stt.on_setting_changed();

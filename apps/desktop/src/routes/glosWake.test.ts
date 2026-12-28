@@ -61,9 +61,8 @@ describe("Głos wake panel", () => {
     expect(html).not.toContain("Pobieraj zalecane po instalacji");
     expect(values.pipeline[3].label).toBe("Głos systemowy (zapasowy)");
     expect(values.speechModels.map((model: { id: string }) => model.id)).toEqual([
-      "whisper-pl",
-      "parakeet",
       "tinyasr",
+      "tinyasr-en",
       "piper-pl",
       "reverb",
     ]);

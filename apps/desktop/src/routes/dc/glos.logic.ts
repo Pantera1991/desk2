@@ -27,12 +27,12 @@ import {
 import {
   buildPipeline,
   filterGesturesByGroup,
+  formatModelSize,
   GROUPS,
   LIVE_HISTORY_SEED,
   localSttStatusLine,
   LOOP,
   matchVoiceReaction,
-  normalizeLocalSttChoice,
   ENGINE_CHOICES,
   MODELS,
   RIPPLES,
@@ -462,18 +462,14 @@ export class Component extends DCLogic {
       detail: this.tr(p.detail),
     }));
 
-    const sttChoice = normalizeLocalSttChoice(this.props.localSttEngine ?? this.props.voiceStatus?.stt?.configured);
-    const sttEngines = [
-      ["auto", "Domyślny (Whisper / Parakeet)"],
-      ["tinyasr", "TinyASR (szybki, mały)"],
-    ].map(([id, name]) => ({
-      name: this.tr(name),
-      active: sttChoice === id,
-      pick: () => {
-        if (this.props.setLocalSttEngine) this.props.setLocalSttEngine(id);
-      },
-    }));
     const sttActiveLine = localSttStatusLine(this.props.voiceStatus, (text) => this.tr(text));
+    const legacyBytes = this.props.voiceStatus?.legacyModelsBytes ?? 0;
+    const hasLegacyModels = legacyBytes > 0;
+    const legacyModelsNote = hasLegacyModels
+      ? this.tr("Stare modele rozpoznawania mowy zajmują na dysku {size}. Możesz je bezpiecznie usunąć.", {
+          size: formatModelSize(legacyBytes),
+        })
+      : "";
 
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
@@ -592,8 +588,12 @@ export class Component extends DCLogic {
         this.setState({ autoDl: on });
         if (on && actions.downloadRecommended) void actions.downloadRecommended();
       },
-      sttEngines,
       sttActiveLine,
+      hasLegacyModels,
+      legacyModelsNote,
+      removeLegacyModels: () => {
+        if (actions.removeLegacyModels) void actions.removeLegacyModels();
+      },
       speechModels,
       liveOn: live.phase !== "idle",
       liveIdle: live.phase === "idle",
@@ -633,7 +633,7 @@ export class Component extends DCLogic {
       liveMeta:
         live.phase === "idle"
           ? live.error || this.tr("Mikrofon i ekran wyłączone")
-          : this.tr("{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", {
+          : this.tr("{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", {
               model: liveOpts.model,
               steps: live.steps,
               actions: live.actions,

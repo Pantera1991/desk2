@@ -3,18 +3,11 @@
 use super::{
     MicOwner, Session, capture_error, capture_error_retryable,
     diarize::{AudioChannel, Embedding},
-    model::{
-        MODEL_ID, Model, TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel,
-        WHISPER_PL_MODEL_ID, WhisperModel,
-    },
+    model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel},
     transcription_flow::CaptureDrain,
     tts::kill_process_tree,
 };
 use serde::{Deserialize, Serialize};
-use sherpa_rs::{
-    transducer::{TransducerConfig, TransducerRecognizer},
-    whisper::{WhisperConfig, WhisperRecognizer},
-};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -93,32 +86,19 @@ pub(super) trait Recognizer: Send {
     fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String;
 }
 
-impl Recognizer for TransducerRecognizer {
-    fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String {
-        TransducerRecognizer::transcribe(self, sample_rate, samples)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveSttKind {
     Tiny,
-    WhisperTurbo,
-    WhisperSmall,
-    Parakeet,
 }
 
 enum ActiveRecognizer {
     Tiny(TinyRecognizer),
-    Whisper(WhisperRecognizer),
-    Parakeet(TransducerRecognizer),
 }
 
 impl Recognizer for ActiveRecognizer {
     fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String {
         match self {
             Self::Tiny(engine) => engine.transcribe(sample_rate, samples),
-            Self::Whisper(engine) => engine.transcribe(sample_rate, samples).text,
-            Self::Parakeet(engine) => TransducerRecognizer::transcribe(engine, sample_rate, samples),
         }
     }
 }
@@ -665,7 +645,6 @@ impl DictJob {
     fn recognize(
         &self,
         tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
-        legacy: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
         runtime: &Arc<Mutex<TinyRuntimeState>>,
         last_recording: &Arc<Mutex<Option<SavedRecording>>>,
         pause: &mut Pause,
@@ -685,51 +664,33 @@ impl DictJob {
         let text = match known {
             Some(text) => text,
             None => {
-                let watched = self.session.owner.is_some_and(MicOwner::shows_words);
                 let speech = !self.samples.is_empty() && has_speech_energy(&self.samples);
-                let use_tiny = tiny_ready_to_run(&self.app);
-                let recognized = if use_tiny {
-                    let mode = if self.partial {
-                        TinyMode::Partial
-                    } else {
-                        TinyMode::Final
-                    };
-                    let allow_retry = !self.partial && speech;
-                    match run_tiny_audio(&self.app, tiny, runtime, &self.samples, mode, allow_retry) {
-                        Ok(t) => t,
-                        Err(e) => {
-                            if !self.partial && speech {
-                                *last_recording.lock().unwrap() = Some(SavedRecording {
-                                    session: self.session.clone(),
-                                    samples: self.samples.clone(),
-                                });
-                                capture_error_retryable(&self.app, &self.session, e, true);
-                            } else {
-                                capture_error(&self.app, &self.session, e);
-                            }
-                            return;
-                        }
-                    }
+                let mode = if self.partial {
+                    TinyMode::Partial
                 } else {
-                    if let Err(e) = ensure_legacy_recognizer(&self.app, legacy) {
-                        capture_error(&self.app, &self.session, e);
-                    }
-                    let Some((kind, engine)) = legacy else { return };
-                    if self.stale() {
+                    TinyMode::Final
+                };
+                let allow_retry = !self.partial && speech;
+                let recognized = match run_tiny_audio(
+                    &self.app,
+                    tiny,
+                    runtime,
+                    &self.samples,
+                    mode,
+                    allow_retry,
+                ) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        if !self.partial && speech {
+                            *last_recording.lock().unwrap() = Some(SavedRecording {
+                                session: self.session.clone(),
+                                samples: self.samples.clone(),
+                            });
+                            capture_error_retryable(&self.app, &self.session, e, true);
+                        } else {
+                            capture_error(&self.app, &self.session, e);
+                        }
                         return;
-                    }
-                    if self.partial
-                        && (*kind == ActiveSttKind::WhisperSmall
-                            || (*kind == ActiveSttKind::WhisperTurbo && !watched))
-                    {
-                        return;
-                    }
-                    let raw = Recognizer::transcribe(engine, RATE, &self.samples);
-                    let trimmed = raw.trim();
-                    if silence(trimmed) {
-                        String::new()
-                    } else {
-                        trimmed.to_string()
                     }
                 };
                 if self.stale() {
@@ -738,7 +699,7 @@ impl DictJob {
                 if !self.partial && !recognized.is_empty() {
                     *last_recording.lock().unwrap() = None;
                 }
-                if !self.partial && recognized.is_empty() && speech && use_tiny {
+                if !self.partial && recognized.is_empty() && speech {
                     *last_recording.lock().unwrap() = Some(SavedRecording {
                         session: self.session.clone(),
                         samples: self.samples.clone(),
@@ -751,9 +712,9 @@ impl DictJob {
                     );
                 }
                 // Kept also when the key was let go meanwhile: the last sentence comes next.
-                // Never cache an empty TinyASR pause so the final pass can still run RETRY.
+                // Never cache an empty pause so the final pass can still run RETRY.
                 if let (true, Some(spoken)) = (self.partial, self.spoken)
-                    && (!use_tiny || !recognized.is_empty())
+                    && !recognized.is_empty()
                 {
                     pause.keep(self.session.id, spoken, &recognized);
                 }
@@ -836,7 +797,6 @@ impl Stt {
             .name("voice-stt".into())
             .spawn(move || {
                 let mut tiny: Option<(ActiveSttKind, ActiveRecognizer)> = None;
-                let mut legacy: Option<(ActiveSttKind, ActiveRecognizer)> = None;
                 let mut pause = Pause::default();
                 for job in rx {
                     match job {
@@ -844,9 +804,6 @@ impl Stt {
                         Job::Warm(app) => {
                             if tiny_ready_to_run(&app) {
                                 drop(ensure_tiny_recognizer(&app, &mut tiny));
-                            } else {
-                                tiny = None;
-                                drop(ensure_legacy_recognizer(&app, &mut legacy));
                             }
                         }
                         Job::Reload => {
@@ -895,13 +852,7 @@ impl Stt {
                             }
                         }
                         Job::Dictation(job) => {
-                            job.recognize(
-                                &mut tiny,
-                                &mut legacy,
-                                &worker_runtime,
-                                &worker_last,
-                                &mut pause,
-                            );
+                            job.recognize(&mut tiny, &worker_runtime, &worker_last, &mut pause);
                             if job.partial && job.spoken.is_none() {
                                 pending.store(false, Ordering::Release);
                             }
@@ -914,52 +865,32 @@ impl Stt {
                             if !locked
                                 && !super::transcription::is_cancelled(&job.app, &job.session_id)
                             {
-                                if tiny_ready_to_run(&job.app) {
-                                    let mode = if job.partial {
-                                        TinyMode::Partial
-                                    } else {
-                                        TinyMode::Final
-                                    };
-                                    let allow_retry =
-                                        !job.partial && has_speech_energy(&job.samples);
-                                    match run_tiny_audio(
-                                        &job.app,
-                                        &mut tiny,
-                                        &worker_runtime,
-                                        &job.samples,
-                                        mode,
-                                        allow_retry,
-                                    ) {
-                                        Ok(text)
-                                            if !text.is_empty()
-                                                && !job.app.state::<crate::lock::Lock>().is_locked()
-                                                && !super::transcription::is_cancelled(
-                                                    &job.app,
-                                                    &job.session_id,
-                                                ) =>
-                                        {
-                                            recognized = Some(text);
-                                        }
-                                        Ok(_) => {}
-                                        Err(e) => super::transcription::report_error(&job.app, &e),
-                                    }
+                                let mode = if job.partial {
+                                    TinyMode::Partial
                                 } else {
-                                    if let Err(e) = ensure_legacy_recognizer(&job.app, &mut legacy) {
-                                        super::transcription::report_error(&job.app, &e);
-                                    }
-                                    if let Some((_, engine)) = &mut legacy
-                                        && !job.app.state::<crate::lock::Lock>().is_locked()
-                                        && !super::transcription::is_cancelled(
-                                            &job.app,
-                                            &job.session_id,
-                                        )
+                                    TinyMode::Final
+                                };
+                                let allow_retry = !job.partial && has_speech_energy(&job.samples);
+                                match run_tiny_audio(
+                                    &job.app,
+                                    &mut tiny,
+                                    &worker_runtime,
+                                    &job.samples,
+                                    mode,
+                                    allow_retry,
+                                ) {
+                                    Ok(text)
+                                        if !text.is_empty()
+                                            && !job.app.state::<crate::lock::Lock>().is_locked()
+                                            && !super::transcription::is_cancelled(
+                                                &job.app,
+                                                &job.session_id,
+                                            ) =>
                                     {
-                                        let raw = Recognizer::transcribe(engine, RATE, &job.samples);
-                                        let text = raw.trim();
-                                        if !silence(text) {
-                                            recognized = Some(text.to_string());
-                                        }
+                                        recognized = Some(text);
                                     }
+                                    Ok(_) => {}
+                                    Err(e) => super::transcription::report_error(&job.app, &e),
                                 }
                             }
                             // Always report completion so stop-flush waiters can never deadlock.
@@ -988,29 +919,15 @@ impl Stt {
                                 // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
                                 let audio =
                                     super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
-                                if tiny_ready_to_run(&app) {
-                                    let allow_retry = has_speech_energy(&samples);
-                                    run_tiny_audio(
-                                        &app,
-                                        &mut tiny,
-                                        &worker_runtime,
-                                        &audio,
-                                        TinyMode::Final,
-                                        allow_retry,
-                                    )
-                                } else if let Err(e) = ensure_legacy_recognizer(&app, &mut legacy) {
-                                    Err(e)
-                                } else if let Some((_, engine)) = &mut legacy {
-                                    let raw = Recognizer::transcribe(engine, RATE, &audio);
-                                    let text = raw.trim();
-                                    Ok(if silence(text) {
-                                        String::new()
-                                    } else {
-                                        text.to_string()
-                                    })
-                                } else {
-                                    Err(Self::readiness_error(&app))
-                                }
+                                let allow_retry = has_speech_energy(&samples);
+                                run_tiny_audio(
+                                    &app,
+                                    &mut tiny,
+                                    &worker_runtime,
+                                    &audio,
+                                    TinyMode::Final,
+                                    allow_retry,
+                                )
                             };
                             let _ = reply.send(res);
                         }
@@ -1137,9 +1054,9 @@ impl Stt {
         }
     }
 
-    /// True when TinyASR (PL or EN) + helper (or a legacy model before removal) is installed.
+    /// True when TinyASR (PL or EN) and the `desk-stt-helper` sidecar are installed.
     pub(crate) fn has_local_model(app: &AppHandle) -> bool {
-        tiny_ready_to_run(app) || has_legacy_model(app)
+        tiny_ready_to_run(app)
     }
 
     /// Runs local STT on 16 kHz mono `f32` PCM on the shared recognizer thread (reusing warm weights).
@@ -1219,27 +1136,6 @@ impl Stt {
     }
 }
 
-fn has_legacy_model(app: &AppHandle) -> bool {
-    preferred_legacy_kind(app).is_some()
-}
-
-fn preferred_legacy_kind(app: &AppHandle) -> Option<ActiveSttKind> {
-    if let Some(whisper) = app.try_state::<WhisperModel>() {
-        if whisper.turbo_installed() {
-            return Some(ActiveSttKind::WhisperTurbo);
-        }
-        if whisper.legacy_small_paths().is_some() {
-            return Some(ActiveSttKind::WhisperSmall);
-        }
-    }
-    if let Some(parakeet) = app.try_state::<Model>()
-        && parakeet.installed()
-    {
-        return Some(ActiveSttKind::Parakeet);
-    }
-    None
-}
-
 #[tauri::command]
 pub fn voice_retry_last(app: AppHandle) -> Result<(), String> {
     app.state::<Stt>().retry_last(&app)
@@ -1257,7 +1153,7 @@ fn ensure_tiny_recognizer<'a>(
         active_tiny_target(app).ok_or_else(|| Stt::readiness_error(app))?;
     let matches_current = matches!(
         current.as_ref(),
-        Some((_, ActiveRecognizer::Tiny(helper))) if helper.matches(lang, &model_dir)
+        Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(helper))) if helper.matches(lang, &model_dir)
     );
     if !matches_current {
         let ready = if lang == "en" {
@@ -1274,105 +1170,6 @@ fn ensure_tiny_recognizer<'a>(
         *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
     }
     Ok(current.as_mut().unwrap())
-}
-
-fn ensure_legacy_recognizer(
-    app: &AppHandle,
-    current: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
-) -> Result<(), String> {
-    let whisper = app.state::<WhisperModel>();
-    let parakeet = app.state::<Model>();
-    let preferred = preferred_legacy_kind(app);
-    if let (Some((loaded_kind, _)), Some(want)) = (current.as_ref(), preferred)
-        && *loaded_kind == want
-    {
-        return Ok(());
-    }
-    match preferred {
-        Some(ActiveSttKind::WhisperTurbo) => {
-            let engine = sherpa_whisper(&whisper)?;
-            *current = Some((ActiveSttKind::WhisperTurbo, ActiveRecognizer::Whisper(engine)));
-            Ok(())
-        }
-        Some(ActiveSttKind::WhisperSmall) => {
-            let paths = whisper
-                .legacy_small_paths()
-                .ok_or_else(|| "Brak plików Whisper Small PL".to_string())?;
-            let engine = sherpa_whisper_paths(paths, "Whisper Small PL", WHISPER_REST)?;
-            *current = Some((ActiveSttKind::WhisperSmall, ActiveRecognizer::Whisper(engine)));
-            Ok(())
-        }
-        Some(ActiveSttKind::Parakeet) => {
-            let engine = sherpa(&parakeet)?;
-            *current = Some((ActiveSttKind::Parakeet, ActiveRecognizer::Parakeet(engine)));
-            Ok(())
-        }
-        Some(ActiveSttKind::Tiny) | None => {
-            *current = None;
-            Err(tr!(
-                "Pobierz model mowy (Whisper Large-v3-Turbo PL lub Parakeet)",
-                "Download a speech model (Whisper Large-v3-Turbo PL or Parakeet)"
-            )
-            .into())
-        }
-    }
-}
-
-fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
-    if !model.ready() {
-        return Err(tr!(
-            "Pobierz ponownie model Whisper Large-v3-Turbo PL",
-            "Download Whisper Large-v3-Turbo PL again"
-        )
-        .into());
-    }
-    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL", WHISPER_REST)
-}
-
-/// Silence after the words, in frames of 10 ms. Whisper learned on 30 s windows: with much less than this
-/// it does not notice the end of a short sentence and says it again and again.
-const WHISPER_REST: i32 = 1000;
-
-fn sherpa_whisper_paths(
-    [encoder, decoder, tokens]: [String; 3],
-    label: &str,
-    rest: i32,
-) -> Result<WhisperRecognizer, String> {
-    let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() as i32).clamp(4, 8))
-        .unwrap_or(6);
-    WhisperRecognizer::new(WhisperConfig {
-        encoder,
-        decoder,
-        tokens,
-        language: "pl".into(),
-        tail_paddings: Some(rest),
-        provider: Some("cpu".into()),
-        num_threads: Some(threads),
-        ..Default::default()
-    })
-    .map_err(|e| format!("Nie udało się wczytać {label}: {e}"))
-}
-
-fn sherpa(model: &Model) -> Result<TransducerRecognizer, String> {
-    if !model.ready() {
-        return Err(tr!("Pobierz ponownie model Parakeet", "Download Parakeet again").into());
-    }
-    let [encoder, decoder, joiner, tokens] = model.paths();
-    TransducerRecognizer::new(TransducerConfig {
-        encoder,
-        decoder,
-        joiner,
-        tokens,
-        sample_rate: RATE as i32,
-        feature_dim: 128,
-        model_type: "nemo_transducer".into(),
-        decoding_method: "greedy_search".into(),
-        provider: Some("cpu".into()),
-        num_threads: 4,
-        ..Default::default()
-    })
-    .map_err(|e| format!("Nie udało się wczytać Parakeet: {e}"))
 }
 
 /// protocol `VoicePartialEvent`. Parakeet v3 doesn't report a language.
@@ -1526,93 +1323,13 @@ pub(crate) fn agent_text(raw: &str) -> Option<&str> {
         .then_some(command)
 }
 
-const SILENCE: &[&str] = &[
-    "dziękuję",
-    "dziękujemy",
-    "dzięki za obejrzenie",
-    "dziękuję za obejrzenie",
-    "dziękujemy za obejrzenie",
-    "dzięki za oglądanie",
-    "dziękuje za oglądanie",
-    "dziękuję za oglądanie",
-    "dziękujemy za oglądanie",
-    "dziękuję za uwagę",
-    "dziękujemy za uwagę",
-    "napisy stworzone przez społeczność amara.org",
-    "napisy stworzone przez społeczność amara org",
-    "napisy by społeczność amara.org",
-    "subtitles by the amara.org community",
-    "thank you",
-    "thanks for watching",
-    "thank you for watching",
-    "muzyka",
-    "oklaski",
-];
-
 pub(super) fn silence(text: &str) -> bool {
-    let words = text
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    words.is_empty() || SILENCE.contains(&words.as_str())
+    text.trim_matches(|c: char| !c.is_alphanumeric()).is_empty()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Opt-in smoke: an authorized fixture recording and a separate local model, never a microphone.
-    #[test]
-    #[ignore = "requires DESK_WAKE_TEST_SUPPORT and DESK_WAKE_TEST_WAV fixture paths"]
-    fn recorded_wake_audio_is_recognized_locally_before_command_delivery() {
-        use super::super::{mic, vad::{N, Vad}, wake::{WakeGate, phrase}};
-        use std::{fs, path::PathBuf, time::Duration};
-        let support = PathBuf::from(std::env::var_os("DESK_WAKE_TEST_SUPPORT").expect("fixture support directory"));
-        let wav = fs::read(std::env::var_os("DESK_WAKE_TEST_WAV").expect("fixture WAV")).unwrap();
-        assert_eq!(&wav[..4], b"RIFF");
-        assert_eq!(&wav[8..12], b"WAVE");
-        let mut rate = 0;
-        let mut channels = 0;
-        let mut pcm = None;
-        let mut offset = 12;
-        while offset + 8 <= wav.len() {
-            let size = u32::from_le_bytes(wav[offset + 4..offset + 8].try_into().unwrap()) as usize;
-            let data = &wav[offset + 8..offset + 8 + size];
-            if &wav[offset..offset + 4] == b"fmt " {
-                assert_eq!(u16::from_le_bytes(data[..2].try_into().unwrap()), 1, "PCM fixture");
-                channels = u16::from_le_bytes(data[2..4].try_into().unwrap());
-                rate = u32::from_le_bytes(data[4..8].try_into().unwrap());
-                assert_eq!(u16::from_le_bytes(data[14..16].try_into().unwrap()), 16);
-            } else if &wav[offset..offset + 4] == b"data" { pcm = Some(data); }
-            offset += 8 + size + size % 2;
-        }
-        assert!(rate >= 8_000 && channels > 0);
-        let samples: Vec<f32> = pcm.unwrap().chunks_exact(channels as usize * 2).map(|frame| {
-            frame.chunks_exact(2).map(|sample| i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.).sum::<f32>() / channels as f32
-        }).collect();
-        let mut audio = vec![0.; RATE as usize / 2];
-        audio.extend(mic::resample(&samples, rate));
-        audio.extend(vec![0.; RATE as usize]);
-        let mut engine = sherpa(&Model::new(&support)).unwrap();
-        let mut vad = Vad::new(RATE);
-        let mut gate = WakeGate::new(phrase(None).unwrap());
-        let mut commands = Vec::new();
-        for (index, chunk) in audio.chunks(N).enumerate() {
-            let mut block = [0.; N];
-            block[..chunk.len()].copy_from_slice(chunk);
-            if let Some(segment) = vad.push(block).1 {
-                let text = engine.transcribe(RATE, &segment);
-                println!("Fixture transcript: {text}");
-                if let Some(command) = gate.accept(&text, Duration::from_millis(index as u64 * N as u64 * 1000 / RATE as u64)) {
-                    commands.push(command);
-                }
-            }
-        }
-        assert_eq!(commands.len(), 1, "exactly one wake-gated command");
-        assert!(commands[0].to_lowercase().starts_with("otwórz ustawienia"), "{commands:?}");
-    }
 
     #[test]
     fn wake_publishes_only_addressed_current_commands_never_ambient_transcripts() {
@@ -1813,12 +1530,7 @@ mod tests {
 
     #[test]
     fn silence_only() {
-        for phrase in
-            SILENCE
-                .iter()
-                .copied()
-                .chain(["…?!", "", "Dziękuję.", "Dziękuje za oglądanie.", "DZIĘKI za   obejrzenie!"])
-        {
+        for phrase in ["…?!", "", "   ", "..."] {
             assert!(silence(phrase));
         }
         assert!(!silence("Dziękuję. Otwórz Notatki."));
@@ -1873,194 +1585,5 @@ mod tests {
             .unwrap();
         assert!(text.is_empty());
         assert_eq!(rt.lock().unwrap().last_reason, Some("unheard"));
-    }
-
-    /// What the local models hear of short commands read by synthesizers.
-    /// `QUICK_WAVS`: a folder of 16 kHz mono WAV files; `QUICK_MODELS`: a Desk
-    /// support folder that has the models (read only). Heard by nobody's microphone.
-    #[test]
-    #[ignore = "a trial by hand: needs downloaded models and WAV files"]
-    fn trial_short_commands() {
-        use super::super::mic;
-        let support = std::path::PathBuf::from(std::env::var("QUICK_MODELS").expect("QUICK_MODELS"));
-        let mut files: Vec<_> = std::fs::read_dir(std::env::var("QUICK_WAVS").expect("QUICK_WAVS"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
-            .collect();
-        files.sort();
-        let samples = |path: &std::path::Path| {
-            let wav = std::fs::read(path).unwrap();
-            let data = wav.windows(4).position(|w| w == b"data").expect("data chunk") + 8;
-            // The key is down a moment before and after the words.
-            let quiet = std::iter::repeat_n(0.0, RATE as usize / 4);
-            let said = wav[data..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0);
-            quiet.clone().chain(said).chain(quiet).collect::<Vec<f32>>()
-        };
-        let which = std::env::var("QUICK_ENGINE").unwrap_or_else(|_| "parakeet".into());
-        let memory = || {
-            let pid = std::process::id().to_string();
-            let out = crate::background::command("ps").args(["-o", "rss=", "-p", &pid]).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().unwrap() / 1024
-        };
-        let (before, began) = (memory(), std::time::Instant::now());
-        let mut engine: Box<dyn FnMut(&[f32]) -> String> = if which == "whisper" {
-            let mut rec = sherpa_whisper(&WhisperModel::new(&support)).expect("whisper");
-            Box::new(move |s| rec.transcribe(RATE, s).text)
-        } else {
-            let [encoder, decoder, joiner, tokens] = Model::new(&support).paths();
-            let hints = std::env::var("QUICK_HINTS").unwrap_or_default();
-            let mut rec = TransducerRecognizer::new(TransducerConfig {
-                encoder,
-                decoder,
-                joiner,
-                tokens,
-                sample_rate: RATE as i32,
-                feature_dim: 128,
-                model_type: "nemo_transducer".into(),
-                decoding_method: if hints.is_empty() { "greedy_search" } else { "modified_beam_search" }.into(),
-                hotwords_score: if hints.is_empty() { 0.0 } else { 2.0 },
-                hotwords_file: hints,
-                provider: Some("cpu".into()),
-                num_threads: 4,
-                ..Default::default()
-            })
-            .expect("parakeet");
-            Box::new(move |s| rec.transcribe(RATE, s))
-        };
-        eprintln!("model read in {} ms, memory {before} -> {} MB", began.elapsed().as_millis(), memory());
-        let mut same = 0;
-        for path in &files {
-            let audio = samples(path);
-            let began = std::time::Instant::now();
-            let text = engine(&audio);
-            let whole = began.elapsed().as_millis();
-            // The same through the gate, with the key held 300 ms after the last word.
-            let mut vad = super::super::vad::Vad::new(RATE);
-            let (mut early, mut took) = (None, 0);
-            let tail = std::iter::repeat_n(0.0, RATE as usize * 3 / 10);
-            let all: Vec<f32> = audio.iter().copied().chain(tail).collect();
-            for block in all.chunks_exact(super::super::vad::N) {
-                vad.push(block.try_into().unwrap());
-                if let Some(audio) = vad.paused() {
-                    let audio = mic::with_rest(mic::prepare_stt_audio(audio, RATE));
-                    let began = std::time::Instant::now();
-                    early = Some((vad.spoken(), engine(&audio)));
-                    took = began.elapsed().as_millis();
-                }
-            }
-            let spoken = vad.spoken();
-            let last = vad.finish().map(|audio| engine(&mic::with_rest(mic::prepare_stt_audio(&audio, RATE))));
-            let ready = early.as_ref().is_some_and(|(heard, _)| *heard == spoken);
-            same += usize::from(ready && early.as_ref().map(|(_, text)| text) == last.as_ref());
-            eprintln!(
-                "{which}\t{}\t{whole}ms\t{text:?}\tin the pause {took}ms, ready {ready}: {:?}\tat the end: {last:?}",
-                path.file_stem().unwrap().to_string_lossy(),
-                early.map(|(_, text)| text),
-            );
-        }
-        eprintln!("known before the key is let go, the same words: {same} of {}, memory {} MB", files.len(), memory());
-    }
-
-    /// What the model hears of a voice which came through a phone call, at a few volumes and with the noise of a room.
-    /// `CALL_WAVS`: a folder of 16 kHz mono WAV files, 44 bytes of header; `CALL_MODELS`: a Desk support folder with the models.
-    #[test]
-    #[ignore = "a trial by hand: needs downloaded models and WAV files"]
-    fn trial_voice_of_a_call() {
-        use super::super::{mic, vad};
-        use crate::remote_audio::{FRAME_SAMPLES, decode_adpcm_f32, encode_adpcm, f32_to_i16};
-        let support = std::path::PathBuf::from(std::env::var("CALL_MODELS").expect("CALL_MODELS"));
-        let mut engines = [
-            ("whisper", ActiveRecognizer::Whisper(sherpa_whisper(&WhisperModel::new(&support)).expect("whisper"))),
-            ("parakeet", ActiveRecognizer::Parakeet(sherpa(&Model::new(&support)).expect("parakeet"))),
-        ];
-        let mut files: Vec<_> = std::fs::read_dir(std::env::var("CALL_WAVS").expect("CALL_WAVS"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
-            .collect();
-        files.sort();
-        for path in &files {
-            let wav = std::fs::read(path).unwrap();
-            let said: Vec<f32> = wav[44..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect();
-            let peak = said.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-            for volume in [0.1f32, 0.03] {
-                let mut seed = 1u32;
-                let mut step = 0;
-                let quiet = std::iter::repeat_n(0.0, RATE as usize);
-                let room: Vec<f32> = quiet.clone().chain(said.iter().map(|s| s / peak * volume)).chain(quiet)
-                    .map(|s| {
-                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                        s + (seed as f32 / u32::MAX as f32 - 0.5) * 0.004
-                    })
-                    .collect();
-                let heard: Vec<f32> = room.chunks_exact(FRAME_SAMPLES)
-                    .flat_map(|frame| decode_adpcm_f32(&encode_adpcm(&f32_to_i16(frame), &mut step)).unwrap())
-                    .collect();
-                let mut gate = vad::Vad::for_call(RATE);
-                let mut parts: Vec<Vec<f32>> = heard.chunks_exact(vad::N).filter_map(|b| gate.push(b.try_into().unwrap()).1).collect();
-                parts.extend(gate.finish());
-                for (i, part) in parts.iter().enumerate() {
-                    let audio = mic::with_rest(mic::prepare_stt_audio(part, RATE));
-                    for (name, engine) in &mut engines {
-                        let began = std::time::Instant::now();
-                        let text = engine.transcribe(RATE, &audio);
-                        let took = began.elapsed().as_millis();
-                        eprintln!("{}\tvolume {volume}\tpart {}/{}\t{:.1}s\t{name}\t{took} ms\t{text:?}",
-                            path.file_stem().unwrap().to_string_lossy(), i + 1, parts.len(), part.len() as f32 / RATE as f32);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires downloaded local Whisper Small PL + Piper PL models in desk-dev"]
-    fn live_smoke_piper_to_whisper_polish() {
-        use sherpa_rs::{
-            OnnxConfig,
-            tts::{CommonTtsConfig, VitsTts, VitsTtsConfig},
-        };
-        let home = dirs::home_dir().unwrap();
-        let support = home.join("Library/Application Support/desk-dev");
-        let piper = super::super::tts::PiperModel::new(&support);
-        assert!(piper.ready(), "Piper PL not ready");
-        let (model, tokens, data_dir) = piper.paths();
-        let mut tts = VitsTts::new(VitsTtsConfig {
-            model,
-            tokens,
-            data_dir,
-            length_scale: 1.0,
-            noise_scale: 0.667,
-            noise_scale_w: 0.8,
-            silence_scale: 0.2,
-            onnx_config: OnnxConfig {
-                provider: "cpu".into(),
-                debug: false,
-                num_threads: 4,
-            },
-            tts_config: CommonTtsConfig {
-                max_num_sentences: 1,
-                silence_scale: 0.2,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        let audio = tts.create("Cześć, otwórz mój projekt.", 0, 1.0).expect("piper create");
-        eprintln!(
-            "PIPER OK: rate={} samples={} peak={}",
-            audio.sample_rate,
-            audio.samples.len(),
-            audio.samples.iter().map(|s| s.abs()).fold(0.0_f32, f32::max)
-        );
-        assert!(!audio.samples.is_empty());
-
-        let samples_16k = super::super::mic::resample(&audio.samples, audio.sample_rate);
-        let whisper = WhisperModel::new(&support);
-        assert!(whisper.ready(), "Whisper Small PL not ready");
-        let mut rec = sherpa_whisper(&whisper).expect("whisper load");
-        let res = rec.transcribe(RATE, &samples_16k);
-        eprintln!("WHISPER OK: text={:?}", res.text);
-        assert!(!res.text.trim().is_empty(), "Whisper returned empty text!");
     }
 }

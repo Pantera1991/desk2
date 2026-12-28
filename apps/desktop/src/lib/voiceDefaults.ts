@@ -55,9 +55,9 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
   },
   {
     id: "local",
-    label: "Lokalny (Whisper Turbo PL)",
+    label: "Lokalny (TinyASR)",
     agentId: "local",
-    hint: "Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”",
+    hint: "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu",
   },
 ];
 
@@ -160,7 +160,7 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: `Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
+    desc: `Ciągły TinyASR + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
     config: {
       micMode: "live",
       voiceAgent: "local",

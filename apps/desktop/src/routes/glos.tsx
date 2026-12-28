@@ -20,7 +20,7 @@ import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOp
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
 import { choiceName, showsChat } from "@/lib/sessionPrompt";
 import { Component } from "./dc/glos.logic";
-import { normalizeLocalSttChoice, type LocalSttChoice } from "./glosModel";
+import { formatModelSize } from "./glosModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { useTr } from "@/dc/useTr";
@@ -438,6 +438,15 @@ export function GlosView() {
           toast(t("glos.dlErrToast", { name: modelName, e: String(e) }));
         }
       },
+      removeLegacyModels: async () => {
+        try {
+          const freed = await api.voiceRemoveLegacyModels();
+          await qc.invalidateQueries({ queryKey: ["voice-models"] });
+          toast(tr("Usunięto stare modele (zwolniono {size}).").replace("{size}", formatModelSize(freed)));
+        } catch (e) {
+          toast(t("toast.failed", { e: String(e) }));
+        }
+      },
       downloadRecommended: async () => {
         const cur = qc.getQueryData<VoiceModelStatus>(["voice-models"]);
         if (!cur) return;
@@ -493,12 +502,6 @@ export function GlosView() {
       logic={Component}
       props={{
         voiceStatus,
-        localSttEngine: normalizeLocalSttChoice(layout?.localSttEngine),
-        setLocalSttEngine: (next: LocalSttChoice) => {
-          void updateLayout({ localSttEngine: next === "tinyasr" ? "tinyasr" : "" })
-            .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
-            .catch((e) => toast(t("toast.failed", { e: String(e) })));
-        },
         installedAgents,
         engineLabel: voiceEngineView(voiceStatus?.tts, lang).label,
         voiceLevel,

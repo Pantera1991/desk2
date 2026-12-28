@@ -25,7 +25,7 @@ pub mod tts;
 pub(crate) mod vad;
 mod wake;
 
-use model::{Model, TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel, WhisperModel};
+use model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel};
 use std::{
     path::Path,
     sync::{
@@ -212,8 +212,6 @@ impl Session {
 struct Mic(Mutex<Controls>);
 
 pub fn setup(app: &AppHandle, support: &Path) {
-    app.manage(Model::new(support));
-    app.manage(WhisperModel::new(support));
     app.manage(TinyAsrModel::new(support));
     app.manage(TinyAsrEnModel::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
@@ -514,8 +512,6 @@ pub fn voice_start(
 ) -> Result<u64, String> {
     let _ = language; // The current local recognizer detects language itself.
     if let Some(id) = model_id
-        && id != model::MODEL_ID
-        && id != model::WHISPER_PL_MODEL_ID
         && id != TINYASR_MODEL_ID
         && id != TINYASR_EN_MODEL_ID
     {
