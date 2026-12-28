@@ -37,7 +37,7 @@ use windows::Win32::{
     },
     UI::{
         Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+            CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
             IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
             IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Indeterminate,
             ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
@@ -63,7 +63,7 @@ use windows::Win32::{
         },
     },
 };
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, Interface, PWSTR};
 
 pub(crate) struct WindowsPlatform;
 pub(crate) static WINDOWS: WindowsPlatform = WindowsPlatform;
@@ -77,6 +77,8 @@ const ARRIVED: Duration = Duration::from_millis(40);
 const HELD: Duration = Duration::from_millis(30);
 const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
 const MOVES_ON: Duration = Duration::from_millis(150);
+const FOCUS_LIMIT: Duration = Duration::from_millis(700);
+const PRESS_LIMIT: Duration = Duration::from_millis(1500);
 
 fn taken() -> String {
     tr!(
@@ -108,9 +110,16 @@ impl Drop for ComGuard {
     }
 }
 
-fn create_uia() -> Result<IUIAutomation, String> {
-    unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| format!("UI Automation unavailable: {e}"))
+/// `limit`: how long a program may take to answer. By itself UI Automation waits 20 seconds for one that hangs.
+fn create_uia(limit: Duration) -> Result<IUIAutomation, String> {
+    let gone = |e: windows::core::Error| format!("UI Automation unavailable: {e}");
+    let uia: IUIAutomation2 = unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }.map_err(gone)?;
+    let ms = limit.as_millis() as u32;
+    unsafe {
+        uia.SetConnectionTimeout(ms).map_err(gone)?;
+        uia.SetTransactionTimeout(ms).map_err(gone)?;
+    }
+    uia.cast().map_err(gone)
 }
 
 fn window_title(hwnd: HWND) -> String {
@@ -444,7 +453,8 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize
     };
     let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
     let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
-    let password = unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false);
+    // Not told: then it may be one.
+    let password = unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(true);
     let focused = unsafe { el.CachedHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false);
 
     // Never inspect value patterns for password fields.
@@ -497,27 +507,34 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize
     }
 }
 
-fn focused_is_password() -> Result<bool, String> {
-    let _com = ComGuard::init()?;
-    let uia = create_uia()?;
-    let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| format!("CreateCacheRequest: {e}"))?;
-    unsafe {
-        req.SetTreeScope(TreeScope_Element).map_err(|e| format!("SetTreeScope: {e}"))?;
-        let _ = req.AddProperty(UIA_IsPasswordPropertyId);
-        let _ = req.AddProperty(UIA_ProcessIdPropertyId);
-    }
-    let Ok(focused) = (unsafe { uia.GetFocusedElementBuildCache(&req) }) else {
-        return Ok(false);
+/// What has the keyboard. A program that does not answer in time is `Unknown`.
+fn focus() -> keys::Focus {
+    let read = || -> Result<bool, String> {
+        let _com = ComGuard::init()?;
+        let uia = create_uia(FOCUS_LIMIT)?;
+        let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| e.to_string())?;
+        unsafe {
+            req.SetTreeScope(TreeScope_Element).map_err(|e| e.to_string())?;
+            req.AddProperty(UIA_IsPasswordPropertyId).map_err(|e| e.to_string())?;
+            let focused = uia.GetFocusedElementBuildCache(&req).map_err(|e| e.to_string())?;
+            focused.CachedIsPassword().map(|b| b.as_bool()).map_err(|e| e.to_string())
+        }
     };
-    Ok(unsafe { focused.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false))
+    match read() {
+        Ok(true) => keys::Focus::Secret,
+        Ok(false) => keys::Focus::Field,
+        Err(_) => keys::Focus::Unknown,
+    }
 }
 
 fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bool), String> {
     let _com = ComGuard::init()?;
-    let uia = create_uia()?;
+    let uia = create_uia(limit)?;
     let req = build_subtree_cache(&uia)?;
-    let root = unsafe { uia.ElementFromHandleBuildCache(hwnd, &req) }
-        .map_err(|e| format!("UI Automation read failed: {e}"))?;
+    // The whole window comes in one answer. Without it nothing is known, which is not the same as an empty window.
+    let Ok(root) = (unsafe { uia.ElementFromHandleBuildCache(hwnd, &req) }) else {
+        return Ok((Vec::new(), false));
+    };
 
     let until = Instant::now() + limit;
     let mut raw = Vec::new();
@@ -762,7 +779,7 @@ impl ScreenPlatform for WindowsPlatform {
         if el_pid != pid {
             return Ok(false);
         }
-        if unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false) {
+        if unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(true) {
             return check_password(true).map(|()| false);
         }
         if !unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true) {
@@ -804,7 +821,7 @@ impl ScreenPlatform for WindowsPlatform {
                 )
                 .into());
             }
-            check_password(focused_is_password()?)?;
+            keys::refuse_unless_field(focus())?;
             let mut batch = Vec::with_capacity(part.len() * 2);
             for unit in part.encode_utf16() {
                 match unit {
@@ -852,7 +869,7 @@ impl ScreenPlatform for WindowsPlatform {
         }
         let writes_paste = (mods.ctrl || mods.cmd) && name == "v";
         if keys::writes(code, mods) || writes_paste {
-            check_password(focused_is_password()?)?;
+            keys::refuse_unless_field(focus())?;
         }
         let mut mod_keys = Vec::new();
         if mods.ctrl {

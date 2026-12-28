@@ -95,6 +95,21 @@ pub fn password_field(focus: Focus, secure: SecureInput) -> bool {
     }
 }
 
+/// Windows and Linux have no switch like the secure keyboard of macOS that would tell of a password nobody has named, so
+/// where the keys go must be known.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn refuse_unless_field(focus: Focus) -> Result<(), String> {
+    match focus {
+        Focus::Field => Ok(()),
+        Focus::Secret => Err(tr!("To pole hasła. Desk nic w nim nie wpisuje.", "This is a password field. Desk types nothing into it.").into()),
+        Focus::Unknown => Err(tr!(
+            "Desk nie widzi, czy to pole hasła, więc nic nie wpisał.",
+            "Desk cannot see whether this is a password field, so it typed nothing."
+        )
+        .into()),
+    }
+}
+
 /// This key puts characters into a field: a letter, a digit, the space, or paste.
 pub fn writes(code: u16, mods: Modifiers) -> bool {
     let paste = mods.cmd && Some(code) == keycode("v");
@@ -141,6 +156,8 @@ mod tests {
         assert!(!password_field(Focus::Field, SecureInput::Elsewhere), "another application holds secure input");
         assert!(!password_field(Focus::Field, SecureInput::Off));
         assert!(!password_field(Focus::Unknown, SecureInput::Off));
+        assert!(refuse_unless_field(Focus::Field).is_ok());
+        assert!(refuse_unless_field(Focus::Secret).is_err() && refuse_unless_field(Focus::Unknown).is_err());
         for combo in ["a", "shift+b", "alt+a", "7", "space", "cmd+v", "cmd+shift+v"] {
             let (code, mods) = parse_combo(combo).unwrap();
             assert!(writes(code, mods), "{combo}");
