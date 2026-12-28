@@ -221,10 +221,17 @@ describe("ProofCard & Front appearance proof (items 8-12)", () => {
         reason: "packages",
       },
     });
-    const failed = buildFrontProofModel(hydrateFrontSnapshot(failedSnap), null, [], tr, "pl");
+    for (const reason of ["packages", "command"] as const) {
+      const unavailable = makeFrontSnapshot({ run: { ...failedSnap.run!, reason } });
+      const model = buildFrontProofModel(hydrateFrontSnapshot(unavailable), null, [], tr, "pl");
+      expect(model?.section).toBe("notRun");
+      expect(model?.title).toBe("Wygląd: nie sprawdzono");
+    }
+    const broken = makeFrontSnapshot({ run: { ...failedSnap.run!, reason: "code" } });
+    const failed = buildFrontProofModel(hydrateFrontSnapshot(broken), null, [], tr, "pl");
     expect(failed?.section).toBe("failed");
     expect(failed?.title).toContain("nie wstało");
-    expect(failed?.subtitle).toContain("Pakiety projektu");
+    expect(failed?.subtitle).toContain("błąd w kodzie");
 
     // Skipped / incomplete -> MUST be in "notRun" (Niesprawdzone), NEVER "passed"
     const incompleteSnap = makeFrontSnapshot({

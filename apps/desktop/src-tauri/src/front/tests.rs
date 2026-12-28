@@ -362,6 +362,29 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) {
 }
 
 #[test]
+fn startup_failures_distinguish_missing_tools_from_app_errors() {
+    use front_check::launch::classify_startup_error;
+
+    assert_eq!(
+        classify_startup_error("ERR_MODULE_NOT_FOUND: Cannot find package 'vite'"),
+        "packages"
+    );
+    assert_eq!(classify_startup_error("sh: vite: command not found"), "command");
+    assert_eq!(
+        classify_startup_error("sandbox-exec: execvp() of 'npm' failed: No such file or directory"),
+        "command"
+    );
+    assert_eq!(
+        classify_startup_error("SyntaxError: unexpected token\n at /tmp/project/node_modules/vite/index.js"),
+        "code"
+    );
+    assert_eq!(
+        classify_startup_error("Error: ENOENT: no such file or directory, open '/tmp/project/config.json'"),
+        "lost"
+    );
+}
+
+#[test]
 fn manual_check_includes_phone_and_dark_theme() {
     let dir = tempfile::tempdir().unwrap();
     make_vite_project(dir.path(), "vite");
