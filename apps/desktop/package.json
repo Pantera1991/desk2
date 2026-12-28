@@ -1,7 +1,7 @@
 {
   "name": "@desk2/desktop",
   "private": true,
-  "version": "2.0.19",
+  "version": "2.0.20",
   "type": "module",
   "scripts": {
     "dev": "node scripts/mediapipe-assets.mjs && vite",

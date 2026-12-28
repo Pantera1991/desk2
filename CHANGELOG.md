@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.20] - 2026-12-28
+
 ### Added
 - Live conversation in the chat of a session (the wave button) collects remarks. Say what is wrong on any screen of the Mac ("this is too small", "this fell apart") and it appears above the message field: your words, a picture from the moment you began to say it with a ring around the pointer, the application, the window and the time. Say "skreśl to" to delete the last one, "wyślij" to send or "koniec" to end, or use the buttons. All remarks go to that session as one numbered message with the pictures, also while the agent works. Questions and small talk are not remarks. What was not sent stays after a broken conversation and after a restart. Works with ChatGPT, Claude, Antigravity and Local; the pictures need macOS 14.
 
@@ -12,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Desk looks alive again. The face of an agent moves while it works, waits for your answer or speaks, each in its own calm way, on Start, in Sessions, Conversations, bots, swarms, notices and the status bar. Screens, new sessions, cards and messages come in briefly and smoothly, and so does what you fold and unfold. At rest and in a hidden window nothing moves, and "Reduce motion" in the system turns the faces and the sliding off.
 
 ### Fixed
+- Antigravity shows which models each limit applies to. Running out of Claude and GPT quota leaves Gemini available when it has room.
 - The circle beside a working session turns again, and slower when only something in its background works: in the list of Sessions, on tiles and tabs, in Conversations, in swarms and at a running step of an answer. 2.0.19 had stopped it, so nothing showed who was working.
 - The same circle turns wherever a small dot stood for work: the agents of a swarm, workflows, bots, automations, checks and the status bar. A dot that waits for your answer beats twice and rests. Work in the background and an error have shapes of their own, so with "Reduce motion" the states still differ.
 - Live conversation: ChatGPT (Codex) and Antigravity see the whole screen and every application on it, as Claude does, without a question about consent for looking. Before, only Claude had the tool, and the others said they saw only windows or only Desk. "Sees the screen and suggests clicks" now works for every assistant, wherever the conversation starts, and Desk remembers it. When macOS has not allowed Screen Recording, the conversation says so on the screen, with a button to System Settings, and the assistant says it too; the Local one no longer answers silently without a picture.

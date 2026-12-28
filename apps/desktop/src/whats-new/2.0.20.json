@@ -1,0 +1,62 @@
+{
+  "top": [
+    {
+      "show": "konta",
+      "pl": {
+        "title": "Osobne limity modeli Antigravity",
+        "text": "Możesz dalej wybrać Gemini, gdy w Antigravity skończy się limit Claude i GPT. Pasek stanu pokazuje, której grupy dotyczy zużycie."
+      },
+      "en": {
+        "title": "Separate model limits in Antigravity",
+        "text": "You can still choose Gemini when Antigravity runs out of Claude and GPT quota. The status bar shows which models each reading covers."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Znów widać, które sesje pracują",
+        "text": "Kółko przy pracującej sesji znowu się kręci, a przy pracy w tle obraca się wolniej. Buźki agentów ruszają się podczas pracy, rozmowy i czekania na odpowiedź."
+      },
+      "en": {
+        "title": "See which sessions are working",
+        "text": "The circle beside an active session spins again and slows down for background work. Agent faces move while working, speaking, or waiting for your answer."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Rozmowa na żywo widzi cały ekran",
+        "text": "ChatGPT i Antigravity mogą spojrzeć na otwarte na ekranie aplikacje. Jeśli Desk nie ma dostępu do ekranu, pokaże jak go włączyć.",
+        "limit": "Podgląd całego ekranu wymaga zgody macOS."
+      },
+      "en": {
+        "title": "Live conversation sees the whole screen",
+        "text": "ChatGPT and Antigravity can look at the apps on your screen. If Desk needs access, it shows you how to grant it.",
+        "limit": "Seeing the whole screen requires macOS permission."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Dyktuj uwagi w czacie sesji",
+        "text": "Kliknij falę przy polu wiadomości i powiedz, co wymaga zmiany. Desk zbiera uwagi i może dołączyć zdjęcie ekranu z miejscem wskazanym kursorem.",
+        "limit": "Zdjęcia do uwag wymagają macOS 14 lub nowszego."
+      },
+      "en": {
+        "title": "Dictate feedback in a session chat",
+        "text": "Click the wave beside the message field and say what needs changing. Desk collects your feedback and can include a screenshot marked at the pointer.",
+        "limit": "Feedback screenshots require macOS 14 or later."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Przyciski na karcie roju otwierają jego ekran, a agenci lepiej przechodzą pytanie o zaufanie do folderu.",
+      "en": "The buttons on a swarm card open its view, and agents handle the folder trust question more reliably."
+    },
+    {
+      "pl": "Desk może dodać serwer na Linuksie lub Macu i pokazać uruchomione tam sesje.",
+      "en": "Desk can add a Linux or Mac server and show the sessions running there."
+    }
+  ]
+}
