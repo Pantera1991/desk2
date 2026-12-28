@@ -388,6 +388,8 @@ const COMMANDS: &[&str] = &[
     "skills_hub_toggle",
     "skills_hub_add",
     "skills_hub_test",
+    "design_skills",
+    "design_skills_set",
     "create_project",
     "github_repos",
     "clone_project",

@@ -4,6 +4,7 @@ import { dataEn } from "./data";
 import { nativeEn } from "./native";
 import { onboardingEn } from "./onboarding";
 import { optionsBrowserEn } from "./options-browser";
+import { designSkillsEn } from "./design-skills";
 import type { MessageKey } from "./pl";
 
 export const en: Record<MessageKey, string> = {
@@ -594,6 +595,7 @@ export const en: Record<MessageKey, string> = {
   "opt.brave": "BrowserOS, Brave or Chrome",
   "opt.systemBrowser": "System browser",
   ...optionsBrowserEn,
+  ...designSkillsEn,
   "opt.polishTitle": "Prompt polishing",
   "opt.polish": "The shortcut polishes the prompt instead of opening the editor (new sessions)",
   "opt.server": "Server",

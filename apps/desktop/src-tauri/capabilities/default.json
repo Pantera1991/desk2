@@ -373,6 +373,8 @@
     "allow-skills-hub-toggle",
     "allow-skills-hub-add",
     "allow-skills-hub-test",
+    "allow-design-skills",
+    "allow-design-skills-set",
     "allow-create-project",
     "allow-github-repos",
     "allow-clone-project",

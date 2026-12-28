@@ -2690,10 +2690,30 @@ fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, St
 
 /// The skills of Desk for every agent. Only from the installed Desk and for its own person:
 /// a development build or a Desk with a folder elsewhere must not leave links in their home.
+fn hands_out_skills() -> bool {
+    !env::is_dev() && env::support_dir().starts_with(env::home())
+}
+
 fn install_builtin_skills() {
-    let (support, home) = (env::support_dir(), env::home());
-    if env::is_dev() || !support.starts_with(&home) { return; }
-    if let Err(e) = accounts::skills_hub::builtin::install(&support, &home) { eprintln!("Built-in skills: {e}"); }
+    if !hands_out_skills() { return; }
+    if let Err(e) = accounts::skills_hub::builtin::install(&env::support_dir(), &env::home()) { eprintln!("Built-in skills: {e}"); }
+}
+
+/// The design skills that come with Desk, for Options → Agents.
+#[tauri::command(async)]
+async fn design_skills(lock: State<'_, lock::Lock>) -> Result<accounts::skills_hub::builtin::DesignSkills, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(|| accounts::skills_hub::builtin::design(&env::support_dir(), &env::home(), hands_out_skills()))
+        .await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
+}
+
+/// `skill`: one of them; without it, the whole set.
+#[tauri::command(async)]
+async fn design_skills_set(lock: State<'_, lock::Lock>, skill: Option<String>, enabled: bool) -> Result<accounts::skills_hub::builtin::DesignSkills, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        accounts::skills_hub::builtin::set_design(&env::support_dir(), &env::home(), hands_out_skills(), skill.as_deref(), enabled)
+    }).await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
 }
 
 #[tauri::command]
@@ -5721,6 +5741,8 @@ pub fn run() {
             skills_hub_toggle,
             skills_hub_add,
             skills_hub_test,
+            design_skills,
+            design_skills_set,
             account_api_add,
             account_usage_history,
             create_project,

@@ -59,6 +59,7 @@ import {
   type MicTriggerMode,
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
+import { DesignSkillsSection } from "./DesignSkillsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
 import { NoticesSection } from "./NoticesSection";
 import { WorktreeDiskSection } from "./WorktreeDiskSection";
@@ -102,7 +103,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   notices: "powiadomienia dzwonek karty skrzynka wycisz telefon mac zgoda pytanie skończone notifications bell mute phone",
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
-  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
+  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
   chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
@@ -183,7 +184,7 @@ export function SettingsView() {
         <div className="opt-panel">
           {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
-          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
+          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><DesignSkillsSection /><LocalWorkerSection /></div>}
           {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
         </div>
       )}
