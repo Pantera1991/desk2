@@ -159,6 +159,8 @@ export const swarmEn: Record<string, string> = {
 
   // The screen
   Rój: "Swarm",
+  rój: "swarm",
+  "W pliku .desk/workflows/{id}.json jest {kind} „{name}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.": "The file .desk/workflows/{id}.json holds the {kind} \"{name}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.",
   "Koniec: gdy całość sprawdzona, najpóźniej o {n}": "Ends when the whole is checked, at {n} at the latest",
   "Koniec: gdy całość sprawdzona": "Ends when the whole is checked",
   "Powtórka, {n}": "Replay, {n}",

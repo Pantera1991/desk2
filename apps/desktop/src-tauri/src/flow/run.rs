@@ -1943,15 +1943,20 @@ impl Run {
             self.done(job);
             if ok {
                 let more = self.jobs.iter().any(|j| j.whole_copy.as_deref() == Some(whole_copy.as_str()) && j.state != JobState::Done);
-                if !more
-                    && let Some(c) = self.copies.get_mut(&whole_copy)
-                    && !c.whole_pending
-                {
-                    c.whole_checked = true;
-                    c.whole_repairs = 0;
+                let accepted = !more
+                    && self.copies.get_mut(&whole_copy).is_some_and(|c| {
+                        if c.whole_pending {
+                            return false;
+                        }
+                        c.whole_checked = true;
+                        c.whole_repairs = 0;
+                        true
+                    });
+                if accepted {
+                    let who = self.role_name(id);
                     self.note(now, tr!(
-                        format!("„{}” sprawdził całość bez uwag.", self.role_name(id)),
-                        format!("\"{}\" checked the whole with no issues.", self.role_name(id))
+                        format!("„{who}” sprawdził całość bez uwag."),
+                        format!("\"{who}\" checked the whole with no issues.")
                     ));
                 }
             } else {

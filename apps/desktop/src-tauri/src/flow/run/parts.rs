@@ -215,12 +215,13 @@ impl Run {
         if self.jobs.iter().any(|j| j.id == job && j.state != JobState::Merging) {
             return;
         }
+        let has_whole = !self.def.whole_checks().is_empty();
         if let Some(c) = self.copies.get_mut(&part.into) {
             (c.path, c.branch) = (Some(dir), Some(branch));
             if commit.is_some() {
                 c.commits += 1;
                 (c.untested, c.last) = (true, Some(part.role.clone()));
-                c.whole_pending = !self.def.whole_checks().is_empty();
+                c.whole_pending = has_whole;
                 c.whole_checked = false;
             }
         }
