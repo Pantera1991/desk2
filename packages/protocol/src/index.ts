@@ -2707,6 +2707,8 @@ export interface IncomingCallEvent {
   greeting?: string;
   /** A bot calls: the call goes on in its own conversation. */
   botId?: string;
+  /** The specific bot run whose report triggered the call. */
+  botRunId?: string | null;
   /** Desk core identified the configured bot recipient as OpenAI or unknown. */
   botWordsNeedOpenai?: boolean;
   cwd?: string | null;

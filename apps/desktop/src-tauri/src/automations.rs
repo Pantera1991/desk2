@@ -3077,6 +3077,7 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
                     name: bot.spec.name.chars().take(80).collect(),
                     agent: bot.spec.agent.clone(),
                     project: bot.spec.project_path.clone(),
+                    run_id: Some(run.id.clone()),
                 },
                 crate::bot_calls::about_run(&bot.spec.name, &run.trigger, failed, unmarked(answer_of(&run.summary, failed))),
             );

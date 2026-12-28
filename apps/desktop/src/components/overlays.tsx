@@ -247,7 +247,7 @@ import { useCall } from "@/state/call";
 import { useDesk } from "@/state/deskContext";
 
 /** Incoming and active agent call overlay (`.call`), backed by `CallEngine` + Reverb-TTS / system voice. */
-export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; onBus: () => void; toast: (text: string) => void }) {
+export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: string; runId?: string }) => void; onBus: () => void; toast: (text: string) => void }) {
   const t = useT();
   const tr = useTr();
   const { engine, state } = useCall();
@@ -730,7 +730,11 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
                 <button type="button" className="call-btn call-btn--mid" onClick={() => {
                   if (call.sessionSlug) setTyping((open) => !open);
-                  else { engine.decline(); onReply(); }
+                  else {
+                    engine.decline();
+                    if (call.botId) onReply({ id: call.botId, runId: call.botRunId ?? undefined });
+                    else onReply();
+                  }
                 }} aria-label={t("call.reply")} aria-expanded={call.sessionSlug ? typing : undefined}>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
                 </button>
