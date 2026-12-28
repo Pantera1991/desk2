@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

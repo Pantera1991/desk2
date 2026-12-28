@@ -534,6 +534,7 @@ export function SessionsView() {
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
+    removeProject: (path: string, name: string) => askClose({ kind: "project", path, name, remove: true }),
     closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
     sleepSession: (slug: string) => askClose({ kind: "session", slug, sleep: true }),
     showSessions: (slugs: string[]) => restoreSessionTiles(slugs),
@@ -650,7 +651,7 @@ export function SessionsView() {
       }
       if (isDestructiveAction(id)) {
         const name = model.projects.find((p) => p.path === target.projectPath)?.name ?? target.name;
-        askClose({ kind: "project", path: target.projectPath, name, remove: true });
+        actions.removeProject(target.projectPath, name);
         return;
       }
       if (id === "close") {

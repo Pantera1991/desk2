@@ -292,6 +292,7 @@ export const tplEn = {
   "se.orphanWhy": "The terminal of this session ended, but the agent of its chat still runs. You can open the session or end it.",
   "se.showProject": "Show project",
   "se.restoreProject": "Restore project",
+  "se.removeFromListTip": "Remove from the list. The folder stays on disk.",
   "se.openSession": "Open a session",
   "se.closedSession": "Session closed ·",
   "se.hiddenSessions": "Sessions hidden ·",

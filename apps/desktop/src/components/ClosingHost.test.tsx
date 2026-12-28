@@ -199,14 +199,32 @@ describe("the question before closing", () => {
     expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
   });
 
-  it("removes a project without sessions with no question, and can bring it back", async () => {
-    live = live.filter((s) => s.slug !== "shop");
-    await ask({ kind: "project", path: "/p/shop", name: "shop", remove: true });
+  it("undoes removal of an empty project and keeps its closed sessions available", async () => {
+    const shop = { kind: "project", path: "/p/shop", name: "shop" } as const;
+    fake.desk.layout.autostart = [shop.path];
+    await ask(shop);
+    await click("Zakończ sesje");
+    const previous = closedRecords.list()[0];
+    expect(previous.sessions.map((s) => s.info.slug)).toEqual(["shop"]);
+    fake.desk.killSession.mockClear();
+
+    await ask({ ...shop, remove: true });
     expect(dialog()).toBeNull();
-    expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
-    await act(async () => restoreClosed());
+    expect(fake.desk.layout.hiddenProjects).toEqual([shop.path]);
+    expect(fake.desk.layout.autostart).toEqual([]);
+    expect(fake.desk.killSession).not.toHaveBeenCalled();
+    const [, label, undo] = fake.toast.mock.calls.at(-1)!;
+    expect(label).toBe("Cofnij");
+    await act(async () => undo());
     await settle();
     expect(fake.desk.layout.hiddenProjects).toEqual([]);
+    expect(fake.desk.layout.autostart).toEqual([shop.path]);
+    expect(closedRecords.list()).toEqual([previous]);
+    expect(api.reopenSession).not.toHaveBeenCalled();
+
+    await act(async () => restoreClosed(previous.id));
+    await settle();
+    expect(live.map((s) => s.slug)).toContain("shop");
   });
 
   it("hides a project without ending anything, and shows it again", async () => {

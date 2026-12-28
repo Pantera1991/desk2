@@ -1628,9 +1628,10 @@ export class Component extends DCLogic {
         toggle: (e) => this.fold(['host:' + h.id], !s.folds.has('host:' + h.id), e),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
+          const hasSessions = pSess.length > 0 || !!p.hidden?.length;
           const branchOf = (x) => { const own = p.worktrees.find((w) => w.id === x.wtId); return own?.label ?? own?.branch; };
           const pWts = branchRows(p.worktrees).filter(({ wt, ids }) =>
-            wt.main || wt.missing || !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess)).map(({ wt, ids }) => {
+            wt.missing || (wt.main ? hasSessions : !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess))).map(({ wt, ids }) => {
             const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
@@ -1741,7 +1742,10 @@ export class Component extends DCLogic {
             key: p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : '',
             open: !s.folds.has('project:' + p.id),
             holds: s.folds.has('project:' + p.id) && pSess.some((x) => x.id === s.focusedSess),
-            empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
+            empty: p.empty || !pSess.length,
+            canRemove: !hasSessions && !!this.props.actions?.removeProject,
+            remove: () => this.props.actions?.removeProject?.(p.path, p.name),
+            removeTip: this.tr('Usuń z listy. Folder na dysku zostaje.'),
             reopen: () => this.reopenProject(p.id),
             reopenText: this.reopenText(p),
             newSessionTip: this.tr('Nowa sesja w {name}. Shift i kliknięcie: wybór czat albo terminal.', { name: p.name }),

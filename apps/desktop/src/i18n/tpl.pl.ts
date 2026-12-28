@@ -292,6 +292,7 @@ export const tplPl = {
   "se.orphanWhy": "Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.",
   "se.showProject": "Pokaż projekt",
   "se.restoreProject": "Przywróć projekt",
+  "se.removeFromListTip": "Usuń z listy. Folder na dysku zostaje.",
   "se.openSession": "Otwórz sesję",
   "se.closedSession": "Sesja zamknięta ·",
   "se.hiddenSessions": "Sesje schowane ·",
