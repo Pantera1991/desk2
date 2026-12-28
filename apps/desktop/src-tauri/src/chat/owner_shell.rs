@@ -444,6 +444,7 @@ impl OwnerShells {
 
         let active = self.active.clone();
         let id = run_id.clone();
+        let unwatched = proc.clone();
         std::thread::Builder::new()
             .name(format!("owner-shell-{id}"))
             .spawn(move || {
@@ -556,7 +557,7 @@ impl OwnerShells {
             })
             .map_err(|e| {
                 self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(&run_id);
-                proc.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
+                unwatched.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
                 e.to_string()
             })?;
 

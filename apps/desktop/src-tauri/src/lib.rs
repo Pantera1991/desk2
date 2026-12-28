@@ -6466,7 +6466,7 @@ mod acl_tests {
     #[test]
     fn owner_shell_commands_are_not_reachable_from_mcp_or_phone() {
         let forbidden = ["chat_shell_run", "chat_shell_stop"];
-        let defs = mcp::tool_definitions(true);
+        let defs = crate::mcp::tool_definitions(true);
         let names: Vec<&str> = defs
             .as_array()
             .unwrap()
@@ -6475,11 +6475,11 @@ mod acl_tests {
             .collect();
         for cmd in forbidden {
             assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
-            assert!(!mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
-            assert!(!mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
-            assert!(!mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
-            assert!(!mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
-            assert!(!artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
         }
         for payload in [
             r#"{"type":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
@@ -6488,7 +6488,7 @@ mod acl_tests {
             r#"{"type":"chatShellStop","runId":"sh-1"}"#,
         ] {
             assert!(
-                serde_json::from_str::<remote::Request>(payload).is_err(),
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
                 "phone server Request must reject {payload}"
             );
         }
@@ -6499,7 +6499,7 @@ mod acl_tests {
             r#"{"kind":"chatShellStop","runId":"sh-1"}"#,
         ] {
             assert!(
-                serde_json::from_str::<phone::Action>(payload).is_err(),
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
                 "phone Action must reject {payload}"
             );
         }
