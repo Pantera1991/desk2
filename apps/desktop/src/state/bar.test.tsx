@@ -427,7 +427,7 @@ describe("the bar over the system", () => {
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
     chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true });
     await hear("co tu widać?", 5);
-    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "piper");
+    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "zonos3");
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
     await emit("speaking", { state: "end", text: "Widać koszyk." });
     expect(api.voiceStart).toHaveBeenCalledTimes(2);

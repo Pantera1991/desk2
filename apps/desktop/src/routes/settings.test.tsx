@@ -213,7 +213,7 @@ describe("Options", () => {
     expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
       ["Automatycznie", "true"],
       ["ChatGPT przez Codexa", "false"],
-      ["Na tym Macu (TinyASR i Reverb)", "false"],
+      ["Na tym Macu (TinyASR i ZONOS3-Mini)", "false"],
     ]);
     expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("czeka na zgodę");
@@ -261,7 +261,7 @@ describe("Options", () => {
     });
     await open("/settings?tab=chat");
     const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
-    expect(winButtons[2].textContent).toBe("Na tym komputerze (TinyASR i Piper)");
+    expect(winButtons[2].textContent).toBe("Na tym komputerze (TinyASR i ZONOS3-Mini)");
     expect(winButtons[2].textContent).not.toContain("Mac");
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
