@@ -21,56 +21,93 @@ pub struct FoundChrome {
     pub executable: PathBuf,
 }
 
-/// A hidden Google Chrome shares its Dock identity with the person's own one, so a
-/// click on their icon can land in it. Google's com.google.chrome.for.testing bundle
-/// does not: prefer it when it is there, but never require it.
 #[cfg(target_os = "macos")]
-pub fn testing_chrome() -> PathBuf {
-    let relative = "Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
-    let system = Path::new("/").join(relative);
-    if system.is_file() {
-        return system;
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(relative))
-        .filter(|p| p.is_file()).unwrap_or(system)
+fn bundle_id(contents: &Path) -> Option<String> {
+    let plist = std::fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let (_, id) = plist.split_once("<key>CFBundleIdentifier</key>")?;
+    let (id, _) = id.trim_start().strip_prefix("<string>")?.split_once("</string>")?;
+    Some(id.to_owned())
 }
 
-/// Find any Chromium-based browser on this machine (preferring Google Chrome / Chromium / Brave).
-pub fn find_chrome() -> Option<FoundChrome> {
-    if let Ok(explicit) = std::env::var("FRONT_CHECK_CHROME") {
-        let p = PathBuf::from(explicit);
-        if p.exists() {
-            return Some(FoundChrome {
-                name: "Chrome (env)",
-                executable: resolve_executable(&p),
-            });
+/// Ordinary Chrome shares its Launch Services identity with the person's
+/// browser even in headless mode. Check resolved paths, including symlinks.
+#[cfg(target_os = "macos")]
+pub fn is_regular_chrome(executable: &Path) -> bool {
+    let path = executable.canonicalize().unwrap_or_else(|_| executable.to_owned());
+    path.file_name().is_some_and(|name| name == "Google Chrome")
+        || path.ancestors().nth(2)
+            .and_then(bundle_id)
+            .is_some_and(|id| id == "com.google.Chrome")
+}
+
+/// Chrome for Testing has a different Launch Services identity.
+#[cfg(target_os = "macos")]
+pub fn testing_chrome() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    [Some(PathBuf::from("/Applications")), home.map(|h| h.join("Applications"))]
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| dir.join("Google Chrome for Testing.app").canonicalize().ok())
+        .find_map(|app| {
+            let contents = app.join("Contents");
+            let exe = contents.join("MacOS/Google Chrome for Testing");
+            (bundle_id(&contents).as_deref() == Some("com.google.chrome.for.testing")
+                && exe.is_file()
+                && exe.canonicalize().ok()? == exe)
+                .then_some(exe)
+        })
+}
+
+/// Keep the selected engine for existing profiles and explicit preferences.
+/// For other sessions, prefer a separate app identity and an idle alternative.
+pub fn select_macos_engine<T>(
+    preferred: Option<T>,
+    testing: Option<T>,
+    alternatives: impl IntoIterator<Item = (T, bool)>,
+    chrome: Option<T>,
+) -> Option<T> {
+    // Ordinary Chrome still shares its Launch Services identity in headless mode.
+    // Keep it last so Chrome-only installs can still run the screen map.
+    preferred.or(testing).or_else(|| {
+        alternatives.into_iter().min_by_key(|(_, running)| *running).map(|(engine, _)| engine)
+    }).or(chrome)
+}
+
+#[cfg(target_os = "macos")]
+pub fn running_executables() -> std::collections::HashSet<PathBuf> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    // SAFETY: null asks for the number of PIDs, then the second call writes into our buffer.
+    let room = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize + 256;
+    let mut pids = vec![0_i32; room];
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(pids.as_slice()) as i32) };
+    pids.truncate(count.max(0) as usize);
+    let mut path = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    pids.into_iter().filter(|pid| *pid > 0).filter_map(|pid| {
+        // SAFETY: proc_pidpath writes at most the given size and NUL-terminates the path.
+        let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        if len <= 0 {
+            return None;
         }
-    }
+        let bytes = CStr::from_bytes_until_nul(&path).ok()?.to_bytes();
+        Some(PathBuf::from(OsStr::from_bytes(bytes)))
+    }).collect()
+}
+
+/// Find an installed Chromium-based engine for the headless screen map.
+pub fn find_chrome() -> Option<FoundChrome> {
+    let explicit = std::env::var_os("FRONT_CHECK_CHROME").map(PathBuf::from)
+        .map(|path| resolve_executable(&path))
+        .filter(|executable| executable.is_file())
+        .map(|executable| FoundChrome { name: "Chrome (env)", executable });
 
     #[cfg(target_os = "macos")]
-    {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let executable = testing_chrome();
-        if executable.is_file() {
-            return Some(FoundChrome { name: "Chrome for Testing", executable });
-        }
-        let candidates: &[(&str, &str)] = &[
-            ("Chrome", "Google Chrome.app"),
-            ("Chromium", "Chromium.app"),
-            ("Brave", "Brave Browser.app"),
-            ("Edge", "Microsoft Edge.app"),
-        ];
-        for (name, app) in candidates {
-            for base in [PathBuf::from("/Applications"), home.join("Applications")] {
-                let bundle = base.join(app);
-                if bundle.exists() {
-                    return Some(FoundChrome {
-                        name,
-                        executable: resolve_executable(&bundle),
-                    });
-                }
-            }
-        }
+    return find_macos_chrome(explicit);
+
+    #[cfg(not(target_os = "macos"))]
+    if explicit.is_some() {
+        return explicit;
     }
 
     #[cfg(target_os = "linux")]
@@ -125,7 +162,46 @@ pub fn find_chrome() -> Option<FoundChrome> {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     None
+}
+
+#[cfg(target_os = "macos")]
+fn find_macos_chrome(explicit: Option<FoundChrome>) -> Option<FoundChrome> {
+    let (chrome_override, preferred) = match explicit {
+        Some(engine) if is_regular_chrome(&engine.executable) => (Some(engine), None),
+        preferred => (None, preferred),
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let installed = |name, app| {
+        [PathBuf::from("/Applications"), home.join("Applications")]
+            .into_iter()
+            .map(|base| resolve_executable(&base.join(app)))
+            .find(|exe| exe.is_file())
+            .map(|executable| FoundChrome { name, executable })
+    };
+    let testing = testing_chrome()
+        .map(|executable| FoundChrome { name: "Chrome for Testing", executable });
+    let candidates = [
+        ("Brave", "Brave Browser.app"),
+        ("Chromium", "Chromium.app"),
+        ("Edge", "Microsoft Edge.app"),
+        ("Vivaldi", "Vivaldi.app"),
+        ("Arc", "Arc.app"),
+        ("Opera", "Opera.app"),
+        ("Dia", "Dia.app"),
+        ("Comet", "Comet.app"),
+        ("BrowserOS", "BrowserOS.app"),
+        ("BrowserOS", "BrowserOS neo.app"),
+    ];
+    let running = running_executables();
+    let alternatives = candidates.into_iter().filter_map(|(name, app)| {
+        let engine = installed(name, app)?;
+        let executable = engine.executable.canonicalize().ok()?;
+        (!is_regular_chrome(&executable)).then(|| (engine, running.contains(&executable)))
+    });
+    let chrome = chrome_override.or_else(|| installed("Chrome", "Google Chrome.app"));
+    select_macos_engine(preferred, testing, alternatives, chrome)
 }
 
 fn resolve_executable(path: &Path) -> PathBuf {
@@ -363,6 +439,25 @@ fn append_disable_feature(args: &mut Vec<std::ffi::OsString>, feature: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p1_selects_engine_without_installed_apps() {
+        let auto = |testing, alternatives| select_macos_engine(None, testing, alternatives, Some("Chrome"));
+        assert_eq!(auto(None, vec![]), Some("Chrome"));
+        assert_eq!(auto(None, vec![("Brave", false)]), Some("Brave"));
+        assert_eq!(auto(None, vec![("Brave", true)]), Some("Brave"));
+        assert_eq!(auto(None, vec![("Brave", true), ("Edge", false)]), Some("Edge"));
+        assert_eq!(auto(Some("CfT"), vec![]), Some("CfT"));
+        assert_eq!(auto(Some("CfT"), vec![("Brave", false)]), Some("CfT"));
+        assert_eq!(
+            select_macos_engine(Some("Chrome"), Some("CfT"), [("Brave", false)], Some("Chrome")),
+            Some("Chrome"),
+        );
+        assert_eq!(
+            select_macos_engine(Some("Brave"), Some("CfT"), [("Edge", false)], Some("Chrome")),
+            Some("Brave"),
+        );
+    }
 
     #[test]
     fn chrome_args_has_single_disable_features_with_mac_code_sign_clone() {

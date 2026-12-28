@@ -9,7 +9,7 @@
 //! A signal goes only to a group that began as a command of an agent, right after its number, its exact start, its user
 //! and its group were read again. The window knows the id of a row, never the number of a process.
 
-mod table;
+pub(crate) mod table;
 
 use crate::chat::background::{Background, Kind, Stage, Task, View, program};
 use std::collections::{BTreeMap, HashMap, HashSet};

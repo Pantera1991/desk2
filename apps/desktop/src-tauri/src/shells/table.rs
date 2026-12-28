@@ -100,6 +100,19 @@ mod mac {
         rest[path + zeros..].split(|b| *b == 0)
     }
 
+    pub fn executable(pid: u32) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer is writable, and the system writes at most its length.
+        let len = unsafe { libc::proc_pidpath(pid as i32, path.as_mut_ptr().cast(), path.len() as u32) };
+        if len <= 0 {
+            return None;
+        }
+        let path = CStr::from_bytes_until_nul(&path).ok()?.to_bytes();
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+    }
+
     pub fn args(pid: u32) -> Option<Vec<String>> {
         let (count, bytes) = memory(pid)?;
         Some(strings(&bytes).take(count).map(|arg| String::from_utf8_lossy(arg).into_owned()).collect())

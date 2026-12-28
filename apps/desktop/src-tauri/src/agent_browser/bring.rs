@@ -468,7 +468,7 @@ mod tests {
             }
         });
         let (person, support) = (tempdir().unwrap(), tempdir().unwrap());
-        let browser = browser::find_any_chromium().unwrap();
+        let browser = super::super::process::test_headless_engine();
         let mut window = Running::start_page_hidden(browser.clone(), person.path(), &site).unwrap();
         // Chromium saves its cookies every 30 seconds.
         let start = std::time::Instant::now();

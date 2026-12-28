@@ -266,14 +266,21 @@ fn name(browser: &Browser) -> &'static str {
     }
 }
 
+fn profile_subdir(browser: &Browser) -> String {
+    if browser.name == "Chrome for Testing" {
+        return "chrome-for-testing".into();
+    }
+    name(browser).to_ascii_lowercase()
+}
+
 fn profile_path(support: &Path, browser: &Browser) -> PathBuf {
     support
         .join("agent-browser")
-        .join(name(browser).to_ascii_lowercase())
+        .join(profile_subdir(browser))
 }
 
 fn prepare_profile(support: &Path, browser: &Browser) -> Result<PathBuf, String> {
-    let sub = name(browser).to_ascii_lowercase();
+    let sub = profile_subdir(browser);
     let default_dir = ensure_agent_browser_path(support, &[&sub, "Default"]).map_err(|e| {
         tr!(
             format!("Nie można utworzyć prywatnego profilu Desk. {e}"),
@@ -408,16 +415,33 @@ fn find_embed_browser(pref: &str) -> Option<Browser> {
     }
 }
 
-fn find_bot_browser(pinned: Option<&str>, pref: &str) -> Option<Browser> {
-    if let Some(b) = pinned.and_then(browser::find_exact) {
-        return Some(b);
+fn find_background_engine(pref: &str) -> Option<Browser> {
+    #[cfg(target_os = "macos")]
+    return browser::find_macos_background_engine(pref);
+    #[cfg(not(target_os = "macos"))]
+    find_embed_browser(pref).or_else(browser::find_any_chromium)
+}
+
+fn select_bot_engine<T>(
+    pinned: Option<&str>,
+    exact: impl FnOnce(&str) -> Option<T>,
+    fresh: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    match pinned {
+        // The directory is tied to this engine, including its sign-ins.
+        Some(id) => exact(id),
+        None => fresh(),
     }
-    if !pref.is_empty() && pref != "auto" && pref != "system" {
-        if let Some(b) = browser::find(pref) {
-            return Some(b);
+}
+
+fn find_bot_browser(pinned: Option<&str>, pref: &str, headless: bool) -> Option<Browser> {
+    select_bot_engine(pinned, browser::find_exact, || {
+        if headless {
+            find_background_engine(pref)
+        } else {
+            find_embed_browser(pref).or_else(browser::find_any_chromium)
         }
-    }
-    browser::find_any_chromium()
+    })
 }
 
 /// Resolve the browser, user-data dir, profile directory name and Desk profile id.
@@ -648,6 +672,8 @@ struct Session {
     running: HashMap<Option<String>, Running>,
     issue: Option<String>,
     exiting: bool,
+    #[cfg(target_os = "macos")]
+    gui_lease: Option<fs::File>,
     cached_sources: Option<(Instant, Vec<profiles::SourceRecord>)>,
 }
 
@@ -1623,8 +1649,7 @@ impl Session {
         pref: &str,
     ) -> Vec<cdp::EmbedSessionSummary> {
         let mut sessions = Vec::with_capacity(1 + settings.profiles.len() + settings.bot_sessions.len());
-        let fallback_browser = find_embed_browser(pref)
-            .or_else(browser::find_any_chromium)
+        let fallback_browser = find_background_engine(pref)
             .map(|b| name(&b).to_string())
             .unwrap_or_else(|| "Chromium".to_string());
 
@@ -1741,8 +1766,7 @@ impl Session {
             EmbedTarget::Desk => {
                 let bname = running_entry
                     .map(|r| name(&r.browser).to_string())
-                    .or_else(|| find_embed_browser(pref).map(|b| name(&b).to_string()))
-                    .or_else(|| browser::find_any_chromium().map(|b| name(&b).to_string()));
+                    .or_else(|| find_background_engine(pref).map(|b| name(&b).to_string()));
                 (bname, tr!("Desk (główna)", "Desk (main)").to_string())
             }
             EmbedTarget::Imported(id) => {
@@ -1768,7 +1792,7 @@ impl Session {
                         bot.and_then(|b| b.browser.as_deref())
                             .map(|bid| browser::display_name(bid).to_string())
                     })
-                    .or_else(|| find_bot_browser(None, pref).map(|b| name(&b).to_string()));
+                    .or_else(|| find_bot_browser(None, pref, true).map(|b| name(&b).to_string()));
                 let pname = bot
                     .map(|b| b.name.clone())
                     .unwrap_or_else(|| safe_bot_id.clone());
@@ -1859,15 +1883,14 @@ impl Session {
         let (browser, profile, folder, target_id, port, ext_source_profile) = with_settings_lock(support, |settings| {
             match &target {
                 EmbedTarget::Desk => {
-                    let browser = find_embed_browser(pref)
-                        .or_else(browser::find_any_chromium)
-                        .ok_or_else(|| {
-                            tr!(
-                                "Nie znaleziono przeglądarki Chromium. Zainstaluj Chrome, Brave, Edge, Arc lub BrowserOS.",
-                                "No Chromium browser found. Install Chrome, Brave, Edge, Arc or BrowserOS."
-                            )
-                            .to_string()
-                        })?;
+                    // A separate window uses the same engine-specific profile policy.
+                    let browser = find_background_engine(pref).ok_or_else(|| {
+                        tr!(
+                            "Nie znaleziono przeglądarki Chromium. Zainstaluj Chrome, Brave, Edge, Arc lub BrowserOS.",
+                            "No Chromium browser found. Install Chrome, Brave, Edge, Arc or BrowserOS."
+                        )
+                        .to_string()
+                    })?;
                     let ext_src = default_ext_source(settings, browser::id_of(&browser));
                     let dir = prepare_profile(support, &browser)?;
                     let (port, dirty) = settings.ensure_port()?;
@@ -1881,7 +1904,7 @@ impl Session {
                 }
                 EmbedTarget::Bot { id, safe_bot_id } => {
                     let (bot, mut dirty) = settings.ensure_bot_session(safe_bot_id, None)?;
-                    let browser = find_bot_browser(bot.browser.as_deref(), pref).ok_or_else(|| {
+                    let browser = find_bot_browser(bot.browser.as_deref(), pref, !visible_window).ok_or_else(|| {
                         tr!(
                             "Nie znaleziono przeglądarki Chromium do uruchomienia sesji bota. Zainstaluj Chrome, Brave, Edge lub BrowserOS.",
                             "No Chromium browser found to launch bot session. Install Chrome, Brave, Edge or BrowserOS."
@@ -1999,7 +2022,7 @@ fn ensure_cli_profile_running(
     pref: &str,
     profile_id: Option<&str>,
 ) -> Result<u16, String> {
-    cli_profile(support, pref, profile_id, None).map(|p| p.0)
+    cli_profile(support, pref, profile_id, None, false).map(|p| p.0)
 }
 
 // Some(0) plans a stable port without launching. Some(port) refuses a changed
@@ -2009,6 +2032,7 @@ fn cli_profile(
     pref: &str,
     profile_id: Option<&str>,
     expected: Option<u16>,
+    requires_gui: bool,
 ) -> Result<(u16, Option<TrackedBrowser>, bool), String> {
     let lock_name = match profile_id {
         Some(id) if id.starts_with("bot:") || id.starts_with("bot-") => {
@@ -2031,7 +2055,7 @@ fn cli_profile(
     };
     let locks_dir = ensure_agent_browser_path(support, &["locks"]).map_err(|e| e.to_string())?;
     // Lock order: per-profile launch lock (in `agent-browser/locks`) -> `agent-browser.json` store lock.
-    with_store_lock(&locks_dir, &lock_name, || {
+    let launch = || with_store_lock(&locks_dir, &lock_name, || {
         let plan = with_settings_lock(support, |settings| {
             // Check if caller requested a bot session (`bot:<id>` or `bot-<id>`).
             if let Some(raw_id) = profile_id
@@ -2052,21 +2076,14 @@ fn cli_profile(
                     )
                     .into());
                 }
-                let browser = find_bot_browser(bot.browser.as_deref(), pref).ok_or_else(|| {
+                let browser = find_bot_browser(bot.browser.as_deref(), pref, true).ok_or_else(|| {
                     tr!(
                         "Nie znaleziono przeglądarki Chromium do uruchomienia sesji bota.",
                         "No Chromium browser found to launch bot session."
                     )
                     .to_string()
                 })?;
-                let (ensured, mut dirty) = settings.ensure_bot_session(&bot.bot_id, None)?;
-                let chosen_id = browser::id_of(&browser).to_string();
-                if let Some(entry) = settings.bot_sessions.iter_mut().find(|b| b.id == ensured.id)
-                    && entry.browser.as_deref() != Some(chosen_id.as_str())
-                {
-                    entry.browser = Some(chosen_id);
-                    dirty = true;
-                }
+                let (ensured, dirty) = settings.ensure_bot_session(&bot.bot_id, None)?;
                 let dir = prepare_bot_profile(support, &ensured.bot_id)?;
                 return Ok((
                     (
@@ -2189,11 +2206,21 @@ fn cli_profile(
             if !allowed || !exists {
                 return Ok((false, false));
             }
+            if !detached.reused
+                && is_bot
+                && let Some(bot) = settings.bot_sessions.iter_mut().find(|bot| bot.id == id)
+            {
+                bot.browser = Some(browser::id_of(&browser).into());
+            }
             if let Some(entry) = new_entry.clone() {
                 settings.upsert_launched(entry);
                 return Ok((true, true));
             }
             Ok((true, false))
+        }).inspect_err(|_| {
+            if !detached.reused && let Some(entry) = new_entry.as_ref() {
+                let _ = process::stop_tracked(entry);
+            }
         })?;
 
         if !recheck {
@@ -2209,7 +2236,19 @@ fn cli_profile(
             .into());
         }
         Ok((port, new_entry, !detached.reused))
-    })
+    });
+    #[cfg(target_os = "macos")]
+    if expected != Some(0) {
+        return process::macos::with_lifecycle(support, || {
+            if requires_gui && !process::macos::gui_is_open(support) {
+                return Err(process::macos::exiting_message());
+            }
+            launch()
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = requires_gui;
+    launch()
 }
 
 /// Serialize process changes, restoration, and checks off the UI thread.
@@ -2221,6 +2260,14 @@ pub(crate) struct AgentBrowser {
 
 impl AgentBrowser {
     pub fn restore(&self, support: PathBuf, _pref: String) {
+        // Clean old hidden processes before any new work can attach to them.
+        #[cfg(target_os = "macos")]
+        let _ = process::macos::with_lifecycle(&support, || {
+            process::macos::stop_hidden(&support);
+            let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            session.gui_lease = process::macos::claim_gui(&support).ok();
+            Ok(())
+        });
         // Never auto-spawn an external browser window on Desk startup.
         // Only reap stale tracked entries; Desk's built-in browser starts
         // lazily in headless embedded mode when opened or requested via MCP.
@@ -2237,6 +2284,21 @@ impl AgentBrowser {
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         session.exiting = true;
         let support = env::support_dir();
+        #[cfg(target_os = "macos")]
+        {
+            process::macos::begin_exit();
+            let cleanup = process::macos::with_lifecycle(&support, || {
+                session.gui_lease = None;
+                let _ = session.stop_all_browsers(&support, false, false);
+                process::macos::stop_hidden(&support);
+                Ok(())
+            });
+            if cleanup.is_ok() {
+                return;
+            }
+            // Still end our children if the cross-process lock is unavailable.
+            process::macos::stop_hidden(&support);
+        }
         let _ = session.reap(&support);
         let _ = session.stop_all_browsers(&support, false, false);
     }
@@ -2862,6 +2924,15 @@ mod tests {
             locked: false,
             access_blocked: false,
         }
+    }
+
+    #[test]
+    fn p1_bot_pinned_to_chrome_keeps_its_engine_and_sign_ins() {
+        let exact = |id: &str| (id == "chrome").then_some("Chrome");
+        let fresh = || Some("Chrome for Testing");
+        assert_eq!(select_bot_engine(Some("chrome"), exact, fresh), Some("Chrome"));
+        assert_eq!(select_bot_engine(None, exact, fresh), Some("Chrome for Testing"));
+        assert_eq!(select_bot_engine(Some("chrome"), |_| None, fresh), None);
     }
 
     #[test]
