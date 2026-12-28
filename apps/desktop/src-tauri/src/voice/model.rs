@@ -520,6 +520,10 @@ impl TinyAsrEnModel {
         Some(percent(bytes, total))
     }
 
+    pub fn last_error(&self) -> Option<String> {
+        self.0.error.lock().unwrap().clone()
+    }
+
     pub fn cancel(&self) {
         self.0.cancel();
     }

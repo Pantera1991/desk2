@@ -241,13 +241,17 @@ pub fn setup(app: &AppHandle, support: &Path) {
     if std::env::var_os("DESK_WARM_SPEECH").is_some() {
         app.state::<stt::Stt>().warm(app);
     }
-    // Seamless upgrade for people who had Whisper or Parakeet on disk: fetch TinyASR (34 MB)
-    // automatically in the background while leaving the old model files untouched until they delete them.
-    if model::legacy_models_bytes(&support.join("voice")) > 0
-        && !app.state::<TinyAsrModel>().installed()
-        && stt::find_stt_helper().is_some()
-    {
-        let _ = model::start_tinyasr_download(app);
+    // Seamless upgrade for people who had Whisper or Parakeet on disk: fetch the configured
+    // TinyASR language pack (Polish by default; preserves any manually chosen speech language)
+    // automatically in the background while leaving old model files untouched until deleted.
+    if model::legacy_models_bytes(&support.join("voice")) > 0 && stt::find_stt_helper().is_some() {
+        if stt::configured_speech_lang() == "en" {
+            if !app.state::<TinyAsrEnModel>().installed() {
+                let _ = model::start_tinyasr_en_download(app);
+            }
+        } else if !app.state::<TinyAsrModel>().installed() {
+            let _ = model::start_tinyasr_download(app);
+        }
     }
 }
 
@@ -510,7 +514,7 @@ pub fn voice_start(
     owner: Option<MicOwner>,
     provider: Option<String>,
 ) -> Result<u64, String> {
-    let _ = language; // The current local recognizer detects language itself.
+    let _ = language; // Speech language is set manually in Voice settings (Polish by default), never guessed from audio.
     if let Some(id) = model_id
         && id != TINYASR_MODEL_ID
         && id != TINYASR_EN_MODEL_ID

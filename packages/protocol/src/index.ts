@@ -258,6 +258,8 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
+  /** Speech recognition language chosen manually in Voice settings: `"pl"` (default) or `"en"`. */
+  speechLanguage?: "pl" | "en" | string;
   /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
@@ -2587,6 +2589,7 @@ export interface VoiceModelInfo {
 
 export interface VoiceSttStatus {
   configured: "tinyasr";
+  language?: "pl" | "en";
   active: string | null;
   helperAvailable: boolean;
   disabled: boolean;

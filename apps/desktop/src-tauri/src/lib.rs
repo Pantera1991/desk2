@@ -3206,10 +3206,25 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         remote_audio_codex::notify_call_voice_policy_changed();
     }
     #[cfg(feature = "voice")]
-    if prev.language != normalized.language
-        && let Some(stt) = handle.try_state::<voice::stt::Stt>()
-    {
-        stt.on_setting_changed();
+    if prev.speech_language != normalized.speech_language {
+        if let Some(stt) = handle.try_state::<voice::stt::Stt>() {
+            stt.on_setting_changed();
+        }
+        if voice::stt::find_stt_helper().is_some() {
+            if normalized.speech_language.trim().eq_ignore_ascii_case("en") {
+                if handle
+                    .try_state::<voice::model::TinyAsrEnModel>()
+                    .is_some_and(|m| !m.installed())
+                {
+                    let _ = voice::model::start_tinyasr_en_download(&handle);
+                }
+            } else if handle
+                .try_state::<voice::model::TinyAsrModel>()
+                .is_some_and(|m| !m.installed())
+            {
+                let _ = voice::model::start_tinyasr_download(&handle);
+            }
+        }
     }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);

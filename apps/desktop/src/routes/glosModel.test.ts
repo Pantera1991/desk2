@@ -8,6 +8,7 @@ import {
   GROUPS,
   localSttStatusLine,
   matchVoiceReaction,
+  normalizeSpeechLanguage,
   skeleton,
   speechModelRows,
   SPEECH,
@@ -92,10 +93,33 @@ describe("glosModel", () => {
     expect(withoutHelper.find((r) => r.id === "tinyasr-en")).toMatchObject({ unavailable: true, idle: false });
     expect(
       localSttStatusLine(
-        { ...status, stt: { configured: "tinyasr", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "offline" } },
+        { ...status, stt: { configured: "tinyasr", language: "pl", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "offline" } },
         (t) => t,
       ),
     ).toContain("Brak internetu");
+    expect(normalizeSpeechLanguage(undefined)).toBe("pl");
+    expect(normalizeSpeechLanguage("")).toBe("pl");
+    expect(normalizeSpeechLanguage("pl")).toBe("pl");
+    expect(normalizeSpeechLanguage("de")).toBe("pl");
+    expect(normalizeSpeechLanguage("en")).toBe("en");
+    expect(normalizeSpeechLanguage("EN")).toBe("en");
+    expect(
+      localSttStatusLine(
+        {
+          ...status,
+          activeSttId: null,
+          stt: { configured: "tinyasr", language: "en", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "downloading" },
+          models: status.models.map((m) => (m.id === "tinyasr-en" ? { ...m, state: "downloading", progress: 63 } : m)),
+        },
+        (t) => t,
+      ),
+    ).toContain("63%");
+    expect(
+      localSttStatusLine(
+        { ...status, activeSttId: null, stt: { configured: "tinyasr", language: "en", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "model_missing" } },
+        (t) => t,
+      ),
+    ).toContain("TinyASR English");
 
     const linuxRows = speechModelRows({
       ...status,

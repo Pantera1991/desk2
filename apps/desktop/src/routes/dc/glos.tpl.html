@@ -89,7 +89,7 @@
 <div class="row wrap" style="gap: 16px">
 <sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><label class="lbl grow">Słowo wybudzające<input class="field" value="{{wakeField}}" onChange="{{editWake}}" onBlur="{{commitWake}}" maxLength="20" placeholder="desk"></label></sc-if>
 <sc-if value="{{showVoiceTrial}}" hint-placeholder-val="{{false}}"><div class="stack grow" style="gap: 6px"><span class="muted">Słowo wybudzające</span><span class="field mono">{{wake}}</span><span class="muted">{{wakeReadOnly}}</span></div></sc-if>
-<div class="stack" style="gap: 6px"><span class="muted">Język</span><span class="field mono">Polski · pl-PL</span></div>
+<div class="stack" style="gap: 6px"><span class="muted">Język rozpoznawania mowy</span><div class="seg" role="group" aria-label="Język rozpoznawania mowy"><sc-for list="{{speechLanguages}}" as="sl" hint-placeholder-count="2"><button aria-pressed="{{sl.active}}" onClick="{{sl.pick}}">{{sl.name}}</button></sc-for></div></div>
 </div>
 <sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><div class="stack">
 <h2 class="subheading">Polecenia głosowe</h2>
@@ -311,8 +311,11 @@ Zadzwoń teraz (test)
 <b>Lokalne rozpoznawanie mowy (TinyASR)</b>
 <span class="muted" style="font-size: 13px" data-stt-active-line="">{{sttActiveLine}}</span>
 </div>
+<div class="seg" role="group" aria-label="Język rozpoznawania mowy">
+<sc-for list="{{speechLanguages}}" as="sl" hint-placeholder-count="2"><button aria-pressed="{{sl.active}}" onClick="{{sl.pick}}">{{sl.name}}</button></sc-for>
 </div>
-<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski (pl/cs/sk) jest domyślny; pakiet angielski (en/es/it/pt) możesz pobrać osobno. Do głosu agentów zalecany jest Piper PL (64 MB, MIT, &lt; 50 ms).</div>
+</div>
+<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Pakiet angielski (en/es/it/pt) pobiera się dopiero po ręcznym wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów bez przełączania języka. Do głosu agentów zalecany jest Piper PL (64 MB, MIT, &lt; 50 ms).</div>
 <sc-if value="{{hasLegacyModels}}" hint-placeholder-val="{{false}}">
 <div class="between wrap" style="gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--hairline)">
 <span class="muted" style="font-size: 13px">{{legacyModelsNote}}</span>

@@ -67,7 +67,7 @@ import { HeatSettings } from "@/components/HeatSettings";
 import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
-import { formatModelSize, localSttStatusLine } from "./glosModel";
+import { formatModelSize, localSttStatusLine, normalizeSpeechLanguage, SPEECH_LANGUAGE_OPTIONS, type SpeechLanguage } from "./glosModel";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "pl", label: "Polski" },
@@ -197,9 +197,9 @@ function VoiceAndDictationSettings() {
   const tr = useTr();
   const toast = useToast();
   const qc = useQueryClient();
-  const { lang } = usePrefs();
   const { layout, updateLayout } = useDesk();
   const mac = isMac();
+  const speechLang = normalizeSpeechLanguage(layout?.speechLanguage);
   const { data: voiceModels } = useQuery({
     queryKey: ["voice-models"],
     queryFn: () => api.voiceModelStatus(),
@@ -208,8 +208,14 @@ function VoiceAndDictationSettings() {
   });
   const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
   const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
+  const selectedTinyModel = speechLang === "en" ? tinyEnModel : tinyPlModel;
   const tinyHelperMissing = voiceModels?.stt?.helperAvailable === false;
   const legacyBytes = voiceModels?.legacyModelsBytes ?? 0;
+  const pickSpeechLanguage = (next: SpeechLanguage) => {
+    void updateLayout({ speechLanguage: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
   const downloadTinyPack = (modelId: "tinyasr" | "tinyasr-en") => {
     void api.voiceModelDownload(modelId)
       .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
@@ -416,27 +422,29 @@ function VoiceAndDictationSettings() {
             <span className="opt-hint" data-local-stt-status="">
               {localSttStatusLine(voiceModels, tr)}
             </span>
+            <span className="opt-hint">
+              {tr("Polski jest domyślny niezależnie od języka interfejsu i systemu. Pakiet angielski (34 MB) pobiera się dopiero po jego wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów.")}
+            </span>
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
-            {!tinyHelperMissing && tinyPlModel && tinyPlModel.state !== "ready" && (
-              tinyPlModel.state === "downloading" ? (
+            <Seg
+              label={tr("Język rozpoznawania mowy")}
+              value={speechLang}
+              onChange={(v) => pickSpeechLanguage(v as SpeechLanguage)}
+              options={SPEECH_LANGUAGE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+            {!tinyHelperMissing && selectedTinyModel && selectedTinyModel.state !== "ready" && (
+              selectedTinyModel.state === "downloading" ? (
                 <span className="mono opt-hint">
-                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyPlModel.progress)))}
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(selectedTinyModel.progress)))}
                 </span>
               ) : (
-                <button type="button" className="btn-ghost btn-sm" onClick={() => downloadTinyPack("tinyasr")}>
-                  {tr("Pobierz TinyASR Polski (34 MB)")}
-                </button>
-              )
-            )}
-            {!tinyHelperMissing && lang === "en" && tinyEnModel && tinyEnModel.state !== "ready" && (
-              tinyEnModel.state === "downloading" ? (
-                <span className="mono opt-hint">
-                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyEnModel.progress)))}
-                </span>
-              ) : (
-                <button type="button" className="btn-ghost btn-sm" onClick={() => downloadTinyPack("tinyasr-en")}>
-                  {tr("Pobierz TinyASR English (34 MB)")}
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => downloadTinyPack(speechLang === "en" ? "tinyasr-en" : "tinyasr")}
+                >
+                  {tr(speechLang === "en" ? "Pobierz TinyASR English (34 MB)" : "Pobierz TinyASR Polski (34 MB)")}
                 </button>
               )
             )}

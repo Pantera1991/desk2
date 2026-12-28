@@ -68,11 +68,12 @@ const BASE_DESK_HINTS: &[&str] = &[
     "refactor",
 ];
 
-/// Protocol `VoiceSttStatus`: which local STT engine is configured and which one is actually working.
+/// Protocol `VoiceSttStatus`: which local STT engine and language pack are configured and working.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttEngineStatus {
     pub configured: &'static str,
+    pub language: &'static str,
     pub active: Option<&'static str>,
     pub helper_available: bool,
     pub disabled: bool,
@@ -448,37 +449,32 @@ pub(crate) fn find_stt_helper() -> Option<PathBuf> {
     )
 }
 
-fn preferred_ui_lang() -> &'static str {
-    let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
-    let layout = crate::layout::load(&layout_path);
-    if layout.language.trim().eq_ignore_ascii_case("en") {
-        "en"
-    } else {
-        "pl"
+fn speech_lang_from_setting(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "en" => "en",
+        _ => "pl",
     }
 }
 
+/// Speech recognition language configured manually by the owner (`"pl"` by default).
+/// Independent of UI language and OS locale, and never guessed from audio.
+pub(super) fn configured_speech_lang() -> &'static str {
+    let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
+    let layout = crate::layout::load(&layout_path);
+    speech_lang_from_setting(&layout.speech_language)
+}
+
 fn active_tiny_target(app: &AppHandle) -> Option<(&'static str, PathBuf, &'static str)> {
-    let want_en = preferred_ui_lang() == "en";
-    let pl = app.try_state::<TinyAsrModel>();
-    let en = app.try_state::<TinyAsrEnModel>();
-    if want_en
-        && let Some(model) = &en
-        && model.installed()
-    {
-        return Some(("en", model.dir().to_path_buf(), TINYASR_EN_MODEL_ID));
+    match configured_speech_lang() {
+        "en" => app
+            .try_state::<TinyAsrEnModel>()
+            .filter(|m| m.installed())
+            .map(|m| ("en", m.dir().to_path_buf(), TINYASR_EN_MODEL_ID)),
+        _ => app
+            .try_state::<TinyAsrModel>()
+            .filter(|m| m.installed())
+            .map(|m| ("pl", m.dir().to_path_buf(), TINYASR_MODEL_ID)),
     }
-    if let Some(model) = &pl
-        && model.installed()
-    {
-        return Some(("pl", model.dir().to_path_buf(), TINYASR_MODEL_ID));
-    }
-    if let Some(model) = &en
-        && model.installed()
-    {
-        return Some(("en", model.dir().to_path_buf(), TINYASR_EN_MODEL_ID));
-    }
-    None
 }
 
 fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String> {
@@ -757,7 +753,7 @@ pub(super) struct TranscriptJob {
 enum Job {
     /// The model is read into memory while the person begins to speak.
     Warm(AppHandle),
-    /// User changed UI language or speech model settings.
+    /// User changed speech language or speech model settings.
     Reload,
     /// Re-run the last unheard recording through TinyASR without losing audio.
     RetryLast {
@@ -949,7 +945,7 @@ impl Stt {
         let _ = self.queue.try_send(Job::Warm(app.clone()));
     }
 
-    /// Restarts the helper on next utterance (for example after changing UI language).
+    /// Restarts the helper on next utterance (for example after changing speech language).
     pub(crate) fn on_setting_changed(&self) {
         let _ = self.queue.try_send(Job::Reload);
     }
@@ -988,25 +984,27 @@ impl Stt {
             )
             .into();
         }
-        if let Some(pct) = app
-            .try_state::<TinyAsrModel>()
-            .and_then(|m| m.downloading_percent())
-            .or_else(|| {
-                app.try_state::<TinyAsrEnModel>()
-                    .and_then(|m| m.downloading_percent())
-            })
-        {
+        let lang = configured_speech_lang();
+        let pct = if lang == "en" {
+            app.try_state::<TinyAsrEnModel>()
+                .and_then(|m| m.downloading_percent())
+        } else {
+            app.try_state::<TinyAsrModel>()
+                .and_then(|m| m.downloading_percent())
+        };
+        if let Some(pct) = pct {
             return tr!(
                 "Pobieram nowy model mowy TinyASR (34 MB, {pct}%)… Za chwilę dyktowanie będzie gotowe.",
                 "Downloading the new TinyASR speech model (34 MB, {pct}%)… Dictation will be ready shortly."
             )
             .replace("{pct}", &pct.to_string());
         }
-        if app
-            .try_state::<TinyAsrModel>()
-            .and_then(|m| m.last_error())
-            .is_some()
-        {
+        let last_err = if lang == "en" {
+            app.try_state::<TinyAsrEnModel>().and_then(|m| m.last_error())
+        } else {
+            app.try_state::<TinyAsrModel>().and_then(|m| m.last_error())
+        };
+        if last_err.is_some() {
             return tr!(
                 "Brak internetu — nie można jeszcze pobrać nowego modelu mowy TinyASR (34 MB). Połącz się z siecią, aby włączyć lokalne dyktowanie.",
                 "No internet connection — cannot download the new TinyASR speech model (34 MB) yet. Connect to the internet to enable local dictation."
@@ -1020,18 +1018,29 @@ impl Stt {
         .into()
     }
 
-    /// Reports which local TinyASR model is active and ready.
+    /// Reports which local TinyASR language pack is configured and active.
     pub(crate) fn status(&self, app: &AppHandle) -> SttEngineStatus {
         let helper_available = find_stt_helper().is_some();
+        let language = configured_speech_lang();
         let target = active_tiny_target(app);
-        let downloading = app
-            .try_state::<TinyAsrModel>()
-            .and_then(|m| m.downloading_percent())
-            .is_some();
-        let download_failed = app
-            .try_state::<TinyAsrModel>()
-            .and_then(|m| m.last_error())
-            .is_some();
+        let downloading = if language == "en" {
+            app.try_state::<TinyAsrEnModel>()
+                .and_then(|m| m.downloading_percent())
+                .is_some()
+        } else {
+            app.try_state::<TinyAsrModel>()
+                .and_then(|m| m.downloading_percent())
+                .is_some()
+        };
+        let download_failed = if language == "en" {
+            app.try_state::<TinyAsrEnModel>()
+                .and_then(|m| m.last_error())
+                .is_some()
+        } else {
+            app.try_state::<TinyAsrModel>()
+                .and_then(|m| m.last_error())
+                .is_some()
+        };
         let rt = self.runtime.lock().unwrap();
         let (active, reason) = if !helper_available {
             (None, Some("helper_missing"))
@@ -1046,6 +1055,7 @@ impl Stt {
         };
         SttEngineStatus {
             configured: TINYASR_MODEL_ID,
+            language,
             active,
             helper_available,
             disabled: false,
@@ -1172,7 +1182,7 @@ fn ensure_tiny_recognizer<'a>(
     Ok(current.as_mut().unwrap())
 }
 
-/// protocol `VoicePartialEvent`. Parakeet v3 doesn't report a language.
+/// protocol `VoicePartialEvent`.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Partial<'a> {
@@ -1585,5 +1595,12 @@ mod tests {
             .unwrap();
         assert!(text.is_empty());
         assert_eq!(rt.lock().unwrap().last_reason, Some("unheard"));
+
+        // 4. Speech language defaults to Polish regardless of empty/unknown values and preserves manual EN.
+        assert_eq!(speech_lang_from_setting(""), "pl");
+        assert_eq!(speech_lang_from_setting("pl"), "pl");
+        assert_eq!(speech_lang_from_setting("en"), "en");
+        assert_eq!(speech_lang_from_setting("EN"), "en");
+        assert_eq!(speech_lang_from_setting("de"), "pl");
     }
 }

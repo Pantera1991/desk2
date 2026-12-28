@@ -136,7 +136,7 @@ export function voiceFixtureModelStatus(): VoiceModelStatus {
     activeSttId: "tinyasr",
     activeTtsId: "reverb",
     tts: { engine: "reverb", reason: null },
-    stt: { configured: "tinyasr", active: "tinyasr", helperAvailable: true, disabled: false, failures: 0, reason: null },
+    stt: { configured: "tinyasr", language: "pl", active: "tinyasr", helperAvailable: true, disabled: false, failures: 0, reason: null },
     legacyModelsBytes: 0,
     running,
   };

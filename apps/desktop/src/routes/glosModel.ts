@@ -47,9 +47,20 @@ export interface SpeechCatalogEntry {
   rec?: boolean;
 }
 
+export type SpeechLanguage = "pl" | "en";
+
+export const SPEECH_LANGUAGE_OPTIONS: readonly { id: SpeechLanguage; label: string }[] = [
+  { id: "pl", label: "Polski" },
+  { id: "en", label: "English" },
+];
+
+export function normalizeSpeechLanguage(raw?: string | null): SpeechLanguage {
+  return raw?.trim().toLowerCase() === "en" ? "en" : "pl";
+}
+
 export const SPEECH: readonly SpeechCatalogEntry[] = [
-  { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", note: "Domyślny lokalny silnik mowy (~60 ms, ~60–200 MB RAM). Działa bez internetu.", size: "34 MB", rec: true },
-  { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", note: "Drugi pakiet językowy dla angielskiego interfejsu Deska (także ES/IT/PT).", size: "34 MB", rec: false },
+  { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", note: "Domyślny lokalny silnik mowy (~60 ms, ~60–200 MB RAM). Polski niezależnie od języka interfejsu; angielskie słowa z listy (commit, branch, worktree) działają bez przełączania języka.", size: "34 MB", rec: true },
+  { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", note: "Opcjonalny pakiet angielski (także ES/IT/PT) — pobierany dopiero po ręcznym wyborze w ustawieniach Głosu.", size: "34 MB", rec: false },
   { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: true },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
@@ -71,13 +82,15 @@ export function localSttStatusLine(
 ): string {
   if (!status) return tr("Sprawdzanie silnika rozpoznawania mowy…");
   const stt = status.stt;
+  const configuredLang: SpeechLanguage = stt?.language === "en" ? "en" : "pl";
+  const targetModelId = configuredLang === "en" ? "tinyasr-en" : "tinyasr";
   const activeId = stt?.active ?? status.activeSttId;
   const activeName = localSttModelLabel(activeId, tr);
   if (stt?.reason === "helper_missing") {
     return tr("Brak pomocnika desk-stt-helper w tej paczce Deska");
   }
   if (stt?.reason === "downloading") {
-    const tiny = status.models.find((m) => m.id === "tinyasr");
+    const tiny = status.models.find((m) => m.id === targetModelId);
     const pct = Math.round(tiny?.progress ?? 0);
     return tr("Pobieram nowy model TinyASR (34 MB, {pct}%)…").replace("{pct}", String(pct));
   }
@@ -85,7 +98,9 @@ export function localSttStatusLine(
     return tr("Brak internetu — nie można jeszcze pobrać modelu TinyASR (34 MB)");
   }
   if (!activeId) {
-    return tr("Pobierz model TinyASR (34 MB), aby włączyć lokalne rozpoznawanie mowy");
+    return configuredLang === "en"
+      ? tr("Pobierz pakiet TinyASR English (34 MB), aby rozpoznawać mowę po angielsku")
+      : tr("Pobierz model TinyASR (34 MB), aby włączyć lokalne rozpoznawanie mowy");
   }
   const prefix = tr("Pracuje teraz: {name}").replace("{name}", activeName);
   if (stt?.reason === "restarted") {
