@@ -1256,8 +1256,12 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
             if let Some(computer) = computer { computer.apply_env(&mut cmd); }
             cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
             cmd.envs(account.iter().map(|(key, value)| (key, value)));
-            let smooth = crate::layout::load(&crate::layout::desk2_path(&env::support_dir())).smooth;
+            let support = env::support_dir();
+            let smooth = crate::layout::load(&crate::layout::desk2_path(&support)).smooth;
             crate::heavy::apply_vitest_env(&mut cmd, &smooth, &account);
+            crate::heavy::shims::apply_env(&mut cmd, &support, &smooth, &s.agent, true, &account);
+            let bot_label = if s.name.trim().is_empty() { req.bot.id.as_str() } else { s.name.trim() };
+            cmd.env(crate::heavy::shims::BOT_OWNER_ENV, format!("bot:{bot_label}"));
             if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
             if of_bot { cmd.env(crate::brake::hook::CHAT_ENV, format!("bot:{}", req.bot.id)); }
             Ok(cmd)
@@ -1293,7 +1297,15 @@ fn metered_command(cmd: Command, prompt: String, remaining: Option<u64>, timeout
 #[allow(clippy::too_many_arguments)]
 fn run_metered(cmd: Command, prompt: String, deadline: Instant, remaining: Option<u64>, input_size: u64, meter: &mut crate::run_meter::Meter, progress: &dyn Fn(u64), cancel: &std::sync::atomic::AtomicBool) -> Result<Ended, String> {
     use std::io::{BufRead, BufReader};
+    let bot_owner = cmd.get_envs().find_map(|(k, v)| {
+        if k == crate::heavy::shims::BOT_OWNER_ENV {
+            v.map(|v| v.to_string_lossy().into_owned())
+        } else {
+            None
+        }
+    });
     let mut proc = ManagedProcess::spawn(cmd).map_err(|e| format!("Nie można uruchomić agenta: {e}"))?;
+    let _tracked_root = bot_owner.map(|owner| crate::heavy::track_root(owner, proc.child.id()));
     let mut stdin = proc.child.stdin.take().ok_or("no stdin")?;
     std::thread::spawn(move || { let _ = stdin.write_all(prompt.as_bytes()); });
     let stdout = proc.child.stdout.take().ok_or("no stdout")?;
