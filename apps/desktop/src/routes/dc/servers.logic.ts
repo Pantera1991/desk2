@@ -553,7 +553,7 @@ export class Component extends DCLogic {
     return {
       isEmpty,
       showWorkspace: !isEmpty,
-      headDotCls: isEmpty || !isBrowserPreview() ? "dot" : "dot dot--emerald live-dot",
+      headDotCls: isEmpty || !isBrowserPreview() ? "dot" : "dot dot--emerald",
       headStatus: isEmpty
         ? this.tr("Brak hostów w ~/.ssh/config")
         : `${this.pluralHosts(hosts.length)}, ${this.pluralServices(totalSvc)} · ${knownHostsLabel}`,

@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { AnswerParts, hasActivePartShimmer, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
+import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { PriceMark } from "@/components/PriceMark";
@@ -1150,7 +1150,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, working: running });
     const thinking = live && (!lastBlock || lastBlock.kind === "thinking");
     const working = live && !!lastBlock && lastBlock.kind !== "thinking";
-    const allowWorkShimmer = !hasActivePartShimmer(t.blocks, view, running);
     const workStatus = thinking
       ? createElement(WorkStatusLine, {
           chatId: thread.meta.id,
@@ -1158,7 +1157,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           avatarState,
           running,
           label: thinkLabel,
-          allowShimmer: allowWorkShimmer,
         })
       : working
         ? createElement(WorkStatusLine, {
@@ -1169,7 +1167,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             label: this.tr("Pracuje"),
             elapsedMs: elapsed,
             showElapsed: true,
-            allowShimmer: allowWorkShimmer,
           })
         : null;
     const answerAsk = (allow: boolean, always: boolean) => {

@@ -157,7 +157,7 @@ export function SettingsView() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <nav aria-label={t("opt.categories")} className="stagger">
+        <nav aria-label={t("opt.categories")}>
           {filteredGroups.map((g) => (
             <div key={g.name}>
               <div className="overline">{t(g.name)}</div>
@@ -298,7 +298,7 @@ function VoiceAndDictationSettings() {
               <button
                 key={p.id}
                 type="button"
-                className="surface lift"
+                className="surface"
                 aria-pressed={active}
                 onClick={() => applyPreset(p.id)}
                 style={{
@@ -579,7 +579,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
   return (
     <section className="opt-panel" aria-label={t("opt.t.general")}>
-      <div className="page view-fade">
+      <div className="page">
         <h1 className="hero-title">{t("opt.t.general")}</h1>
         <div className="between">
           <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
@@ -596,11 +596,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <h2 className="section">{t("opt.windowTheme")}</h2>
-          <div className="opt-themes stagger" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+          <div className="opt-themes" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
             {WINDOW_THEMES.map((skin) => {
               const selected = windowTheme === skin.id;
               return (
-                <button key={skin.id} type="button" className="opt-choice lift" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
+                <button key={skin.id} type="button" className="opt-choice" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
                   <WindowThemePreview theme={skin} selected={selected} />
                 </button>
               );
@@ -610,11 +610,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <div className="between"><h2 className="section">{t("opt.terminalTheme")}</h2><span className="mono muted" aria-live="polite">{terminal.name}</span></div>
-          <div className="opt-terms stagger" role="group" aria-label={t("opt.terminalTheme")}>
+          <div className="opt-terms" role="group" aria-label={t("opt.terminalTheme")}>
             {TERMINAL_THEMES.map((sw) => {
               const selected = terminal.id === sw.id;
               return (
-                <button key={sw.id} type="button" className="opt-choice lift" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
+                <button key={sw.id} type="button" className="opt-choice" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
                   <span className="mono opt-prompt" style={{ background: sw.bg, color: sw.fg }} aria-hidden="true">
                     <span style={{ opacity: 0.7 }}>$</span> ls <i />
                     {selected && <IconCheck width={14} height={14} />}

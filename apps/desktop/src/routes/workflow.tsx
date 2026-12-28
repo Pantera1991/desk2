@@ -77,7 +77,7 @@ function StatusGlyph({ status }: { status: string }) {
     case "done":
       return <CheckCircle2 size={15} className="kt-st-ok" aria-hidden="true" />;
     case "running":
-      return <Loader2 size={15} className="kt-st-run kt-spin" aria-hidden="true" />;
+      return <Loader2 size={15} className="kt-st-run is-loading-icon" aria-hidden="true" />;
     case "paused":
     case "waiting":
       return <PauseCircle size={15} className="kt-st-warn" aria-hidden="true" />;
@@ -458,7 +458,7 @@ export function WorkflowView() {
         <div className="kt-side-list" role="list">
           {plannerId && (
             <div className="kt-plan-row is-planning">
-              <Loader2 size={14} className="kt-st-run kt-spin" aria-hidden="true" />
+              <Loader2 size={14} className="kt-st-run is-loading-icon" aria-hidden="true" />
               <span className="kt-plan-name clip">{en ? "Planning & starting…" : "Planuję i uruchamiam…"}</span>
             </div>
           )}
@@ -568,7 +568,7 @@ export function WorkflowView() {
                             {en ? "Cancel" : "Anuluj"}
                           </button>
                           <button type="button" className="btn-primary btn-sm" disabled>
-                            <Loader2 size={13} className="kt-spin" aria-hidden="true" />
+                            <Loader2 size={13} className="is-loading-icon" aria-hidden="true" />
                             <span>{en ? "Starting…" : "Planuję i odpalam…"}</span>
                           </button>
                         </>
@@ -823,7 +823,7 @@ export function WorkflowView() {
                   >
                     {gate && !gate.finished ? (
                       <>
-                        <Loader2 size={13} className="kt-spin" aria-hidden="true" />
+                        <Loader2 size={13} className="is-loading-icon" aria-hidden="true" />
                         <span>{en ? "Checking…" : "Sprawdzam…"}</span>
                       </>
                     ) : armed ? (

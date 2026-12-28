@@ -103,7 +103,7 @@ export function FlowBus({ run, target, setTarget, onOpen }: { run: FlowRun; targ
           </h2>
           {run.state === "running" && (
             <span className="badge badge--accent mono">
-              <span className="dot dot--accent live-dot" aria-hidden="true" />
+              <span className="dot dot--accent" aria-hidden="true" />
               LIVE
             </span>
           )}

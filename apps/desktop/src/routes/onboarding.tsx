@@ -245,10 +245,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           </div>}
           {step === "theme" && <div className="stack">
             <p className="muted">{t("onboard.themeHint")}</p>
-            <div className="opt-themes onboard-themes stagger" role="radiogroup" aria-label={t("onboard.theme")}>{WINDOW_THEMES.map(theme => {
+            <div className="opt-themes onboard-themes" role="radiogroup" aria-label={t("onboard.theme")}>{WINDOW_THEMES.map(theme => {
               const selected = (draft.windowTheme || "obsidian") === theme.id;
               return (
-                <button key={theme.id} type="button" className="opt-choice lift" role="radio" aria-checked={selected} onClick={() => patchDraft({ windowTheme: theme.id })}>
+                <button key={theme.id} type="button" className="opt-choice" role="radio" aria-checked={selected} onClick={() => patchDraft({ windowTheme: theme.id })}>
                   <WindowThemePreview theme={theme} selected={selected} />
                 </button>
               );

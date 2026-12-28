@@ -86,15 +86,13 @@
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:11px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
 /* Also the state of a conversation in the list of Rozmowy (.dc-talk). */
 :is(.se,.dc-talk) .se-state{width:14px;height:14px;display:grid;place-items:center;flex:none}
-:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber);animation:se-spin 1.1s linear infinite}
+:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber)}
 :is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
-/* The answer has ended and something of it still works: calmer than an answer that goes on. */
-:is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin 2.6s linear infinite}
+:is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose);fill:currentColor}
-@keyframes se-spin{to{transform:rotate(360deg)}}
 .se .se-side-foot{flex:none;padding:var(--space-3);border-top:1px solid var(--hairline)}
 .se .se-side-foot button{width:100%;font-size:13px;font-weight:500;color:var(--fg);gap:8px}
 .se .se-actions{flex:none;padding:var(--space-3) var(--space-3) var(--space-2);border:0;border-bottom:1px solid var(--hairline);box-shadow:none;background:color-mix(in srgb,var(--rail) 45%,transparent);gap:8px}
@@ -172,9 +170,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-prompt svg{color:var(--se-link);width:14px;stroke-width:2.5}
 .se .se-prompt input{background:transparent;color:inherit;font:inherit;outline:0;border:none;min-width:0;padding:0;caret-color:var(--terminal-fg)}
 .se .se-prompt:focus-within{border-color:var(--se-link)}
-.se .cursor{position:absolute;left:20px;pointer-events:none;width:.6em;height:1.25em;animation:se-blink 1.15s step-end infinite}
+.se .cursor{position:absolute;left:20px;pointer-events:none;width:.6em;height:1.25em}
 .se .se-prompt:focus-within .cursor{display:none}
-@keyframes se-blink{50%{opacity:0}}
 /* A long command scrolls inside its bar: the answers under it always stay in sight. */
 .se .approve-bar{flex:0 1 auto;min-height:0;max-height:70%;margin:0;padding:var(--space-3);gap:var(--space-3);align-items:stretch;border:0;border-radius:0;border-top:1px solid color-mix(in srgb,var(--amber) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--amber) 11%,var(--rail)),var(--rail) 96%);box-shadow:none}
 .se .se-question{min-height:0;overflow:auto;align-items:flex-start;font-weight:500;font-size:14px;line-height:20px;text-wrap:pretty;gap:10px}

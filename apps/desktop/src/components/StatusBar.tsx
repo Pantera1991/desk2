@@ -84,7 +84,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const renderPart = (p: StatusSegment) => {
     const target = segmentRoute(p.id);
     const tone = segmentTone(p);
-    const dotClass = p.id === "active" ? "dot dot--emerald live-dot" : p.id === "update" ? "dot dot--accent" : p.id === "coffee" ? "dot dot--amber" : "";
+    const dotClass = p.id === "active" ? "dot dot--emerald" : p.id === "update" ? "dot dot--accent" : p.id === "coffee" ? "dot dot--amber" : "";
     const content = (
       <>
         {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" />}
@@ -119,7 +119,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
                 void usageQuery.refetch();
               }}
             >
-              <RefreshCw size={11} className={usageQuery.isFetching ? "sbar-spin" : undefined} aria-hidden="true" />
+              <RefreshCw size={11} className={usageQuery.isFetching ? "is-loading-icon" : undefined} aria-hidden="true" />
             </button>
           </>
         )}

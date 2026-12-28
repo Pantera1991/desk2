@@ -88,7 +88,7 @@ export function NoticesSection() {
 
   return (
     <section className="opt-panel" aria-label={tr("Powiadomienia")}>
-      <div className="page view-fade">
+      <div className="page">
         <h1 className="hero-title">{tr("Powiadomienia")}</h1>
         {group(tr("Czeka na Ciebie"), tr("Wisi, aż odpowiesz albo otworzysz."), true)}
         {group(tr("Skończone"), tr("Wisi, aż otworzysz albo zamkniesz."), false)}

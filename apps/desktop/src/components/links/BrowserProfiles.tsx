@@ -45,7 +45,7 @@ function Rows({ session, onUsed }: { session: string; onUsed?: () => void }) {
         </div>
         <button type="button" className={mine ? "profile-again" : "profile-use"} aria-label={`${action}: ${p.name}`} disabled={!!busy}
           onClick={() => void takeProfile(session, p.sourceId).then((done) => done && onUsed?.())}>
-          {busy === p.sourceId ? <Loader2 size={14} className="session-browser-spin" /> : action}
+          {busy === p.sourceId ? <Loader2 size={14} className="is-loading-icon" /> : action}
         </button>
       </div>
     );
@@ -84,7 +84,7 @@ export function ProfilePanel({ session, tab, onClose }: { session: string; tab: 
           <button type="button" className="profile-action" disabled={!tab || !canLogin(tab.url) || (!!login && login.step !== "failed")}
             onClick={() => { if (tab) void startLogin(tab.id); onClose(); }}><KeyRound size={15} />{t("link.profileWindow")}</button>
           <button type="button" className="profile-action" disabled={!!busy} onClick={() => void signOut(session).then((done) => done && onClose())}>
-            {busy === "out" ? <Loader2 size={15} className="session-browser-spin" /> : <LogOut size={15} />}{t("link.profileSignOut")}</button>
+            {busy === "out" ? <Loader2 size={15} className="is-loading-icon" /> : <LogOut size={15} />}{t("link.profileSignOut")}</button>
         </div>
         <p className="profile-note">{t("link.profileGoogle")}</p>
       </section>

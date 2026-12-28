@@ -117,7 +117,7 @@ function Consent({ of, onDone }: { of: FoundExtension; onDone: () => void }) {
       <div className="extension-end">
         <button type="button" className="extension-quiet" disabled={!!busy} onClick={onDone}>{t("link.extCancel")}</button>
         <button type="button" className="profile-use" disabled={!!busy} onClick={() => void extensions.add(of, everywhere).then((done) => done && onDone())}>
-          {busy === of.path ? <Loader2 size={14} className="session-browser-spin" /> : t("link.extAdd")}</button>
+          {busy === of.path ? <Loader2 size={14} className="is-loading-icon" /> : t("link.extAdd")}</button>
       </div>
     </section>
   );
@@ -137,7 +137,7 @@ function Row({ of }: { of: AddedExtension }) {
         <span><strong>{of.name}</strong><small data-bad={!!of.error || undefined}>{says}</small></span>
       </button>
       {of.error ? <button type="button" className="extension-quiet" aria-label={`${t("link.retry")}: ${of.name}`} disabled={!!busy} onClick={() => void extensions.retry(of.id)}>
-          {busy === of.id ? <Loader2 size={14} className="session-browser-spin" /> : t("link.retry")}</button>
+          {busy === of.id ? <Loader2 size={14} className="is-loading-icon" /> : t("link.retry")}</button>
         : <Switch on={of.enabled} label={of.name} disabled={!!busy} onChange={(enabled) => void extensions.set(of.id, { enabled })} />}
       {open && (
         <div className="extension-more" id={more}>
@@ -154,7 +154,7 @@ function Row({ of }: { of: AddedExtension }) {
               <div className="extension-end">
                 <button type="button" className="extension-quiet" disabled={!!busy} onClick={() => setLeaving(false)}>{t("link.extKeep")}</button>
                 <button type="button" className="extension-remove" disabled={!!busy} onClick={() => void extensions.remove(of.id)}>
-                  {busy === of.id ? <Loader2 size={14} className="session-browser-spin" /> : t("link.extRemove")}</button>
+                  {busy === of.id ? <Loader2 size={14} className="is-loading-icon" /> : t("link.extRemove")}</button>
               </div>
             </>
           ) : <div className="extension-end"><button type="button" className="extension-remove" disabled={!!busy} onClick={() => setLeaving(true)}>{t("link.extRemoveAsk")}</button></div>}

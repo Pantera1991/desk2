@@ -106,6 +106,11 @@ select.field { appearance: none; padding-right: var(--space-7) !important; backg
 .switch:active:not(:disabled)::after { scale: 1.1 1; }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* ---- Loading ---- */
+/* The only thing that turns, and only while something is being fetched or started. The work of an agent is not loading. */
+.is-loading-icon { animation: kitSpin 0.9s linear infinite; }
+@keyframes kitSpin { to { transform: rotate(360deg); } }
+
 /* ---- Toast ---- */
 .toast { display: inline-block; padding: var(--space-2\.5) var(--space-3) var(--space-2\.5) var(--space-4); }
 .toast, .nz-card { border: 1px solid var(--hairline-strong); border-radius: var(--radius-xl); background: var(--elevated); color: var(--fg); box-shadow: var(--shadow-menu); }
@@ -144,5 +149,6 @@ select.field { appearance: none; padding-right: var(--space-7) !important; backg
 @media (prefers-reduced-motion: reduce) {
   :is(.app2, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: none; }
   .switch:active:not(:disabled)::after { scale: none; }
+  .is-loading-icon { animation: none; }
   :is(.app2, body) :is(.menu, .dialog, .se-ctx-menu, .toast) { animation: kitFade 140ms ease-out !important; }
 }

@@ -52,13 +52,6 @@
   padding: 0 var(--space-1\.5);
   color: var(--fg-subtle);
 }
-.desk-statusbar .sbar-spin {
-  animation: sbar-rotate 0.8s linear infinite;
-}
-@keyframes sbar-rotate {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
 
 /* ---- Reverb model download loader ---- */
 .reverb-panel {
@@ -119,32 +112,13 @@
   position: relative;
   height: 100%;
   border-radius: var(--radius-full);
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  box-shadow: 0 0 12px color-mix(in oklab, var(--accent) 55%, transparent);
+  background: var(--accent);
   transition: width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
   overflow: hidden;
-}
-.reverb-progress-card[data-downloading="true"] .reverb-fill::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
-  transform: translateX(-100%);
-  animation: reverb-shimmer 1.6s ease-in-out infinite;
-}
-@keyframes reverb-shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
 }
 .reverb-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-}
-@media (prefers-reduced-motion: reduce) {
-  .reverb-progress-card[data-downloading="true"] .reverb-fill::after {
-    animation: none;
-    display: none;
-  }
 }

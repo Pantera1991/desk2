@@ -315,7 +315,7 @@ export function BotInspector({
             aria-label={tr("Uruchom teraz")}
             onClick={() => void onRunNow(bot)}
           >
-            {isBusy ? <Loader2 size={14} className="bots-spin" /> : <Play size={13} />}
+            {isBusy ? <Loader2 size={14} className="is-loading-icon" /> : <Play size={13} />}
           </button>
         </div>
         <button
@@ -623,7 +623,7 @@ export function BotInspector({
 
               {memoryLoading ? (
                 <div className="bots-insp-card bots-routine-empty">
-                  <Loader2 size={13} className="bots-spin" /> {tr("Wczytuję pamięć bota…")}
+                  <Loader2 size={13} className="is-loading-icon" /> {tr("Wczytuję pamięć bota…")}
                 </div>
               ) : parsedMemory.items.length > 0 ? (
                 <div className="bots-mem-list">
@@ -713,7 +713,7 @@ export function BotInspector({
                 disabled={isBusy}
                 onClick={() => void onRunNow(bot)}
               >
-                {isBusy ? <Loader2 size={11} className="bots-spin" /> : <Play size={11} aria-hidden="true" />}
+                {isBusy ? <Loader2 size={11} className="is-loading-icon" /> : <Play size={11} aria-hidden="true" />}
                 {tr("Teraz")}
               </button>
             </div>

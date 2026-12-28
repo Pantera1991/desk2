@@ -7,7 +7,7 @@ import { agentName } from "@/lib/projectView";
 import { swarmReady } from "@/lib/swarmReady";
 import { linesOf, sceneOf, type Box } from "./swarmLayout";
 
-export const DOT: Record<SwarmTone, string> = { work: "dot--accent live-dot", done: "dot--emerald", wait: "dot--amber", bad: "dot--rose", idle: "" };
+export const DOT: Record<SwarmTone, string> = { work: "dot--accent", done: "dot--emerald", wait: "dot--amber", bad: "dot--rose", idle: "" };
 
 export function SwarmStatus({ tone, text }: { tone: SwarmTone; text: string }) {
   return (

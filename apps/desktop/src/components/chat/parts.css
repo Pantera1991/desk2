@@ -164,19 +164,12 @@ figure.cx-card { margin:0 }
 @keyframes cxPartIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }
 @keyframes cxStepIn { from { opacity:0; transform:translateY(5px) } to { opacity:1; transform:none } }
 
-.cx-shimmer { position:relative; display:inline-block; min-width:0 }
-.cx-shimmer-glint { position:absolute; inset:0; pointer-events:none; background:linear-gradient(90deg, transparent 0%, transparent 32%, var(--fg) 50%, transparent 68%, transparent 100%); background-size:240% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; opacity:0; transition:opacity var(--m-fast, 140ms) ease }
-.cx-shimmer[data-shimmer="active"] .cx-shimmer-glint { opacity:1; animation:cxSheen 1.65s linear infinite }
-@keyframes cxSheen { from { background-position:160% 0 } to { background-position:-80% 0 } }
-
 .cx-step-ico { position:relative; width:15px; height:15px; flex:none; display:inline-grid; place-items:center }
 .cx-step-ico svg { position:absolute; inset:0 }
 .cx-step-ico .cx-ico-spin { color:var(--accent); opacity:1; transform:scale(1); transition:opacity var(--m-fast, 140ms) ease, transform var(--m-fast, 140ms) ease }
-.cx-step-ico[data-state="running"] .cx-ico-spin { animation:cxArcSpin 0.95s linear infinite }
 .cx-step-ico[data-state="done"] .cx-ico-spin { opacity:0; transform:scale(0.7) }
 .cx-step-ico .cx-ico-check { color:var(--emerald); opacity:0; transform:scale(0.75); transition:opacity var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) }
 .cx-step-ico[data-state="done"] .cx-ico-check { opacity:1; transform:scale(1) }
-@keyframes cxArcSpin { to { transform:rotate(360deg) } }
 
 .cx-clock { display:inline-flex; align-items:center; line-height:1.25; font-family:var(--font-mono); font-size:var(--text-caption); font-variant-numeric:tabular-nums; color:var(--fg-subtle) }
 .cx-dslot { position:relative; display:inline-block; width:1ch; height:1.25em; overflow:hidden }
@@ -188,9 +181,9 @@ figure.cx-card { margin:0 }
 @keyframes cxDigitOut { from { opacity:1; transform:translateY(0) } to { opacity:0; transform:translateY(-85%) } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-chev, .cx-fold, .cx-step-ico .cx-ico-spin, .cx-step-ico .cx-ico-check, .cx-shimmer-glint { transition:none }
-  .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
-  .cx-shimmer-glint, .cx-dprev { display:none }
+  .cx-chev, .cx-fold, .cx-step-ico .cx-ico-spin, .cx-step-ico .cx-ico-check { transition:none }
+  .cx-part-enter, .cx-step-enter, .cx-dcur.is-roll, .cx-dprev { animation:none }
+  .cx-dprev { display:none }
 }
 
 .cx-ctx.cx-mcp {

@@ -120,9 +120,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .session-browser .br-start{height:auto;min-height:100%;padding:16px;grid-template-columns:minmax(0,1fr)}
 .session-browser .br-start:has(.profile-rows){align-items:start}
 .session-browser .br-start-card{padding:20px 16px}
-.session-browser-spin{animation:session-browser-spin .9s linear infinite}
-@keyframes session-browser-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.session-browser-spin{animation:none}}
+
 /* No room for the chat, the page and the bot's details: the details come back when the page closes. */
 @media (max-width:1440px){.bots-body-split:has(>.session-browser)>.bots-inspector{display:none}}
 /* Narrow window: the page takes the place of the session, ✕ brings the session back. */

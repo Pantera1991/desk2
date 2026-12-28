@@ -755,13 +755,6 @@
   font-size: var(--text-caption);
   color: var(--fg-subtle);
 }
-.bots-spin {
-  animation: bots-spin-kf 0.9s linear infinite;
-}
-@keyframes bots-spin-kf {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
 
 /* ── OpenBot + Orca upgraded Bots workspace (tabs, memory, runs, team channel) ── */
 .bots-search-wrap {
@@ -815,11 +808,6 @@
 }
 .bots-state-dot[data-state="busy"] {
   background: var(--amber);
-  animation: bots-pulse-kf 1.3s ease-in-out infinite;
-}
-@keyframes bots-pulse-kf {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.28); opacity: 0.65; }
 }
 
 .bots-model-pill--head {
@@ -894,7 +882,7 @@
   flex: none;
 }
 .bots-insp-tab-dot.is-err { background: var(--rose); }
-.bots-insp-tab-dot.is-live { background: var(--amber); animation: bots-pulse-kf 1.3s ease-in-out infinite; }
+.bots-insp-tab-dot.is-live { background: var(--amber); }
 
 .bots-insp-body {
   flex: 1;

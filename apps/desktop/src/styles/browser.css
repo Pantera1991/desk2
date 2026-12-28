@@ -681,9 +681,3 @@
   flex: none;
 }
 
-.br-spin {
-  animation: br-spin 0.9s linear infinite;
-}
-@keyframes br-spin {
-  to { transform: rotate(360deg); }
-}

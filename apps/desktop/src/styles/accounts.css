@@ -10,8 +10,7 @@
 .desk-accounts .chart::before{content:"";position:absolute;inset:0 0 23px;border-block:1px solid var(--hairline);background:linear-gradient(transparent 49%,var(--hairline) 49%,var(--hairline) 50%,transparent 50%)}
 .desk-accounts .day{display:flex;flex-direction:column;align-items:center;position:relative;gap:6px;outline-offset:0}
 .desk-accounts .column{display:flex;align-items:flex-end;justify-content:center;height:92px;width:100%}
-.desk-accounts .column>div{width:min(68%,28px);border-radius:4px 4px 4px 4px;box-shadow:var(--specular);transform-origin:bottom;animation:accountBar .65s ease-out both}
-@keyframes accountBar{from{transform:scaleY(0)}}
+.desk-accounts .column>div{width:min(68%,28px);border-radius:4px 4px 4px 4px;box-shadow:var(--specular);transform-origin:bottom}
 .desk-accounts .day:hover .column>div,.desk-accounts .day:focus-visible .column>div{outline:2px solid var(--hairline-strong);outline-offset:2px}
 .desk-accounts .day .readout{position:absolute;bottom:calc(100% - 13px);padding:2px 4px;border-radius:4px;background:var(--rail);color:var(--fg);opacity:0}
 .desk-accounts .day:hover .readout,.desk-accounts .day:focus-visible .readout{opacity:1}

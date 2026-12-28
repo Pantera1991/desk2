@@ -9,7 +9,7 @@
 </button></sc-if>
 </header>
 
-<section class="dv-hero pop-in">
+<section class="dv-hero">
 <div class="dv-center">
 <div class="dv-orbit">
 <svg class="dv-ripples" viewBox="0 0 400 210" preserveAspectRatio="none" fill="none" aria-hidden="true">
@@ -60,9 +60,9 @@
 </div>
 <span class="muted" style="font-size: 12px">Włączone <span class="mono">{{enabledCount}} / {{total}}</span></span>
 </div>
-<div class="dv-library stagger">
+<div class="dv-library">
 <sc-for list="{{gestures}}" as="g" hint-placeholder-count="3">
-<article class="card surface lift stack dv-gesture" data-off="{{g.off}}">
+<article class="card surface stack dv-gesture" data-off="{{g.off}}">
 <div class="between">
 <span class="dv-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.icon}}"/></svg></span>
 <button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" onClick="{{g.toggle}}"></button>
@@ -237,9 +237,9 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 
-<div class="dv-models stagger" role="group" aria-label="Agent w tle do rozmowy">
+<div class="dv-models" role="group" aria-label="Agent w tle do rozmowy">
 <sc-for list="{{models}}" as="m" hint-placeholder-count="4">
-<button class="dv-model stack lift" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
+<button class="dv-model stack" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
 <span class="between"><span class="subheading">{{m.place}}</span><span class="dv-pick" aria-hidden="true">{{m.check}}</span></span>
 <span>{{m.name}}</span>
 <span class="between wrap"><span class="mono t-accent">~{{m.ms}} ms</span><span class="{{m.tone}}">{{m.note}}</span></span>
@@ -370,7 +370,7 @@ Zadzwoń teraz (test)
 <span class="mono muted">{{pointCountLabel}}</span>
 </div>
 </sc-if>
-<div class="row"><i class="dot dot--accent live-dot"></i><b>{{poseTitle}}</b></div>
+<div class="row"><i class="dot dot--accent"></i><b>{{poseTitle}}</b></div>
 <p class="muted">{{previewNote}}</p>
 </aside>
 </sc-if>

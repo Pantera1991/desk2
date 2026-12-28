@@ -253,7 +253,7 @@ export const isOver = (run: FlowRun): boolean => run.state === "done" || run.sta
 
 /** Classes of the badge and of its dot. */
 export const RUN_LOOK: Record<FlowRun["state"], [string, string]> = {
-  running: ["badge--accent", "dot--accent live-dot"],
+  running: ["badge--accent", "dot--accent"],
   paused: ["badge--amber", "dot--amber"],
   waiting: ["badge--amber", "dot--amber"],
   done: ["badge--emerald", "dot--emerald"],

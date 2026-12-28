@@ -256,7 +256,7 @@ function ChatGptDotPane({
             aria-label={tr("Odśwież historię Dot")}
             onClick={() => void handleRefresh()}
           >
-            <RefreshCw size={14} className={refreshing || historyQuery.isFetching ? "bots-spin" : undefined} />
+            <RefreshCw size={14} className={refreshing || historyQuery.isFetching ? "is-loading-icon" : undefined} />
           </button>
           <button
             type="button"
@@ -296,13 +296,13 @@ function ChatGptDotPane({
             <div className="content bots-dot-turns">
               {older && (
                 <button type="button" className="btn-ghost btn-sm bots-dot-older" disabled={loadingOlder} onClick={() => void loadOlder(older)}>
-                  {loadingOlder && <Loader2 size={12} className="bots-spin" aria-hidden="true" />} {tr("Starsze wiadomości")}
+                  {loadingOlder && <Loader2 size={12} className="is-loading-icon" aria-hidden="true" />} {tr("Starsze wiadomości")}
                 </button>
               )}
 
               {historyQuery.isPending && status.connected && messages.length === 0 && (
                 <div className="bots-dot-empty">
-                  <Loader2 size={18} className="bots-spin muted" aria-hidden="true" />
+                  <Loader2 size={18} className="is-loading-icon muted" aria-hidden="true" />
                   <p className="muted">{tr("Synchronizuję wiadomości z ChatGPT Dot…")}</p>
                 </div>
               )}
@@ -369,7 +369,7 @@ function ChatGptDotPane({
               {awaitingReply && (
                 <div className="agent-turn bots-dot-thinking">
                   <div className="row work-line">
-                    <Loader2 size={13} className="bots-spin" aria-hidden="true" />
+                    <Loader2 size={13} className="is-loading-icon" aria-hidden="true" />
                     <span>{tr("Czekam na odpowiedź Dota…")}</span>
                   </div>
                 </div>
@@ -430,7 +430,7 @@ function ChatGptDotPane({
                 aria-label={tr("Odśwież status")}
                 onClick={() => void handleRefresh()}
               >
-                <RefreshCw size={14} className={refreshing ? "bots-spin" : undefined} />
+                <RefreshCw size={14} className={refreshing ? "is-loading-icon" : undefined} />
               </button>
               <button
                 type="button"
@@ -1432,7 +1432,7 @@ export function BotsView() {
                   aria-label={tr("Uruchom teraz w tle")}
                   onClick={() => void runBotNow(activeBot)}
                 >
-                  {runningBot || activeBotRunning ? <Loader2 size={14} className="bots-spin" /> : <Play size={14} />}
+                  {runningBot || activeBotRunning ? <Loader2 size={14} className="is-loading-icon" /> : <Play size={14} />}
                 </button>
                 <button type="button" className="icon-btn" title={tr("Edytuj bota")} aria-label={tr("Edytuj bota")} onClick={() => openEdit(activeBot)}>
                   <Pencil size={15} />
@@ -1501,7 +1501,7 @@ export function BotsView() {
         ) : (
           <div className="chat-host chat-none">
             {openList}
-            <div className="stack pop-in bots-empty bots-empty--wide">
+            <div className="stack bots-empty bots-empty--wide">
               <AgentAvatar id="bot-pet-owl" size="xl" />
               <div className="hero-title">{tr("Twój zespół stałych botów")}</div>
               <p className="muted">

@@ -193,14 +193,6 @@
 .fr-dot.is-accent { background: var(--accent); }
 .fr-dot.is-muted { background: var(--fg-subtle); }
 
-@keyframes frPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-.fr-dot.is-live {
-  animation: frPulse 1.4s ease-in-out infinite;
-}
 
 .fr-pill {
   min-height: 28px;
@@ -1094,17 +1086,10 @@
 
 /* ---- Reduced motion & hidden tab: zero animation ---- */
 @media (prefers-reduced-motion: reduce) {
-  .fr-dot.is-live {
-    animation: none !important;
-  }
   .fr-btn,
   .fr-prob-item {
     transition: none !important;
   }
-}
-
-[data-page-hidden="true"] .fr-dot.is-live {
-  animation: none !important;
 }
 
 /* ---- Inline action error & Przed|Po switcher ---- */

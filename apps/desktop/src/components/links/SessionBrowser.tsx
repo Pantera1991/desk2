@@ -132,11 +132,11 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
         <button type="button" className="icon-btn" title={t("dkr.previewBack")} aria-label={t("dkr.previewBack")} disabled={!active} onClick={() => act("back")}><ArrowLeft size={15} /></button>
         <button type="button" className="icon-btn" title={t("dkr.previewForward")} aria-label={t("dkr.previewForward")} disabled={!active} onClick={() => act("forward")}><ArrowRight size={15} /></button>
         <button type="button" className="icon-btn" title={t(active?.loading ? "link.stop" : "files.reload")} aria-label={t(active?.loading ? "link.stop" : "files.reload")} disabled={!active}
-          onClick={() => act(active?.loading ? "stop" : "reload")}>{active?.loading ? <Loader2 size={15} className="session-browser-spin" /> : <RotateCw size={15} />}</button>
+          onClick={() => act(active?.loading ? "stop" : "reload")}>{active?.loading ? <Loader2 size={15} className="is-loading-icon" /> : <RotateCw size={15} />}</button>
         <form className="session-browser-address" onSubmit={submit}>
           <input value={address} aria-label={t("link.address")} spellCheck={false} autoComplete="off"
             ref={addressSelect} onChange={(e) => setAddress(e.target.value)} />
-          {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
+          {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent" />{t("link.agent")}</span>}
         </form>
         <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />
         <ProfileButton session={session} tab={active} open={panel === "profile"} onToggle={() => toggle("profile")} className="icon-btn" />

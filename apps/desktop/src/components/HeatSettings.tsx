@@ -54,7 +54,7 @@ export function HeatSettings() {
   const colors = colorsOf(heat);
   const noFans = info ? info.unsupported : tr("sprawdzam wiatraki…");
   return (
-    <div className="page view-fade heat">
+    <div className="page heat">
       <h1 className="hero-title">{tr("Temperatura i kawa")}</h1>
 
       {status && (

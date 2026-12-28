@@ -8,7 +8,7 @@
 <div class="remote-grid">
 <div class="stack" style="gap: 16px; min-width: 0">
 <section class="remote-pair card surface cyan-glow live-border">
-<div class="qr pop-in" data-theme="light">
+<div class="qr" data-theme="light">
 <sc-if value="{{valid}}" hint-placeholder-val="{{true}}">
 <svg viewBox="{{qrView}}" width="145" height="145" fill="currentColor" shape-rendering="crispEdges" role="img" aria-label="Kod QR do parowania telefonu"><path d="{{qrPath}}"/></svg>
 </sc-if>
@@ -20,13 +20,13 @@
 <span class="row muted" style="gap: 6px">{{codeLabel}} <span class="mono t-accent" style="font-size: 16px; letter-spacing: -.03em">{{countdown}}</span></span>
 <button class="btn-ghost btn-sm" onClick="{{newCode}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-5v5h-5m5 5a9 9 0 0 1-15 6l-3-3m0 5v-5h5"/></svg>Nowy kod</button>
 </div>
-<div class="row wrap" style="gap: 6px"><span class="badge badge--emerald"><span class="dot dot--emerald live-dot"></span>Bezpośrednio w LAN</span><span class="badge badge--accent"><span class="dot dot--accent"></span>Desk Relay E2E</span></div>
+<div class="row wrap" style="gap: 6px"><span class="badge badge--emerald"><span class="dot dot--emerald"></span>Bezpośrednio w LAN</span><span class="badge badge--accent"><span class="dot dot--accent"></span>Desk Relay E2E</span></div>
 <p class="muted caption">Bez haseł i konta w chmurze: klucze zostają w pęku kluczy iOS i w Android Keystore.</p>
 </div>
 </section>
 <section class="surface remote-devices">
 <h2 class="subheading">Sparowane urządzenia</h2>
-<div class="list stagger">
+<div class="list">
 <sc-for list="{{devices}}" as="device" hint-placeholder-count="3">
 <div class="remote-unit">
 <div class="row" style="gap: 12px">
@@ -45,9 +45,9 @@
 </section>
 </div>
 <section class="surface dot-grid remote-studio" aria-label="Podgląd telefonów">
-<sc-if value="{{nativeOnly}}"><div class="remote-phones stagger"><div class="remote-phone"><div class="device device--ios remote-idle"><span class="muted">{{nativeRemote}}</span></div><span class="row ui-strong">iOS</span></div><div class="remote-phone"><div class="device device--android remote-idle"><span class="muted">{{nativeRemote}}</span></div><span class="row ui-strong">Android</span></div></div></sc-if>
+<sc-if value="{{nativeOnly}}"><div class="remote-phones"><div class="remote-phone"><div class="device device--ios remote-idle"><span class="muted">{{nativeRemote}}</span></div><span class="row ui-strong">iOS</span></div><div class="remote-phone"><div class="device device--android remote-idle"><span class="muted">{{nativeRemote}}</span></div><span class="row ui-strong">Android</span></div></div></sc-if>
 <sc-if value="{{previewOnly}}">
-<div class="remote-phones stagger">
+<div class="remote-phones">
 <div class="remote-phone">
 <div class="device device--ios" data-theme="obsidian" role="group" aria-label="Ekran iPhone’a 17 Pro">
 <div class="status">
@@ -57,21 +57,21 @@
 <sc-if value="{{ios.paired}}" hint-placeholder-val="{{true}}">
 <div class="appbar">
 <span class="row"><svg class="t-accent" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><strong class="section">{{phoneTitle}}</strong></span>
-<span class="badge badge--emerald"><span class="dot dot--emerald live-dot"></span>LAN</span>
+<span class="badge badge--emerald"><span class="dot dot--emerald"></span>LAN</span>
 </div>
 <sc-if value="{{screen.start}}" hint-placeholder-val="{{true}}">
-<div class="remote-mobile view-fade">
+<div class="remote-mobile">
 <sc-if value="{{ios.push}}" hint-placeholder-val="{{true}}">
 <div class="{{requestClass}}">
 <div class="row"><desk-avatar id="claude" size="sm" waiting="{{waiting}}"></desk-avatar><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
 <sc-if value="{{waiting}}" hint-placeholder-val="{{true}}">
-<div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber live-dot"></span>Czeka na Twoją zgodę</span>
+<div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber"></span>Czeka na Twoją zgodę</span>
 <strong class="ui-strong">Uruchomić testy logowania?</strong></div>
 <div class="mono">pnpm test auth</div>
 <div class="row"><button class="btn-primary remote-approve" onClick="{{approve}}">Zatwierdź</button><button class="btn-ghost" onClick="{{reject}}">Odrzuć</button></div>
 </sc-if>
 <sc-if value="{{decided}}" hint-placeholder-val="{{false}}">
-<div class="stack view-fade" role="status"><strong class="{{resultClass}}">{{result}}</strong><div class="mono">pnpm test auth</div><p>{{outcome}}</p></div>
+<div class="stack" role="status"><strong class="{{resultClass}}">{{result}}</strong><div class="mono">pnpm test auth</div><p>{{outcome}}</p></div>
 </sc-if>
 </div>
 </sc-if>
@@ -82,11 +82,11 @@
 </div>
 </sc-if>
 <sc-if value="{{screen.chat}}" hint-placeholder-val="{{false}}">
-<div class="remote-mobile view-fade">
+<div class="remote-mobile">
 <div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><span class="ui-strong">Claude Code</span><span class="muted">acme-crm</span></div>
 <div class="bubble" style="margin-right: 12px">Sprawdzić też logowanie przez Google?</div>
 <sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}">
-<div class="stack view-fade" aria-live="polite">
+<div class="stack" aria-live="polite">
 <div class="bubble remote-user">Tak, sprawdź Google.</div>
 <div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><span class="ui-strong">Claude Code</span></div>
 <div class="bubble" style="margin-right: 12px">Sprawdzam obsługę powrotu z Google.</div>
@@ -98,7 +98,7 @@
 </div>
 </sc-if>
 <sc-if value="{{screen.bus}}" hint-placeholder-val="{{false}}">
-<div class="remote-mobile view-fade" style="gap: 0; padding-top: 0">
+<div class="remote-mobile" style="gap: 0; padding-top: 0">
 <div class="bus-msg"><div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><strong>Claude Code</strong><span class="muted">acme-crm</span></div><p>{{desktopStatus}}</p></div>
 <div class="bus-msg"><div class="row"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><strong>Codex</strong><span class="mono muted">wt/oauth-fix</span></div><p>{{busMessage}}</p></div>
 <sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}"><div class="bus-msg"><div class="row"><span class="av av--xs av--adam" aria-hidden="true"></span><strong>Adam</strong><span class="muted">acme-crm</span></div><p>Tak, sprawdź Google.</p></div></sc-if>
@@ -106,7 +106,7 @@
 </sc-if>
 <sc-if value="{{screen.tui}}" hint-placeholder-val="{{false}}">
 <sc-if value="{{ios.terminal}}" hint-placeholder-val="{{true}}">
-<div class="remote-mobile view-fade">
+<div class="remote-mobile">
 <div class="row"><desk-avatar id="shell" size="xs"></desk-avatar><strong>shell</strong><span class="mono muted">acme-crm</span></div>
 <div class="mono" style="line-height: 20px; color: var(--terminal-fg)"><span class="t-accent">~/acme-crm</span> $ git branch<br><span class="t-emerald">* main</span><br>  wt/oauth-fix
 <sc-if value="{{gitStatus}}" hint-placeholder-val="{{false}}"><div class="flash"><span class="t-accent">~/acme-crm</span> $ git status -sb<br>## main...origin/main<br><span class="t-emerald"> M src/auth.ts</span></div></sc-if>
@@ -134,7 +134,7 @@
 </div>
 <sc-if value="{{android.paired}}" hint-placeholder-val="{{true}}">
 <div class="appbar">
-<div class="row"><span class="dot dot--accent live-dot"></span><strong class="section">Terminal</strong></div><span class="badge badge--accent">Relay E2E</span>
+<div class="row"><span class="dot dot--accent"></span><strong class="section">Terminal</strong></div><span class="badge badge--accent">Relay E2E</span>
 </div>
 <sc-if value="{{android.terminal}}" hint-placeholder-val="{{true}}">
 <div class="remote-log">
@@ -203,7 +203,7 @@
 <div class="remote-lower">
 <section class="surface card" style="padding-bottom: 6px">
 <div class="between wrap" style="padding-bottom: 6px"><h2 class="subheading">Maszyny</h2><button class="btn-ghost btn-sm" onClick="{{openSSH}}">+ Dodaj host SSH</button></div>
-<div class="list stagger">
+<div class="list">
 <sc-if value="{{machinesEmpty}}" hint-placeholder-val="{{true}}"><div class="remote-idle muted">Nie ma zapisanych hostów.</div></sc-if>
 <sc-for list="{{machines}}" as="machine" hint-placeholder-count="0">
 <div class="row remote-row">
@@ -220,7 +220,7 @@
 <h2 class="subheading">Inne kanały</h2>
 <p class="muted">Wyślij wiadomość także tutaj, gdy agent czeka na Ciebie.</p>
 </div>
-<div class="list stagger">
+<div class="list">
 <sc-for list="{{channels}}" as="channel" hint-placeholder-count="1">
 <div class="row remote-row">
 <span class="remote-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{channel.icon}}"/></svg></span>
