@@ -129,6 +129,28 @@ export const CHAT_INDEX_KEY = "desk2.chat-index";
 export const INITIAL_DISK_WINDOW = 60;
 export const LOAD_MORE_DISK_WINDOW = 60;
 export const WRITE_DEBOUNCE_MS = 350;
+export const WRITE_RETRY_BASE_MS = 1_000;
+export const WRITE_RETRY_MAX_MS = 16_000;
+export const WRITE_ERROR_NOTIFY_AFTER = 3;
+
+export interface ChatHistoryWriteError {
+  id: string;
+  error: string;
+  attempts: number;
+}
+
+const writeErrorListeners = new Set<(err: ChatHistoryWriteError) => void>();
+
+export function onChatHistoryWriteError(fn: (err: ChatHistoryWriteError) => void): () => void {
+  writeErrorListeners.add(fn);
+  return () => {
+    writeErrorListeners.delete(fn);
+  };
+}
+
+export function emitChatHistoryWriteError(err: ChatHistoryWriteError) {
+  writeErrorListeners.forEach((fn) => fn(err));
+}
 
 type IndexStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -201,31 +223,101 @@ export function removeLocalIndex(storage: IndexStorage | null, id: string) {
   if (map.delete(id)) writeLocalIndex(storage, map);
 }
 
+export interface ProducedHistoryWrite {
+  record: StoredConversation;
+  keepPrefix: number;
+  baseFirstTurnId?: string;
+}
+
 interface PendingWrite {
-  produce: () => { record: StoredConversation; keepPrefix: number } | null;
+  produce: () => ProducedHistoryWrite | null;
   timer: ReturnType<typeof setTimeout> | null;
   onSaved?: (entry: ChatHistoryIndexEntry) => void;
+  attempts: number;
+}
+
+export interface ChatHistoryWriterOptions {
+  debounceMs?: number;
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+  notifyAfterAttempts?: number;
+  onError?: (err: ChatHistoryWriteError) => void;
 }
 
 /**
  * Debounced per-conversation file writer: coalesces rapid state transitions so
- * streaming never blocks the UI, and flushes every dirty conversation to disk
- * before quit, update, or sleep.
+ * streaming never blocks the UI, keeps failed writes queued with exponential
+ * backoff retries (never silently dropping turns), alerts the owner after
+ * repeated failures, and flushes every dirty conversation on quit/update/sleep.
  */
 export class ChatHistoryWriter {
   private pending = new Map<string, PendingWrite>();
   private inFlight = new Map<string, Promise<void>>();
+  private failures = new Map<string, number>();
+  private disposed = false;
+  private readonly debounceMs: number;
+  private readonly retryBaseMs: number;
+  private readonly retryMaxMs: number;
+  private readonly notifyAfterAttempts: number;
+  private readonly onError?: (err: ChatHistoryWriteError) => void;
 
   constructor(
     private backend: ChatHistoryBackend,
-    private debounceMs: number = WRITE_DEBOUNCE_MS,
-  ) {}
+    debounceOrOpts: number | ChatHistoryWriterOptions = WRITE_DEBOUNCE_MS,
+  ) {
+    if (typeof debounceOrOpts === "number") {
+      this.debounceMs = debounceOrOpts;
+      this.retryBaseMs = WRITE_RETRY_BASE_MS;
+      this.retryMaxMs = WRITE_RETRY_MAX_MS;
+      this.notifyAfterAttempts = WRITE_ERROR_NOTIFY_AFTER;
+    } else {
+      this.debounceMs = debounceOrOpts.debounceMs ?? WRITE_DEBOUNCE_MS;
+      this.retryBaseMs = debounceOrOpts.retryBaseMs ?? WRITE_RETRY_BASE_MS;
+      this.retryMaxMs = debounceOrOpts.retryMaxMs ?? WRITE_RETRY_MAX_MS;
+      this.notifyAfterAttempts = debounceOrOpts.notifyAfterAttempts ?? WRITE_ERROR_NOTIFY_AFTER;
+      this.onError = debounceOrOpts.onError;
+    }
+  }
+
+  private retryDelayMs(attempts: number): number {
+    const exp = Math.max(0, attempts - 1);
+    return Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** exp);
+  }
+
+  private scheduleRetry(
+    id: string,
+    produce: () => ProducedHistoryWrite | null,
+    onSaved: ((entry: ChatHistoryIndexEntry) => void) | undefined,
+    error: unknown,
+  ) {
+    if (this.disposed) return;
+    const attempts = (this.failures.get(id) ?? 0) + 1;
+    this.failures.set(id, attempts);
+    const detail = error instanceof Error ? error.message : String(error);
+    if (attempts >= this.notifyAfterAttempts) {
+      const payload: ChatHistoryWriteError = { id, error: detail, attempts };
+      this.onError?.(payload);
+      emitChatHistoryWriteError(payload);
+    }
+    // If a newer `schedule(id, ...)` arrived while this attempt was in flight, keep the newer producer.
+    const existing = this.pending.get(id);
+    if (existing) {
+      existing.attempts = attempts;
+      return;
+    }
+    const delay = this.retryDelayMs(attempts);
+    const timer = setTimeout(() => {
+      void this.flushOne(id);
+    }, delay);
+    this.pending.set(id, { produce, timer, onSaved, attempts });
+  }
 
   schedule(
     id: string,
-    produce: () => { record: StoredConversation; keepPrefix: number } | null,
+    produce: () => ProducedHistoryWrite | null,
     onSaved?: (entry: ChatHistoryIndexEntry) => void,
   ) {
+    if (this.disposed) return;
     const existing = this.pending.get(id);
     if (existing?.timer !== null && existing?.timer !== undefined) {
       clearTimeout(existing.timer);
@@ -233,7 +325,7 @@ export class ChatHistoryWriter {
     const timer = setTimeout(() => {
       void this.flushOne(id);
     }, this.debounceMs);
-    this.pending.set(id, { produce, timer, onSaved });
+    this.pending.set(id, { produce, timer, onSaved, attempts: existing?.attempts ?? this.failures.get(id) ?? 0 });
   }
 
   cancel(id: string) {
@@ -242,22 +334,49 @@ export class ChatHistoryWriter {
       clearTimeout(existing.timer);
     }
     this.pending.delete(id);
+    this.failures.delete(id);
+  }
+
+  /** Number of pending (dirty or waiting-for-retry) conversations in this writer. */
+  pendingCount(): number {
+    return this.pending.size;
   }
 
   writeNow(
     id: string,
     record: StoredConversation,
-    opts?: { keepPrefix?: number; verify?: boolean; onlyIfLonger?: boolean },
+    opts?: { keepPrefix?: number; baseFirstTurnId?: string; verify?: boolean; onlyIfLonger?: boolean; retryOnError?: boolean },
     onSaved?: (entry: ChatHistoryIndexEntry) => void,
   ): Promise<ChatHistoryIndexEntry | null> {
-    this.cancel(id);
+    const existing = this.pending.get(id);
+    if (existing?.timer !== null && existing?.timer !== undefined) {
+      clearTimeout(existing.timer);
+    }
+    this.pending.delete(id);
+    const retryOnError = opts?.retryOnError ?? true;
     const prev = this.inFlight.get(id) ?? Promise.resolve();
     const run = prev
       .catch(() => {})
       .then(async () => {
-        const entry = await this.backend.write(record, opts);
+        const entry = await this.backend.write(record, {
+          keepPrefix: opts?.keepPrefix,
+          verify: opts?.verify,
+          onlyIfLonger: opts?.onlyIfLonger,
+        });
+        this.failures.delete(id);
         onSaved?.(entry);
         return entry;
+      })
+      .catch((err) => {
+        if (retryOnError) {
+          this.scheduleRetry(
+            id,
+            () => ({ record, keepPrefix: opts?.keepPrefix ?? 0, baseFirstTurnId: opts?.baseFirstTurnId }),
+            onSaved,
+            err,
+          );
+        }
+        return null;
       });
     const tracked = run.then(
       () => {},
@@ -267,7 +386,7 @@ export class ChatHistoryWriter {
     void tracked.finally(() => {
       if (this.inFlight.get(id) === tracked) this.inFlight.delete(id);
     });
-    return run.catch(() => null);
+    return run;
   }
 
   flushOne(id: string): Promise<void> {
@@ -277,7 +396,25 @@ export class ChatHistoryWriter {
     this.pending.delete(id);
     const produced = item.produce();
     if (!produced) return this.inFlight.get(id) ?? Promise.resolve();
-    return this.writeNow(id, produced.record, { keepPrefix: produced.keepPrefix }, item.onSaved).then(() => {});
+    const prev = this.inFlight.get(id) ?? Promise.resolve();
+    const run = prev
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const entry = await this.backend.write(produced.record, {
+            keepPrefix: produced.keepPrefix,
+          });
+          this.failures.delete(id);
+          item.onSaved?.(entry);
+        } catch (err) {
+          this.scheduleRetry(id, item.produce, item.onSaved, err);
+        }
+      });
+    this.inFlight.set(id, run);
+    void run.finally(() => {
+      if (this.inFlight.get(id) === run) this.inFlight.delete(id);
+    });
+    return run;
   }
 
   async flush(): Promise<void> {
@@ -287,10 +424,12 @@ export class ChatHistoryWriter {
   }
 
   dispose() {
+    this.disposed = true;
     for (const item of this.pending.values()) {
       if (item.timer !== null) clearTimeout(item.timer);
     }
     this.pending.clear();
+    this.failures.clear();
   }
 }
 

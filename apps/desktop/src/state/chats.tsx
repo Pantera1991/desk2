@@ -256,26 +256,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
     const unsubStore = store.subscribe(scheduleCheckpoint);
     const unsubQueue = queue.subscribe(scheduleCheckpoint);
-    const onLeaving = () => {
-      void flushAllChatHistory();
-      flushCheckpoint();
-    };
-    const onVisibility = () => {
-      if (document.hidden) void flushAllChatHistory();
-    };
-    window.addEventListener("desk-goodbye", onLeaving);
-    window.addEventListener("beforeunload", onLeaving);
-    window.addEventListener("pagehide", onLeaving);
-    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("desk-goodbye", flushCheckpoint);
+    window.addEventListener("beforeunload", flushCheckpoint);
     return () => {
       dead = true;
       if (timer !== undefined) window.clearTimeout(timer);
       unsubStore();
       unsubQueue();
-      window.removeEventListener("desk-goodbye", onLeaving);
-      window.removeEventListener("beforeunload", onLeaving);
-      window.removeEventListener("pagehide", onLeaving);
-      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("desk-goodbye", flushCheckpoint);
+      window.removeEventListener("beforeunload", flushCheckpoint);
       off?.();
     };
   }, [store, queue, team, pauses]);
@@ -304,21 +293,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     for (const slug of idleOrphans(open, store, tileStates)) void store.close(tileChatId(slug));
   }, [sessions, hiddenSessions, restored, startupRestoring, store, tileStates]);
   // Reclaim ~270 MB OS RAM per idle background chat process while preserving resumable sessionIds.
-  useEffect(() => {
-    if (!main || locked) return;
-    const backend = activeHistoryBackend();
-    if (!backend) return;
-    let cancelled = false;
-    void migrateLegacyChatStorage({
-      storage: storage(),
-      backend,
-      onMigrated: (entry) => kept.ingestMigrated(entry),
-      isCancelled: () => cancelled,
-    }).catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [main, locked, kept]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const timer = window.setInterval(() => {

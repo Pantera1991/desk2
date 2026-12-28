@@ -2343,4 +2343,5 @@ export const screensEn: Record<string, string> = {
   "Zgody na OpenAI w rozmowach z botami": "OpenAI permissions for bot calls",
   "Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.": "These changes are not saved to the files yet. Check below for drafts that will be lost when Desk quits.",
   "przepadnie po zamknięciu": "will be lost when Desk closes",
+  "Nie udało się zapisać historii rozmowy ({error}). Sprawdź miejsce na dysku.": "Could not save conversation history ({error}). Check available disk space.",
 };

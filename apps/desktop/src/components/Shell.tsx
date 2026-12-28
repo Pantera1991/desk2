@@ -56,12 +56,26 @@ import { useUnreadVersions } from "@/state/whatsNew";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
+import { onChatHistoryWriteError } from "@/lib/chatHistory";
 import { prefetchModelsInBackground } from "@/lib/modelCatalogCache";
 import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
 type Dlg = { kind: "upd" } | { kind: "quit"; system?: boolean } | null;
+
+function ChatHistoryErrorNotice() {
+  const tr = useTr();
+  const toast = useToast();
+  const lastShown = useRef(0);
+  useEffect(() => onChatHistoryWriteError(({ error }) => {
+    const now = Date.now();
+    if (now - lastShown.current < 30_000) return;
+    lastShown.current = now;
+    toast(tr("Nie udało się zapisać historii rozmowy ({error}). Sprawdź miejsce na dysku.").replace("{error}", error));
+  }), [toast, tr]);
+  return null;
+}
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
@@ -70,6 +84,7 @@ export function AppShell() {
     <div className="app2">
       <ToastProvider>
         <VoiceEngineNotice />
+        <ChatHistoryErrorNotice />
         <UnsavedFilesCount />
         <NoticesProvider><ShellInner /></NoticesProvider>
       </ToastProvider>

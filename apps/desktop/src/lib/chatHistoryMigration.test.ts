@@ -166,4 +166,46 @@ describe("migrateLegacyChatStorage", () => {
     expect(() => new ClosedRecords(storage).list()).not.toThrow();
     expect(new ClosedRecords(storage).list()).toHaveLength(1);
   });
+
+  it("deduplicates two concurrent migration calls against the same storage so nothing races or double-writes", async () => {
+    const storage = makeStorage();
+    storage.setItem("desk2.loose.c1", legacyLoose("Chat 1", null, 4));
+    storage.setItem("desk2.loose.c2", legacyLoose("Chat 2", null, 5));
+
+    const fake = makeFakeHistoryBackend();
+    const writeSpy = vi.spyOn(fake.backend, "write").mockImplementation(async (rec, opts) => {
+      await new Promise((r) => setTimeout(r, 10));
+      return makeFakeWrite(fake, rec, opts);
+    });
+
+    function makeFakeWrite(
+      f: ReturnType<typeof makeFakeHistoryBackend>,
+      rec: Parameters<typeof f.backend.write>[0],
+      opts: Parameters<typeof f.backend.write>[1],
+    ) {
+      f.files.set(rec.id, structuredClone(rec));
+      return {
+        id: rec.id,
+        kind: rec.kind,
+        meta: rec.meta,
+        sessionId: rec.sessionId,
+        usage: rec.usage,
+        at: rec.turns.at(-1)?.at ?? rec.updatedAt,
+        turnCount: rec.turns.length,
+        byteSize: JSON.stringify(rec).length,
+        updatedAt: rec.updatedAt,
+      };
+    }
+
+    const [r1, r2] = await Promise.all([
+      migrateLegacyChatStorage({ storage, backend: fake.backend }),
+      migrateLegacyChatStorage({ storage, backend: fake.backend }),
+    ]);
+
+    expect(r1).toEqual({ migrated: 2, skipped: 0, failed: 0, remaining: 0 });
+    expect(r2).toEqual(r1);
+    expect(writeSpy).toHaveBeenCalledTimes(2);
+    expect(storage.getItem("desk2.loose.c1")).toBeNull();
+    expect(storage.getItem("desk2.loose.c2")).toBeNull();
+  });
 });

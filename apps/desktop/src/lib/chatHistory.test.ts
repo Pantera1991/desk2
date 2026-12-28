@@ -3,8 +3,10 @@ import type { Bot, ChatEvent } from "@desk2/protocol";
 import { deleteBotHistory, keepBotThreads, openBotThread } from "./botThread";
 import {
   CHAT_INDEX_KEY,
+  ChatHistoryWriter,
   flushAllChatHistory,
   getHistoryWindow,
+  onChatHistoryWriteError,
   setHistoryBackendForTest,
   type ChatHistoryBackend,
   type ChatHistoryIndexEntry,
@@ -393,5 +395,83 @@ describe("file-based conversation history", () => {
     deleteBotHistory("b1", fake.backend);
     await new Promise((r) => setTimeout(r, 10));
     expect(fake.files.has("bot:b1")).toBe(false);
+  });
+
+  it("retries failed writes with exponential backoff, notifies after repeated failures, and never drops turns while locked", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeHistoryBackend();
+      let failRemaining = 3;
+      const lockedBackend: ChatHistoryBackend = {
+        ...fake.backend,
+        // Locked Desk refuses reads/lists, while writes succeed once disk error clears.
+        list: async () => { throw new Error("Desk jest zablokowany."); },
+        read: async () => { throw new Error("Desk jest zablokowany."); },
+        write: async (rec, opts) => {
+          if (failRemaining > 0) {
+            failRemaining--;
+            throw new Error("ENOSPC: no space left on device");
+          }
+          return fake.backend.write(rec, opts);
+        },
+      };
+
+      const notified: Array<{ id: string; error: string; attempts: number }> = [];
+      const offErr = onChatHistoryWriteError((e) => notified.push(e));
+      const writer = new ChatHistoryWriter(lockedBackend, {
+        debounceMs: 20,
+        retryBaseMs: 50,
+        retryMaxMs: 200,
+        notifyAfterAttempts: 3,
+      });
+
+      const makeRecord = (text: string): StoredConversation => ({
+        version: 1,
+        id: "c-locked",
+        kind: "loose",
+        meta: { title: "Locked chat", createdAt: 1000 },
+        sessionId: "0f096eef-0a11-4750-93d4-7f09562dc824",
+        usage: null,
+        turns: [{ id: "u1", role: "user", text, attachments: [], at: 1000 }],
+        updatedAt: 1000,
+      });
+
+      let latestText = "Wiadomość podczas blokady";
+      const onSaved = vi.fn();
+      writer.schedule("c-locked", () => ({ record: makeRecord(latestText), keepPrefix: 0 }), onSaved);
+
+      // Attempt 1 (after 20ms debounce) fails -> stays queued for 50ms backoff.
+      await vi.advanceTimersByTimeAsync(25);
+      expect(writer.pendingCount()).toBe(1);
+      expect(notified).toHaveLength(0);
+
+      // Attempt 2 (after 50ms) fails -> stays queued for 100ms backoff.
+      await vi.advanceTimersByTimeAsync(55);
+      expect(writer.pendingCount()).toBe(1);
+      expect(notified).toHaveLength(0);
+
+      // Attempt 3 (after 100ms) fails -> owner notified, stays queued for 200ms backoff.
+      latestText = "Zaktualizowana odpowiedź agenta";
+      await vi.advanceTimersByTimeAsync(105);
+      expect(notified).toHaveLength(1);
+      expect(notified[0]).toMatchObject({ id: "c-locked", attempts: 3 });
+      expect(notified[0]!.error).toContain("ENOSPC");
+      expect(writer.pendingCount()).toBe(1);
+
+      // Attempt 4 (after 200ms) succeeds with the latest turn content!
+      await vi.advanceTimersByTimeAsync(205);
+      expect(writer.pendingCount()).toBe(0);
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(fake.files.get("c-locked")!.turns[0]).toMatchObject({ text: "Zaktualizowana odpowiedź agenta" });
+
+      // Locked Desk still rejects read/list.
+      await expect(lockedBackend.read("c-locked")).rejects.toThrow("zablokowany");
+      await expect(lockedBackend.list()).rejects.toThrow("zablokowany");
+
+      offErr();
+      writer.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -6,7 +6,10 @@
 //! Security boundary:
 //! - Only invoked from Desk's own windows (`main` and `session-*`).
 //! - Never exposed via MCP (`mcp.rs`) or the paired phone server (`phone.rs` / `remote.rs`).
-//! - Refuses all reads and writes while Desk is locked (`unlocked(&lock)`).
+//! - Refuses all reads, listings, copies, deletes, stats and transcript recovery while Desk is
+//!   locked (`unlocked(&lock)`).
+//! - Allows `chat_history_write` and `chat_history_patch_meta` from Desk's own windows even while
+//!   Desk is locked, because agents keep answering while the owner is away and must never lose turns.
 //! - Temporary conversations (`meta.temporary == true`) are never persisted.
 //! - Directory is `0700` and every file is written atomically with `0600` on Unix.
 
@@ -818,12 +821,24 @@ impl ChatHistory {
     }
 }
 
-fn guard_window_and_lock(webview: &tauri::Webview, lock: &lock::Lock) -> Result<(), String> {
-    unlocked(lock)?;
-    if !allowed_webview(webview.label()) {
+fn check_write_access(label: &str) -> Result<(), String> {
+    if !allowed_webview(label) {
         return Err("not allowed".into());
     }
     Ok(())
+}
+
+fn check_read_access(label: &str, lock: &lock::Lock) -> Result<(), String> {
+    unlocked(lock)?;
+    check_write_access(label)
+}
+
+fn guard_webview(webview: &tauri::Webview) -> Result<(), String> {
+    check_write_access(webview.label())
+}
+
+fn guard_window_and_lock(webview: &tauri::Webview, lock: &lock::Lock) -> Result<(), String> {
+    check_read_access(webview.label(), lock)
 }
 
 #[tauri::command(async)]
@@ -849,17 +864,18 @@ pub fn chat_history_read(
     history.read_page(&id, limit, before)
 }
 
+/// Allowed while Desk is locked (only from `main` / `session-*`): agents keep working when the owner
+/// steps away, so persisting new turns must never be rejected by the lock screen.
 #[tauri::command(async)]
 pub fn chat_history_write(
     webview: tauri::Webview,
-    lock: State<lock::Lock>,
     history: State<ChatHistory>,
     record: StoredConversation,
     keep_prefix: Option<usize>,
     verify: Option<bool>,
     only_if_longer: Option<bool>,
 ) -> Result<ChatHistoryIndexEntry, String> {
-    guard_window_and_lock(&webview, &lock)?;
+    guard_webview(&webview)?;
     history.write(
         record,
         keep_prefix.unwrap_or(0),
@@ -868,15 +884,15 @@ pub fn chat_history_write(
     )
 }
 
+/// Allowed while Desk is locked (only from `main` / `session-*`) so live agent session metadata updates persist.
 #[tauri::command(async)]
 pub fn chat_history_patch_meta(
     webview: tauri::Webview,
-    lock: State<lock::Lock>,
     history: State<ChatHistory>,
     id: String,
     patch: MetaPatch,
 ) -> Result<Option<ChatHistoryIndexEntry>, String> {
-    guard_window_and_lock(&webview, &lock)?;
+    guard_webview(&webview)?;
     history.patch_meta(&id, patch)
 }
 
@@ -1063,6 +1079,25 @@ mod tests {
         assert!(!allowed_webview("preview"));
         assert!(!allowed_webview("freefall"));
         assert!(!allowed_webview("freefall-marks"));
+    }
+
+    #[test]
+    fn locked_desk_allows_writes_from_desk_windows_but_blocks_reads_and_untrusted_webviews() {
+        let lock = lock::Lock::default();
+        assert!(check_write_access("main").is_ok());
+        assert!(check_write_access("session-a").is_ok());
+        assert!(check_write_access("preview").is_err());
+        assert!(check_read_access("main", &lock).is_ok());
+
+        lock.lock();
+        // Active agents keep writing while Desk is locked.
+        assert!(check_write_access("main").is_ok());
+        assert!(check_write_access("session-a").is_ok());
+        assert!(check_write_access("preview").is_err());
+        // Reads, listings, recovery and deletes stay blocked while locked.
+        assert!(check_read_access("main", &lock).is_err());
+        assert!(check_read_access("session-a", &lock).is_err());
+        assert!(check_read_access("preview", &lock).is_err());
     }
 
     #[test]
