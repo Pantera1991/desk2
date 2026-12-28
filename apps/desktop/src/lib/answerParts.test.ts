@@ -66,6 +66,9 @@ describe("the steps of an answer", () => {
     const text = JSON.stringify([{ type: "text", text: JSON.stringify({ slug: "p-3", status: "queued", withoutAsking: true }) }]);
     expect(parts([desk("send_task", { slug: "p-3", task: "x" }, text)])).toMatchObject([{ line: "Dał zadanie podsesji bez pytania: p-3" }]);
     expect(parts([desk("send_task", { slug: "p-3", task: "x" }, "only a session you opened", { status: "error" })])).toMatchObject([{ line: "Użył desk · send_task", failed: 1 }]);
+    expect(parts([desk("check_changed", {}, { ok: true, status: "passed", cached: false })])).toMatchObject([{ line: "Sprawdził zmienione pliki", failed: 0 }]);
+    expect(parts([desk("check_changed", {}, { ok: true, status: "cached", cached: true })])).toMatchObject([{ line: "Sprawdził zmienione pliki: z pamięci", failed: 0 }]);
+    expect(parts([desk("check_changed", { base: "origin/main" }, "failed", { status: "error" })])).toMatchObject([{ line: "Sprawdził zmienione pliki: origin/main", failed: 1 }]);
   });
 
   it("tells what was not allowed", () => {

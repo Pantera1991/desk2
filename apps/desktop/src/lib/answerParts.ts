@@ -117,6 +117,11 @@ function quietSteps(b: ToolBlock, key: string, view: ChatView, root: string, tr:
     case "browser":
       return [step("browser", info.verb ?? "", info.target, { site: browserStep(b.input).site })];
     case "mcp": {
+      if (b.name === "mcp__desk__check_changed") {
+        const cached = /"cached\\?":\s*true|"status\\?":\s*"cached"/.test(b.output ?? "");
+        const base = /"base\\?":\s*"([^"\\]+)"/.exec(b.input)?.[1] ?? "";
+        return [step("session", tr("Sprawdził zmienione pliki"), cached ? tr("z pamięci") : base)];
+      }
       const own = sessionStep(b, tr);
       return [own ? step("session", own.verb, own.what) : step("mcp", tr("Użył"), info.target)];
     }
