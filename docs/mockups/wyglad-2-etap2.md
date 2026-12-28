@@ -8,6 +8,11 @@ Zrobione:
 - [x] Przyciski porównane programem na 1932 widokach (`wyglad-2/all-buttons.mjs`): nic nie znikło.
 - [x] `docs/UI.md`, licencja coss ui, ręczne kolory poza motywami 249 → 147.
 
+- [x] Zdjęcia przed i po (327 stanów, ciemny, jasny, wąskie okno) obejrzane. Na żywej stronie: 18 ekranów bez pętli, w rozmowie z pracującym agentem rusza się jeden znak, przy „Ogranicz ruch” żaden.
+
 Zostało:
 
-- [ ] Obejrzeć zdjęcia przed i po, poprawić to, co się rozjechało.
+- [ ] WebKit i zbudowana aplikacja: pasek stanu, prawdziwy terminal, okna natywne, rozmowa głosowa, czytnik ekranu.
+- [ ] Etap 3: czat, prośba o zgodę („Zatwierdź” jest jeszcze bursztynowe), pole pisania.
+- [ ] Etap 4: osobne kolory „pracuje” i „czeka” na liście sesji. Znak „pracuje” już się nie kręci, ale nadal jest bursztynowy.
+- [ ] Etap 6: własne przyciski i plakietki w Botach, Przeglądarce i Dockerze; pozostałe 147 ręcznych kolorów, połowa w `live-voice.css`.

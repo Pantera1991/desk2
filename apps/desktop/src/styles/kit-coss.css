@@ -122,6 +122,8 @@ select.field { appearance: none; padding-right: var(--space-7) !important; backg
 .palette { width: var(--palette-max-width); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2xl); background: var(--elevated); box-shadow: var(--shadow-dialog); }
 .scrim:has(> .palette) { animation: none; }
 .palette input { width: 100%; background: transparent; border: 0; color: var(--fg); font: inherit; font-size: 14px; }
+/* The only field there is, and it always has the focus: a frame around it would say nothing. */
+:is(.app2, body) .palette input:focus-visible { outline: 2px solid transparent; }
 .palette input::placeholder { color: var(--fg-subtle); }
 .palette .item { width: 100%; min-height: 32px; display: flex; justify-content: space-between; align-items: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); text-align: left; }
 .palette .item:is(:hover, [aria-selected="true"]) { background: var(--elevated-2); }
