@@ -10,12 +10,14 @@ import { startAutocorrect } from "@/lib/autocorrect";
 import { hasFileDrag } from "@/lib/dropPath";
 import { startFileDrops } from "@/lib/fileDrops";
 import { startSelectAll } from "@/lib/selectAll";
+import { startStrayKeys } from "@/lib/strayKeys";
 import { applyPrefs } from "@/state/prefs";
 
 applyPrefs();
 startBotEyes();
 startAutocorrect();
 startSelectAll();
+startStrayKeys();
 startArrowText();
 startFileDrops();
 
