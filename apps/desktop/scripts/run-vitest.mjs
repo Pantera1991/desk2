@@ -73,6 +73,7 @@ if (hasFileFilters(args) || process.env.DESK_VITEST_LANE) {
   process.exit(runLane(process.env.DESK_VITEST_LANE));
 }
 
+// Both lanes run even when the first fails, so one run shows every failure.
 const sharedStatus = runLane("shared");
-if (sharedStatus !== 0) process.exit(sharedStatus);
-process.exit(runLane("isolated"));
+const isolatedStatus = runLane("isolated");
+process.exit(sharedStatus || isolatedStatus);
