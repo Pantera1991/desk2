@@ -2446,6 +2446,8 @@ export const screensEn: Record<string, string> = {
   "Pomocnicy": "Helpers",
   "pomocników": "helpers",
   "Zwolniło się {n} tokenów": "{n} tokens freed",
+  "Załącz plik albo obrazek": "Attach a file or a picture",
+  "Wytrwały": "Persistent",
   "Czego dotyczy prośba": "What is asked for",
   "Uruchomić to polecenie?": "Run this command?",
   "Zmienić ten plik?": "Change this file?",

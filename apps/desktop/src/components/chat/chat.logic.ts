@@ -6,6 +6,7 @@ import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
+import { CopyButton } from "./CopyButton";
 import { DictationWaveform } from "./DictationWaveform";
 import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
 import { PriceMark } from "@/components/PriceMark";
@@ -1137,6 +1138,18 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.field?.focus();
   };
 
+  private async copy(text: string): Promise<boolean> {
+    try {
+      if (!this.props.actions.copy) return false;
+      await this.props.actions.copy(text);
+      this.props.toast(this.tr("Skopiowano"));
+      return true;
+    } catch (e) {
+      this.props.toast(String(e));
+      return false;
+    }
+  }
+
   private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
@@ -1208,7 +1221,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             agent: turnAvatar, agentName: turnModel,
           })
         : null,
-      copy: () => void this.props.actions.copy?.(copyText).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
+      copyButton: copyText ? createElement(CopyButton, { onCopy: () => this.copy(copyText) }) : null,
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
@@ -1341,7 +1354,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
                 hasImages: t.attachments.some(previewOf),
                 time: hhmm(t.at),
-                copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
+                copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
                 quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
               }
             : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, flowCards[i]),
@@ -1799,6 +1812,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           .map(({ index: i, ...m }) => ({ ...m, on: meta.mirror ? m.id === meta.mirrorModel : i === meta.modelIdx, use: () => set({ modelIdx: i, ...(m.agent === "codex" && meta.perm === "ask" ? { perm: "read" as ChatPermission } : {}) }) })),
       efforts: CHAT_EFFORTS.map((name, i) => ({ name: this.tr(name), on: meta.mirror ? effortArg("claude", i) === meta.mirrorEffort : i === meta.effort, pick: () => set({ effort: i }) })),
       ctxTitle: this.tr("Kontekst: {p}% z {l} tys. tokenów", { p: pct, l: Math.round(limit / 1000) }),
+      ctxPct: `${pct}%`,
       ctxDash: ((pct / 100) * 50.27).toFixed(1) + " 50.3",
       ctxColor: pct >= 90 ? "var(--rose)" : pct >= 70 ? "var(--amber)" : pct > 0 ? "var(--accent)" : "var(--fg-muted)",
       showCtx: s.menu === "ctx",
