@@ -95,7 +95,7 @@ class DeskRingActivity : Activity() {
 
     val titleText = intent.getStringExtra("title").orEmpty().ifBlank { "Desk" }
     val bodyText = intent.getStringExtra("body").orEmpty().ifBlank { "Połączenie przychodzące." }
-    val polish = resources.configuration.locales[0]?.language == "pl"
+    val polish = if (intent.hasExtra("polish")) intent.getBooleanExtra("polish", false) else DeskCallsModule.isPolish(this)
 
     val stage = FrameLayout(this).apply {
       setBackgroundColor(Color.parseColor("#0A0A0B"))

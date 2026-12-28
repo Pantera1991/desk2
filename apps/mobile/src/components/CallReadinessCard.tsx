@@ -119,6 +119,7 @@ export function CallReadinessCard({
         return;
       }
       try {
+        mod.setLocale?.(pl ? 'pl' : 'en');
         await mod.scheduleTestRing(TEST_DELAY_SECONDS, title, body, channelName);
       } catch {
         setTestNote(pl ? 'Nie udało się zaplanować próbnego dzwonka.' : 'Could not schedule the test ring.');
