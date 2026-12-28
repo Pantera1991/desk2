@@ -4047,13 +4047,14 @@ impl mcp::McpHost for DesktopMcpHost {
         // A conversation to go on with may be open in the very session asked for, but never in one that sleeps.
         let open = if req.resume.is_none() { live() } else { Vec::new() };
         let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
-        let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        let project_dir = Path::new(&req.project_path);
+        let mut extra = req.task.as_deref().map(|task| agents::task_args_for(&req.agent, task, Some(project_dir))).transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
             Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
                 .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
-                .then(|| agents::task_text(task)),
+                .then(|| agents::task_text_for(task, Some(project_dir))),
             None => None,
         };
         // A task must start an agent of its own, never land in a tile that is already there.
@@ -4209,8 +4210,8 @@ impl mcp::McpHost for DesktopMcpHost {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
-        own_child(&self.app, parent, slug)?;
-        phone_host::assign(&self.app, slug, &agents::task_text(task))
+        let child = own_child(&self.app, parent, slug)?;
+        phone_host::assign(&self.app, slug, &agents::task_text_for(task, Some(&child)))
     }
 
     fn create_worktree(

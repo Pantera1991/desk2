@@ -489,10 +489,14 @@ fn has_manager_note(text: &str) -> bool {
 fn topic(text: &str) -> &str {
     let text = text.trim();
     let text = ["Zadanie od sesji głównej:", "Task from the main session:"].iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start);
-    [crate::agents::DELEGATED_TASK_RULE_PL, crate::agents::DELEGATED_TASK_RULE_EN]
-        .iter()
-        .find_map(|rule| text.strip_suffix(rule))
-        .map_or(text, str::trim_end)
+    if let Some((head, tail)) = text.rsplit_once("\n\n")
+        && (tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_PL)
+            || tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_EN))
+    {
+        head.trim_end()
+    } else {
+        text
+    }
 }
 
 /// Whether a message can name its conversation: "hej" and what Desk wrote do not tell what it is about.
