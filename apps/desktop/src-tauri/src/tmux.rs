@@ -17,7 +17,12 @@ set -g mouse on
 set -s escape-time 0
 set -g history-limit 50000
 set -g default-terminal tmux-256color
-set -as terminal-features ',xterm-256color:RGB:extkeys:clipboard'
+# Disable DECSET 2026 synchronized output (new in tmux 3.8) and keep terminal
+# colours on tmux 3.8+ so xterm.js renders the same way as on tmux 3.6b.
+set -as terminal-features ',xterm-256color:RGB:extkeys:clipboard:sync@'
+%if \"#{m/r:^3\\.[89]|^3\\.[0-9][0-9]|^[4-9]\\.,#{version}}\"
+set -s theme terminal
+%endif
 set -s extended-keys on
 set -g allow-passthrough on
 set -g focus-events on

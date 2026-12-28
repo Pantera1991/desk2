@@ -61,6 +61,8 @@ interface LiveTerminal {
   focusWhenShown: boolean;
   /** Keys typed before the PTY is attached, replayed once it exists. */
   early: EarlyInput;
+  /** Terminal capability query replies emitted before `ptyAttach` resolves (DA1/DA2/OSC/DECRPM). */
+  pendingReplies: string[];
   /** OSC 7501 program status handler (tab status, also over ssh). */
   osc: { dispose(): void } | null;
   /** Native view of the last finished command (lenses), shown over the tile. */
@@ -224,7 +226,7 @@ function lensInput(live: LiveTerminal, data: string): void {
   if (live.lens.tracker.running) setLens(live, null);
 }
 
-const TERM_QUERY_REPLY = /^\x1b(?:\[[?>=]?[0-9;]*[cRnu~]|][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)|P>\|[^\x1b]*\x1b\\)$/;
+const TERM_QUERY_REPLY = /^\x1b(?:\[[?>=]?[0-9;]*(?:\$y|[cRnut~])|][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)|P>\|[^\x1b]*\x1b\\)$/;
 
 function attachPty(live: LiveTerminal): void {
   if (!isTauriRuntime() || live.ptyId !== null || live.attaching || live.disposed) return;
@@ -245,6 +247,7 @@ function attachPty(live: LiveTerminal): void {
         return;
       }
       live.ptyId = id;
+      for (const reply of live.pendingReplies.splice(0)) void api.ptyWrite(id, reply);
       live.early.ready();
       fitAndResize(live);
     })
@@ -291,6 +294,7 @@ function bindInput(live: LiveTerminal): void {
   live.dataSub = live.term.onData((data) => {
     if (TERM_QUERY_REPLY.test(data)) {
       if (live.ptyId !== null) void api.ptyWrite(live.ptyId, data);
+      else if (live.pendingReplies.length < 16) live.pendingReplies.push(data);
       return;
     }
     lensInput(live, data);
@@ -355,6 +359,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
       const id = live.ptyId;
       if (id !== null) void api.ptyWrite(id, data);
     }),
+    pendingReplies: [],
     osc: null,
     lens: { tracker: new LensTracker(), decoder: new TextDecoder(), idle: undefined, on: true, view: null, listener: null },
   };
@@ -543,6 +548,7 @@ export function disposeLiveTerminal(slug: string): void {
   live.osc?.dispose();
   live.inputs.abort();
   live.early.discard();
+  live.pendingReplies.length = 0;
   programStatuses.forget(slug);
   if (live.recoverTimer !== null) window.clearTimeout(live.recoverTimer);
   // Goes with the terminal below. Alone it would first draw everything once more with the DOM renderer.
