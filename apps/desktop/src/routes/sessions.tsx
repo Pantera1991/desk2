@@ -56,6 +56,8 @@ import { askClose, restoreClosed, useClosing } from "@/lib/closing";
 import { focusQuietly, isQuietFocus } from "@/lib/quietFocus";
 import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
+import { resolveHandoffSource } from "@/lib/handoffSource";
+import { isLoose, showLoose } from "@/lib/keptChats";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
 import { isQuestionTool } from "@/lib/attention";
@@ -130,7 +132,8 @@ export function SessionsView() {
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
   const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
   const bots: Bot[] = botsQuery.data ?? [];
-  const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
+  const [fromChat, setFromChat] = useState<{ slug: string; title: string; fromChat: string } | null>(null);
+  const prevActiveRef = useRef(activeSlug);
   const queued = useQueued(tauri && !locked);
   const background = useSessionBackground(tauri && !locked, now);
   const mainProjectPaths = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => p.path), [projects]);
@@ -172,7 +175,9 @@ export function SessionsView() {
       setActiveSlug(slug);
       try { sessionStorage.removeItem("desk.focusSlug"); } catch { /* ignore */ }
       void api.handoffForSession(slug).then((rec) => {
-        if (rec) setFromChat({ title: rec.title, fromChat: rec.fromChat });
+        if (rec) {
+          setFromChat({ slug, title: rec.title, fromChat: rec.fromChat });
+        }
       }).catch(() => {});
       return true;
     };
@@ -188,6 +193,12 @@ export function SessionsView() {
     window.addEventListener("desk2:focus-session", onFocus);
     return () => window.removeEventListener("desk2:focus-session", onFocus);
   }, [sessions, setActiveSlug, qc]);
+
+  useEffect(() => {
+    const prev = prevActiveRef.current;
+    prevActiveRef.current = activeSlug;
+    if (fromChat && activeSlug !== fromChat.slug && prev === fromChat.slug) setFromChat(null);
+  }, [activeSlug, fromChat]);
 
   const [nativeFile, setNativeFile] = useState(false);
   usePageStage("preview", () => document.querySelector(".se .se-preview .native-slot"), nativeFile);
@@ -761,6 +772,28 @@ export function SessionsView() {
   };
 
   const activeThread = threads.find(t => t.meta.tile === activeSlug);
+  const visibleFromChat = fromChat && fromChat.slug === activeSlug ? fromChat : null;
+  const handoffSource = visibleFromChat
+    ? resolveHandoffSource(visibleFromChat.fromChat, {
+        sessions,
+        hiddenSessions,
+        slept: layout.slept,
+        looseThreadIds: threads.filter(isLoose).map((t) => t.meta.id),
+        looseRecordIds: (kept.loose?.() ?? []).map((r) => r.id),
+      })
+    : null;
+  const openHandoffSource = () => {
+    if (!handoffSource) return;
+    setFromChat(null);
+    if (handoffSource.kind === "session") {
+      setActiveSlug(handoffSource.slug);
+    } else if (handoffSource.kind === "hiddenSession") {
+      void restoreSessionTiles([handoffSource.slug]).catch(fail);
+    } else {
+      showLoose(handoffSource.id);
+      void navigate({ to: SCREEN_ROUTE.rozmowa });
+    }
+  };
   const overlayOpen = paletteOpen || runOpen || newProjectOpen || locked || historyOpen || closing || !!accountSwitchSlug || !!accountAsk;
   const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
   const edited = model.projects.find((p) => p.path === dialogTarget?.id);
@@ -773,10 +806,14 @@ export function SessionsView() {
       turns: headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined,
     })}>
     <>
-      {fromChat && (
+      {visibleFromChat && (
         <div className="muted" style={{ padding: "8px 16px" }}>
-          Z rozmowy{fromChat.title ? ` · ${fromChat.title}` : ""}
-          <button className="btn-ghost" onClick={() => { setFromChat(null); void navigate({ to: SCREEN_ROUTE.rozmowa }); }}>Rozmowa</button>
+          {tr("Z rozmowy")}{visibleFromChat.title ? ` · ${visibleFromChat.title}` : ""}
+          {handoffSource ? (
+            <button className="btn-ghost" onClick={openHandoffSource}>{tr("Rozmowa")}</button>
+          ) : (
+            <span> · {tr("nie ma już źródłowej rozmowy")}</span>
+          )}
         </div>
       )}
       {launcher&&<ChatLauncher path={launcher.path} initial={launcher.agent} agents={agents} accounts={accounts} onClose={()=>setLauncher(null)}

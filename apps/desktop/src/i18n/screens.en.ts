@@ -2341,4 +2341,7 @@ export const screensEn: Record<string, string> = {
   "Zgody na OpenAI w rozmowach z botami": "OpenAI permissions for bot calls",
   "Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.": "These changes are not saved to the files yet. Check below for drafts that will be lost when Desk quits.",
   "przepadnie po zamknięciu": "will be lost when Desk closes",
+  "Z rozmowy": "From conversation",
+  "Rozmowa": "Conversation",
+  "nie ma już źródłowej rozmowy": "the source conversation is no longer available",
 };
