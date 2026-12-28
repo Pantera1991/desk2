@@ -164,7 +164,8 @@ function arrange(said: string, text: string): QuickIntent | null {
 }
 
 // "włącz" is not here: "włącz tryb ciemny" is not the name of an application.
-const OPEN = /^(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?(.+)$/du;
+// "otwórz X" and "wejdź w X" open the application when one exists, or click the only control called so in the front window.
+const OPEN = /^(?:(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?|wejdz (?:w|do) )(.+)$/du;
 const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$/du;
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;

@@ -66,7 +66,7 @@ AT_HAND = [
     (re.compile(r"^poprzednia karta$"), {"kind": "tab", "step": "previous"}),
 ]
 
-OPEN_RE = re.compile(r"^(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?(.+)$")
+OPEN_RE = re.compile(r"^(?:(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?|wejdz (?:w|do) )(.+)$")
 CLICK_RE = re.compile(r"^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$")
 TYPE_INTO_RE = re.compile(r"^wpisz (.+) w pol[eu] (.+)$")
 TYPE_RE = re.compile(r"^wpisz (.+)$")
@@ -130,24 +130,55 @@ MENU_NAMES = {
 }
 
 
+def edit_distance(a: str, b: str) -> int:
+    m, n = len(a), len(b)
+    if m == 0:
+        return n
+    if n == 0:
+        return m
+    d = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m + 1):
+        d[i][0] = i
+    for j in range(n + 1):
+        d[0][j] = j
+    for i in range(1, m + 1):
+        for j in range(1, n + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            best = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                best = min(best, d[i - 2][j - 2] + 1)
+            d[i][j] = best
+    return d[m][n]
+
+
+def near_name(query: str, cand: str) -> bool:
+    qw = [s for s in query.split(" ") if s]
+    cw = [s for s in cand.split(" ") if s]
+    if not qw or len(qw) != len(cw):
+        return False
+    diffs = 0
+    for q, c in zip(qw, cw):
+        if q == c:
+            continue
+        if len(q) < 5 or len(c) < 5:
+            return False
+        max_ed = 2 if min(len(q), len(c)) >= 9 else 1
+        if abs(len(q) - len(c)) > max_ed or edit_distance(q, c) > max_ed:
+            return False
+        diffs += 1
+        if diffs > 1:
+            return False
+    return diffs == 1
+
+
 def judge_choose(screen, intent):
-    """Odwzorowanie `judge::choose` + `run::find` (Menu) z judge.rs / run.rs."""
+    """Odwzorowanie `judge::choose` + `run::find` (Menu + Open fallback) z judge.rs / run.rs / mod.rs."""
     if not intent:
         return None
     items = screen["items"]
     kind = intent["kind"]
 
-    def only(name, pred):
-        target = norm(name)
-        if not target:
-            return None
-        matches = []
-        for idx, it in enumerate(items, 1):
-            if not pred(it):
-                continue
-            names = [it["name"]] + it.get("aliases", [])
-            if any(norm(n) == target for n in names):
-                matches.append(idx)
+    def one(matches):
         if len(matches) != 1:
             return None
         chosen = items[matches[0] - 1]
@@ -155,8 +186,36 @@ def judge_choose(screen, intent):
             return None
         return matches[0]
 
+    def only(name, pred):
+        target = norm(name)
+        if not target:
+            return None
+        exact = []
+        for idx, it in enumerate(items, 1):
+            if not pred(it):
+                continue
+            names = [it["name"]] + it.get("aliases", [])
+            if any(norm(n) == target for n in names):
+                exact.append(idx)
+        if exact:
+            return one(exact)
+        near = []
+        for idx, it in enumerate(items, 1):
+            if not pred(it):
+                continue
+            names = [it["name"]] + it.get("aliases", [])
+            if any(near_name(target, norm(n)) for n in names):
+                near.append(idx)
+        found = one(near)
+        if found is not None and judge_risky(screen, found) is not None:
+            return None
+        return found
+
     if kind == "click":
         return only(intent["name"], lambda it: it["role"] in PRESSED_ROLES or it["role"] in FIELD_ROLES)
+    if kind == "open":
+        # Gdy brak takiej aplikacji, Desk klika jedyny pasujący element o tej nazwie w aktywnym oknie.
+        return only(intent["app"], lambda it: it["role"] in PRESSED_ROLES or it["role"] in FIELD_ROLES)
     if kind == "check":
         on = intent["on"]
         return only(intent["name"], lambda it: it["role"] in BOX_ROLES or (on and it["role"] == "radio"))
@@ -169,7 +228,6 @@ def judge_choose(screen, intent):
             return only(intent["field"], lambda it: it["role"] in FIELD_ROLES and it.get("state") == "empty")
         focused = [idx for idx, it in enumerate(items, 1) if it.get("focused") and it["role"] in FIELD_ROLES and not it.get("secure")]
         return focused[0] if len(focused) == 1 else None
-    # Intent::Open dotyczy uruchamiania aplikacji w OS (apps::find), nie przycisków w oknie.
     return None
 
 
@@ -201,13 +259,26 @@ WORDS = [
     ("delete", "do kosza"),
     ("other", "sign out"),
     ("other", "log out"),
+    ("other", "push"),
+    ("other", "wypchnij"),
+    ("other", "wypchnac"),
+    ("other", "wypychaj"),
+    ("other", "deploy"),
+    ("other", "wdroz"),
+    ("other", "wdrozyc"),
+    ("other", "wdrazaj"),
+    ("other", "merge"),
+    ("other", "scal"),
+    ("other", "scalic"),
+    ("other", "scalaj"),
+    ("other", "release"),
 ]
 PLAIN_YES = {"ok", "okej", "tak", "yes", "dalej", "next", "kontynuuj", "continue", "gotowe", "done", "zakoncz", "finish", "wykonaj", "proceed"}
 
 
 def words_risk(text: str):
     t = norm(text)
-    spaced = f" {t} "
+    spaced = f" {t} ".replace(" release notes ", " ")
     for kind, phrase in WORDS:
         if f" {phrase} " in spaced:
             return kind

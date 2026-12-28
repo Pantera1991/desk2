@@ -129,20 +129,32 @@ mod desk {
         if needs_window || matches!(intent, Intent::Arrange { .. }) {
             input::require_access()?;
         }
-        let front = if needs_window { front() } else { None };
-        if needs_window && front.is_none() {
+        let mut active = if needs_window { front() } else { None };
+        if needs_window && active.is_none() {
             return Ok(Json::Null);
         }
-        let mut plan = match run::find(front.as_ref().map(|(app, _)| app), intent, &Mac) {
+        let mut found = run::find(active.as_ref().map(|(app, _)| app), intent, &Mac);
+        // "Otwórz X" / "Wejdź w X": when there is no such application, click the only control called so in the front window.
+        if found.is_none()
+            && let Intent::Open { app: name } = intent
+            && input::require_access().is_ok()
+        {
+            active = front();
+            if let Some((target, _)) = active.as_ref() {
+                found = run::find(Some(target), &Intent::Click { name: name.clone() }, &Mac);
+            }
+        }
+        let mut plan = match found {
             None => return Ok(Json::Null),
             Some(Found::Refused(why)) => return Ok(json!({ "refused": why })),
             Some(Found::Plan(plan)) => *plan,
         };
-        if matches!(intent, Intent::Arrange { .. }) {
+        if matches!(plan.intent, Intent::Arrange { .. }) {
             plan.area = Some(free_area(app)?);
         }
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-        Ok(keep(epoch, intent, plan, front))
+        let actual = plan.intent.clone();
+        Ok(keep(epoch, &actual, plan, active))
     }
 
     fn middle_of(numbered: &run::Numbered, i: usize) -> (f64, f64) {
