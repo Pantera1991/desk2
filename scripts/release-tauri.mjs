@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { sttHelperPresent } from "../apps/desktop/scripts/stt-helper.mjs";
 
 const desktopDir = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const tauriDir = path.join(desktopDir, "src-tauri");
@@ -86,7 +87,10 @@ function buildAndBundle(platform, args) {
     }
   }
 
-  const bundleArgs = ["bundle", ...args, "--config", JSON.stringify(nativeBundleConfig(platform, libraries))];
+  const sttConfig = sttHelperPresent(tauriDir, platform)
+    ? ["--config", platform === "darwin" ? "src-tauri/tauri.macos.stt.conf.json" : "src-tauri/tauri.stt.conf.json"]
+    : [];
+  const bundleArgs = ["bundle", ...args, ...sttConfig, "--config", JSON.stringify(nativeBundleConfig(platform, libraries))];
   if (platform === "linux") {
     // The Rust release profile already strips Desk. Preserve the prebuilt
     // libraries and show linuxdeploy's diagnostics if bundling fails.
@@ -106,7 +110,10 @@ function main([command, ...args], env) {
     });
     const output = path.join(env.RUNNER_TEMP, "tauri-release-config.json");
     fs.writeFileSync(output, JSON.stringify(config, null, 2));
-    const actionArgs = [env.BASE_ARGS?.trim(), "--config", output.replace(/\\/g, "/")].filter(Boolean);
+    const sttConfig = sttHelperPresent(tauriDir, process.platform)
+      ? ["--config", process.platform === "darwin" ? "src-tauri/tauri.macos.stt.conf.json" : "src-tauri/tauri.stt.conf.json"]
+      : [];
+    const actionArgs = [env.BASE_ARGS?.trim(), ...sttConfig, "--config", output.replace(/\\/g, "/")].filter(Boolean);
     fs.appendFileSync(env.GITHUB_OUTPUT, `args=${actionArgs.join(" ")}\n`);
   } else if (command === "build" && ["win32", "linux"].includes(process.platform)) {
     buildAndBundle(process.platform, args);
