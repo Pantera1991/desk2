@@ -30,7 +30,7 @@ export function FrontDetect({ project, onAllowAndStart, busy = false, error = nu
       <h1 className="fr-detect-title">{summary}</h1>
       <p className="fr-detect-lead">
         {tr(
-          "Desk sprawdzi wszystko na osobnej kopii projektu i na zmyślonych danych pokazowych — Twoje pliki i prawdziwa baza zostają nietknięte.",
+          "Desk tworzy mapę na osobnej kopii projektu z danymi pokazowymi. Najpierw sprawdzi widok komputerowy. Aby sprawdzić inne warianty, wybierz potem „Sprawdź ponownie”.",
         )}
       </p>
 

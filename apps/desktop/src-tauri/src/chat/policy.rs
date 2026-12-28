@@ -257,7 +257,7 @@ mod tests {
     fn a_skill_turned_off_for_opencode_is_off_in_its_chats_too() {
         let support = tempfile::tempdir().unwrap();
         let config = || {
-            let mut cmd = std::process::Command::new("opencode");
+            let mut cmd = crate::background::command("opencode");
             cmd.env("OPENCODE_FLAGS", "all")
                 .env("OPENCODE_CONFIG_PROJECT_DISABLE", "0");
             opencode_command(&mut cmd, support.path());
@@ -303,7 +303,7 @@ mod tests {
                 model: None, effort: None, permission, env: vec![], disabled_mcp: vec![], mcp: Default::default(),
                 acp: Some(super::super::generic::AcpAgent { id: "mistral-vibe".into(), args: vec![] }),
             };
-            let mut cmd = std::process::Command::new("vibe-acp");
+            let mut cmd = crate::background::command("vibe-acp");
             acp_command(&mut cmd, &cfg);
             let env = |name: &str| cmd.get_envs().find(|(key, _)| *key == name)
                 .and_then(|(_, value)| value?.to_str()).unwrap_or_default().to_string();

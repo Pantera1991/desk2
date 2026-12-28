@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -25,7 +24,7 @@ pub struct CodeState {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(dir)
         .args(args)
@@ -153,7 +152,7 @@ mod tests {
 
     fn init_git(dir: &Path) {
         let run = |args: &[&str]| {
-            let st = Command::new("git").arg("-C").arg(dir).args(args).status().unwrap();
+            let st = crate::background::command("git").arg("-C").arg(dir).args(args).status().unwrap();
             assert!(st.success(), "git {args:?} failed");
         };
         run(&["init", "-q", "-b", "main"]);

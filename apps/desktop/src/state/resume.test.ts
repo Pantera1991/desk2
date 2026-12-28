@@ -4,7 +4,7 @@ import type { HistorySession, SessionInfo } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { fixtureHistory, fixtureTranscript } from "@/lib/historyFixture";
-import { KeptChats, takeLoose } from "@/lib/keptChats";
+import { forgetTileChat, KeptChats, takeLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import type { TileView } from "@/lib/tileChat";
 import { useResumeSession } from "./resume";
@@ -64,6 +64,33 @@ describe("going back to a conversation from the history", () => {
     expect(fake.navigate).toHaveBeenCalledWith({ to: SCREEN_ROUTE.sesje });
   });
 
+  it("keeps the name and the effort the chat had, after its tile was closed or lost", async () => {
+    const { store } = fake.chats;
+    const chat = { cwd: "/p/acme-crm", projectPath: "/p/acme-crm", projectName: "acme-crm", mirror: false, effort: 0, turns: [{ id: "u1", role: "user" as const, text: "Hej", attachments: [], at: 1 }] };
+    const open = async (id: string) => {
+      fake.desk.openProjectSession = vi.fn(async () => "crm-3");
+      await resume(session(id));
+      const { title, effort } = store.get("seschat:crm-3")!.meta;
+      await store.close("seschat:crm-3");
+      localStorage.removeItem("desk2.loose.seschat:crm-3");
+      return { title, effort };
+    };
+    // Closed by the person.
+    store.create({ ...chat, id: "seschat:gone-1", tile: "gone-1", title: "Koszyk", sessionId: "hist-3" });
+    await store.close("seschat:gone-1");
+    forgetTileChat("gone-1");
+    expect(await open("hist-3")).toEqual({ title: "Koszyk", effort: 0 });
+    // The name the person gave comes first.
+    store.create({ ...chat, id: "seschat:gone-2", tile: "gone-2", title: "Koszyk", sessionId: "hist-6" });
+    await store.close("seschat:gone-2");
+    forgetTileChat("gone-2", "Mój koszyk");
+    expect(await open("hist-6")).toEqual({ title: "Mój koszyk", effort: 0 });
+    // The session is gone from the list, its chat is still kept.
+    store.create({ ...chat, id: "seschat:gone-3", tile: "gone-3", title: "Raport", sessionId: "hist-5" });
+    await store.close("seschat:gone-3");
+    expect(await open("hist-5")).toEqual({ title: "Raport", effort: 0 });
+  });
+
   it("opens it in the terminal when asked to", async () => {
     await resume(session("hist-2"), "term");
     expect(fake.desk.openProjectSession).toHaveBeenCalledWith("/p/acme-crm-wt-tests", "codex", { view: "term", account: "codex-default", resume: "hist-2" });
@@ -113,6 +140,24 @@ describe("going back to a conversation from the history", () => {
     expect(threads()[0]).toMatchObject({ meta: { tile: null, projectPath: null, cwd: "/tmp/desk-chat", title: "Plan urlopu w sierpniu" }, chat: { sessionId: "hist-4" } });
     expect(takeLoose()).toBe(threads()[0].meta.id);
     expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
+  });
+
+  it("opens one whose worktree was removed to read, never in a folder that is not there (M-38)", async () => {
+    const gone = session("hist-2", { path: "/p/acme-crm-worktrees/mcp/zadanie-j", gone: true, worktreeOf: "/p/acme-crm" });
+    for (const way of ["chat", "term"] as const) {
+      await resume(gone, way);
+      expect(threads()).toHaveLength(1);
+      expect(threads()[0]).toMatchObject({ meta: { tile: null, projectPath: null, cwd: gone.path }, chat: { sessionId: "hist-2", turns: [{ role: "user" }, { role: "agent" }] } });
+      expect(takeLoose()).toBe(threads()[0].meta.id);
+      expect(fake.navigate).toHaveBeenLastCalledWith({ to: SCREEN_ROUTE.rozmowa });
+    }
+    expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
+    // Going on in the project starts a new conversation of the agent that is told the old one; the old one stays as it is.
+    const { store } = fake.chats;
+    const { id } = threads()[0].meta;
+    await store.configure(id, { cwd: "/p/acme-crm", projectPath: "/p/acme-crm", projectName: "acme-crm" });
+    expect(store.get(id)!.chat).toMatchObject({ sessionId: null, turns: [{ role: "user" }, { role: "agent" }] });
+    expect(store.needsCarryOver(id)).toBe(true);
   });
 
   it("opens nothing when the transcript is gone or the person gave up", async () => {

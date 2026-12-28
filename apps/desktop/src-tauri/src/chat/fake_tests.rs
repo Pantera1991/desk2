@@ -151,7 +151,7 @@ fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
 
     // Nobody answers a question of a stopped process, and the next one finds no process.
     chats.interrupt("tile:x").unwrap();
-    shared.lock().unwrap().stop(false);
+    Chat::stop_and_flush(&shared, false);
     assert_eq!(ask(5000), Ok(None));
     chats.shutdown();
     assert_eq!(fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);
@@ -298,6 +298,83 @@ fn desk_mcp_registration_lives_only_as_long_as_the_chat_process() {
     assert!(matches!(next(&rx), TurnEnd { .. }));
     assert_eq!(engine.status().active_sessions, 0);
     assert!(chats.info("loose").is_some());
+}
+
+/// M-35: the tokens are revoked when the owner switches the server off, and the process goes on with the old one.
+#[test]
+fn a_chat_has_the_tools_again_after_the_server_was_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = crate::mcp::McpEngine::with_timeout(
+        dir.path().join("support"), crate::mcp::test_host(dir.path()), true, 10, Duration::from_secs(2),
+    );
+    let _listener = engine.bind_loopback().unwrap();
+    let agent = dir.path().join("agent");
+    // One line for each start, with what it resumes, and one for each message.
+    fs::write(&agent, r#"#!/bin/sh
+echo "start $*" >> log
+while read -r line; do
+  case "$line" in *'"type":"user"'*)
+    echo "message $DESK_MCP_TOKEN" >> log
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"0197a3d8-d0e2-7107-831b-a43876e3ef18"}' ;;
+  esac
+done
+"#).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+    let chats = Chats::default();
+    let config = Config {
+        computer: None, agent: Agent::Claude, program: agent, cwd: dir.path().into(),
+        model: None, effort: None, permission: Permission::Ask, env: vec![], disabled_mcp: vec![],
+        mcp: Default::default(), acp: None,
+    };
+    let (events, rx) = mpsc::channel();
+    chats.start_with_mcp("lead".into(), config, None, Some(DeskMcpLaunch {
+        engine: engine.clone(), chat_id: "lead".into(), agent: "claude".into(), home: dir.path().into(),
+    }), move |event| { let _ = events.send(event); }).unwrap();
+    // What this message found: the starts so far, whether the last one resumed the conversation, and the token.
+    let say = || {
+        chats.send_text("lead", "test".into()).unwrap();
+        while !matches!(next(&rx), TurnEnd { .. }) {}
+        let log = fs::read_to_string(dir.path().join("log")).unwrap();
+        let starts: Vec<_> = log.lines().filter(|line| line.starts_with("start")).collect();
+        (starts.len(), starts.last().unwrap().contains(SESSION), log.lines().last().unwrap().trim_start_matches("message ").to_owned())
+    };
+    let works = |token: &str| engine.token_works(token);
+    let (starts, _, first) = say();
+    assert!(starts == 1 && works(&first));
+    assert_eq!(say(), (1, false, first.clone()), "nothing changed, so the process stays");
+
+    engine.set_config(false, 10);
+    assert!(!works(&first));
+    assert_eq!(say(), (1, false, first.clone()), "without the server a new process would help nobody");
+    engine.set_config(true, 10);
+    let (starts, resumed, second) = say();
+    assert!(starts == 2 && resumed, "the same conversation in a new process");
+    assert!(second != first && works(&second));
+    assert_eq!(say(), (2, true, second));
+
+    // It started while the server was off.
+    chats.close("lead");
+    engine.set_config(false, 10);
+    fs::remove_file(dir.path().join("log")).unwrap();
+    let config = Config {
+        computer: None, agent: Agent::Claude, program: dir.path().join("agent"), cwd: dir.path().into(),
+        model: None, effort: None, permission: Permission::Ask, env: vec![], disabled_mcp: vec![],
+        mcp: Default::default(), acp: None,
+    };
+    let (events, rx) = mpsc::channel();
+    chats.start_with_mcp("lead".into(), config, Some(SESSION.into()), Some(DeskMcpLaunch {
+        engine: engine.clone(), chat_id: "lead".into(), agent: "claude".into(), home: dir.path().into(),
+    }), move |event| { let _ = events.send(event); }).unwrap();
+    let say = || {
+        chats.send_text("lead", "test".into()).unwrap();
+        while !matches!(next(&rx), TurnEnd { .. }) {}
+        fs::read_to_string(dir.path().join("log")).unwrap().lines().last().unwrap().trim_start_matches("message ").to_owned()
+    };
+    // Not "none": these tests may run in a terminal of Desk, which has a token of its own.
+    assert!(!works(&say()));
+    engine.set_config(true, 10);
+    assert!(works(&say()));
+    chats.shutdown();
 }
 
 #[test]

@@ -3,15 +3,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
+import { routingApi } from "@/lib/routing";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
+import { useKeyTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
-import { translate, type MessageKey } from "@/i18n";
+import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { usePageStage } from "@/lib/pageStage";
-import { joinProjectPath, pushRecentFile } from "./filesModel";
+import { putInPrompt } from "@/lib/sessionPrompt";
+import { joinProjectPath, pushRecentFile, sendFileMentionToSession } from "./filesModel";
 import { Component } from "./dc/files.logic";
 import template from "./dc/files.tpl.html?raw";
 
@@ -50,18 +52,10 @@ function saveRecentMap(map: Record<string, string[]>): void {
 export function FilesView() {
   const toast = useToast();
   const navigate = useNavigate();
-  const { lang } = usePrefs();
   const { projects, sessions, activeSlug, layout, openProjectSession } = useDesk();
   const tauri = isTauriRuntime();
 
-  const tr = useCallback(
-    (text: string): string => {
-      if (lang === "pl") return text;
-      const key = FILES_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
-    },
-    [lang],
-  );
+  const tr = useKeyTr(FILES_KEY_OF);
 
   const [pickedPath, setPickedPath] = useState("");
   const [recentMap, setRecentMap] = useState<Record<string, string[]>>(() => loadRecentMap());
@@ -87,6 +81,13 @@ export function FilesView() {
     queryKey: ["project-files", projectPath],
     queryFn: () => api.projectFiles(projectPath),
     enabled: Boolean(projectPath),
+  });
+
+  const { data: runtimeStatus } = useQuery({
+    queryKey: ["status-runtime"],
+    queryFn: routingApi.status,
+    enabled: tauri,
+    refetchInterval: 10_000,
   });
 
   useEffect(() => {
@@ -136,11 +137,11 @@ export function FilesView() {
         const text = await api.readText(absPath);
         return { absPath, text };
       },
-      saveProjectFile: async (rel: string, absPath: string | undefined, text: string): Promise<void> => {
-        if (!tauri) return;
+      saveProjectFile: async (rel: string, absPath: string | undefined, text: string, base?: string): Promise<boolean> => {
+        if (!tauri) return true;
         const target = absPath || (await api.previewFile(projectPath, rel));
         if (!absPath) await api.previewVisible(false).catch(() => {});
-        await api.writeText(target, text);
+        return api.writeText(target, text, base);
       },
       showNativeFile: async (rel: string): Promise<void> => {
         if (!tauri) return;
@@ -198,17 +199,29 @@ export function FilesView() {
         }
       },
       sendToSession: async (rel: string) => {
-        const mention = `@${rel}`;
-        try {
-          await navigator.clipboard?.writeText(mention);
-        } catch {
-          // Clipboard may be unavailable outside a user gesture.
+        const res = await sendFileMentionToSession({
+          rel,
+          projectPath,
+          activeSlug,
+          sessions,
+          slept: layout?.slept ?? [],
+          pasteIntoSession: async (slug, text) => {
+            const target = sessions.find((s) => s.slug === slug);
+            if (target) await putInPrompt(target, `${text} `, layout ?? {}, (to, mention) => api.pasteIntoSession(to, mention), " ");
+          },
+          copyToClipboard: async (text) => {
+            await navigator.clipboard?.writeText(text);
+          },
+        });
+        if (res.kind === "sent") {
+          toast(tr("Dodano @{path} do sesji · {project}").replace("{path}", rel).replace("{project}", projectName));
+        } else if (res.kind === "asleep") {
+          toast(tr("Sesja projektu {project} śpi. Obudź ją w Sesjach, żeby wysłać plik.").replace("{project}", projectName));
+        } else if (res.kind === "noSession") {
+          toast(tr("Brak działającej sesji dla {project}. Otwórz sesję w Sesjach.").replace("{project}", projectName));
+        } else {
+          toast(tr("Nie udało się wysłać @{path} do sesji: {e}").replace("{path}", rel).replace("{e}", res.error));
         }
-        const target = sessions.find((s) => s.slug === activeSlug && s.path === projectPath) ?? sessions.find((s) => s.path === projectPath);
-        if (target && tauri) {
-          await api.typeIntoSession(target.slug, mention).catch(() => {});
-        }
-        toast(tr("Dodano @{path} do sesji · {project}").replace("{path}", rel).replace("{project}", projectName));
       },
       sendSelectorToChat: async (selector: string) => {
         try {
@@ -220,7 +233,7 @@ export function FilesView() {
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
     }),
-    [activeSlug, layout?.browser, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
+    [activeSlug, layout, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
   );
 
   return (
@@ -233,6 +246,7 @@ export function FilesView() {
         files: filesQuery.data ?? [],
         filesLoading: filesQuery.isLoading,
         recentFiles,
+        listeningPorts: runtimeStatus?.ports ?? [],
         nativePasswordNotice,
         isTauri: tauri,
         actions,

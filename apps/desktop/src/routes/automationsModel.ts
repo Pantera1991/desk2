@@ -1,4 +1,4 @@
-import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, BotWake, ChatAgent } from "@desk2/protocol";
+import { splitRun, type AgentInfo, type Bot, type BotReply, type BotRun, type BotSpec, type BotTrigger, type BotWake, type ChatAgent } from "@desk2/protocol";
 import { isNoActionRun } from "@/lib/botMemory";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
@@ -119,6 +119,17 @@ export function chatRuns(runs: readonly BotRun[], quiet: boolean, since: number 
   return once.filter((r, i) => since === undefined || r.startedMs >= since || i === once.length - 1).slice(-CHAT_RUNS);
 }
 
+/** What a run said, without the lines Desk writes first ("claude / / : …"), and those lines for the log. */
+function runText(run: BotRun, tr: Tr): { result: string; head: string } {
+  if (run.status === "skipped") return { result: tr(SKIPS[run.summary] ?? run.summary), head: "" };
+  const { head, denied, answer } = splitRun(run.summary, run.status);
+  return {
+    result: [denied && `${tr("Brak uprawnień")}: ${denied}`, answer].filter(Boolean).join("\n") || run.summary,
+    // The chosen model, without the parts nobody chose.
+    head: head.replace(/(?: +\/)+(?= |$)/gm, " ·").replace(/ · *:/g, ":"),
+  };
+}
+
 export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity) {
   const history = runs
     .filter((r) => r.status !== "running")
@@ -128,7 +139,7 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
       trigger: r.trigger,
       time: fmtRunTime(r.startedMs, now, tr),
       duration: r.endedMs ? fmtDuration(r.endedMs - r.startedMs) : "—",
-      result: r.status === "skipped" ? tr(SKIPS[r.summary] ?? r.summary) : r.summary,
+      ...runText(r, tr),
       failed: r.status === "failed",
       skipped: r.status === "skipped",
     }));
@@ -136,6 +147,11 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
   const remoteReport = !!bot.remoteReport && bot.agent === "claude" && bot.permissions.mode === "read";
   const supported = (!bot.host || bot.host === "local" || remoteReport) && (Object.hasOwn(AGENTS, bot.agent) || /^api:[a-zA-Z0-9_-]+$/.test(bot.agent));
   const [access, accessClass] = ACCESS[bot.permissions.mode];
+  const webhook = bot.triggers.some((t) => t.kind === "webhook");
+  const webhookUrl = (webhook && bot.webhookUrl) || "";
+  // At night Desk collects what wakes this one and starts it in the morning.
+  const until = !bot.paused && bot.wakes?.hold === "night" && bot.wakes.untilMs
+    ? new Date(bot.wakes.untilMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }) : "";
   return {
     id: bot.id,
     spec: specOf(bot),
@@ -151,6 +167,11 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
     access: tr(access),
     accessClass,
     channels: bot.replies.map((r) => tr(REPLIES[r])),
+    webhook,
+    webhookUrl,
+    webhookOffline: webhook && !webhookUrl,
+    nightStatus: until && bot.wakes?.waiting ? tr("Czeka do rana, do {time}").replace("{time}", until) : "",
+    nightNote: until ? tr("Jest nocna cisza: wywołania czekają, a praca ruszy o {time}. „Uruchom” zaczyna od razu.").replace("{time}", until) : "",
     history,
   };
 }
@@ -158,8 +179,6 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
 export function botView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity) {
   const view = jobView(bot, runs, now, tr);
   const last = view.history[0];
-  const webhook = bot.triggers.some((t) => t.kind === "webhook");
-  const webhookUrl = bot.webhookUrl ?? "";
   return {
     ...view,
     avatar: /^[a-z][a-z-]+$/.test(bot.avatar) ? bot.avatar : "bot-fix",
@@ -167,9 +186,6 @@ export function botView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
     last: last ? last.result : tr("Jeszcze nie uruchamiany"),
     request: view.schedule,
     result: last?.result ?? "—",
-    webhook,
-    webhookUrl,
-    webhookOffline: webhook && !webhookUrl,
   };
 }
 
@@ -315,6 +331,8 @@ export interface BotModelOption {
   program?: string;
   /** Maps effort level -> exact CLI variant model ID when effort is encoded in the model ID (e.g. Antigravity). */
   variantIds?: Record<string, string>;
+  /** The full name behind a short id, "claude-haiku-5-5" of "haiku". */
+  full?: string;
 }
 
 const DEFAULT_AGENT_EFFORTS: Record<string, string[]> = {
@@ -457,7 +475,8 @@ export function findBotModelOption(
   if (!clean) return undefined;
   return models.find(
     (m) => m.id === clean || Boolean(m.variantIds && Object.values(m.variantIds).includes(clean)),
-  );
+  ) // The full name of a model listed under a short one. "default" stands for whatever is recommended now, so it goes last.
+    ?? models.find((m) => m.full === clean && m.id !== "default") ?? models.find((m) => m.full === clean);
 }
 
 export function inferEffortFromModelId(modelId: string | undefined): string {

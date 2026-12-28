@@ -115,7 +115,7 @@ struct OpensOn {
 /// Which start of this computer it is.
 fn boot() -> String {
     #[cfg(target_os = "macos")]
-    let id = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let id = crate::background::command("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     #[cfg(target_os = "linux")]
     let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -377,7 +377,7 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, permit)?;
+    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, None, permit)?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
@@ -602,7 +602,7 @@ mod tests {
         fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
         let git = |dir: &Path, args: &[&str]| {
             let id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-            assert!(std::process::Command::new("git").arg("-C").arg(dir).args(id).args(args).output().unwrap().status.success());
+            assert!(crate::background::command("git").arg("-C").arg(dir).args(id).args(args).output().unwrap().status.success());
         };
         for d in [&lead, &other] {
             fs::create_dir(d).unwrap();

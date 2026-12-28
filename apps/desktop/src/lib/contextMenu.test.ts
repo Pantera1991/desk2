@@ -203,6 +203,9 @@ describe("context menu actions", () => {
     // Preserves `born` so older chat mentions do not re-target to a newer sleeping session.
     const timed = applySleep(layout(), sessionTarget(), [{ ...session("crm-claude-0"), born: 123_456 }]);
     expect(timed.layout.slept![0].born).toBe(123_456);
+    // Empty string account from shell sessions is stored as null so waking succeeds (M-7).
+    const shell = applySleep(layout(), sessionTarget({ slug: "crm-shell-0" }), [{ ...session("crm-shell-0"), agent: "shell", account: "" }]);
+    expect(shell.layout.slept![0].account).toBeNull();
   });
 
   it("a run that sleeps keeps its command", () => {

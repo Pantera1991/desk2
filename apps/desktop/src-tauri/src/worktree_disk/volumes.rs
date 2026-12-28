@@ -180,7 +180,6 @@ mod os {
     use super::*;
     use std::ffi::CStr;
     use std::os::unix::ffi::OsStrExt;
-    use std::process::Command;
 
     pub fn mounted() -> Vec<Mount> {
         // SAFETY: with no buffer it only counts.
@@ -239,9 +238,9 @@ mod os {
         let plist = tempfile::NamedTempFile::new().ok();
         let read = || -> Option<serde_json::Value> {
             let plist = plist?;
-            let text = run(Command::new("/usr/sbin/diskutil").args(["info", "-plist"]).arg(path), 10).ok()?;
+            let text = run(crate::background::command("/usr/sbin/diskutil").args(["info", "-plist"]).arg(path), 10).ok()?;
             std::fs::write(plist.path(), text).ok()?;
-            let json = run(Command::new("/usr/bin/plutil").args(["-convert", "json", "-o", "-"]).arg(plist.path()), 10).ok()?;
+            let json = run(crate::background::command("/usr/bin/plutil").args(["-convert", "json", "-o", "-"]).arg(plist.path()), 10).ok()?;
             serde_json::from_str(&json).ok()
         };
         read().unwrap_or_default()
@@ -264,14 +263,13 @@ mod os {
     }
 
     pub fn eject(mount: &Mount) -> Result<(), String> {
-        run(Command::new("/usr/sbin/diskutil").arg("eject").arg(&mount.path), 60).map(drop)
+        run(crate::background::command("/usr/sbin/diskutil").arg("eject").arg(&mount.path), 60).map(drop)
     }
 }
 
 #[cfg(target_os = "linux")]
 mod os {
     use super::*;
-    use std::process::Command;
 
     /// `/dev/disk/by-uuid`, turned round: the device of each id.
     fn ids() -> Vec<(PathBuf, String)> {
@@ -339,7 +337,7 @@ mod os {
 
     pub fn eject(mount: &Mount) -> Result<(), String> {
         let dev = device(mount).ok_or("the device of the disk is not known")?;
-        run(Command::new("udisksctl").args(["unmount", "--no-user-interaction", "-b"]).arg(dev), 60).map(drop)
+        run(crate::background::command("udisksctl").args(["unmount", "--no-user-interaction", "-b"]).arg(dev), 60).map(drop)
     }
 
     #[cfg(test)]

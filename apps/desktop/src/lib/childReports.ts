@@ -28,6 +28,9 @@ export const FULL_MS = 5 * 60_000;
 /** A disk or a network that does not answer must not keep a message back. */
 const FACT_MS = 10_000;
 const PROGRESS_KEY = "desk.childProgress";
+const OWED_KEY = "desk.childOwed";
+/** So many sessions with an end still to tell are kept for the next start. */
+const MAX_OWED = 200;
 const QUOTE = 300;
 
 const HEADER = "[Desk: automatyczna wiadomość o podsesjach, nie od właściciela]";
@@ -133,6 +136,9 @@ export interface ChildFacts {
   commits?: () => Promise<Record<string, number>>;
   /** Why the account of the lead can take no work now. */
   full?: (lead: Thread) => Promise<string | null>;
+  /** Loads the kept chat of a session that nobody has opened since the start. `lead`: only one in Manager mode.
+   *  Only the main window has it: another one with a copy of the conversations would wake a lead twice. */
+  open?: (slug: string, lead: boolean) => void;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
 }
 
@@ -162,6 +168,12 @@ export class ChildReports {
   private stagnation = new Map<string, Stagnation>();
   /** Leads whose account has no room. */
   private full = new Set<string>();
+  /** Sessions whose work has begun and whose end nobody was told, and whether that was their chat. Also from before the start. */
+  private owed: Map<string, boolean>;
+  /** Conversations cut by the last quit go on by now: only then may the kept ones be loaded beside them. */
+  private restored = false;
+  /** Kept chats that were already looked for. */
+  private looked = new Set<string>();
   private started: number;
 
   constructor(
@@ -177,14 +189,31 @@ export class ChildReports {
     private facts: ChildFacts = {},
   ) {
     this.started = clock();
-    this.moved = new Map(this.kept());
+    this.moved = new Map(this.kept(PROGRESS_KEY, (v) => typeof v === "number"));
+    this.owed = new Map(this.kept(OWED_KEY, (v) => typeof v === "boolean"));
   }
 
-  private kept(): [string, number][] {
+  private kept<T>(key: string, is: (v: unknown) => boolean): [string, T][] {
     try {
-      const kept: unknown = JSON.parse(this.facts.storage?.getItem(PROGRESS_KEY) ?? "[]");
-      return Array.isArray(kept) ? kept.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number") : [];
+      const kept: unknown = JSON.parse(this.facts.storage?.getItem(key) ?? "[]");
+      return Array.isArray(kept) ? kept.filter((e): e is [string, T] => Array.isArray(e) && typeof e[0] === "string" && is(e[1])) : [];
     } catch { return []; }
+  }
+
+  private owe(slug: string) {
+    const chat = !!this.chat(slug);
+    if (this.owed.get(slug) === chat) return;
+    this.owed.delete(slug);
+    this.owed.set(slug, chat);
+    this.keepOwed();
+  }
+  private paid(slug: string) {
+    if (this.owed.delete(slug)) this.keepOwed();
+  }
+  private keepOwed() {
+    // Another window sees only its own conversations.
+    if (!this.facts.open) return;
+    try { this.facts.storage?.setItem(OWED_KEY, JSON.stringify([...this.owed].slice(-MAX_OWED))); } catch { /* only for the next start */ }
   }
 
   connect(): () => void {
@@ -212,6 +241,29 @@ export class ChildReports {
   /** Whom `held` held may have stayed as it was. */
   again() {
     this.scan();
+  }
+
+  /** What the last quit cut goes on: from now on a lead is woken also when nobody has opened its chat. */
+  goOn() {
+    this.restored = true;
+    this.scan();
+  }
+
+  /** Chats load when they are shown. A lead has to hear of its sessions before that, and an end from before the quit has to be found. */
+  private load() {
+    const { open } = this.facts;
+    if (!this.restored || !open) return;
+    const once = (slug: string, lead: boolean) => {
+      const key = `${lead} ${slug}`;
+      if (this.looked.has(key) || this.store.get(tileChatId(slug))) return;
+      this.looked.add(key);
+      open(slug, lead);
+    };
+    for (const { slug, parent } of this.sessions) {
+      if (!parent) continue;
+      once(parent, true);
+      if (this.owed.get(slug)) once(slug, false);
+    }
   }
 
   private now(slug: string): Now {
@@ -274,6 +326,7 @@ export class ChildReports {
     // A message that still waits and tells it to stop is no longer true.
     const about = this.sent.get(lead)?.last ? this.takeBack(lead) : [];
     if (!about.length) return;
+    about.forEach((child) => this.owe(child));
     this.news.set(lead, new Set([...about, ...this.news.get(lead) ?? []]));
     this.soon(lead, true);
   }
@@ -294,17 +347,33 @@ export class ChildReports {
     return thread?.meta.managerMode ? thread : undefined;
   }
 
+  /** An end that was told before the last quit, or one of an old conversation that somebody opens, is no news. */
+  private isNews(slug: string, before: string | undefined, now: Now): boolean {
+    if (this.owed.has(slug)) return true;
+    if (before !== undefined && (before !== "none" || now.kind === "asks")) return true;
+    const state = this.states.get(slug);
+    // A terminal was quicker than the list of sessions.
+    return !this.chat(slug) && (state?.event === "Stop" || state?.event === "StopFailure") && state.ts * 1000 >= this.started;
+  }
+
   private scan = () => {
+    this.load();
     for (const child of this.sessions) {
       if (!child.parent) continue;
       const now = this.now(child.slug);
+      if (now.kind === "work") this.owe(child.slug);
       const before = this.seen.get(child.slug);
       if (before === now.key) continue;
+      const event = now.kind !== "none" && now.kind !== "work";
+      // Whether it has a lead is known only with the chat of that lead: until then this is not seen, so it is told later.
+      if (event && !this.store.get(tileChatId(child.parent))) continue;
       this.seen.set(child.slug, now.key);
-      if (!this.lead(child.parent) || now.kind === "none" || now.kind === "work") continue;
-      const state = this.states.get(child.slug);
-      // Seen for the first time: news only when a terminal was quicker than the list of sessions.
-      if (before === undefined && !((state?.event === "Stop" || state?.event === "StopFailure") && state.ts * 1000 >= this.started)) continue;
+      if (!event) continue;
+      if (!this.lead(child.parent)) {
+        this.paid(child.slug);
+        continue;
+      }
+      if (!this.isNews(child.slug, before, now)) continue;
       const news = this.news.get(child.parent) ?? new Set();
       this.news.set(child.parent, news.add(child.slug));
       this.soon(child.parent, true);
@@ -495,6 +564,8 @@ export class ChildReports {
     const advice = stopMode === "changePlan" ? [CHANGE_PLAN] : [];
     const text = [HEADER, ...(late ? [FULL] : []), ...bodyLines, ...advice, RULES, count(total + 1), ...(last ? [last] : [])].join("\n");
     const item = this.queue.add(tileChatId(slug), text, [], "after");
+    // It waits in the queue, which is kept: a restart must not tell it again.
+    slugs.forEach((child) => this.paid(child));
     this.sent.set(slug, { item, slugs, last: last === LAST.quiet, prevStagnation });
   }
 

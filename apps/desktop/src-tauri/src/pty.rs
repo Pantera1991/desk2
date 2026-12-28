@@ -186,7 +186,7 @@ mod tests {
     /// Closing used to sleep in steps of 50 ms with the lock of every terminal held, on the main thread.
     #[test]
     fn closing_terminals_makes_nobody_wait() {
-        if std::process::Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }

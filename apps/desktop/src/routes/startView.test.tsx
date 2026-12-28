@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Bot, BotRun, EveningView, HistorySession, NoticeView, ProofView } from "@desk2/protocol";
 import { translate, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
+import * as frontProof from "@/components/front/FrontProofParts";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
 import { partsOf } from "@/lib/notices";
 
@@ -352,6 +353,34 @@ describe("the rest of Start", () => {
     await click("Nowy projekt");
     expect(onNewProject).toHaveBeenCalled();
   });
+  it("keeps First steps visible while onboarding is unfinished even when projects or sessions exist (M-5)", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const withProjectAndSession = data({
+      sessions: [{ slug: "s1", path: "/p", agent: "shell", instance: 0 }],
+    });
+    await show({
+      snapshot: withProjectAndSession,
+      steps: [
+        { id: "owner", done: true },
+        { id: "agents", done: false },
+        { id: "theme", done: false },
+      ],
+    });
+    expect(host.querySelector('[aria-label="Pierwsze kroki"]')).not.toBeNull();
+    expect(host.textContent).toContain("Pierwsze kroki: 1 z 3");
+
+    // Once onboarding is complete, Start shows discovered projects instead of an empty main column.
+    await show({
+      snapshot: withProjectAndSession,
+      steps: [
+        { id: "owner", done: true },
+        { id: "agents", done: true },
+        { id: "theme", done: true },
+      ],
+    });
+    expect(host.querySelector('[aria-label="Pierwsze kroki"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Projekty"]')?.textContent).toContain("sklep");
+  });
   it("says in place what could not be read, and tries again", async () => {
     set(noticeFixture("#/?notices=none"));
     const refresh = vi.fn();
@@ -415,5 +444,18 @@ describe("the rest of Start", () => {
     const finishedSection = host.querySelector('[aria-label="Skończone"]')!;
     expect(finishedSection.textContent).toContain("uwaga: zmieniono sprawdzenie");
     expect(finishedSection.querySelector(".is-wait")).not.toBeNull();
+  });
+  it("M-27: a finished item is not green when the look has a problem", async () => {
+    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
+    vi.spyOn(api, "proofView").mockResolvedValue({ cwd: "/p", overall: "passed", scriptChanges: {}, run: { checks: [{ status: "passed" }] } } as unknown as ProofView);
+    const look = vi.spyOn(frontProof, "useFrontProof").mockReturnValue({ section: "failed", title: "", subtitle: "", shortLine: "Wygląd: 1 problem", pair: null, canOpenWall: true });
+    set(noticeFixture("#/?notices=all"));
+    await show();
+    await act(async () => { await Promise.resolve(); });
+    const finished = host.querySelector('[aria-label="Skończone"]')!;
+    expect(finished.textContent).toContain("Wygląd: 1 problem");
+    expect(finished.querySelector(".is-done")).toBeNull();
+    expect(finished.querySelector(".is-bad")).not.toBeNull();
+    look.mockRestore();
   });
 });

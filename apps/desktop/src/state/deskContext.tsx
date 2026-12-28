@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useNewProject } from "./newProject";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -70,7 +71,12 @@ interface DeskContextValue {
   supportDir: string;
   /** Where new projects go. */
   projectsDir: string;
+  /** True when sessions run in tmux and survive closing Desk. */
+  persistent: boolean;
+  /** True on macOS/Linux when tmux is not installed (native fallback). */
+  tmuxMissing: boolean;
   tmuxSocket: string;
+  wayland: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -166,8 +172,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [accountAsk, setAccountAsk] = useState<AccountAsk | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
+  const { newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName } = useNewProject();
   const [sessionPreviewRequested, setSessionPreviewRequested] = useState(false);
   const [workflowFocus, setWorkflowFocus] = useState<WorkflowRoleFocus>(null);
   const [autostartNotice, setAutostartNotice] = useState<AutostartNotice>(null);
@@ -446,7 +451,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     };
   }, [setLocked]);
 
-  // Global Desk shortcuts (palette, lock from layout.keys + fixed ⌘1-9 switch)
+  // Global Desk shortcuts (palette from layout.keys + fixed ⌘1-9 switch)
   const keys = bootstrap?.layout.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -454,9 +459,6 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (matchesKeyEvent(e, "palette", keys)) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
-      } else if (matchesKeyEvent(e, "lock", keys)) {
-        e.preventDefault();
-        void api.lockDesk().then(() => setLocked(true)).catch(() => {});
       } else if (!paletteOpen && !runOpen && !newProjectOpen) {
         const idx = focusShortcutIndex(e);
         if (idx !== null && sessions.length) {
@@ -735,8 +737,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         await whileClosing(slug, async () => {
           await api.killSession(slug);
           // A session put to sleep gets its chat back when it wakes up.
-          const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
-          if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
+          const now = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
+          if (!now?.slept?.some((s) => s.slug === slug)) forgetTileChat(slug, now?.titles[slug]);
           setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
           if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
           await qc.invalidateQueries({ queryKey: ["sessions"] });
@@ -755,7 +757,10 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const isDev = bootstrap?.isDev ?? false;
   const supportDir = bootstrap?.supportDir ?? "";
   const projectsDir = projectsFolder(bootstrap);
+  const persistent = bootstrap?.persistent ?? false;
+  const tmuxMissing = bootstrap?.tmuxMissing ?? false;
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
+  const wayland = bootstrap?.wayland ?? false;
   const layout = bootstrap?.layout ?? null;
 
   const value = useMemo<DeskContextValue>(
@@ -766,7 +771,10 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       isDev,
       supportDir,
       projectsDir,
+      persistent,
+      tmuxMissing,
       tmuxSocket,
+      wayland,
       layout,
       projects,
       sessions,
@@ -810,7 +818,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, persistent, tmuxMissing, tmuxSocket, wayland, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

@@ -304,7 +304,7 @@ describe("MessageQueue", () => {
 
     // A restart keeps what was answered, and does not send it by itself.
     const again = mk(storage, { id: "c1" });
-    expect(again.q.list("c1")).toMatchObject([{ mode: "after", held: true, text: expect.stringContaining("Where?") }]);
+    expect(again.q.list("c1")).toMatchObject([{ mode: "now", state: "done", answer: "Where?" }, { mode: "now", state: "done", answer: "Everywhere?" }]);
 
     // The work ends first: the last answer is waited for.
     await end();
@@ -314,6 +314,29 @@ describe("MessageQueue", () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatch(/fix my typos[\s\S]*Where\?[\s\S]*like autocorrect[\s\S]*Everywhere\?[\s\S]*everywhere[\s\S]*> Right\.\n> Ja: delete it/);
     expect(q.list(id)).toEqual([]);
+  });
+
+  it("after Stop keeps the side answer as it is and gives it to the agent with the owner's next message", async () => {
+    const { s, q, id, b, emit, end, sideId } = mk();
+    await s.send(id, "first");
+    q.add(id, "what time is it?", []);
+    q.setMode(id, q.list(id)[0].id, "now");
+    await tick();
+    emit(sideId(), { type: "text_delta", text: "Noon." });
+    emit(sideId(), { type: "turn_end", sessionId: "x", interrupted: false });
+    await end(true);
+    expect(q.list(id)).toMatchObject([{ mode: "now", state: "done", text: "what time is it?", answer: "Noon." }]);
+
+    await s.send(id, "go on");
+    expect(q.list(id)).toEqual([]);
+    const sent = vi.mocked(b.send).mock.calls.filter((c) => c[0] === id).map((c) => c[1]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^<desk-note>[\s\S]*what time is it\?[\s\S]*> Noon\.[\s\S]*<\/desk-note>\n\ngo on$/);
+    // The owner sees only their own words.
+    expect(s.get(id)!.chat.turns.flatMap((t) => (t.role === "user" ? [t.text] : []))).toEqual(["first", "go on"]);
+    await end();
+    await s.send(id, "and again");
+    expect(vi.mocked(b.send).mock.calls.at(-1)![1]).toBe("and again");
   });
 
   it("does not hand over a side answer that the owner closed", async () => {

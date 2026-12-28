@@ -9,7 +9,7 @@ describe("platform shortcuts", () => {
 
   it("uses Ctrl+Shift on Windows and Linux", () => {
     expect(fmtKey("⌘P", false)).toBe("Ctrl+Shift+P");
-    expect(fmtKey("⌘⇧Q", false)).toBe("Ctrl+Shift+Q");
+    expect(fmtKey("⌘⇧Q", false)).toBe("Ctrl+Shift+Backspace");
     expect(fmtHint("↵ otwiera · ⌘↵ autostart", false)).toBe("↵ otwiera · Ctrl+Shift+↵ autostart");
     expect(hasDeskModifier({ metaKey: false, ctrlKey: true, shiftKey: true }, false)).toBe(true);
     expect(hasDeskModifier({ metaKey: false, ctrlKey: true, shiftKey: false }, false)).toBe(false);

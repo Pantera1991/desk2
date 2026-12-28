@@ -37,7 +37,7 @@ mod mac {
     };
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
-    use std::{ffi::c_void, process::Command, ptr};
+    use std::{ffi::c_void, ptr};
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
         fn AXIsProcessTrusted() -> bool;
@@ -305,7 +305,7 @@ mod mac {
             .tempfile()
             .map_err(|e| e.to_string())?;
         check()?;
-        let status = Command::new("/usr/sbin/screencapture")
+        let status = crate::background::command("/usr/sbin/screencapture")
             .args(["-x", "-o", "-l", &ids[0].to_string()])
             .arg(file.path())
             .status()
@@ -353,7 +353,7 @@ mod mac {
             if protected_app(app) {
                 return Err("Ta aplikacja jest wyłączona ze sterowania.".into());
             }
-            let status = Command::new("/usr/bin/open")
+            let status = crate::background::command("/usr/bin/open")
                 .args(["-b", app])
                 .status()
                 .map_err(|e| e.to_string())?;

@@ -1,3 +1,4 @@
+import { UnsavedFilesCount } from "@/components/UnsavedFiles";
 import { useTr } from "@/dc/useTr";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -5,6 +6,7 @@ import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
+import { isMac } from "@/lib/platform";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
@@ -68,6 +70,7 @@ export function AppShell() {
     <div className="app2">
       <ToastProvider>
         <VoiceEngineNotice />
+        <UnsavedFilesCount />
         <NoticesProvider><ShellInner /></NoticesProvider>
       </ToastProvider>
     </div>
@@ -307,8 +310,8 @@ function ShellInner() {
   );
 
   const createProject = useCallback(
-    async (o: { name: string; agent: string; git: boolean; auto: boolean }) => {
-      if (locked) return;
+    async (o: { name: string; agent: string; git: boolean; auto: boolean }): Promise<string | null> => {
+      if (locked) return null;
       try {
         const created = await api.createProject(desk.projectsDir, o.name, o.git);
         if (o.auto) {
@@ -318,23 +321,29 @@ function ShellInner() {
         await desk.openProjectSession(created, o.agent);
         toast(t("toast.created", { p: o.name, a: agentName(o.agent) }));
         go("sesje");
+        return null;
       } catch (e) {
-        toast(t("toast.failed", { e: String(e) }));
+        const msg = String(e);
+        toast(t("toast.failed", { e: msg }));
+        return msg;
       }
     },
     [desk, go, layout, locked, setNewProjectOpen, t, toast],
   );
 
   const cloneProject = useCallback(
-    async (repo: string, name: string, agent: string) => {
-      if (locked) return;
+    async (repo: string, name: string, agent: string): Promise<string | null> => {
+      if (locked) return null;
       try {
         const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
         go("sesje");
+        return null;
       } catch (e) {
-        toast(t("toast.failed", { e: String(e) }));
+        const msg = String(e);
+        toast(t("toast.failed", { e: msg }));
+        return msg;
       }
     },
     [desk, go, locked, setNewProjectOpen, t, toast],
@@ -344,6 +353,11 @@ function ShellInner() {
     async (path: string, agent: string) => {
       if (locked) return;
       try {
+        if (!desk.projects.some((p) => p.path === path)) {
+          await desk.updateLayout((l) => ({
+            extraFolders: [...new Set([...(l.extraFolders ?? []), path])],
+          }));
+        }
         setNewProjectOpen(false);
         await desk.openProjectSession(path, agent);
         go("sesje");
@@ -423,7 +437,7 @@ function ShellInner() {
   const closing = !!useClosing();
   const reopenTerminal = useCallback(() => restoreClosed(), []);
 
-  // --- shortcuts that need the shell (read from layout.keys; palette/lock/1-9 live in DeskProvider) ---
+  // --- shortcuts that need the shell (read from layout.keys; palette/1-9 live in DeskProvider) ---
   const keys = layout?.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -433,6 +447,7 @@ function ShellInner() {
         const longest = notices.parts.waiting.reduce<Notice | null>((a, b) => (a && a.at <= b.at ? a : b), null);
         if (longest) { closeHistory(); setPaletteOpen(false); notices.open(longest.chat); } else toast(t("attn.none"));
       }
+      else if (matchesKeyEvent(e, "lock", keys)) { e.preventDefault(); lock(); }
       else if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
       else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
       else if (matchesKeyEvent(e, "newProject", keys)) { e.preventDefault(); openNew(); }
@@ -463,7 +478,7 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, callOpen, closing, historyOpen, notices, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, callOpen, closing, historyOpen, notices, t, toast, lock, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
@@ -594,7 +609,7 @@ function ShellInner() {
       ["bots", displayCombo("bots", keys), () => go("boty")],
       ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
-      ["voice", "⌥⌘Space", () => go("glos")],
+      ["voice", isMac() ? "⌥⌘Space" : "", () => go("glos")],
       ["sync", "", () => go("skille")],
       ["pair", "", () => go("zdalnie")],
       ["kawa", displayCombo("coffee", keys), cycleKawa],
@@ -723,13 +738,15 @@ function ShellInner() {
           agents={onboardingAgentOptions(desk.agents, onboarding.data?.state.agent)}
           projectsDir={desk.projectsDir}
           onClose={closeAll}
-          onCreate={(o) => void createProject(o)}
-          onClone={(repo, name, agent) => void cloneProject(repo, name, agent)}
+          onCreate={createProject}
+          onClone={cloneProject}
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
       {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
-      {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
+      {dlg?.kind === "quit" && !locked && (
+        <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
+      )}
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay

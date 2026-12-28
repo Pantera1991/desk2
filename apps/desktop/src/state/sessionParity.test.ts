@@ -18,6 +18,16 @@ describe("startup and the old layout", () => {
       slept: [{ slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 }],
       hiddenProjects: ["/p/other"],
     })).toEqual([]);
+    // A slept terminal or worktree in the same project must NOT drop an open Claude chat tile saved in lanes (M-25).
+    expect(startupKeys({
+      lanes: [["/p/project"]],
+      autostart: [],
+      slept: [
+        { slug: "proj-shell-0", path: "/p/project", agent: "shell", instance: 0 },
+        { slug: "proj-wt-claude-0", path: "/p/project/.worktrees/feat", agent: "claude", instance: 0 },
+      ],
+      hiddenProjects: [],
+    })).toEqual(["/p/project"]);
   });
 
   it("preserves explicit accounts and remembers that a tile was detached, not killed", () => {

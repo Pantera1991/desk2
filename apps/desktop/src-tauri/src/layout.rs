@@ -501,6 +501,53 @@ pub struct ThermalColors {
     pub hot: u32,
 }
 
+/// Strips the Windows verbatim disk prefix (`\\?\C:\...`) from a stored path or
+/// session key (`agent#n:\\?\C:\...`, `project:\\?\C:\...`, `account:["\\?\C:\...",...]`).
+fn strip_verbatim_stored_key(key: &str) -> String {
+    let strip = crate::discovery::strip_verbatim_path_str;
+    if let Some(rest) = key.strip_prefix("project:") {
+        return format!("project:{}", strip(rest));
+    }
+    if let Some(json) = key.strip_prefix("account:")
+        && let Ok(mut row) = serde_json::from_str::<Vec<serde_json::Value>>(json)
+        && let Some(first) = row.first_mut().and_then(|v| v.as_str()).map(str::to_string)
+    {
+        let clean = strip(&first);
+        if clean.len() != first.len() {
+            row[0] = serde_json::Value::String(clean.to_string());
+            if let Ok(encoded) = serde_json::to_string(&row) {
+                return format!("account:{encoded}");
+            }
+        }
+    }
+    if let Some((prefix, path)) = key.split_once(':')
+        && prefix.contains('#')
+    {
+        let clean = strip(path);
+        if clean.len() != path.len() {
+            return format!("{prefix}:{clean}");
+        }
+    }
+    strip(key).to_string()
+}
+
+fn normalize_path_map<V>(map: std::collections::BTreeMap<String, V>, key_fn: impl Fn(&str) -> String) -> std::collections::BTreeMap<String, V> {
+    let mut clean = std::collections::BTreeMap::new();
+    let mut migrated = Vec::new();
+    for (k, v) in map {
+        let nk = key_fn(&k);
+        if nk == k {
+            clean.insert(nk, v);
+        } else {
+            migrated.push((nk, v));
+        }
+    }
+    for (nk, v) in migrated {
+        clean.entry(nk).or_insert(v);
+    }
+    clean
+}
+
 impl Layout {
     /// Permission setting for a specific agent: per-agent override if valid, else `perm_default`.
     pub fn perm_for(&self, agent: &str) -> &str {
@@ -512,12 +559,18 @@ impl Layout {
 
     /// A session with this number sleeps. Its slug keeps its chat and hides it, so no other session may get the number.
     pub fn sleeps(&self, path: &str, agent: &str, instance: u32) -> bool {
-        self.slept.iter().any(|s| s.path == path && s.agent == agent && s.instance == instance)
+        let norm = crate::discovery::strip_verbatim_path_str(path);
+        self.slept.iter().any(|s| {
+            crate::discovery::strip_verbatim_path_str(&s.path) == norm
+                && s.agent == agent
+                && s.instance == instance
+        })
     }
 
     /// At least one lane, and no project in two places.
     pub fn normalized(mut self) -> Self {
         use crate::thermal::{MAX_EMERGENCY, MAX_LIMIT, MIN_EMERGENCY, MIN_LIMIT, Mode, StepDown, normalize_steps};
+        let strip_path = |s: &str| crate::discovery::strip_verbatim_path_str(s).to_string();
         self.thermal_mode = Mode::parse(&self.thermal_mode).name().into();
         self.thermal_limit = self.thermal_limit.clamp(MIN_LIMIT, MAX_LIMIT);
         self.fan_steps = normalize_steps(std::mem::take(&mut self.fan_steps));
@@ -530,12 +583,52 @@ impl Layout {
         }
         let mut seen = std::collections::HashSet::new();
         for lane in &mut self.lanes {
+            for entry in lane.iter_mut() {
+                *entry = strip_verbatim_stored_key(entry);
+            }
             lane.retain(|p| seen.insert(p.clone()));
         }
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.project_order {
+            *entry = strip_path(entry);
+        }
+        self.project_order.retain(|p| seen.insert(p.clone()));
+        let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.autostart {
+            *entry = strip_verbatim_stored_key(entry);
+        }
         self.autostart.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.extra_folders {
+            *entry = strip_path(entry);
+        }
         self.extra_folders.retain(|p| seen.insert(p.clone()));
+        self.projects_dir = self.projects_dir.map(|d| strip_path(&d));
+        for entry in &mut self.minimized {
+            *entry = strip_verbatim_stored_key(entry);
+        }
+        self.project_lanes = normalize_path_map(std::mem::take(&mut self.project_lanes), strip_path);
+        self.tile_layouts = normalize_path_map(std::mem::take(&mut self.tile_layouts), strip_path);
+        self.tile_accounts = normalize_path_map(std::mem::take(&mut self.tile_accounts), strip_verbatim_stored_key);
+        self.project_accounts = normalize_path_map(std::mem::take(&mut self.project_accounts), strip_path);
+        self.colors = normalize_path_map(std::mem::take(&mut self.colors), strip_path);
+        self.project_colors = normalize_path_map(std::mem::take(&mut self.project_colors), strip_path);
+        self.project_icons = normalize_path_map(std::mem::take(&mut self.project_icons), strip_path);
+        self.runs = normalize_path_map(std::mem::take(&mut self.runs), strip_verbatim_stored_key);
+        self.cards = normalize_path_map(
+            std::mem::take(&mut self.cards)
+                .into_iter()
+                .map(|(k, v)| (k, strip_path(&v)))
+                .collect(),
+            strip_verbatim_stored_key,
+        );
+        self.heights = normalize_path_map(std::mem::take(&mut self.heights), strip_path);
+        self.sizes = normalize_path_map(std::mem::take(&mut self.sizes), strip_verbatim_stored_key);
+        self.modes = normalize_path_map(std::mem::take(&mut self.modes), strip_path);
+        self.tabs = normalize_path_map(std::mem::take(&mut self.tabs), strip_path);
+        self.titles = normalize_path_map(std::mem::take(&mut self.titles), strip_verbatim_stored_key);
+        self.saved = normalize_path_map(std::mem::take(&mut self.saved), strip_path);
+        self.project_group_of = normalize_path_map(std::mem::take(&mut self.project_group_of), strip_path);
         self.chat_contrast = self.chat_contrast.clamp(50, 100);
         self.columns = self.columns.clamp(1, 8);
         self.nest_limit = self.nest_limit.clamp(1, 8);
@@ -566,14 +659,29 @@ impl Layout {
             self.leader_agent = DEFAULT_LEADER_AGENT.into();
         }
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.pinned {
+            *entry = strip_path(entry);
+        }
         self.pinned.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.unread {
+            *entry = strip_path(entry);
+        }
         self.unread.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.muted {
+            *entry = strip_path(entry);
+        }
         self.muted.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
+        for entry in &mut self.hidden_projects {
+            *entry = strip_path(entry);
+        }
         self.hidden_projects.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
+        for s in &mut self.slept {
+            s.path = strip_path(&s.path);
+        }
         self.slept.retain(|s| seen.insert(s.slug.clone()));
         self.project_groups.retain(|g| !g.id.is_empty() && !g.name.trim().is_empty());
         let known: std::collections::HashSet<_> = self.project_groups.iter().map(|g| g.id.clone()).collect();
@@ -1219,5 +1327,42 @@ mod tests {
         .normalized();
         assert_eq!(unknown.call_voice, "auto");
         assert_eq!(unknown.call_voice_consent, "");
+    }
+
+    #[test]
+    fn normalizes_and_deduplicates_windows_verbatim_project_paths() {
+        let mut l = Layout::default();
+        l.lanes = vec![vec![
+            r"\\?\C:\Users\tester\proba-git".into(),
+            r"C:\Users\tester\proba-git".into(),
+            r"shell#0:\\?\C:\Users\tester\proba-git".into(),
+            r#"account:["\\\\?\\C:\\Users\\tester\\proba-git","claude",0,"work"]"#.into(),
+        ]];
+        l.autostart = vec![r"\\?\C:\Users\tester\proba-git".into(), r"C:\Users\tester\proba-git".into()];
+        l.extra_folders = vec![r"\\?\C:\Users\tester\proba-git".into()];
+        l.projects_dir = Some(r"\\?\C:\Users\tester".into());
+        l.titles.insert(r"project:\\?\C:\Users\tester\proba-git".into(), "Moja nazwa".into());
+        l.slept.push(SleptSession {
+            slug: "s1".into(),
+            path: r"\\?\C:\Users\tester\proba-git".into(),
+            agent: "shell".into(),
+            instance: 0,
+            ..Default::default()
+        });
+        let n = l.normalized();
+        assert_eq!(
+            n.lanes[0],
+            vec![
+                r"C:\Users\tester\proba-git",
+                r"shell#0:C:\Users\tester\proba-git",
+                r#"account:["C:\\Users\\tester\\proba-git","claude",0,"work"]"#,
+            ]
+        );
+        assert_eq!(n.autostart, vec![r"C:\Users\tester\proba-git"]);
+        assert_eq!(n.extra_folders, vec![r"C:\Users\tester\proba-git"]);
+        assert_eq!(n.projects_dir.as_deref(), Some(r"C:\Users\tester"));
+        assert_eq!(n.titles.get(r"project:C:\Users\tester\proba-git").map(String::as_str), Some("Moja nazwa"));
+        assert_eq!(n.slept[0].path, r"C:\Users\tester\proba-git");
+        assert!(n.sleeps(r"C:\Users\tester\proba-git", "shell", 0));
     }
 }

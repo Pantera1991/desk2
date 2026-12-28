@@ -1,3 +1,5 @@
+import { UnsavedFiles } from "@/components/UnsavedFiles";
+import { useFileDrafts } from "@/lib/fileDrafts";
 import { useEffect, useRef, useState } from "react";
 import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
@@ -5,7 +7,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { updateProgressView, type UpdateProgress } from "@/lib/updateProgress";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
-import { isLinux } from "@/lib/platform";
+import { isLinux, isWindows } from "@/lib/platform";
 import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlockModel";
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
@@ -23,6 +25,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
   const t = useT();
   const { faceUnlock } = usePrefs();
   const linux = isLinux();
+  const windows = isWindows();
   const [busy, setBusy] = useState(false);
   const [pwd, setPwd] = useState(linux);
   const [password, setPassword] = useState("");
@@ -77,7 +80,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
       <div style={{ color: "#A1A1AA", maxWidth: 360, textAlign: "center" }}>{t("lock.sub")}</div>
       {!linux && (
         <button ref={unlockBtn} type="button" className="btn-primary" disabled={busy} onClick={() => unlock()} style={{ background: "#F4F4F5", color: "#09090B", padding: "10px 20px", borderRadius: 9999, fontWeight: 600 }}>
-          {busy ? t("lock.unlocking") : t("lock.unlock")}
+          {busy ? t("lock.unlocking") : t(windows ? "lock.hello" : "lock.unlock")}
         </button>
       )}
       {faceUnlock && !linux && <div className="lock-face"><span className="lock-face-ring" aria-hidden="true" /><span>{t("lock.faceHint")}</span></div>}
@@ -87,7 +90,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
           <button type="submit" className="btn-primary">{t("lock.pwdGo")}</button>
         </form>
       )}
-      {!linux && !pwd && (
+      {!linux && !windows && !pwd && (
         <div className="row" style={{ gap: 12}}>
           <button type="button" onClick={() => setPwd(true)} style={link("#A1A1AA")}>{t("lock.pwd")}</button>
         </div>
@@ -124,6 +127,7 @@ export function UpdateDialog({
   const [confirmSessions, setConfirmSessions] = useState<SessionInfo[] | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const bar = updateProgressView(progress);
+  const unsaved = useFileDrafts().length;
   const runInstall = () => {
     setBusy(true);
     setProgress(null);
@@ -153,7 +157,7 @@ export function UpdateDialog({
           setCheckingSessions(false);
         }
       }
-      if (running.length > 0) {
+      if (running.length > 0 || unsaved > 0) {
         setConfirmSessions(running);
         setConfirming(true);
         return;
@@ -188,6 +192,7 @@ export function UpdateDialog({
           </ul>
         </div>
       )}
+      {confirming && <UnsavedFiles />}
       {busy && (
         <div className="stack" style={{ gap: 6 }}>
           <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
@@ -207,12 +212,24 @@ export function UpdateDialog({
 }
 
 /** "Zamknąć Desk?" dialog (dlg.isQuit), reachable from the Więcej menu while the dropdown is on. */
-export function QuitDialog({ onClose }: { onClose: () => void }) {
+export function QuitDialog({
+  onClose,
+  persistent = false,
+  tmuxMissing = false,
+}: {
+  onClose: () => void;
+  persistent?: boolean;
+  tmuxMissing?: boolean;
+}) {
   const t = useT();
   return (
     <Dialog onClose={onClose} label={t("quit.title")} style={{ width: 420 }}>
       <div className="subheading">{t("quit.title")}</div>
-      <div className="muted">{t("quit.sub")}</div>
+      <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
+      {!persistent && tmuxMissing && (
+        <div className="muted caption">{t("quit.tmuxHint")}</div>
+      )}
+      <UnsavedFiles />
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>

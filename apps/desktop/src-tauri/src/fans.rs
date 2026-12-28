@@ -17,8 +17,6 @@
 use crate::fan_control::{self, Fan};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub const HELPER: &str = "/Library/PrivilegedHelperTools/pl.makarowski.desk.fans";
@@ -423,7 +421,7 @@ fn consent_now() -> Consent {
 
 #[cfg(target_os = "macos")]
 fn helper_version() -> Option<u32> {
-    let out = Command::new(HELPER).arg("version").output().ok()?;
+    let out = crate::background::command(HELPER).arg("version").output().ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
@@ -436,7 +434,7 @@ fn helper_version() -> Option<u32> {
 /// these); `cmd` is split on spaces into the helper's arguments.
 #[cfg(target_os = "macos")]
 fn run_helper(cmd: &str) -> Result<(), String> {
-    let out = Command::new("/usr/bin/sudo")
+    let out = crate::background::command("/usr/bin/sudo")
         .args(["-n", HELPER])
         .args(cmd.split(' '))
         .output()
@@ -458,7 +456,7 @@ fn run_helper(_cmd: &str) -> Result<(), String> {
 fn spawn_watchdog(stop: &Path, marker: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    let mut child = Command::new("/bin/sh")
+    let mut child = crate::background::command("/bin/sh")
         .args(["-c", &watchdog_script(std::process::id(), stop, marker)])
         // Its own process group: Ctrl+C in `tauri dev` must not take it along.
         .process_group(0)
@@ -504,7 +502,7 @@ fn team_in(codesign: &str) -> Result<Option<&str>, String> {
 /// What `codesign` says of this process, not of its file, which someone could have replaced since.
 #[cfg(target_os = "macos")]
 fn own_signature() -> Result<String, String> {
-    let out = std::process::Command::new("/usr/bin/codesign")
+    let out = crate::background::command("/usr/bin/codesign")
         .args(["-dv", &format!("+{}", std::process::id())])
         .output()
         .map_err(|e| e.to_string())?;
@@ -657,7 +655,7 @@ mod tests {
         std::fs::copy("/bin/echo", &file).unwrap();
         let s = install_script("rule", "/a/desk-fans", "ab", Some("ABCDE12345"));
         let check = &s[s.find("/usr/bin/codesign").unwrap()..s.find("/usr/bin/xattr").unwrap()];
-        let out = std::process::Command::new("/bin/sh")
+        let out = crate::background::command("/bin/sh")
             .args(["-c", &format!("d={}; {check}", crate::tmux::shell_quote(&dir.path().display().to_string()))])
             .output()
             .unwrap();
@@ -705,7 +703,7 @@ mod tests {
             uninstall_script(&dir.join("fans-forced")),
             watchdog_script(42, &dir.join("fans.stop"), &dir.join("fans-forced")),
         ] {
-            let ok = Command::new("/bin/sh").args(["-n", "-c", &s]).status().unwrap().success();
+            let ok = crate::background::command("/bin/sh").args(["-n", "-c", &s]).status().unwrap().success();
             assert!(ok, "{s}");
         }
     }

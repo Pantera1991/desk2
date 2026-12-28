@@ -168,7 +168,7 @@ pub fn run_session(args: &[String]) -> Result<i32, String> {
     }
     let script = crate::agents::launch_api_script(agent, &command, Path::new(&args[4]), (!args[5].is_empty()).then(|| Path::new(&args[5])));
     let vars = process_env(support, id, agent)?;
-    let mut child = Command::new("/bin/sh");
+    let mut child = crate::background::command("/bin/sh");
     child.args(["-c", &script]);
     apply_process_env(&mut child, &vars);
     child.status().map(|s| s.code().unwrap_or(1)).map_err(|_| "Nie można uruchomić sesji API.".into())
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn only_the_child_gets_the_selected_key_and_no_fallback_shell() {
         let vars = vec![("OPENAI_API_KEY".into(), "fixture-api-only".into())];
-        let mut child = Command::new("/bin/sh");
+        let mut child = crate::background::command("/bin/sh");
         child.args(["-c", "test -n \"$OPENAI_API_KEY\" && test -z \"$ANTHROPIC_API_KEY\" && test -z \"$XAI_API_KEY\""]);
         apply_process_env(&mut child, &vars);
         assert!(child.status().unwrap().success());

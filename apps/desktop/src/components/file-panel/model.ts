@@ -1,3 +1,4 @@
+import { isAltGrChord } from "@/lib/platform";
 import { describeTool, editedPaths, type Block, type Turn } from "@/lib/chatModel";
 export interface FileEntry { path: string; status: string; size: number; modified: string }
 export interface FileSnapshot {
@@ -12,6 +13,24 @@ export interface FileScope { tile?: string; base?: string | null; edits: FileEdi
 export interface PanelSettings { open: boolean; width: number; selected: string }
 export const PANEL_KEY = "desk.file-panels.v1";
 export const OPEN_FILE_EVENT = "desk-open-project-file";
+
+/**
+ * Shortcut that toggles the session file panel without colliding with fullscreen (`⌘E` = `Ctrl+Shift+E` on Linux/Windows):
+ * `⌘⇧E` on macOS, `Ctrl+Shift+Alt+E` on Windows and Linux (matching `WIN_LINUX_DEFAULTS` in `keys.ts`).
+ */
+export function isFilePanelToggleShortcut(
+  e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "code"> & Partial<Pick<KeyboardEvent, "target" | "getModifierState">>,
+  mac: boolean,
+): boolean {
+  if (e.code !== "KeyE" || !e.shiftKey) return false;
+  return mac
+    ? e.metaKey && !e.ctrlKey && !e.altKey
+    : !e.metaKey && ((e.ctrlKey && e.altKey) || isAltGrChord(e));
+}
+
+export function filePanelToggleHint(mac: boolean): string {
+  return mac ? "⌘⇧E" : "Ctrl+Shift+Alt+E";
+}
 
 export function filePath(root: string, value: string): string | null {
   let path = value.trim().replace(/:\d+(?::\d+)?$/, "").replace(/#L\d+(?:-L\d+)?$/, "");
@@ -89,4 +108,35 @@ export function highlight(text: string): Token[] {
   for (const m of text.matchAll(re)) { if (m.index!>cursor) out.push({ text:text.slice(cursor,m.index),kind:"plain" }); out.push({text:m[0],kind:m[1]?"comment":m[2]?"string":m[3]?"keyword":"number"}); cursor=m.index!+m[0].length; }
   if(cursor<text.length) out.push({text:text.slice(cursor),kind:"plain"});
   return out;
+}
+/** The same tokens, line by line. A comment over many lines is cut at each of them. */
+export function tokenLines(tokens: Token[]): Token[][] {
+  const lines: Token[][] = [[]];
+  for (const token of tokens) token.text.split("\n").forEach((text, i) => {
+    if (i) lines.push([]);
+    if (text) lines[lines.length - 1]!.push({ ...token, text });
+  });
+  return lines;
+}
+export interface DiffLine { text: string; sign: "+" | "-" | ""; inHunk: boolean; n: number | null }
+/** Lines of a unified diff with their numbers in the new file; a deleted line has none. */
+export function diffLineNumbers(diff: string): DiffLine[] {
+  let next = 0;
+  let old = 0;
+  let left = 0;
+  return diff.split("\n").map((text): DiffLine => {
+    const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    const sign = text.startsWith("+") ? "+" : text.startsWith("-") ? "-" : "";
+    if (hunk) {
+      old = Number(hunk[1] ?? 1);
+      next = Number(hunk[2]);
+      left = Number(hunk[3] ?? 1);
+      return { text, sign: "", inHunk: false, n: null };
+    }
+    if ((old <= 0 && left <= 0) || text.startsWith("\\")) return { text, sign, inHunk: false, n: null };
+    if (sign !== "+") old--;
+    if (sign === "-") return { text, sign, inHunk: true, n: null };
+    left--;
+    return { text, sign, inHunk: true, n: next++ };
+  });
 }

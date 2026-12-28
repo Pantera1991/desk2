@@ -26,6 +26,7 @@ import { isTauriRuntime } from "@/lib/api";
 import { dialogOpen } from "@/lib/floaters";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { displayCombo } from "@/lib/keys";
+import { isMac } from "@/lib/platform";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import { DESK_SESSION, sessionBrowserId } from "@/lib/nativeBrowser";
@@ -52,7 +53,9 @@ import { DataOutline } from "./DataOutline";
 import { CodePreview } from "./CodePreview";
 import {
   fileEdits,
+  filePanelToggleHint,
   filePath,
+  isFilePanelToggleShortcut,
   loadSettings,
   OPEN_FILE_EVENT,
   panelSettings,
@@ -405,7 +408,7 @@ function FilePreviewTabPane({
         </div>
       </header>
 
-      <div className="fp-content fp-tab-content" ref={bodyRef}>
+      <div className="fp-content fp-tab-content" ref={bodyRef} data-sel-path={content.data?.kind === "text" && !content.isError ? selected : undefined}>
         {mode === "diff" && !change ? (
           <p className="fp-hint">{t(snapshot.data?.changes ? "filePanel.noDiff" : "filePanel.noBase")}</p>
         ) : mode === "preview" && entry?.modified === "deleted" ? (
@@ -504,7 +507,7 @@ function FilePanel({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!blocked && root && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyE") {
+      if (!blocked && root && isFilePanelToggleShortcut(e, isMac())) {
         e.preventDefault();
         e.stopImmediatePropagation();
         setSettings((s) => ({ ...s, open: !s.open }));
@@ -563,7 +566,7 @@ function FilePanel({
       <div className="fp-closed">
         <button
           className="icon-btn"
-          title={t("filePanel.toggle") + " · Ctrl/⌘+Shift+E"}
+          title={`${t("filePanel.toggle")} · ${filePanelToggleHint(isMac())}`}
           aria-label={t("filePanel.toggle")}
           disabled={!root || blocked}
           onClick={() => {
@@ -718,7 +721,7 @@ function FilePanel({
             ))}
           </div>
           <input
-            className="fp-search"
+            className="fp-search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
             aria-label={t("filePanel.search")}
             placeholder={t("filePanel.search")}
             value={query}

@@ -1,3 +1,5 @@
+import { isMac } from "./platform";
+
 export const WAKE_TEXT = {
   pl: {
     title: "Hej desk na każdym ekranie",
@@ -60,3 +62,8 @@ export const WAKE_TEXT = {
     error: "Listening unavailable",
   },
 } as const;
+
+export function wakeText(lang: keyof typeof WAKE_TEXT, mac = isMac()) {
+  const copy = WAKE_TEXT[lang];
+  return mac ? copy : { ...copy, privacy: copy.privacy.replace("tego Maca", "tego komputera").replace("this Mac", "this computer") };
+}

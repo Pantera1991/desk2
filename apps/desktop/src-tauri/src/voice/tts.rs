@@ -21,7 +21,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -82,6 +82,8 @@ pub const REVERB_FILES: [ReverbPart; 2] = [
 pub struct EngineStatus {
     pub engine: &'static str,
     pub reason: Option<&'static str>,
+    /// This build can run Reverb at all, whichever engine speaks now.
+    pub reverb: bool,
 }
 
 fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, system: bool) -> EngineStatus {
@@ -90,7 +92,15 @@ fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, sys
         else if !weights { Some("weights_missing") }
         else if failed { Some("start_failed") }
         else { None };
-    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason }
+    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason, reverb: supported && helper }
+}
+
+/// Piper speaks where Reverb does not, but the list of models still has to know whether Reverb can run here.
+fn with_piper(reverb: EngineStatus, piper: bool) -> EngineStatus {
+    if reverb.engine == "reverb" || !piper {
+        return reverb;
+    }
+    EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: reverb.reverb }
 }
 
 /// Payload emitted on `voice://speaking`.
@@ -146,8 +156,13 @@ pub fn select_engine<'a>(engines: &[&'a dyn TtsEngine]) -> Result<&'a dyn TtsEng
 fn missing_engine_error(os: Os) -> String {
     match os {
         Os::Linux => tr!(
-            "Brak silnika mowy. Zainstaluj espeak-ng (np. apt install espeak-ng) lub pobierz Reverb-TTS.",
-            "No speech engine found. Install espeak-ng (e.g. apt install espeak-ng) or download Reverb-TTS."
+            "Brak silnika mowy. Zainstaluj espeak-ng (np. apt install espeak-ng) lub pobierz Piper PL.",
+            "No speech engine found. Install espeak-ng (e.g. apt install espeak-ng) or download Piper PL."
+        )
+        .into(),
+        Os::Windows => tr!(
+            "Brak dostępnego silnika mowy. Pobierz Piper PL lub sprawdź głos systemowy.",
+            "No speech engine available. Download Piper PL or check the system voice."
         )
         .into(),
         _ => tr!(
@@ -629,10 +644,15 @@ impl ReverbModel {
     }
 
     pub fn model_info(&self) -> ModelInfo {
-        self.info_with(REVERB_REV, &REVERB_FILES)
+        self.info_with_support(REVERB_REV, &REVERB_FILES, cfg!(target_os = "macos"))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn info_with(&self, rev: Option<&str>, files: &[ReverbPart]) -> ModelInfo {
+        self.info_with_support(rev, files, cfg!(target_os = "macos"))
+    }
+
+    fn info_with_support(&self, rev: Option<&str>, files: &[ReverbPart], supported: bool) -> ModelInfo {
         let snap = self.status(rev, files);
         let error = self.error.lock().unwrap().clone();
         let (state, progress) = if snap.ready {
@@ -653,7 +673,7 @@ impl ReverbModel {
             name: MODEL_NAME,
             kind: MODEL_KIND,
             size_bytes: snap.total_bytes,
-            recommended: true,
+            recommended: supported,
             state,
             progress,
             error,
@@ -1066,28 +1086,9 @@ impl PiperModel {
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
-        let mut cmd = Command::new("tar");
-        cmd.args(["-xjf"])
-            .arg(tmp.path())
-            .arg("-C")
-            .arg(&staging)
-            .args(["--strip-components=1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let output = cmd.output().map_err(|e| {
+        if let Err(err) = extract_tar_bz2_strip1(tmp.path(), &staging) {
             let _ = fs::remove_dir_all(&staging);
-            format!("Rozpakowanie Piper PL (tar): {e}")
-        })?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!("Rozpakowanie Piper PL nie powiodło się: {stderr}"));
+            return Err(err);
         }
         if !Self::files_present_in(&staging) {
             let _ = fs::remove_dir_all(&staging);
@@ -1102,6 +1103,88 @@ impl PiperModel {
         })?;
         Ok(())
     }
+}
+
+/// Extracts a `.tar.bz2` archive into `dest`, stripping one leading path
+/// component (`--strip-components=1`) in pure Rust + bundled static libbz2 so
+/// minimal Linux/Windows/macOS systems never depend on external `tar` or `bzip2`.
+fn extract_tar_bz2_strip1(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive_path).map_err(|e| {
+        tr!(
+            format!("Nie udało się otworzyć archiwum Piper PL: {e}"),
+            format!("Could not open Piper PL archive: {e}")
+        )
+    })?;
+    let decoder = bzip2::read::BzDecoder::new(io::BufReader::new(file));
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive.entries().map_err(|e| {
+        tr!(
+            format!("Nie udało się odczytać archiwum Piper PL: {e}"),
+            format!("Could not read Piper PL archive: {e}")
+        )
+    })?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| {
+            tr!(
+                format!("Uszkodzone archiwum Piper PL: {e}"),
+                format!("Corrupted Piper PL archive: {e}")
+            )
+        })?;
+        let rel_path = {
+            let raw = entry.path().map_err(|e| {
+                tr!(
+                    format!("Nieprawidłowa ścieżka w archiwum Piper PL: {e}"),
+                    format!("Invalid path in Piper PL archive: {e}")
+                )
+            })?;
+            let mut comps = raw.components();
+            let Some(first) = comps.next() else {
+                continue;
+            };
+            if !matches!(first, std::path::Component::Normal(_)) {
+                return Err(tr!(
+                    "Niebezpieczna ścieżka w archiwum Piper PL",
+                    "Unsafe path in Piper PL archive"
+                )
+                .into());
+            }
+            let mut stripped = PathBuf::new();
+            for comp in comps {
+                match comp {
+                    std::path::Component::Normal(part) => stripped.push(part),
+                    std::path::Component::CurDir => {}
+                    _ => {
+                        return Err(tr!(
+                            "Niebezpieczna ścieżka w archiwum Piper PL",
+                            "Unsafe path in Piper PL archive"
+                        )
+                        .into());
+                    }
+                }
+            }
+            if stripped.as_os_str().is_empty() {
+                continue;
+            }
+            stripped
+        };
+        let target = dest.join(rel_path);
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        } else if kind.is_file() {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out = File::create(&target).map_err(|e| e.to_string())?;
+            io::copy(&mut entry, &mut out).map_err(|e| {
+                tr!(
+                    format!("Rozpakowanie Piper PL nie powiodło się: {e}"),
+                    format!("Failed to extract Piper PL archive: {e}")
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn start_piper_download(app: &AppHandle) -> Result<(), String> {
@@ -1218,16 +1301,7 @@ impl Inner {
             self.reverb_failed.load(Ordering::Acquire),
             self.system.available(),
         );
-        if reverb.engine == "reverb" {
-            return reverb;
-        }
-        if self.piper_available() {
-            return EngineStatus {
-                engine: PIPER_MODEL_ID,
-                reason: None,
-            };
-        }
-        reverb
+        with_piper(reverb, self.piper_available())
     }
 
     fn playback(&self, active: bool) {
@@ -1618,7 +1692,7 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
 
 fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(), String> {
     let started = Instant::now();
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = crate::background::command(&spec.program);
     cmd.args(&spec.args)
         .stdin(if spec.stdin.is_some() {
             Stdio::piped()
@@ -1631,11 +1705,6 @@ fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
     let mut child = cmd
@@ -1712,10 +1781,8 @@ pub(super) fn kill_process_tree(mut child: Child) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill.exe")
+        let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .creation_flags(0x0800_0000)
             .output();
     }
     let _ = child.kill();
@@ -1882,7 +1949,7 @@ mod tests {
     #[test]
     fn ready_weights_without_a_helper_do_not_claim_reverb() {
         assert_eq!(engine_status(true, false, true, false, true), EngineStatus {
-            engine: "system", reason: Some("helper_missing"),
+            engine: "system", reason: Some("helper_missing"), reverb: false,
         });
     }
 
@@ -1892,7 +1959,10 @@ mod tests {
         assert_eq!(engine_status(true, true, true, true, true).reason, Some("start_failed"));
         assert_eq!(engine_status(false, true, true, false, true).reason, Some("unsupported_platform"));
         assert_eq!(engine_status(true, false, false, false, false).engine, "unavailable");
-        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None });
+        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None, reverb: true });
+        // Piper, once downloaded, does not make Reverb look available (L-12).
+        assert_eq!(with_piper(engine_status(false, false, false, false, true), true), EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: false });
+        assert!(with_piper(engine_status(true, true, false, false, true), true).reverb);
     }
 
     #[test]
@@ -2710,5 +2780,68 @@ mod tests {
         // Ending call-B itself DOES cancel it.
         tts.cancel_remote_reverb_for("call-B");
         assert_eq!(tts.inner.remote_helper_control.cancel_count(), 1);
+    }
+
+    #[test]
+    fn piper_extract_tar_bz2_strips_top_dir_without_system_bzip2() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive_path = tmp.path().join("piper.tar.bz2");
+        {
+            let file = File::create(&archive_path).unwrap();
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut tar = tar::Builder::new(encoder);
+
+            let mut add = |name: &str, data: &[u8]| {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                tar.append_data(&mut header, name, data).unwrap();
+            };
+            add("vits-piper-pl_PL-gosia-medium/tokens.txt", b"a 1\nb 2\n");
+            add("vits-piper-pl_PL-gosia-medium/espeak-ng-data/phontab", b"phontab-bytes");
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let dest = tmp.path().join("out");
+        fs::create_dir_all(&dest).unwrap();
+        extract_tar_bz2_strip1(&archive_path, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("tokens.txt")).unwrap(), "a 1\nb 2\n");
+        assert_eq!(
+            fs::read(dest.join("espeak-ng-data/phontab")).unwrap(),
+            b"phontab-bytes"
+        );
+
+        // Path traversal entries inside an archive are rejected.
+        let bad_archive = tmp.path().join("bad.tar.bz2");
+        {
+            let file = File::create(&bad_archive).unwrap();
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut tar = tar::Builder::new(encoder);
+            let data = b"nope";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            // Set path bytes directly to embed a parent-dir traversal entry.
+            let raw_path = b"top/../escape.txt";
+            header.as_old_mut().name[..raw_path.len()].copy_from_slice(raw_path);
+            header.set_cksum();
+            tar.append(&header, &data[..]).unwrap();
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let bad_dest = tmp.path().join("bad-out");
+        fs::create_dir_all(&bad_dest).unwrap();
+        assert!(extract_tar_bz2_strip1(&bad_archive, &bad_dest).is_err());
+        assert!(!tmp.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn reverb_is_recommended_only_when_supported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = ReverbModel::new(tmp.path());
+        assert!(!model.info_with_support(REVERB_REV, &REVERB_FILES, false).recommended);
+        assert!(model.info_with_support(REVERB_REV, &REVERB_FILES, true).recommended);
+        assert!(!missing_engine_error(Os::Linux).contains("Reverb"));
+        assert!(!missing_engine_error(Os::Windows).contains("Reverb"));
     }
 }

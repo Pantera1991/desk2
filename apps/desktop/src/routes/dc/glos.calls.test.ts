@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {Component} from "./glos.logic";
 import {defaultCallRules} from "@/lib/agentCalls";
+import {choiceName} from "@/lib/sessionPrompt";
 
 describe("native Agent dzwoni settings",()=>{
   function make() {
@@ -19,6 +20,12 @@ describe("native Agent dzwoni settings",()=>{
     expect(v.agents.map((a:any)=>a.id)).toEqual(["custom-agent"]);
     expect(v.noCallHistory).toBe(true);
   });
+  it("tells a chat from a terminal of the same project (L-23)",()=>{
+    const a=make();
+    const named=[true,false].map((chat)=>({slug:chat?"c":"t",agent:"claude",path:"/p/example",name:choiceName({agent:"claude",path:"/p/example",instance:chat?0:1},chat,(s)=>s)}));
+    a.c.props={...a.c.props,callStatus:{...a.c.props.callStatus,sessions:named}};
+    expect(a.vals().callSessions).toEqual([{id:"c",name:"claude · example · Czat"},{id:"t",name:"claude · example · Czat CLI #2"}]);
+  });
   it("says what still keeps the phone silent",()=>{
     const a=make();
     const hints=(rules:object,phoneReady:boolean)=>{
@@ -31,22 +38,39 @@ describe("native Agent dzwoni settings",()=>{
     expect(hints({destination:"both",agents:["claude"]},true)).toEqual([false,true]);
     expect(hints({destination:"both",approval:true,agents:["claude"]},true)).toEqual([false,false]);
   });
+  it("only offers test calls to a tmux session",()=>{
+    const a=make();
+    a.c.props={...a.c.props,persistentSessions:false};
+    expect(a.vals().showTestCall).toBe(false);
+    a.c.props={...a.c.props,persistentSessions:true};
+    expect(a.vals().showTestCall).toBe(true);
+  });
+  it("M-31: without tmux says what is missing and how to get it, before a call is tried",()=>{
+    const a=make();
+    expect(a.vals().callsNeedTmux).toBe(false);
+    a.c.props={...a.c.props,persistentSessions:false,tmuxMissing:true};
+    const v=a.vals();
+    expect(v.callsNeedTmux).toBe(true);
+    expect(v.callsTmuxText).toMatch(/tmux/);
+    expect(v.tmuxCommand).toMatch(/install tmux$/);
+  });
   it("test call targets the selected actual session",()=>{
     const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
   });
-  it("distinguishes undelivered phone calls from missed calls in history",()=>{
+  it("distinguishes failed and undelivered calls from ended and missed calls in history",()=>{
     const c=new Component({
       callStatus:{
         rules:{...defaultCallRules(),destination:"phone"},agents:["claude"],sessions:[],phoneReady:true,
         history:[
           {id:"1",session:{slug:"s1",agent:"claude",path:"/p/app"},reason:"limit",at:100,destination:"phone",status:"undelivered",laterAt:null},
           {id:"2",session:{slug:"s1",agent:"claude",path:"/p/app"},reason:"limit",at:200,destination:"phone",status:"missed",laterAt:null},
+          {id:"3",session:{slug:"s1",agent:"claude",path:"/p/app"},reason:"test",at:300,destination:"mac",status:"failed",laterAt:null},
         ],
       },
       saveCallRules:vi.fn(),call:vi.fn(),tr:(s:string)=>s,
     });
     const h=(c.renderVals() as Record<string,any>).callHistory;
-    expect(h.map((x:any)=>x.status)).toEqual(["Telefon nie dostał","Nieodebrane"]);
+    expect(h.map((x:any)=>x.status)).toEqual(["Telefon nie dostał","Nieodebrane","Nie udało się"]);
   });
   it("defaults call voice to Auto, omits Mac on Windows/Linux, and shows live status",()=>{
     const setCallVoice=vi.fn();
@@ -69,7 +93,7 @@ describe("native Agent dzwoni settings",()=>{
     expect(setCallVoice).toHaveBeenCalledWith("codex");
     c.props={...c.props,callVoice:"local",isMac:false,callVoiceStatus:{choice:"local",consent:"deny",effective:"local",reason:"choice_local",needsConsent:false,codexReady:true}};
     const v2=c.renderVals() as Record<string,any>;
-    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Piper)");
     expect(v2.callVoices[2].name).not.toContain("Mac");
     expect(v2.callVoiceUsesOpenAi).toBe(false);
     expect(v2.callVoiceStatusLine).toContain("wybrano na stałe");

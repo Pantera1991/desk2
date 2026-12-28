@@ -8,6 +8,7 @@ import {
   setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
+  getTtsOutputMode, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
   getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
 
@@ -149,4 +150,13 @@ it("a live conversation runs on Opus until the person picks another Claude model
   localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
   expect(getLiveModel()).toBe("opus");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
+});
+
+it("offers Reverb only on macOS, the one system whose package can run it (L-12)", () => {
+  const offered = (mac: boolean) => JSON.stringify([ttsModeOptions(mac), voiceAgentOptions(mac), voicePresets(mac)]);
+  expect(offered(true)).toMatch(/reverb/i);
+  expect(offered(false)).not.toMatch(/reverb/i);
+  expect(voicePresets(false).find((p) => p.id === "local")!.config.ttsMode).toBe("piper");
+  localStorage.setItem(TTS_MODE_STORAGE_KEY, "reverb");
+  expect([getTtsOutputMode(true), getTtsOutputMode(false)]).toEqual(["reverb", "piper"]);
 });

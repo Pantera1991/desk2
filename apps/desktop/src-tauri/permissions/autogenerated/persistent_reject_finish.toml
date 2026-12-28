@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-persistent-reject-finish"
+description = "Enables the persistent_reject_finish command without any pre-configured scope."
+commands.allow = ["persistent_reject_finish"]
+
+[[permission]]
+identifier = "deny-persistent-reject-finish"
+description = "Denies the persistent_reject_finish command without any pre-configured scope."
+commands.deny = ["persistent_reject_finish"]

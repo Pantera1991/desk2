@@ -1,0 +1,103 @@
+import { fmtHint, isMac } from "@/lib/platform";
+import { translate, type Lang, type MessageKey } from "./index";
+import { makeTr } from "./tpl";
+
+// Only whole UI literals. Never rewrite a host name, path or interpolated text.
+const portable = new Map<string, MessageKey>([
+  ["Ten Mac", "platform.computer"],
+  ["Zwykły Mac", "platform.normal"],
+  ["Mac", "platform.device"],
+  ["Na tym Macu", "platform.onDevice"],
+  ["Finder", "platform.folder"],
+  ["Pokaż w Finderze", "platform.reveal"],
+  ["Otwórz w Finderze", "platform.open"],
+  ["Pokazuję w Finderze · {path}", "platform.showing"],
+  ["Nie udało się otworzyć Findera: {e}", "platform.folderError"],
+  ["Dyktuj w dowolnej aplikacji na Macu (Slack, Chrome, Mail, VS Code, Terminal, Desk) — wpisuje prosto w kursor.", "platform.dictate"],
+  ["Offline na tym Macu · zero chmury", "platform.offline"],
+  ["Wbudowana przeglądarka Desk to silnik Safari, który nie ma rozszerzeń Chrome. Ten profil otwiera się w {browser}: z Twoim kontem Google, rozszerzeniami i MCP dla agentów.", "platform.browser"],
+  ["Pracuje w chmurze, nie na tym Macu", "platform.cloud"],
+  ["Własny tunel cloudflared skonfigurowany na tym Macu.", "platform.tunnel"],
+  ["Telefon i Mac milczą.", "platform.silentBoth"],
+  ["Mac milczy.", "platform.silent"],
+  ["Telefon i Mac milczą do rana. Wyjątki są na dole.", "platform.untilMorningBoth"],
+  ["Mac milczy do rana. Wyjątki są na dole.", "platform.untilMorning"],
+  ["Telefon i Mac odezwą się tylko wtedy, gdy stanie cała praca albo Mac będzie zaraz zasypiał.", "platform.alertBoth"],
+  ["Mac odezwie się tylko wtedy, gdy stanie cała praca albo będzie zaraz zasypiał.", "platform.alert"],
+  ["Mac nie zaśnie, dopóki trwa praca.", "platform.awake"],
+  ["Mac nie zaśnie, dopóki trwa praca i klapa jest otwarta.", "platform.awakeLid"],
+  ["Mac może zasnąć, bo nikt nie pracuje.", "platform.sleep"],
+  ["Mac działa na baterii: {n}%", "platform.battery"],
+  ["Podłącz zasilanie. Przy 15% Mac zaśnie, a praca stanie.", "platform.plugIn"],
+  ["Teraz zamknięcie klapy usypia Maca.", "platform.lid"],
+  ["Mac działa na baterii. Przy 20% telefon się odezwie.", "platform.batteryPhone"],
+  ["Mac działa na baterii. Przy 20% się odezwie.", "platform.batteryAlone"],
+  ["Desk odezwał się o {time}: kończyła się bateria i Mac miał zaraz zasnąć.", "platform.lowBattery"],
+]);
+
+// Off macOS, by the Polish text. The English one is made from the translation, unless it is given here.
+const elsewhere = new Map<string, string | { pl: string; en: string }>([
+  ["Dzwoni na Macu.", { pl: "Dzwoni na komputerze.", en: "Ringing on this computer." }],
+  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Alt+Shift+D)", en: "Global dictation everywhere (Alt+Shift+D)" }],
+  ["Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”", "Wbudowany Whisper Large-v3-Turbo PL offline na tym komputerze. Szybki, ale gubi krótkie słowa, na przykład „tak”"],
+  // Reverb runs only in the macOS package (L-12).
+  ["Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).", "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Piper (brak głosu na żywo w tej wersji Codexa)."],
+  ["Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS", "Wbudowany serwer Desk · Qwen3-VL-2B · głos Piper"],
+  ["{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", "{model} · Parakeet + Piper · {steps} kroków · {actions} akcji"],
+  ["Parakeet v3 + Reverb-TTS", { pl: "Parakeet v3 + Piper", en: "Parakeet v3 + Piper" }],
+  ["Parakeet + Reverb", { pl: "Parakeet + Piper", en: "Parakeet + Piper" }],
+  // Saving in an editor, where ⌘S is not the shortcut of the side panel.
+  ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
+  ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],
+  // OrbStack is only for macOS.
+  ["Zainstaluj Docker lub OrbStack i kliknij Odśwież stan.", { pl: "Zainstaluj Dockera i kliknij Odśwież stan.", en: "Install Docker and click Refresh status." }],
+  ["Uruchom demona Docker (np. OrbStack lub Docker Desktop), aby zarządzać kontenerami, obrazami i wolumenami.", { pl: "Uruchom Dockera, aby zarządzać kontenerami, obrazami i wolumenami.", en: "Start Docker to manage containers, images and volumes." }],
+  ["Klucze w pęku kluczy macOS. Agent dostaje tunel, nie widzi klucza.", { pl: "Klucze w systemowym pęku kluczy. Agent dostaje tunel, nie widzi klucza.", en: "Keys stay in the system keychain. Agents receive a tunnel, never the key." }],
+  ["Klucz zostanie zapisany wyłącznie w pęku kluczy macOS i przekazany wybranej sesji.", { pl: "Klucz zostanie zapisany wyłącznie w systemowym pęku kluczy i przekazany wybranej sesji.", en: "The key is saved only in the system keychain and passed to the chosen session." }],
+  // The cloud and the work of this computer.
+  ["Wysyłaj, gdy Mac jest zajęty", "Wysyłaj, gdy komputer jest zajęty"],
+  ["Bez tego wszystko zostaje na Macu. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji.", "Bez tego wszystko zostaje na komputerze. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji."],
+  ["Gdy po zadaniu zostałoby mniej, Desk nie wysyła go do chmury. Praca zostaje na Macu albo czeka w kolejce.", "Gdy po zadaniu zostałoby mniej, Desk nie wysyła go do chmury. Praca zostaje na komputerze albo czeka w kolejce."],
+  ["Każde zużywa limit tego samego konta co praca na Macu.", "Każde zużywa limit tego samego konta co praca na komputerze."],
+  ["Chmura zastępuje pracę na Macu, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz.", "Chmura zastępuje pracę na komputerze, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz."],
+  ["Kod nie wychodzi z tego Maca.", "Kod nie wychodzi z tego komputera."],
+  ["Wychodzi z Maca", "Wychodzi z komputera"],
+  ["Zostaje na Macu", "Zostaje na komputerze"],
+  ["To zadanie wymaga tego Maca.", "To zadanie wymaga tego komputera."],
+  ["Kod tego projektu nie wychodzi z tego Maca. Zgodę możesz dać tylko Ty, osobno dla projektu.", "Kod tego projektu nie wychodzi z tego komputera. Zgodę możesz dać tylko Ty, osobno dla projektu."],
+  ["Wybierz innego agenta albo tego Maca.", "Wybierz innego agenta albo ten komputer."],
+  ["Twój wybór: ten Mac", "Twój wybór: ten komputer"],
+  ["Desk wybrał: ten Mac", "Desk wybrał: ten komputer"],
+  ["Desk wybrał: ten Mac, w kolejce", "Desk wybrał: ten komputer, w kolejce"],
+  ["Mac jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce.", "Komputer jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce."],
+  ["Kod nie wychodzi z Maca.", "Kod nie wychodzi z komputera."],
+  ["Mac ma wolne miejsce, więc chmura nie jest potrzebna.", "Komputer ma wolne miejsce, więc chmura nie jest potrzebna."],
+  ["Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z Maca.", "Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z komputera."],
+  ["{service} w chmurze zużywa wyraźnie więcej limitu niż na Macu.", "{service} w chmurze zużywa wyraźnie więcej limitu niż na komputerze."],
+  ["Mac jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu.", "Komputer jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu."],
+  ["Mac był zajęty, a {service} miał zapas limitu.", "Komputer był zajęty, a {service} miał zapas limitu."],
+  ["Przeniesienie zatrzyma agenta w chmurze i zacznie zadanie od nowa na Macu.", "Przeniesienie zatrzyma agenta w chmurze i zacznie zadanie od nowa na komputerze."],
+  ["Przenieś na tego Maca", "Przenieś na ten komputer"],
+  ["Zrób na tym Macu", "Zrób na tym komputerze"],
+  ["Mac i chmura mają wspólny limit, więc przeniesienie na Maca nie pomoże.", "Komputer i chmura mają wspólny limit, więc przeniesienie na komputer nie pomoże."],
+  ["Sesja przeniesiona na tego Maca.", "Sesja przeniesiona na ten komputer."],
+  ["Miejsca na Macu są zajęte. Zadania, które mogą, idą do chmury.", { pl: "Miejsca na komputerze są zajęte. Zadania, które mogą, idą do chmury.", en: "The places on the computer are taken. Tasks that can, go to the cloud." }],
+]);
+
+const computerIn = (english: string) => english
+  .replace(/\b([Tt])h(is|e) Mac\b/g, "$1h$2 computer").replace(/\bReverb(-TTS)?\b/g, "Piper");
+
+/** Has other words on Windows and Linux. */
+export const isPortable = (literal: string) => portable.has(literal) || elsewhere.has(literal);
+
+export function screenTranslator(lang: Lang, mac = isMac()) {
+  const tr = makeTr(lang);
+  if (mac) return tr;
+  return (literal: string) => {
+    const key = portable.get(literal);
+    if (key) return translate(lang, key);
+    const other = elsewhere.get(literal);
+    if (typeof other === "string") return lang === "pl" ? other : computerIn(tr(literal));
+    return other ? other[lang] : fmtHint(tr(literal), false);
+  };
+}

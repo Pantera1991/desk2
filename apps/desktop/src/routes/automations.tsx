@@ -23,7 +23,9 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
   const tr = useTr();
   const { projects } = useDesk();
   const native = isTauriRuntime();
-  const { data: bots = [], isPending: loading, error: loadError } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
+  const { data: bots = [], isPending: loading, error: loadError } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList,
+    // The night begins and ends without an event of its own.
+    refetchInterval: (query) => (query.state.data?.some((b) => b.wakes) ? 30_000 : false) });
   const { data: templates = [], isError: templateError } = useQuery({ queryKey: ["automation-templates"], queryFn: api.automationsTemplates });
   const { data: devices = [] } = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, enabled: native });
   const { data: mcpLog = [] } = useQuery({ queryKey: ["mcp-action-log"], queryFn: () => api.mcpActionLog(100) });

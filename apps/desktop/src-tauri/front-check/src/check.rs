@@ -1277,7 +1277,7 @@ impl WarmSession {
         let (phase, reason, log) = if let Some(ce) = compile_error {
             (FrontPhase::Failed, Some(FrontReason::Code), Some(ce))
         } else if opts.cancel.is_cancelled() {
-            (FrontPhase::Stopped, Some(FrontReason::Person), None)
+            (FrontPhase::Stopped, Some(opts.cancel.reason()), None)
         } else if let Some(werr) = worker_failed {
             (FrontPhase::Failed, Some(FrontReason::Lost), Some(werr))
         } else if !self.server.alive() {

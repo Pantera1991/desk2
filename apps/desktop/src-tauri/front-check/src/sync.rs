@@ -160,7 +160,6 @@ mod tests {
     use super::*;
     use crate::launch::prepare_isolated_copy;
     use crate::sandbox::create_temp_dir;
-    use std::process::Command;
 
     #[test]
     fn detects_committed_edits_deletions_and_package_json_restart_even_when_git_status_clean() {
@@ -169,7 +168,7 @@ mod tests {
 
         // Initialize a real git repo and commit initial files.
         let git = |args: &[&str]| {
-            let st = Command::new("git")
+            let st = crate::background::command("git")
                 .arg("-C")
                 .arg(root)
                 .args(args)

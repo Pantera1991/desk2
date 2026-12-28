@@ -5,6 +5,7 @@ import {
   buildFrontProofModel,
   FrontProofBeforeAfter,
   FrontProofRowItem,
+  type FrontProofModel,
 } from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
@@ -14,6 +15,15 @@ import { form } from "@/lib/notices";
 import { clock, fill, type Tr } from "@/routes/startText";
 import { usePrefs } from "@/state/prefs";
 import "./proof.css";
+
+/**
+ * The verdict of the commands and of the look together: passing tests are not "checked" while the look has a problem or
+ * is still being looked at (M-27). A look that was not checked at all takes nothing away from the tests.
+ */
+export function overallWithFront(overall: ProofOverall, front: FrontProofModel | null | undefined): ProofOverall {
+  if (overall !== "passed" && overall !== "passedWithWarning" && overall !== "noTests") return overall;
+  return front?.section === "failed" ? "failed" : front?.section === "active" ? "running" : overall;
+}
 
 /** State mark for Start/Morning "Gotowe" rows. Only clean Desk-verified passing checks get "done". */
 export function proofMark(overall: ProofOverall | undefined): "done" | "wait" | "bad" | "bez" | "work" {
@@ -32,6 +42,9 @@ function pluralChecks(n: number, tr: Tr): string {
   ];
   return fill(forms[form(n)], { n });
 }
+
+/** A check could not be done here: its program or node_modules is missing. That is no mistake in the change. */
+const toolMissing = (view: ProofView) => view.overall === "notRun" && !!view.run?.checks.some((c) => c.notRunReason === "toolMissing");
 
 /** Short status line for the summary row of "Gotowe". */
 export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): string {
@@ -79,6 +92,8 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
     default:
       if (view.run?.checks.some((c) => c.notRunReason === "brakeBlocked")) {
         base = tr("zatrzymał hamulec bezpieczeństwa");
+      } else if (toolMissing(view)) {
+        base = tr("brak programu albo zależności");
       } else if (Object.keys(view.scriptChanges).length > 0) {
         base = tr("sprawdzenie zmienione — czeka na decyzję");
       } else if (view.run?.checks.some((c) => c.notRunReason === "noTests")) {
@@ -233,6 +248,9 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason)
     parts.push(tr("sprawdzenie zmienione — czeka na decyzję"));
   } else if (c.notRunReason === "brakeBlocked") {
     parts.push(tr("zatrzymał hamulec bezpieczeństwa"));
+  } else if (c.notRunReason === "toolMissing") {
+    parts.push(tr("nie dało się sprawdzić: brak programu albo zależności"));
+    if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.notRunReason === "noTests") {
     parts.push(tr("nie znaleziono plików testów"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
@@ -242,9 +260,17 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason)
   return parts.join(", ");
 }
 
-function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; subtitle: string } {
+function headerStatus(view: ProofView, front: FrontProofModel | null, tr: Tr): { stan: string; title: string; subtitle: string } {
   const code = view.codeState.label;
   const place = view.placeLabel;
+  const overall = overallWithFront(view.overall, front);
+  if (front && overall !== view.overall) {
+    return {
+      stan: overall === "failed" ? "blad" : "sprawdza",
+      title: overall === "failed" ? tr("Sprawdzenie nie przeszło") : tr("Desk sprawdza wygląd"),
+      subtitle: [proofSummaryText(view, tr), front.shortLine, code].join(" · "),
+    };
+  }
   switch (view.overall) {
     case "passed":
       return {
@@ -307,7 +333,7 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
     default:
       return {
         stan: "brak",
-        title: tr("Bez dowodu"),
+        title: toolMissing(view) ? tr("Nie dało się sprawdzić") : tr("Bez dowodu"),
         subtitle: `${proofSummaryText(view, tr)} · ${code}`,
       };
   }
@@ -322,6 +348,8 @@ export interface ProofCardProps {
   inChat?: boolean;
   /** Hide the top header when already shown in a collapsible "Gotowe" summary row. */
   showHeader?: boolean;
+  /** The answer above edited no file that the conversation knows of: the card is there only when Desk saw a change. */
+  answerOnly?: boolean;
   /** Optional summary text of what the agent said (never treated as proof). */
   summary?: string;
   /** When true, automatically triggers confirmed checks once for the current code fingerprint. */
@@ -341,6 +369,7 @@ export function ProofCard({
   session,
   inChat = false,
   showHeader = true,
+  answerOnly = false,
   summary,
   autoRun = false,
   proofMode = "auto",
@@ -391,7 +420,6 @@ export function ProofCard({
 
   if (!view) return null;
 
-  const head = headerStatus(view, tr);
   const checks = view.run?.checks ?? [];
   const combinedScriptChanges = new Map<string, ProofScriptChange>();
   for (const [id, change] of Object.entries(view.scriptChanges)) {
@@ -409,6 +437,10 @@ export function ProofCard({
     hasScriptChanges &&
     view.overall === "notRun" &&
     (proofMode === "ask" || checks.some((c) => c.notRunReason === "scriptChanged") || !view.run);
+  // One rule for every state of the card: it is a proof of what the answer above changed. An answer that changed
+  // nothing has none, whatever was checked in this folder or in a subsession (M-40). Only a changed check that waits
+  // for the owner stays.
+  if (answerOnly && !view.turnChanged && !pausedForScriptChange) return null;
   const hasBrakeBlocked = checks.some((c) => c.notRunReason === "brakeBlocked");
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,
@@ -417,6 +449,7 @@ export function ProofCard({
     tr,
     lang,
   );
+  const head = headerStatus(view, frontModel, tr);
   const passedChecks = checks.filter((c) => c.status === "passed");
   const failedChecks = checks.filter((c) => c.status === "failed");
   const activeChecks = checks.filter((c) => c.status === "running" || c.status === "queued");

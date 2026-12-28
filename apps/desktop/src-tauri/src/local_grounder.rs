@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
@@ -115,10 +115,8 @@ fn kill_child(mut child: Child) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill.exe")
+        let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .creation_flags(0x0800_0000)
             .output();
     }
     let _ = child.kill();
@@ -382,18 +380,13 @@ fn install_runtime(
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
-    let mut cmd = Command::new("tar");
+    let mut cmd = crate::background::command("tar");
     if url.ends_with(".zip") {
         cmd.args(["-xf"]).arg(&archive).arg("-C").arg(&staging);
     } else {
         cmd.args(["-xzf"]).arg(&archive).arg("-C").arg(&staging);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
     let out = cmd.output().map_err(|e| format!("Rozpakowanie llama-server: {e}"))?;
     let _ = fs::remove_file(&archive);
     if !out.status.success() {
@@ -416,7 +409,7 @@ fn install_runtime(
             let _ = fs::set_permissions(&bin, perms);
         }
         // Clear quarantine attribute if present so macOS runs the extracted binary cleanly.
-        let _ = Command::new("xattr")
+        let _ = crate::background::command("xattr")
             .args(["-dr", "com.apple.quarantine"])
             .arg(&staging)
             .output();
@@ -446,7 +439,7 @@ impl LocalGrounder {
                 .as_mut()
                 .is_some_and(|c| c.try_wait().ok().flatten().is_none());
             if !still_alive {
-                let mut cmd = Command::new(&bin);
+                let mut cmd = crate::background::command(&bin);
                 cmd.current_dir(bin_dir)
                     .args([
                         "--host",
@@ -473,11 +466,6 @@ impl LocalGrounder {
                 {
                     use std::os::unix::process::CommandExt;
                     cmd.process_group(0);
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x0800_0000);
                 }
                 let child = cmd
                     .spawn()
@@ -963,7 +951,7 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> Str
                 {
                     #[cfg(target_os = "macos")]
                     {
-                        let _ = Command::new("/usr/bin/open")
+                        let _ = crate::background::command("/usr/bin/open")
                             .args(["-a", app_name])
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())

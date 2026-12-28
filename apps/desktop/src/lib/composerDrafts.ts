@@ -35,3 +35,26 @@ export function keepDraft(id: string, draft: ComposerDraft) {
     localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch { /* full storage: the text still lives in the open composer */ }
 }
+
+type EditDraft = (edit: (old: string) => string) => void;
+const composers = new Map<string, EditDraft>();
+
+/** The composer on the screen takes text itself: it holds the draft, and would write over one changed behind it. */
+export function registerComposer(id: string, put: EditDraft): () => void {
+  composers.set(id, put);
+  return () => { if (composers.get(id) === put) composers.delete(id); };
+}
+
+/** Adds text at the end of a message being written, whether its composer is open or not. False: it did not get there. */
+export function addToDraft(id: string, text: string, gap = "\n\n"): boolean {
+  const join = (old: string) => [old.trimEnd(), text].filter(Boolean).join(gap);
+  const put = composers.get(id);
+  if (put) {
+    put(join);
+    return true;
+  }
+  const draft = readDraft(id);
+  const next = join(draft.text);
+  keepDraft(id, { ...draft, text: next });
+  return readDraft(id).text === next;
+}

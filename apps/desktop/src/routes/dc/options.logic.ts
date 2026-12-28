@@ -5,7 +5,7 @@ import { DCLogic } from "@/dc/logic";
 import { effortLabel } from "@/lib/chatChoices";
 import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/lib/chatUi";
 import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/keys";
-import { fmtKey, isMac } from "@/lib/platform";
+import { fmtKey, isAltGrChord, isMac } from "@/lib/platform";
 import { formatMcpTodayUsage } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 import { updateProgressView } from "@/lib/updateProgress";
@@ -60,14 +60,16 @@ function splitNotesLines(notes) {
 
 function optionCombo(e) {
   const special = { ' ': 'Spacja', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: '↵', Backspace: '⌫', Escape: '⎋' };
+  const altGr = isAltGrChord(e);
+  const ctrl = e.ctrlKey || altGr, alt = e.altKey || altGr;
   let key = special[e.key] || e.key;
   // Option can produce a composed symbol instead of the letter on the key.
-  if ((e.altKey || key === 'Dead') && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  if ((alt || key === 'Dead') && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   if (e.code === 'Backquote') key = '`';
   if (e.code === 'Space') key = 'Spacja';
   if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
   if (key.length === 1) key = key.toUpperCase();
-  return (e.metaKey ? '⌘' : '') + (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + key;
+  return (e.metaKey ? '⌘' : '') + (ctrl ? 'Ctrl+' : '') + (alt ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + key;
 }
 
 const worksEverywhere = id => id === 'freefall' || id === 'dropdown';
@@ -328,6 +330,7 @@ export class Component extends DCLogic {
       },
       picturesPerChat: numberField('picturesPerChat', 1, 50, false, layout.picturesPerChat ?? 5, n => saveChat({ picturesPerChat: n })),
       // --- Dropdown ---
+      wayland: Boolean(p.wayland),
       s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },
       toggleHide: () => actions.patchLayout({ dropdownAutohide: layout.dropdownAutohide === false }),
@@ -335,7 +338,7 @@ export class Component extends DCLogic {
       changeHeight: e => actions.patchLayout({ dropdownHeight: Number(e.target.value) }),
       offset: s.preview ? 0 : -101,
       // --- Skróty ---
-      bindings, fixed: [{ name: this.tr('Sesja w projekcie'), combo: '⌘1–9' }, { name: this.tr('Kopiuj'), combo: '⌘C' }, { name: this.tr('Wklej'), combo: '⌘V' }],
+      bindings, fixed: [{ name: this.tr('Sesja w projekcie'), combo: fmtKey('⌘1–9') }, { name: this.tr('Kopiuj'), combo: isMac() ? '⌘C' : 'Ctrl+C' }, { name: this.tr('Wklej'), combo: isMac() ? '⌘V' : 'Ctrl+V' }],
       // --- Agenci ---
       availableCount: availableNonShell.length,
       hasAvailableAgents: agentRows.length > 0,
@@ -503,7 +506,7 @@ export class Component extends DCLogic {
       },
       // --- Kawa ---
       // --- Aktualizacje ---
-      appName, version, supportDir, tmuxCommand,
+      appName, version, supportDir, tmuxCommand, showTmux: p.persistentSessions === true,
       checking, installing, confirming, available, updateFound: available, upToDate, unavailable,
       canCheck: !installing && !confirming,
       canInstall, needsManualDownload,

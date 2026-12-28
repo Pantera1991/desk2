@@ -5,7 +5,7 @@
 <h1 class="title">Głos, gesty i połączenia</h1>
 <sc-if value="{{showMicControl}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
-{{micAction}} <span class="kbd">⌥⌘M</span>
+{{micAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘M</span></sc-if>
 </button></sc-if>
 </header>
 
@@ -30,13 +30,16 @@
 <span class="chip"><i class="dot {{camDot}}"></i>{{camChip}}</span>
 <span class="chip"><i class="dot {{micDot}}"></i>{{micChipText}}</span>
 <span class="chip"><i class="dot dot--emerald"></i>Wzrok: skalibrowany</span>
-<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <span class="kbd">⌥⌘K</span></button>
+<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘K</span></sc-if></button>
 </div>
 </div>
 <div class="row wrap dv-shortcuts muted">
-<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <span class="kbd">⌥⌘Space</span></span>
+<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘Space</span></sc-if></span>
 <span class="row wrap"><b>Wyłącz</b> „pa pa” · „śpij” · <span class="kbd">Esc</span> · odejście od komputera na 8 s</span>
 </div>
+<sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
+<div class="dv-shortcuts muted" role="note" data-wayland-notice="voice">Na Waylandzie globalne skróty dyktowania spoza Deska są blokowane przez system. Skróty działają w oknie Deska; poza nim ustaw skrót w Ustawieniach systemu → Klawiatura lub użyj sesji X11.</div>
+</sc-if>
 </section>
 <div class="row wrap surface dv-shield">
 <div class="row grow">
@@ -65,11 +68,12 @@
 <article class="card surface lift stack dv-gesture" data-off="{{g.off}}">
 <div class="between">
 <span class="dv-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.icon}}"/></svg></span>
-<button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" onClick="{{g.toggle}}"></button>
+<button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" disabled="{{g.missing}}" onClick="{{g.toggle}}"></button>
 </div>
 <div class="stack grow" style="gap: 4px">
 <h3 class="subheading">{{g.name}}</h3>
 <p class="muted">{{g.description}}</p>
+<sc-if value="{{g.missing}}" hint-placeholder-val="{{false}}"><p class="caption muted">Tego gestu Desk jeszcze nie rozpoznaje.</p></sc-if>
 </div>
 <div class="between dv-try">
 <span class="mono muted">{{g.time}}</span>
@@ -123,12 +127,18 @@
 <div class="call-av" data-speaking="{{callPreviewSpeaking}}"><span class="ring"></span><span class="ring"></span><desk-avatar id="claude" size="md" state="{{callPreviewState}}" output-source="tts"></desk-avatar></div>
 <div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie z działającą sesją agenta</p></div>
 </div>
+<sc-if value="{{showTestCall}}">
 <div class="row wrap"><select class="field" aria-label="Sesja do połączenia próbnego" value="{{callSession}}" onChange="{{chooseCallSession}}"><option value="">Wybierz sesję</option><sc-for list="{{callSessions}}" as="s"><option value="{{s.id}}">{{s.name}}</option></sc-for></select>
 <button class="btn-primary" disabled="{{noCallSessions}}" onClick="{{callNow}}">
 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2 4.2 2 2 0 0 1 4 2h3a2 2 0 0 1 2 1.7L10 8l-2 2a16 16 0 0 0 6 6l2-2 4.3 1a2 2 0 0 1 1.7 2Z"/></svg>
 Zadzwoń teraz (test)
 </button></div>
+</sc-if>
 </div>
+<sc-if value="{{callsNeedTmux}}" hint-placeholder-val="{{false}}">
+<div class="stack" role="note" style="gap: 8px"><p class="muted">{{callsTmuxText}}</p>
+<div class="row wrap"><code class="mono">{{tmuxCommand}}</code><button class="btn-ghost btn-sm" type="button" onClick="{{copyTmux}}">Kopiuj polecenie</button></div></div>
+</sc-if>
 <div class="dv-calls">
 <div>
 <h3 class="subheading">Kiedy może zadzwonić</h3>
@@ -284,9 +294,11 @@ Zadzwoń teraz (test)
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>
 <div class="surface card stack">
+<sc-if value="{{showMacKeys}}">
 <h2 class="subheading">Przytrzymaj <span class="kbd">Fn</span></h2>
 <span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.</span>
 <div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
+</sc-if>
 <h2 class="subheading" style="margin-top: 6px">Historia sesji</h2>
 <sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
 <div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>

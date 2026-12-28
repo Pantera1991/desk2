@@ -30,6 +30,27 @@ const FOCUS_SETTLE: Duration = Duration::from_millis(100);
 /// How long becoming an accessory app takes to deactivate desk, at most.
 const POLICY_SETTLE: Duration = Duration::from_millis(250);
 
+/// True when the Linux environment is a Wayland session (`global-hotkey` is X11-only).
+pub fn is_wayland_env(session_type: Option<&str>, wayland_display: Option<&str>) -> bool {
+    session_type.is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"))
+        || wayland_display.is_some_and(|v| !v.trim().is_empty())
+}
+
+/// True on Linux when running under Wayland, where X11 global hotkeys cannot fire outside Desk.
+pub fn is_wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        is_wayland_env(
+            std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// ⌘` on macOS, Ctrl+` elsewhere (with Shift, ` is ~ on most layouts).
 pub const DEFAULT_HOTKEY: &str = if cfg!(target_os = "macos") {
     "Super+Backquote"
@@ -47,7 +68,7 @@ const SOMEWHERE: Place = Place { x: 0.0, y: 0.0, width: 1600.0, height: 1000.0 }
 pub struct Dropdown {
     layout_path: PathBuf,
     /// The window's place before it first dropped down; Some while docked.
-    normal: Mutex<Option<Place>>,
+    normal: Mutex<Option<(Place, bool)>>,
     /// A slide is running; presses in the meantime are dropped.
     sliding: AtomicBool,
     /// The shortcut registered now.
@@ -66,6 +87,18 @@ impl Dropdown {
 
     fn options(&self) -> crate::layout::Layout {
         crate::layout::load(&self.layout_path)
+    }
+
+    // sliding serializes callers. Both reading and setting the window can
+    // synchronously re-enter docked() via resize events on Windows.
+    fn dock(&self, read: impl FnOnce() -> (Place, bool), float: impl FnOnce()) -> bool {
+        if self.docked() {
+            return false;
+        }
+        let normal = read();
+        *self.normal.lock().unwrap() = Some(normal);
+        float();
+        true
     }
 
     pub(crate) fn docked(&self) -> bool {
@@ -247,7 +280,7 @@ pub fn apply_with_keys(
         }
         None
     };
-    {
+    if !is_wayland() {
         let mut hotkey = dropdown.hotkey.lock().unwrap();
         let shortcuts = app.global_shortcut();
         swap_hotkey(
@@ -306,6 +339,87 @@ pub fn toggle(app: &AppHandle) {
     } else {
         slide_down(app, window);
     }
+}
+
+/// Wayland brings a window forward only with a token of the click that asked for it (L-24).
+#[cfg(target_os = "linux")]
+mod wayland {
+    use gtk::prelude::*;
+    use tauri::Window;
+
+    fn on(window: &Window, act: impl FnOnce(gtk::ApplicationWindow) + Send + 'static) {
+        let at = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(window) = at.gtk_window()
+                && window.display().backend().is_wayland()
+            {
+                act(window);
+            }
+        });
+    }
+
+    /// The next request for the focus goes with this token.
+    pub fn with_ticket(window: &Window, ticket: String) {
+        let Ok(ticket) = std::ffi::CString::new(ticket) else { return };
+        on(window, move |window| {
+            // SAFETY: it is the Wayland display, and GDK copies the text.
+            unsafe {
+                gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(window.display().as_ptr().cast(), ticket.as_ptr());
+            }
+        });
+    }
+
+    /// A window that appears anew is not minimized. Nothing tells a program whether its window is.
+    pub fn appear_anew(window: &Window) {
+        on(window, |window| {
+            window.hide();
+            window.show();
+        });
+    }
+}
+
+/// Somebody opened Desk again while it runs: its window comes to the front, also from a hidden dropdown.
+/// `ticket`: the token of their click, on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub fn show(app: &AppHandle, ticket: Option<String>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(window) = crate::main_window(&app) else {
+            return;
+        };
+        let dropdown = app.state::<Dropdown>();
+        // It may be on its way up, because the click took the focus away.
+        for _ in 0..40 {
+            if !dropdown.sliding.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(ticket) = ticket {
+            wayland::with_ticket(&window, ticket);
+        }
+        let up = !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false);
+        if up && dropdown.docked() && !app.state::<crate::lock::Lock>().is_locked() {
+            slide_down(&app, window);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if is_wayland() && !app.state::<crate::lock::Lock>().is_locked() {
+            for _ in 0..16 {
+                if window.is_focused().unwrap_or(true) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            wayland::appear_anew(&window);
+        }
+    });
 }
 
 /// The window lost the focus: when another app took it (not a dialog of
@@ -432,15 +546,16 @@ fn slide_down(app: &AppHandle, window: Window) {
         return;
     }
     let options = dropdown.options();
-    let docking = {
-        let mut normal = dropdown.normal.lock().unwrap();
-        let docking = normal.is_none();
-        if docking {
-            *normal = Some(place::here(&window).unwrap_or(SOMEWHERE));
-            float(app, &window, true);
-        }
-        docking
-    };
+    let docking = dropdown.dock(
+        || {
+            let maximized = cfg!(windows) && window.is_maximized().unwrap_or(false);
+            if maximized {
+                let _ = window.unmaximize();
+            }
+            (place::here(&window).unwrap_or(SOMEWHERE), maximized)
+        },
+        || float(app, &window, true),
+    );
     let duration = Duration::from_millis(options.dropdown_animation.into());
     let to = frame(&window, options.dropdown_height);
     let above = to.y - to.height;
@@ -510,11 +625,14 @@ fn ease(step: u32, steps: u32) -> f64 {
 
 /// Back to the window desk had before the first ⌘`.
 fn undock(app: &AppHandle, window: &Window) {
-    let Some(normal) = app.state::<Dropdown>().normal.lock().unwrap().take() else {
+    let Some((normal, maximized)) = app.state::<Dropdown>().normal.lock().unwrap().take() else {
         return;
     };
     float(app, window, false);
     place::put(window, normal);
+    if maximized {
+        let _ = window.maximize();
+    }
     #[cfg(target_os = "macos")]
     let _ = app.show();
     let _ = window.show();
@@ -775,4 +893,27 @@ mod tests {
         assert_eq!(current, None);
         assert_eq!(*events.borrow(), vec!["unreg-new"]);
     }
+
+    #[test]
+    fn wayland_detection_checks_session_type_and_display() {
+        assert!(is_wayland_env(Some("wayland"), None));
+        assert!(is_wayland_env(Some("Wayland"), Some("")));
+        assert!(is_wayland_env(Some("x11"), Some("wayland-0")));
+        assert!(!is_wayland_env(Some("x11"), None));
+        assert!(!is_wayland_env(Some("x11"), Some("   ")));
+        assert!(!is_wayland_env(None, None));
+    }
+}
+
+#[test]
+fn docking_allows_resize_callbacks_to_read_the_state() {
+    let dropdown = Dropdown::new(PathBuf::new());
+    assert!(dropdown.dock(
+        || {
+            assert!(dropdown.normal.try_lock().unwrap().is_none());
+            (SOMEWHERE, true)
+        },
+        || assert_eq!(*dropdown.normal.try_lock().unwrap(), Some((SOMEWHERE, true))),
+    ));
+    assert!(!dropdown.dock(|| unreachable!(), || unreachable!()));
 }

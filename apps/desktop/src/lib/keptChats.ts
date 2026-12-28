@@ -104,8 +104,17 @@ export function startAfresh(store: Pick<ChatStore, "create" | "close">, { meta }
   void store.close(meta.id);
 }
 
-/** A conversation that a tile with this slug held, after its chat was forgotten. */
-export interface PastTile { slug: string; conversation: string; title: string; since: number }
+/** The model a chat works with and how hard it thinks. */
+type Choice = Pick<ThreadMeta, "modelIdx" | "effort" | "selectedModel" | "fastMode" | "ultracode">;
+/** Undefined: Auto chose for each message. */
+const choiceOf = (meta: Partial<Stored["meta"]> | undefined): Choice | undefined => {
+  if (!meta || meta.autoModel || meta.modelIdx === undefined || meta.effort === undefined) return undefined;
+  const { modelIdx, effort, selectedModel, fastMode, ultracode } = meta;
+  return { modelIdx, effort, selectedModel, fastMode, ultracode };
+};
+
+/** A conversation that a tile with this slug held, after its chat was forgotten. `choice`: what it was set to, for going back to it. */
+export interface PastTile { slug: string; conversation: string; title: string; since: number; choice?: Choice }
 const PAST_KEY = "desk2.past-tiles";
 const MAX_PAST = 300;
 
@@ -120,9 +129,9 @@ export function pastTiles(): PastTile[] {
 
 /**
  * A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. Which conversation it was
- * stays written down, so that a mention of that session still leads to it in the history.
+ * stays written down, so that a mention of that session still leads to it in the history. `name`: given by the person.
  */
-export function forgetTileChat(slug: string) {
+export function forgetTileChat(slug: string, name?: string) {
   try {
     const key = PREFIX + tileChatId(slug);
     const stored = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
@@ -130,7 +139,7 @@ export function forgetTileChat(slug: string) {
     if (!stored?.sessionId) return;
     const times = [stored.meta?.createdAt, stored.turns?.[0]?.at].filter((t): t is number => !!t);
     const since = times.length ? Math.min(...times) : 0;
-    const past = { slug, conversation: stored.sessionId, title: stored.meta?.title ?? "", since };
+    const past: PastTile = { slug, conversation: stored.sessionId, title: name || (stored.meta?.title ?? ""), since, choice: choiceOf(stored.meta) };
     localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
   } catch { /* no storage, or a full one: nothing is kept */ }
 }
@@ -249,9 +258,22 @@ export class KeptChats {
   /** Everything Desk keeps or kept since it started, also of tiles closed meanwhile. */
   all = (): KeptRecord[] => [...this.records.values()];
 
+  /** Names of the chats in tiles, by slug, also of those that nobody opened since Desk started. */
+  tileNames = (): Map<string, string> =>
+    // The record of a forgotten chat stays: its slug may belong to a new session now.
+    new Map(this.all().flatMap((r) => (r.tile && r.title && this.storage?.getItem(PREFIX + r.id) ? [[r.tile, r.title] as const] : [])));
+
   /** The conversation that continues this agent session, in Rozmowy or in a tile. */
   find(sessionId: string): KeptRecord | undefined {
     return [...this.records.values()].find((r) => r.sessionId === sessionId && this.read(r.id));
+  }
+
+  /** The name and the settings a conversation had here, also after its tile was closed. A model of another agent does not count. */
+  before(sessionId: string, agent: string): { title: string; choice?: Choice } | undefined {
+    const record = this.find(sessionId);
+    const past = record ? { title: record.title, choice: choiceOf(this.read(record.id)?.meta) } : pastTiles().find((p) => p.conversation === sessionId);
+    if (!past) return undefined;
+    return { title: past.title, choice: past.choice && threadModel(past.choice).agent === agent ? past.choice : undefined };
   }
 
   /** Puts a kept conversation back on the screen. False when it is not kept here. */

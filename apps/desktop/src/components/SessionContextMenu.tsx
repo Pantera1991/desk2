@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { isMac } from "@/lib/platform";
 import { createPortal } from "react-dom";
 import {
   AppWindow,
@@ -103,6 +104,7 @@ interface Props {
 function itemLabel(id: string, submenu: string | undefined, layout: Layout, bots: Bot[], t: TFn): string {
   if (submenu && SUBMENU_KEYS[submenu]) return t(SUBMENU_KEYS[submenu]);
   if (STATUS_KEYS[id]) return t(STATUS_KEYS[id]);
+  if (id === "openFinder" && !isMac()) return t("platform.folder");
   if (ACTION_KEYS[id]) return t(ACTION_KEYS[id]);
   return layout.projectGroups?.find((group) => group.id === id)?.name
     ?? bots.find((bot) => bot.id === id)?.name

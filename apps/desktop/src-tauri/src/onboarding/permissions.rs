@@ -37,7 +37,7 @@ fn reveal_app() {
     if let Ok(exe) = std::env::current_exe()
         && let Some(app) = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))
     {
-        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
+        let _ = crate::background::command("/usr/bin/open").arg("-R").arg(app).status();
     }
 }
 
@@ -53,7 +53,7 @@ pub fn pane(permission: Permission) -> &'static str {
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn open_pane(permission: Permission) -> Result<(), String> {
-    let status = std::process::Command::new("/usr/bin/open")
+    let status = crate::background::command("/usr/bin/open")
         .arg(pane(permission))
         .status()
         .map_err(|e| e.to_string())?;

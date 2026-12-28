@@ -579,3 +579,45 @@ export function stepBufferHistory(buf: FileBuffer, back: boolean): FileBuffer {
     future: buf.future.slice(0, -1),
   };
 }
+
+export type MentionSendResult =
+  | { kind: "sent"; slug: string }
+  | { kind: "asleep" }
+  | { kind: "noSession" }
+  | { kind: "failed"; error: string };
+
+/**
+ * Finds an awake live session for `projectPath` and pastes `@rel` into its prompt without pressing Enter (M-8, L-11).
+ * Never reports success when all sessions for the project are asleep, absent, or fail to receive input.
+ */
+export async function sendFileMentionToSession(opts: {
+  rel: string;
+  projectPath: string;
+  activeSlug: string | null;
+  sessions: readonly { slug: string; path: string }[];
+  slept: readonly { slug: string; path: string }[];
+  pasteIntoSession: (slug: string, text: string) => Promise<void>;
+  copyToClipboard?: (text: string) => Promise<void>;
+}): Promise<MentionSendResult> {
+  const mention = `@${opts.rel}`;
+  const sleptSlugs = new Set(opts.slept.map((s) => s.slug));
+  const awake = opts.sessions.filter((s) => !sleptSlugs.has(s.slug));
+  const target =
+    awake.find((s) => s.slug === opts.activeSlug && s.path === opts.projectPath) ??
+    awake.find((s) => s.path === opts.projectPath);
+  if (!target) {
+    const hasSleeping = opts.slept.some((s) => s.path === opts.projectPath);
+    return { kind: hasSleeping ? "asleep" : "noSession" };
+  }
+  try {
+    await opts.pasteIntoSession(target.slug, mention);
+  } catch (e) {
+    return { kind: "failed", error: String(e) };
+  }
+  try {
+    await opts.copyToClipboard?.(mention);
+  } catch {
+    // Clipboard may be unavailable outside a user gesture.
+  }
+  return { kind: "sent", slug: target.slug };
+}

@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
+mod chat;
 mod runtime;
 pub mod talk;
 mod terminal;
+pub(crate) use chat::{chat_answered, chat_event, is_live, progress_in_chat};
 pub use runtime::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -163,6 +165,9 @@ pub struct Session {
     pub slug: String,
     pub agent: String,
     pub path: String,
+    /// The chat of the session calls, not its terminal.
+    #[serde(default)]
+    pub chat: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -370,7 +375,7 @@ impl Engine {
         Some(ring)
     }
     pub fn finish(&mut self, id: &str, status: &str, now: u64) -> bool {
-        if !["answered", "declined", "later", "ended", "undelivered"].contains(&status) {
+        if !["answered", "declined", "later", "ended", "undelivered", "failed"].contains(&status) {
             return false;
         }
         let Some(r) = self.history.iter_mut().find(|r| r.id == id) else {
@@ -561,7 +566,15 @@ pub fn tool_event(record: &serde_json::Value) -> Option<Event> {
     } else {
         return None;
     };
-    let command = p["tool_input"]["command"].as_str()?.trim();
+    command_event(&id, &p["tool_input"], ok)
+}
+/// Whether a command that has ended was tests or a deployment.
+fn command_event(id: &str, input: &serde_json::Value, ok: bool) -> Option<Event> {
+    if input["run_in_background"] == true || id.is_empty() || id.len() > 200 {
+        return None;
+    }
+    let id = id.to_owned();
+    let command = input["command"].as_str()?.trim();
     // Only the leading invoked command (optionally cd && command). Ignore pipelines,
     // shell substitutions and wrappers rather than call on "echo npm deploy".
     if command.contains([';', '|', '\n', char::from(96), '$']) {
@@ -603,6 +616,7 @@ mod tests {
             slug: "unit".into(),
             agent: "claude".into(),
             path: "/projects/unit".into(),
+            chat: false,
         }
     }
     fn engine() -> Engine {
@@ -760,6 +774,7 @@ mod tests {
             slug: "unit".into(),
             agent: agent.into(),
             path: path.into(),
+            chat: false,
         };
         let now = Situation {
             topic: Some("Koszyk w sklepie".into()),
@@ -941,5 +956,15 @@ mod tests {
         // Neither window may fire again after both resets were seen.
         assert!(e.observe(&session(), Event::Limit { used: 92.0, reset: 2000 }, 300, 600).is_none());
         assert!(e.observe(&session(), Event::Limit { used: 95.0, reset: 9000 }, 300, 600).is_none());
+    }
+
+    #[test]
+    fn failed_dispatch_is_recorded_as_failed_not_ended() {
+        let mut e = engine();
+        let r = e.observe(&session(), Event::Test, 100, 600).unwrap();
+        assert_eq!(r.status, "ringing");
+        assert!(e.finish(&r.id, "failed", 101));
+        assert_eq!(e.history.last().unwrap().status, "failed");
+        assert_ne!(e.history.last().unwrap().status, "ended");
     }
 }

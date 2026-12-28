@@ -2,7 +2,7 @@
 use crate::servers::{ServerHost, ServerInventory};
 use serde::Serialize;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub fn validate(host: &ServerHost) -> Result<(), String> {
@@ -112,7 +112,7 @@ pub fn check(host: &ServerHost) -> Result<Check, String> {
     check_with(Path::new("ssh"), host)
 }
 pub fn check_with(program: &Path, host: &ServerHost) -> Result<Check, String> {
-    let mut child = Command::new(program)
+    let mut child = crate::background::command(program)
         .args(args(host, true)?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -182,7 +182,7 @@ pub fn tailscale_status() -> Result<Tailscale, String> {
             addresses: vec![],
         });
     };
-    let mut child = Command::new(bin)
+    let mut child = crate::background::command(bin)
         .args(["status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

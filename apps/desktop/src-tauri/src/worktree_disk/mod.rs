@@ -339,6 +339,10 @@ pub fn made(project: &Path, path: &Path) {
     }
 }
 
+pub(crate) fn is_own_lock(reason: &str) -> bool {
+    reason.starts_with(LOCK)
+}
+
 /// Takes Desk's own lock off, before Desk itself removes or moves the worktree.
 pub fn unlock(project: &Path, path: &Path) {
     if entry(project, path).is_some_and(|e| e.lock.is_some_and(|l| l.starts_with(LOCK))) {

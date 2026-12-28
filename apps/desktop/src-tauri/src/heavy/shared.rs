@@ -515,7 +515,7 @@ pub fn clone_target(src_target: &Path, dst_target: &Path, min_free: u64) -> Clon
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dst_parent.join(format!(".desk-target-clone.{}.{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let mut cmd = std::process::Command::new("/bin/cp");
+    let mut cmd = crate::background::command("/bin/cp");
     cmd.args(["-cRp"]).arg(src_target).arg(&tmp);
     match crate::within::output(&mut cmd, CLONE_TIMEOUT) {
         Ok(out) if out.status.success() => match std::fs::rename(&tmp, dst_target) {
@@ -996,7 +996,7 @@ mod tests {
         fake_crate(&dst, "", false);
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let build = |where_dir: &Path| {
-            let mut cmd = std::process::Command::new(&cargo);
+            let mut cmd = crate::background::command(&cargo);
             cmd.args(["build", "--offline", "-j", "1"]).current_dir(where_dir).env("CARGO_HOME", &cargo_home);
             for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_TARGET_DIR"] {
                 cmd.env_remove(name);

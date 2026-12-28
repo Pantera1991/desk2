@@ -1,6 +1,7 @@
 //! A tile has one owner. The application's open lock covers checking the
 //! owner, stopping it, and publishing its replacement (including failures).
 pub(crate) mod checkout;
+pub(crate) mod leftover;
 use crate::{accounts, chat, hooks, tmux::SessionInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -62,6 +63,7 @@ impl Tile {
             || cfg.acp.as_ref().is_some_and(|acp| acp.id != self.info.agent)
             || Path::new(&self.info.path)
                 .canonicalize()
+                .map(crate::discovery::strip_verbatim_on_windows)
                 .map_err(|e| e.to_string())?
                 != cfg.cwd
         {
@@ -142,13 +144,19 @@ pub(crate) fn work_taken_over(child: &Path, parent: &Path) -> Result<(), String>
         return if real.ancestors().any(|dir| dir.join(".git").exists()) { Err(e) } else { Ok(()) };
     }
     if !git(child, &["status", "--porcelain"])?.trim().is_empty() {
-        return Err("the session has uncommitted changes: commit them there and merge its branch first".into());
+        return Err(tr!(
+            "ta sesja ma niezatwierdzone zmiany: najpierw zatwierdź je u niej i scal jej gałąź",
+            "the session has uncommitted changes: commit them there and merge its branch first",
+        ).into());
     }
     let own = git(child, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
     let holders = git(child, &["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads"])?;
     if holders.lines().all(|branch| branch == own.trim()) {
         let branch = own.trim().strip_prefix("refs/heads/").unwrap_or("HEAD");
-        return Err(format!("the session's commits on {branch} are not merged yet: merge its branch into yours first"));
+        return Err(tr!(
+            format!("commity tej sesji na gałęzi {branch} nie są jeszcze scalone: najpierw scal jej gałąź do swojej"),
+            format!("the session's commits on {branch} are not merged yet: merge its branch into yours first"),
+        ));
     }
     Ok(())
 }
@@ -299,7 +307,7 @@ impl Tiles {
             tile.parent = parent_of(state, &tile.info.slug);
             tile.depth = depth(state, &tile.info.slug);
             tile.born = born(state, &tile.info.slug);
-            if let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug)) {
+            if let Some(id) = chats.try_session_id(&format!("tile:{}", tile.info.slug)) {
                 tile.session_id = Some(id);
             }
             tiles.push(tile);
@@ -429,9 +437,9 @@ mod tests {
         assert!(work_taken_over(&kid, &lead).is_ok());
         assert!(work_taken_over(&lead, &lead).is_ok());
         std::fs::write(kid.join("new"), "x").unwrap();
-        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("uncommitted"));
+        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("niezatwierdzone"));
         commit(&kid, "new");
-        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("not merged"));
+        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("nie są jeszcze scalone"));
         git(&lead, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "m", "kid"]).unwrap();
         assert!(work_taken_over(&kid, &lead).is_ok());
         // A folder without a repository has nothing to lose; a broken one is not known to.

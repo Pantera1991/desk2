@@ -642,19 +642,26 @@ export function BotsView() {
 
   useEffect(() => {
     // Not before the bots are here: the choice below would take the first one.
-    const show = () => {
-      if (!bots.length) return;
+    const show = async () => {
+      if (loading) return;
       const wanted = takeBot();
-      if (wanted) {
-        setSelectedId(wanted.id);
-        focusRunAgain.current += 1;
-        setFocusRun(wanted.runId ? { botId: wanted.id, id: wanted.runId, at: focusRunAgain.current } : null);
-      }
+      if (!wanted) return;
+      const of = (list: readonly Bot[] = []) => list.find((b) => b.id === wanted.id);
+      // One made a moment ago may not be in the list yet.
+      const found = of(qc.getQueryData<Bot[]>(["automations"]))
+        ?? of(await qc.fetchQuery({ queryKey: ["automations"], queryFn: api.automationsList, staleTime: 0 }).catch(() => []));
+      // An automation has its own screen; a bot that was deleted has none, and another one does not take its place.
+      if (found && !isPersonalBot(found)) return void navigate({ to: SCREEN_ROUTE.automaty });
+      if (!found) return toast(tr("Nie ma już tego bota ani automatyzacji."));
+      setSelectedId(wanted.id);
+      focusRunAgain.current += 1;
+      setFocusRun(wanted.runId ? { botId: wanted.id, id: wanted.runId, at: focusRunAgain.current } : null);
     };
-    show();
-    window.addEventListener(SHOW_BOT, show);
-    return () => window.removeEventListener(SHOW_BOT, show);
-  }, [bots]);
+    const look = () => void show();
+    look();
+    window.addEventListener(SHOW_BOT, look);
+    return () => window.removeEventListener(SHOW_BOT, look);
+  }, [bots, loading, navigate, qc, toast, tr]);
 
   useEffect(() => {
     if (selectedId === CHATGPT_DOT_ID && hasChatGptDot) return;
@@ -1166,6 +1173,10 @@ export function BotsView() {
             <Search size={12} className="muted" aria-hidden="true" />
             <input
               className="bots-search-input"
+              autoCorrect="off"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
               value={botFilter}
               onChange={(e) => setBotFilter(e.target.value)}
               placeholder={tr("Szukaj bota…")}
@@ -1538,6 +1549,8 @@ export function BotsView() {
               </button>
             </div>
 
+            {/* Only this part scrolls: on a low window the button that saves stays in sight. */}
+            <div className="nb-body">
             <div className="row nb-id">
               <div style={{ position: "relative" }}>
                 <button type="button" className="nb-av" onClick={() => setShowAvatars((v) => !v)} title={tr("Zmień awatar")} aria-label={tr("Zmień awatar")}>
@@ -1772,6 +1785,8 @@ export function BotsView() {
                   </button>
                 </div>
               )}
+            </div>
+
             </div>
 
             {showTemplates && (

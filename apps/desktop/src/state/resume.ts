@@ -38,13 +38,17 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     if (holder) return showTile(holder, "chat");
 
     const loose = path === await api.chatDir();
-    if (view === "term" && !loose) {
+    if (view === "term" && !loose && !session.gone) {
       const slug = await openProjectSession(path, agent, { view, account, resume: id });
       return slug ? showTile(slug, view) : undefined;
     }
     const { turns, usage } = pastChat(await api.sessionTranscript(agent, account, id), session);
-    const past = { title, sessionId: id, turns, usage, ...resumeModel(session) };
-    if (loose) {
+    // The transcript knows neither the name a chat had in Desk nor how hard its agent was told to think.
+    const before = kept.before(id, agent);
+    const name = (chat?.tile && layout?.titles?.[chat.tile]) || before?.title || title;
+    const past = { title: name, sessionId: id, turns, usage, ...(before?.choice ?? resumeModel(session)) };
+    // No tile can open in a folder that was removed. `GoneFolderBar` says so and offers the project instead.
+    if (loose || session.gone) {
       const perm = layout?.permDefault === "yolo" ? "yolo" : "ask";
       return showChat(store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past }));
     }

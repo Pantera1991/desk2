@@ -1,10 +1,7 @@
 //! Files dropped on the window or pasted into it, by path.
 //!
-//! The main webview handles drag and drop itself (`dragDropEnabled: false`, so
-//! tiles can be dragged between lanes), and WebKit hides where a dropped or
-//! pasted file lives: the page gets its bytes, not its path. macOS keeps the
-//! last drag on the drag pasteboard and copied files on the general one, so the
-//! page asks for the paths from its `drop` and `paste` handlers.
+//! Native Finder drops now carry paths directly. Keep the pasteboard reader
+//! for DOM fallback and copied files, whose paths WebKit hides.
 
 /// Paths of the files in the last drag; empty when there were none (or off macOS).
 pub fn paths() -> Vec<String> {
@@ -28,6 +25,39 @@ pub fn copied() -> Vec<String> {
     {
         Vec::new()
     }
+}
+
+/// One line per file drag in `file-drop.log`: when a drop does nothing, it tells whether the system
+/// gave it to Desk at all (no line) or the page had no place for it. Never the names of the files.
+pub fn note(dir: &std::path::Path, event: &tauri::DragDropEvent) {
+    use std::io::Write;
+    let what = match event {
+        tauri::DragDropEvent::Enter { paths, .. } => format!("over Desk, files: {}", paths.len()),
+        tauri::DragDropEvent::Drop { paths, position } => {
+            format!("dropped at {:.0},{:.0}, files: {}", position.x, position.y, paths.len())
+        }
+        _ => return,
+    };
+    let file = dir.join("file-drop.log");
+    let long = std::fs::metadata(&file).is_ok_and(|m| m.len() > 64 * 1024);
+    let log = std::fs::OpenOptions::new().create(true).write(true).append(!long).truncate(long).open(file);
+    if let Ok(mut log) = log {
+        let _ = writeln!(log, "{} {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_drop_is_noted_without_the_names_of_the_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = vec![std::path::PathBuf::from("/tmp/umowa.pdf")];
+    let position = tauri::PhysicalPosition::new(12.0, 34.0);
+    note(dir.path(), &tauri::DragDropEvent::Enter { paths: paths.clone(), position });
+    note(dir.path(), &tauri::DragDropEvent::Over { position });
+    note(dir.path(), &tauri::DragDropEvent::Drop { paths, position });
+    let log = std::fs::read_to_string(dir.path().join("file-drop.log")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(log.contains("dropped at 12,34, files: 1") && !log.contains("umowa"), "{log}");
 }
 
 #[cfg(target_os = "macos")]

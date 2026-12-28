@@ -33,10 +33,10 @@ export const useHistory = () =>
 
 const isWithin = (folder: string, root: string) => folder === root || folder.startsWith(root + "/") || folder.startsWith(root + "\\");
 
-/** The project a folder is in, also from a subfolder or a worktree. */
+/** The project a folder is in, also from a subfolder or a worktree. One that Desk removed is known by its place alone. */
 export function projectRoot(path: string, projects: Project[]): string {
   const folder = normalizeProjectPath(path);
-  const inside = projects.map((p) => normalizeProjectPath(p.path)).filter((p) => isWithin(folder, p));
+  const inside = projects.map((p) => normalizeProjectPath(p.path)).filter((p) => isWithin(folder, p) || isWithin(folder, `${p}-worktrees`));
   return rootPathOf(inside.reduce((a, b) => (b.length > a.length ? b : a), "") || folder, projects);
 }
 
@@ -50,7 +50,7 @@ export function findSessions(sessions: HistorySession[], scope: HistoryScope, pa
   };
   const near = {
     folder: (s: HistorySession) => normalizeProjectPath(s.path) === normalizeProjectPath(path),
-    project: (s: HistorySession) => rootOf(s.path) === rootOf(path),
+    project: (s: HistorySession) => rootOf(s.worktreeOf ?? s.path) === rootOf(path),
     all: () => true,
   }[scope];
   return sessions.filter((s) => {
@@ -73,7 +73,7 @@ export function groupSessions(sessions: HistorySession[]): HistoryGroup[] {
   return [...groups].map(([path, list]) => ({ path, sessions: list }));
 }
 
-/** What the groups are called: "crm", "crm / apps/web" for a subfolder or a worktree. Folders of one name show their parent instead. */
+/** What the groups are called: "crm", "crm / apps/web" for a subfolder or a worktree. Folders of one name show as many parents as tell them apart. */
 export function folderNames(paths: string[], projects: Project[]): Map<string, string> {
   const last = (path: string, count = 1) => path.split(/[\\/]/).filter(Boolean).slice(-count).join("/") || path;
   const named = (path: string) => projects.find((p) => normalizeProjectPath(p.path) === normalizeProjectPath(path))?.name ?? last(path);
@@ -83,8 +83,15 @@ export function folderNames(paths: string[], projects: Project[]): Map<string, s
     if (root === folder) return named(path);
     return `${named(root)} / ${isWithin(folder, root) ? folder.slice(root.length + 1) : named(path)}`;
   });
-  const twice = (name: string) => names.indexOf(name) !== names.lastIndexOf(name);
-  return new Map(paths.map((path, i) => [path, twice(names[i]) ? last(path, 2) : names[i]]));
+  const apart = (path: string, name: string) => {
+    const same = paths.filter((other, i) => names[i] === name && other !== path);
+    if (!same.length) return name;
+    const depth = path.split(/[\\/]/).filter(Boolean).length;
+    let count = 2;
+    while (count < depth && same.some((other) => last(other, count) === last(path, count))) count++;
+    return last(path, count);
+  };
+  return new Map(paths.map((path, i) => [path, apart(path, names[i])]));
 }
 
 /** "claude-opus-5-6" → "Opus 5.6". */

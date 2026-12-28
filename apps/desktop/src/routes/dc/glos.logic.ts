@@ -1,14 +1,16 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
 import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
-import { isMac } from "@/lib/platform";
+import { isLinux, isMac } from "@/lib/platform";
+import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
+import { copyText } from "@/lib/clipboard";
 import { mapAvatarState } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { DCLogic } from "@/dc/logic";
 import { pl } from "@/i18n/pl";
-import { cameraPill, isStopPhrase, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
+import { cameraPill, isStopPhrase, LIVE_GESTURES, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -437,6 +439,17 @@ export class Component extends DCLogic {
       },
     }));
 
+    // F3 is the face unlock below: one setting, two places to change it.
+    const gestureWorks = (id) => preview || (id === "F3" && !isLinux()) || LIVE_GESTURES.includes(id);
+    const gestureOn = (id) => preview ? !s.off[id] : !gestureWorks(id) ? false : id === "F3" ? getPrefs().faceUnlock : !getPrefs().gesturesOff.includes(id);
+    const toggleGesture = (id) => {
+      if (preview) return this.setState((prev) => ({ off: { ...prev.off, [id]: !prev.off[id] } }));
+      if (!gestureWorks(id)) return;
+      const { gesturesOff, faceUnlock } = getPrefs();
+      if (id === "F3") setPrefs({ faceUnlock: !faceUnlock });
+      else setPrefs({ gesturesOff: gestureOn(id) ? [...gesturesOff, id] : gesturesOff.filter((other) => other !== id) });
+      this._flush();
+    };
     const gestures = filterGesturesByGroup(s.group).map((g) => {
       const name = this.tr(g.name);
       return {
@@ -446,9 +459,10 @@ export class Component extends DCLogic {
         time: this.tr(g.time),
         result: this.tr(g.result),
         tryAria: this.tr("Wypróbuj gest {name}", { name }),
-        off: !!s.off[g.id],
-        on: !s.off[g.id],
-        toggle: () => !isBrowserPreview() ? unavailable() : this.setState((prev) => ({ off: { ...prev.off, [g.id]: !prev.off[g.id] } })),
+        on: gestureOn(g.id),
+        off: !gestureOn(g.id),
+        missing: !gestureWorks(g.id),
+        toggle: () => toggleGesture(g.id),
         tryIt: () => this.tryGesture(g),
       };
     });
@@ -498,8 +512,8 @@ export class Component extends DCLogic {
 
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
-      idle: sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
-      unavailable: !preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id),
+      idle: !sm.unavailable && sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
+      unavailable: sm.unavailable || (!preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id)),
       name: this.tr(sm.name),
       kind: this.tr(sm.kind),
       note: this.tr(sm.note),
@@ -594,6 +608,7 @@ export class Component extends DCLogic {
       micDot: (preview ? !s.muted : nativeMicActive) ? "dot--emerald" : "",
       toggleMic,
       wakeShortcutText: preview ? this.tr("Otwarta dłoń 0,6 s · „hej {wake}” ·", { wake }) : wakeCopy.gestureShortcut,
+      wayland: Boolean(this.props.wayland),
       voiceAgentHint: this.tr("Do agenta trafiają tylko zdania zaczynające się od „{wake}”. Do Claude Code zwróć się po imieniu.", { wake }),
       preview: s.preview,
       previewAction: s.preview ? this.tr("Ukryj podgląd") : this.tr("Pokaż podgląd"),
@@ -764,6 +779,7 @@ export class Component extends DCLogic {
       tabs,
       showGestures: s.tab === 0,
       showVoice: s.tab === 1,
+      showMacKeys: this.props.isMac ?? isMac(),
       showCalls: s.tab === 2,
       showLive: s.tab === 3,
       showScreen: false,
@@ -773,7 +789,7 @@ export class Component extends DCLogic {
       groups: choose(GROUPS, "group"),
       gestures,
       total: GESTURES.length,
-      enabledCount: GESTURES.filter((g) => !s.off[g.id]).length,
+      enabledCount: GESTURES.filter((g) => gestureOn(g.id)).length,
       learnHand: () => {
         if (!(this.props.live && this.props.live.startTuning())) this.calibrate("hand");
       },
@@ -899,13 +915,18 @@ export class Component extends DCLogic {
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),
       editQuietStart:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietStart:n});},
       editQuietEnd:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietEnd:n});},
-      callSessions:(this.props.callStatus?.sessions || []).map(s=>({id:s.slug,name:s.agent+" · "+s.path.split("/").pop()})),
+      callSessions:(this.props.callStatus?.sessions || []).map(s=>({id:s.slug,name:s.name ?? s.agent+" · "+s.path.split("/").pop()})),
       callSession:s.callSession || this.props.callStatus?.sessions?.[0]?.slug || "",
       chooseCallSession:(e)=>this.setState({callSession:e.target.value}),
       callHistory:(this.props.callStatus?.history || []).map(h=>({id:h.id,title:h.session.agent+" · "+h.session.path.split("/").pop(),
         when:new Date(h.at*1000).toLocaleString(),status:tk("agentCalls."+h.status),reason:tk("agentCalls.reason."+h.reason)})),
       phoneBlocked:callRules.destination!=="mac" && !this.props.callStatus?.phoneReady,
       noAutoCalls:!callRules.agents.length || !(callRules.approval || callRules.tests || callRules.deploy || callRules.limit),
+      showTestCall: this.props.persistentSessions === true,
+      callsNeedTmux: this.props.tmuxMissing === true,
+      callsTmuxText: tmuxText("call", (text) => this.tr(text)),
+      tmuxCommand: tmuxCommand(),
+      copyTmux: () => void copyText(tmuxCommand()).then(() => this.notify(this.tr("Skopiowano polecenie.")), (e) => this.notify(String(e))),
       noCallSessions:!this.props.callStatus?.sessions?.length,
       noCallHistory:!this.props.callStatus?.history?.length,
       noCallAgents:!this.props.callStatus?.agents?.length,

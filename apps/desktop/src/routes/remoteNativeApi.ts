@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { PhoneRights, RemoteDevice, RemotePushSubscription, ServerHost, ServerInventory } from "@desk2/protocol";
+import type { CloudflaredStatus, PhoneRights, RemoteDevice, RemotePushSubscription, ServerHost, ServerInventory } from "@desk2/protocol";
 
 export type PushEvent = "approval" | "finished" | "botReply" | "call";
 export interface PushPreferences { events: PushEvent[]; quiet: boolean; quietStart: number; quietEnd: number }
@@ -79,3 +79,13 @@ export function minuteValue(value: string): number {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 export type { RemotePushSubscription };
+
+/** The state of the Cloudflare tunnel, in words. */
+export function tunnelText(state: CloudflaredStatus["state"], tr: (text: string) => string): string {
+  switch (state) {
+    case "running": return tr("działa");
+    case "notInstalled": return tr("cloudflared nie jest zainstalowany");
+    case "exited": return tr("zakończył działanie");
+    case "stopped": return tr("zatrzymany");
+  }
+}

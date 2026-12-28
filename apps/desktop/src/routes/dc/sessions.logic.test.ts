@@ -441,6 +441,12 @@ describe("sessions.logic controller regressions", () => {
     expect(toast.mock.calls.at(-1)![0]).toContain("Czeka na dysk „agents”");
   });
 
+  it("pairs the lens toolbar foreground with a window surface even on a dark terminal", () => {
+    const bar = /\.lens-bar\{([^}]*)\}/.exec(styles)?.[1];
+    expect(bar).toContain("background:var(--elevated)");
+    expect(bar).toContain("color:var(--fg)");
+  });
+
   it("fires keyboard handlers once and closes only the topmost layer on Escape", () => {
     const { c, toast } = makeController();
     c.setState({ mode: "preview", pvEdit: true, pvDraft: "unsaved draft", wtModal: true, wtQuery: "" });
@@ -528,6 +534,35 @@ describe("sessions.logic controller regressions", () => {
     expect(c.renderVals().noClosed).toBe(true);
     tree().reopen();
     expect(actions.reopen).toHaveBeenCalledWith("/p/app");
+  });
+
+  it("wakes sleeping terminal sessions when clicking Open session in the list or header (L-10)", () => {
+    const wakeProject = vi.fn(async () => {});
+    const { c, actions } = makeController({ wakeProject });
+    const base = c.props.model;
+    const sleepingShell = { ...base.sessions[0], agent: "shell", slept: true };
+    c.props = {
+      ...c.props,
+      model: {
+        projects: [{ ...base.projects[0], empty: true, inGrid: false, hidden: [] }],
+        sessions: [sleepingShell],
+      },
+    };
+    const vals = c.renderVals();
+    const projItem = vals.hosts[0].projects[0];
+    expect(projItem.reopenText).toBe("Otwórz sesję");
+    // Sidebar list "Otwórz sesję" wakes the sleeping terminal instead of only focusing the closed frame.
+    projItem.reopen();
+    expect(wakeProject).toHaveBeenCalledWith("/p/app");
+    expect(actions.reopen).not.toHaveBeenCalled();
+
+    // Frame header "Otwórz sesję" also calls wakeProject.
+    wakeProject.mockClear();
+    const frame = vals.lanes[0]?.[0];
+    if (frame) {
+      frame.reopen();
+      expect(wakeProject).toHaveBeenCalledWith("/p/app");
+    }
   });
 
   it("an agent without its terminal shows its chat and cannot be switched to a terminal", () => {

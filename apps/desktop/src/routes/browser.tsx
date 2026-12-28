@@ -34,6 +34,7 @@ import {
   type AgentBrowserStatus,
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
+import { useAddressSelect } from "@/lib/addressField";
 import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
 import { ExtensionAskBar, ExtensionButtons, ExtensionPanel } from "@/components/links/BrowserExtensions";
 import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles";
@@ -213,6 +214,17 @@ export function BrowserView() {
   useEffect(() => {
     if (!urlFocusedRef.current) setUrlInput(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
+  const addressSelect = useAddressSelect({
+    enter: () => { urlFocusedRef.current = true; },
+    leave: () => {
+      urlFocusedRef.current = false;
+      if (activeTab) setUrlInput(activeTab.url);
+    },
+  });
+  const urlFieldRef = useCallback((el: HTMLInputElement | null) => {
+    urlInputRef.current = el;
+    addressSelect(el);
+  }, [addressSelect]);
 
   // Load the browser import status for session pills.
   const refreshMetadata = useCallback(async (forceSources = false) => {
@@ -483,11 +495,12 @@ export function BrowserView() {
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!mod || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
       if (key === "t") {
         e.preventDefault();
-        void handleNewTab(DEFAULT_HOME_URL);
+        e.stopPropagation();
+        if (!e.repeat) void handleNewTab(DEFAULT_HOME_URL);
       } else if (key === "w" && activeTab) {
         e.preventDefault();
         void handleCloseTab(activeTab.id);
@@ -500,11 +513,14 @@ export function BrowserView() {
         void handleAction("reload");
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    // Run before Shell's bubbling terminal shortcut regardless of mount order.
+    window.addEventListener("keydown", onKeyDown, true);
+    const newTab = isTauriRuntime() ? listen("native-page-new-tab", () => void handleNewTab(DEFAULT_HOME_URL)) : null;
     // ⌘W while the page has the keyboard.
     const inPage = isTauriRuntime() && activeTab ? nativeBrowser.onCloseKey(() => void handleCloseTab(activeTab.id)) : null;
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      void newTab?.then((off) => off());
       void inPage?.then((off) => off());
     };
   }, [activeTab, handleAction, handleCloseTab, handleNewTab]);
@@ -827,7 +843,7 @@ export function BrowserView() {
             {isSecure ? <Lock size={12} /> : <Search size={12} />}
           </span>
           <input
-            ref={urlInputRef}
+            ref={urlFieldRef}
             type="text"
             className="br-omni-input"
             value={urlInput}
@@ -835,14 +851,6 @@ export function BrowserView() {
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
-            onFocus={(e) => {
-              urlFocusedRef.current = true;
-              e.currentTarget.select();
-            }}
-            onBlur={() => {
-              urlFocusedRef.current = false;
-              if (activeTab) setUrlInput(activeTab.url);
-            }}
             onChange={(e) => setUrlInput(e.target.value)}
           />
           {activeTab && (
@@ -920,16 +928,18 @@ export function BrowserView() {
           >
             <ExternalLink size={14} />
           </button>
-          <button
-            type="button"
-            className="br-icon-btn"
-            disabled={!activeTab}
-            onClick={() => void handleAction("devtools")}
-            title={tr("Narzędzia deweloperskie (Inspector)")}
-            aria-label="Inspector"
-          >
-            <Code2 size={14} />
-          </button>
+          {snapshot.devtools && !importedProfileId && (
+            <button
+              type="button"
+              className="br-icon-btn"
+              disabled={!activeTab}
+              onClick={() => void handleAction("devtools")}
+              title={tr("Narzędzia deweloperskie (Inspector)")}
+              aria-label="Inspector"
+            >
+              <Code2 size={14} />
+            </button>
+          )}
         </div>
       </div>
 

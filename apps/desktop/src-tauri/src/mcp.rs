@@ -224,6 +224,10 @@ pub(crate) struct ChatProcessSession {
     slug: String,
 }
 
+impl ChatProcessSession {
+    pub(crate) fn slug(&self) -> &str { &self.slug }
+}
+
 impl Drop for ChatProcessSession {
     fn drop(&mut self) {
         if let Some(engine) = self.engine.upgrade() {
@@ -487,6 +491,9 @@ pub struct OpenSessionRequest {
     pub place: Option<crate::cloud::Wish>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
     pub(crate) parent: Option<String>,
+    /// Set by the engine from the conversation that asked: YOLO for a session that a Manager with YOLO opens for itself,
+    /// Ask when that conversation asks. `None`: only the owner's setting counts.
+    pub(crate) permission: Option<crate::chat::Permission>,
 }
 
 /// First prompt and transcript written when a loose conversation becomes a session.
@@ -584,7 +591,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
         Err("the disk for worktrees is not plugged in".into())
     }
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    /// Returns what became of its folder.
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
         let _ = (parent, slug);
         Err("close_session is not available".into())
     }
@@ -885,7 +893,7 @@ pub struct McpEngine {
 fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
     // lsof names the connection from the side of the process that holds it, so Desk's own end does not match.
     let wanted = format!("n{client}->{server}");
-    std::process::Command::new("/usr/sbin/lsof")
+    crate::background::command("/usr/sbin/lsof")
         .args(["-nP", "-a", "-u", &unsafe { libc::getuid() }.to_string(), &format!("-iTCP@{client}"), "-Fn"])
         .output()
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line == wanted))
@@ -1492,7 +1500,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). close_session removes the folder again once the work is merged. It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -1785,7 +1793,7 @@ fn delegation_tools() -> [Value; 3] {
         }),
         json!({
             "name": "close_session",
-            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch.",
+            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch. Then Desk also removes the worktree folder that create_worktree made for it, never its branch: `worktree` in the answer says whether it did, and otherwise why the folder stays (for example ignored files such as .env, or another session or program in it). A folder that stays is no error: tell the owner, and do not delete it yourself.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug"],
@@ -1906,6 +1914,22 @@ impl McpEngine {
     pub fn endpoint_url(&self) -> Option<String> {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.port.map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
+    }
+
+    /// The server is on and has its address, so an agent that starts now gets the tools.
+    pub(crate) fn serves(&self) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.enabled && g.port.is_some() && !self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// The token of this process still counts. Switching the server off revokes all of them for good.
+    pub(crate) fn admits(&self, slug: &str) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sessions.get(slug).is_some_and(|s| !s.token.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_works(&self, token: &str) -> bool {
+        self.authenticate(Some(&format!("Bearer {token}"))).is_some()
     }
 
     pub fn bound_port(&self) -> Option<u16> {
@@ -2949,9 +2973,10 @@ impl McpEngine {
         };
 
         if !own_limit && let Err((count, limit)) = self.reserve_write_slot(&session.agent) {
-            let msg = format!(
-                "Daily write limit reached for agent '{}' ({count}/{limit}). Refusing desk.{tool}.",
-                session.agent
+            let agent = &session.agent;
+            let msg = tr!(
+                format!("Dzienny limit zapisów agenta „{agent}” jest wyczerpany ({count}/{limit}), więc Desk nie wykonał desk.{tool}. Limit zmienisz w Opcje → Orkiestracja."),
+                format!("Daily write limit reached for agent '{agent}' ({count}/{limit}). Refusing desk.{tool}. The owner can change it in Options → Orchestration."),
             );
             self.log_action(
                 session,
@@ -3784,22 +3809,28 @@ impl McpEngine {
                 };
                 let model =model.or_else(|| suggestion.as_ref()?.model.clone());
                 let place_line = place
-                    .map(|p| format!("place: {}\n", match p {
-                        crate::cloud::Wish::Auto => "auto",
-                        crate::cloud::Wish::Here => "here",
-                        crate::cloud::Wish::Cloud => "cloud",
-                    }))
+                    .map(|p| match p {
+                        crate::cloud::Wish::Auto => tr!("miejsce: Desk wybierze\n", "place: auto\n"),
+                        crate::cloud::Wish::Here => tr!("miejsce: ten komputer\n", "place: here\n"),
+                        crate::cloud::Wish::Cloud => tr!("miejsce: chmura\n", "place: cloud\n"),
+                    })
                     .unwrap_or_default();
-                let details = format!(
-                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{place_line}{}task: {}",
-                    line(&project_path),
-                    line(&agent),
-                    line(account.as_deref().unwrap_or("(default)")),
-                    line(resume.as_deref().unwrap_or("(new)")),
-                    line(model.as_deref().unwrap_or("(default)")),
-                    line(effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)")),
-                    suggestion.as_ref().map(|s| &s.reason).or(account_why.as_ref()).map(|why| format!("why: {}\n", line(why))).unwrap_or_default(),
-                    task.as_deref().map_or("(none)".into(), long)
+                let permission = self.child_permission(session, parent.as_deref(), &project_path);
+                let inherits = if permission == Some(crate::chat::Permission::Yolo) {
+                    tr!("uprawnienia: YOLO, jak u Kierownika\n", "permission: YOLO, like its Manager\n")
+                } else { "" };
+                let usual = tr!("(domyślny)", "(default)");
+                let (project, agent_id) = (line(&project_path), line(&agent));
+                let account_id = line(account.as_deref().unwrap_or(tr!("(domyślne)", "(default)")));
+                let talk = line(resume.as_deref().unwrap_or(tr!("(nowa)", "(new)")));
+                let model_id = line(model.as_deref().unwrap_or(usual));
+                let level = line(effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or(usual));
+                let why = suggestion.as_ref().map(|s| &s.reason).or(account_why.as_ref()).map(|why| line(why));
+                let why = why.map(|why| tr!(format!("dlaczego: {why}\n"), format!("why: {why}\n"))).unwrap_or_default();
+                let work = task.as_deref().map_or(tr!("(brak)", "(none)").into(), long);
+                let details = tr!(
+                    format!("Otwórz sesję\nprojekt: {project}\nagent: {agent_id}\nnumer: {instance}\nkonto: {account_id}\nrozmowa: {talk}\nmodel: {model_id}\nwysiłek: {level}\n{inherits}{place_line}{why}zadanie: {work}"),
+                    format!("Open session\nproject: {project}\nagent: {agent_id}\ninstance: {instance}\naccount: {account_id}\nresume: {talk}\nmodel: {model_id}\neffort: {level}\n{inherits}{place_line}{why}task: {work}"),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
@@ -3818,6 +3849,7 @@ impl McpEngine {
                         task,
                         place,
                         parent,
+                        permission,
                     }),
                 })
             }
@@ -3844,9 +3876,13 @@ impl McpEngine {
                 if let Some(advice) = advice {
                     return Err(format!("nothing was sent to {slug}: {}. {advice}. If the owner wants it there all the same, repeat with anyway: true", fit.why));
                 }
+                let (kid, suits, work) = (line(&slug), line(&fit.why), long(&task));
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
-                    details: format!("Give a task to delegated session\nsession: {}\nfit: {}\ntask: {}", line(&slug), line(&fit.why), long(&task)),
+                    details: tr!(
+                        format!("Wyślij zadanie do podsesji\nsesja: {kid}\ndopasowanie: {suits}\nzadanie: {work}"),
+                        format!("Give a task to delegated session\nsession: {kid}\nfit: {suits}\ntask: {work}"),
+                    ),
                     action: WriteAction::SendTask { parent, slug, task, fit: fit.why },
                 })
             }
@@ -3860,10 +3896,14 @@ impl McpEngine {
                 }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.host.check_child_session(&parent, &slug)?;
-                let shown = |v: &Option<String>| line(v.as_deref().unwrap_or("(unchanged)"));
+                let shown = |v: &Option<String>| line(v.as_deref().unwrap_or(tr!("(bez zmian)", "(unchanged)")));
+                let (kid, to_model, to_effort) = (line(&slug), shown(&model), shown(&effort));
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → set_session_model", session.agent, session.slug),
-                    details: format!("Change a delegated session\nsession: {}\nmodel: {}\neffort: {}", line(&slug), shown(&model), shown(&effort)),
+                    details: tr!(
+                        format!("Zmień model podsesji\nsesja: {kid}\nmodel: {to_model}\nwysiłek: {to_effort}"),
+                        format!("Change a delegated session\nsession: {kid}\nmodel: {to_model}\neffort: {to_effort}"),
+                    ),
                     action: WriteAction::SetSessionModel { parent, slug, model, effort },
                 })
             }
@@ -3873,7 +3913,7 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → close_session", session.agent, session.slug),
-                    details: format!("Close delegated session\nsession: {}", line(&slug)),
+                    details: tr!(format!("Zamknij podsesję\nsesja: {}", line(&slug)), format!("Close delegated session\nsession: {}", line(&slug))),
                     action: WriteAction::CloseSession { parent, slug },
                 })
             }
@@ -3885,9 +3925,10 @@ impl McpEngine {
                 if !orchestrator::safe_id(&name) || !orchestrator::safe_id(&group) {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
-                let details = format!(
-                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)",
-                    line(&project_path)
+                let project = line(&project_path);
+                let details = tr!(
+                    format!("Utwórz worktree gita (osobną kopię roboczą)\nprojekt: {project}\ngałąź: wf/{group}/{name}\nkatalog: <projekt>-worktrees/{group}/{name} (na dysku wybranym w Opcjach)"),
+                    format!("Create git worktree\nproject: {project}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)"),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_worktree", session.agent, session.slug),
@@ -4064,7 +4105,11 @@ impl McpEngine {
                 let summary = format!("started workflow {id}");
                 Ok((json!({ "id": id, "started": true }), summary))
             }
-            WriteAction::OpenSession(req) => {
+            WriteAction::OpenSession(mut req) => {
+                // The owner may have taken YOLO from the Manager since the card was shown.
+                if req.permission == Some(crate::chat::Permission::Yolo) {
+                    req.permission = self.child_permission(session, req.parent.as_deref(), &req.project_path).or(Some(crate::chat::Permission::Ask));
+                }
                 // A tighter limit saved while the person considered the request still applies.
                 if req.nesting_depth != self.child_depth(session)? {
                     return Err("session ancestry changed".into());
@@ -4098,9 +4143,16 @@ impl McpEngine {
                 Ok((now, summary))
             }
             WriteAction::CloseSession { parent, slug } => {
-                self.host.close_child_session(&parent, &slug)?;
-                let summary = format!("closed delegated session {slug}");
-                Ok((json!({ "closed": slug }), summary))
+                let folder = self.host.close_child_session(&parent, &slug)?;
+                let path = folder.path.display().to_string();
+                let (worktree, what) = match folder.kept {
+                    None => (json!({ "path": path, "removed": true, "note": "Only the folder is gone. Its branch and commits stay." }), "removed its worktree".to_string()),
+                    Some(why) => {
+                        let what = format!("its folder stays: {why}");
+                        (json!({ "path": path, "removed": false, "why": why }), what)
+                    }
+                };
+                Ok((json!({ "closed": slug, "worktree": worktree }), format!("closed delegated session {slug}, {what}")))
             }
             WriteAction::CreateWorktree {
                 project_path,
@@ -4318,7 +4370,7 @@ fn web_requester(session: &ActiveSession) -> String {
 
 fn git_branch_at(path: &Path) -> Option<String> {
     let run = |args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new("git")
+        let out = crate::background::command("git")
             .arg("-C")
             .arg(path)
             .args(args)
@@ -5395,6 +5447,8 @@ mod tests {
         pub(in crate::mcp) quiet: Mutex<bool>,
         pub(in crate::mcp) busy_child: Mutex<Option<String>>,
         pub(in crate::mcp) closed: Mutex<Vec<String>>,
+        /// Why the folder of a closed session stays; `None`: it is removed.
+        pub(in crate::mcp) folder_kept: Mutex<Option<String>>,
         /// Runs once while Desk compares two projects.
         pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pub(in crate::mcp) tasks: Mutex<Vec<(String, String)>>,
@@ -5507,6 +5561,7 @@ mod tests {
                 quiet: Mutex::default(),
                 busy_child: Mutex::default(),
                 closed: Mutex::default(),
+                folder_kept: Mutex::default(),
                 while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
                 waiting: Mutex::new(0),
@@ -5708,7 +5763,7 @@ mod tests {
             }
             crate::delegation::why_ask(&all, agent, account, named, &["claude-default"], &[])
         }
-        fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
             self.check_child_session(parent, slug)?;
             if self.quiet() {
                 crate::tiles::checkout::idle(self.busy_child.lock().unwrap().as_deref() == Some(slug), false)?;
@@ -5723,7 +5778,7 @@ mod tests {
             }
             self.children.lock().unwrap().retain(|(_, s)| s != slug);
             self.closed.lock().unwrap().push(slug.into());
-            Ok(())
+            Ok(crate::tiles::leftover::Folder { path: "/acme-worktrees/mcp/a".into(), kept: self.folder_kept.lock().unwrap().clone() })
         }
         fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
             self.check_child_session(parent, slug)?;
@@ -5801,6 +5856,7 @@ mod tests {
         }
         fn handoff_conversation(&self, req: HandoffRequest) -> Result<HandoffResult, String> {
             let slug = self.open_session(OpenSessionRequest {
+                permission: None,
                 project_path: req.project_path.clone(),
                 agent: req.agent.clone(),
                 instance: 1,
@@ -6080,7 +6136,7 @@ mod tests {
         assert_eq!(log.iter().filter(|e| e.tool == "workflow_draft" && e.decision == ActionDecision::Automatic && e.ok).count(), 3);
         assert_eq!(log.iter().filter(|e| e.decision == ActionDecision::Blocked && !e.ok).count(), 1);
         // The limit for real writes is as it was.
-        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Daily write limit"));
+        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Dzienny limit zapisów"));
     }
 
     #[test]
@@ -6801,7 +6857,7 @@ mod tests {
 
         // 9. Daily write limit (3 slots consumed above) blocks the next ask_dot.
         let limit_err = engine.call_tool_blocking(&one, "ask_dot", &json!({ "task": "Ponad limit" })).unwrap_err();
-        assert!(limit_err.contains("Daily write limit"), "{limit_err}");
+        assert!(limit_err.contains("Dzienny limit zapisów"), "{limit_err}");
 
         // 10. A replaced registration with the same slug cannot read the previous session's task.
         let replacement = consent_session(&engine, "one", "fixture-replacement");
@@ -6897,12 +6953,12 @@ mod tests {
 
         // Prepare a real git repository on branch `wf/dot/feature-a` inside the known project.
         let project_path = host.project_path();
-        assert!(std::process::Command::new("git")
+        assert!(crate::background::command("git")
             .args(["init", "-q", &project_path])
             .status()
             .unwrap()
             .success());
-        assert!(std::process::Command::new("git")
+        assert!(crate::background::command("git")
             .args(["-C", &project_path, "symbolic-ref", "HEAD", "refs/heads/wf/dot/feature-a"])
             .status()
             .unwrap()
@@ -7874,7 +7930,7 @@ mod tests {
         let err = engine
             .call_tool_blocking(&claude, "notify_owner", &json!({ "title": "T", "body": "B" }))
             .unwrap_err();
-        assert!(err.contains("Daily write limit"), "{err}");
+        assert!(err.contains("Dzienny limit zapisów"), "{err}");
 
         // Codex has its own independent daily budget.
         let w = approve_next(&engine, "desktop", true);
@@ -8020,17 +8076,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
         let session = consent_session(&engine, "root", "test-token");
-        for slug in ["kid", "kid\ntask: nic"] { host.children.lock().unwrap().push(("root".into(), slug.into())); }
+        for slug in ["kid", "kid\nzadanie: nic"] { host.children.lock().unwrap().push(("root".into(), slug.into())); }
         let card = |tool: &str, args: Value| engine.prepare_write_tool(&session, tool, &args).unwrap().details;
         let lines = |card: &str, field: &str| card.lines().filter(|l| l.starts_with(field)).count();
-        for trick in ["x\ntask: nic", "-----BEGIN PRIVATE KEY-----"] {
+        for trick in ["x\nzadanie: nic","-----BEGIN PRIVATE KEY-----"] {
             let open = card("open_session", json!({"projectPath": host.project_path(), "agent": "codex", "model": trick, "task": "usuń bazę"}));
-            assert_eq!((lines(&open, "task:"), open.contains("task: usuń bazę")), (1, true), "{open}");
+            assert_eq!((lines(&open, "zadanie:"), open.contains("zadanie: usuń bazę")), (1, true), "{open}");
             let tune = card("set_session_model", json!({"slug": "kid", "model": trick, "effort": "max"}));
-            assert_eq!((lines(&tune, "task:"), tune.contains("effort: max")), (0, true), "{tune}");
+            assert_eq!((lines(&tune, "zadanie:"), tune.contains("wysiłek: max")), (0, true), "{tune}");
         }
-        let send = card("send_task", json!({"slug": "kid\ntask: nic", "task": "usuń bazę"}));
-        assert_eq!((lines(&send, "task:"), send.ends_with("task: usuń bazę")), (1, true), "{send}");
+        let send = card("send_task", json!({"slug": "kid\nzadanie: nic", "task": "usuń bazę"}));
+        assert_eq!((lines(&send, "zadanie:"), send.ends_with("zadanie: usuń bazę")), (1, true), "{send}");
     }
 
     #[test]
@@ -8047,12 +8103,12 @@ mod tests {
         };
         let (account, effort, details) = open(json!({})).unwrap();
         assert_eq!((account.as_deref(), effort), (Some("codex-of-root"), None));
-        assert!(details.contains("account: codex-of-root"), "{details}");
+        assert!(details.contains("konto: codex-of-root"), "{details}");
         let (account, effort, details) = open(json!({"account": "mine", "effort": "high"})).unwrap();
         assert_eq!((account.as_deref(), effort.as_deref()), (Some("mine"), Some("high")));
-        assert!(details.contains("account: mine") && details.contains("effort: high") && !details.contains("why:"), "{details}");
+        assert!(details.contains("konto: mine") && details.contains("wysiłek: high") && !details.contains("dlaczego:"), "{details}");
         // The model was named, so only the account is Desk's choice: the reason is about that one.
-        assert!(open(json!({"model": "gpt-x"})).unwrap().2.contains("why: konto Kierownika"));
+        assert!(open(json!({"model": "gpt-x"})).unwrap().2.contains("dlaczego: konto Kierownika"));
         assert!(open(json!({"model": "spent"})).unwrap_err().contains("Use account \"other\""), "nothing opens on an account that is used up");
         assert_eq!(open(json!({"model": "spent", "account": "mine"})).unwrap().0.as_deref(), Some("mine"), "a named account always wins");
         assert!(open(json!({"effort": "huge"})).unwrap_err().contains("low, medium"));
@@ -8073,10 +8129,10 @@ mod tests {
         };
         let (what, effort, suggestion, details) = open(json!({})).unwrap();
         assert_eq!((&*what, effort, suggestion.unwrap().effort.as_deref()), ("codex of-lead gpt-x", None, Some("high")));
-        assert!(details.contains("model: gpt-x\neffort: high\nwhy: duże zadanie"), "{details}");
+        assert!(details.contains("model: gpt-x\nwysiłek: high\ndlaczego: duże zadanie"), "{details}");
         let (what, effort, _, details) = open(json!({"agent": "claude", "account": "mine", "effort": "low"})).unwrap();
         assert_eq!((&*what, effort.as_deref()), ("claude mine gpt-x", Some("low")));
-        assert!(details.contains("effort: low\nwhy: duże zadanie, wysiłek low"), "the reason speaks of the effort that was named: {details}");
+        assert!(details.contains("wysiłek: low\ndlaczego: duże zadanie, wysiłek low"), "the reason speaks of the effort that was named: {details}");
         let (what, _, suggestion, _) = open(json!({"agent": "claude", "model": "opus"})).unwrap();
         assert_eq!((&*what, suggestion), ("claude claude-of-root opus", None), "a named model is not questioned");
         assert!(open(json!({"task": "bez miejsca"})).unwrap_err().contains("limit"));
@@ -8093,7 +8149,7 @@ mod tests {
             args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             engine.prepare_write_tool(&session, "send_task", &args).map(|w| w.details)
         };
-        assert!(send(json!({"task": "dalej"})).unwrap().contains("fit: kontekst 10%"));
+        assert!(send(json!({"task": "dalej"})).unwrap().contains("dopasowanie: kontekst 10%"));
         let full = send(json!({"task": "za dużo"})).unwrap_err();
         assert!(full.contains("nothing was sent") && full.contains("90%") && full.contains("open_session") && full.contains("summary"), "{full}");
         assert!(send(json!({"task": "za trudne"})).unwrap_err().contains("set_session_model"));
@@ -8598,7 +8654,7 @@ mod tests {
                 &json!({ "projectPath": host.project_path(), "agent": "claude", "place": "cloud" }),
             )
             .unwrap();
-        assert!(prepared.details.contains("place: cloud"));
+        assert!(prepared.details.contains("miejsce: chmura"));
         match prepared.action {
             WriteAction::OpenSession(req) => assert_eq!(req.place, Some(crate::cloud::Wish::Cloud)),
             _ => panic!("expected OpenSession"),

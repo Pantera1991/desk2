@@ -128,8 +128,8 @@ export const PATHS = [
     ["zamknięta", key("Escape")],
   ]),
   path("pierwsze kroki", "onboarding", `/onboarding${N}`, [
-    ["wygląd", click("5")],
-    ["telefon", click("6")],
+    ["wygląd", click("css:.onboard-steps button:nth-last-of-type(3)")],
+    ["telefon", click("css:.onboard-steps button:nth-last-of-type(2)")],
     ["wstecz", click("Wstecz")],
     ["później", click("Dokończę później")],
   ]),

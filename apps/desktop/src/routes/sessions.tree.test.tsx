@@ -19,7 +19,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const kept = { open: () => true, revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
+  const kept = { open: () => true, tileNames: () => new Map(), revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
   return { useChats: () => ({ store, threads: chats.threads.map((t) => ({ meta: {}, ...t })), kept }) };
 });
 vi.mock("@/lib/sessionOverrides", () => ({ sessionOverrides: (threads: any[]) => new Map(threads.map((t) => [t.slug, t])) }));
@@ -499,5 +499,18 @@ describe("waking up", () => {
     expect(desk.openProjectSession.mock.calls[0]).toMatchObject(["/p/two", "run", { command: "pnpm dev" }]);
     expect(left()).toEqual(["s2"]);
     expect(toast.mock.calls.map(([text]) => text).join("\n")).toContain("nie zapisała jej polecenia");
+  });
+
+  it("the tile of a sleeping session says that it sleeps and wakes it", async () => {
+    desk.openProjectSession = vi.fn(async () => "s1");
+    // Beside a session that is awake: a project where all sleep has no tile, only its own bar.
+    await start([slept("s1", 1, { path: "/p/one" })]);
+    await click($(ONE).querySelector(".se-item")!);
+    const tile = $('[data-asleep="s1"]');
+    expect(tile.textContent).toContain("Ta sesja śpi.");
+    expect($('[data-chat="s1"], [data-xterm="s1"]')).toBeNull();
+    await click(tile.querySelector("button")!);
+    expect(desk.openProjectSession).toHaveBeenCalledTimes(1);
+    expect(left()).toEqual([]);
   });
 });

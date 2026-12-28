@@ -135,6 +135,10 @@ export function Palette(props: PaletteProps) {
         <div style={{ padding: 12, borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
           <input
             ref={inputRef}
+            autoCorrect="off"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -154,7 +158,7 @@ export function Palette(props: PaletteProps) {
             {t("pal.agent")}: {agentName(agent.id)} ⇥
           </button>
         </div>
-        <div ref={listRef} id="pal-rows" role="listbox" aria-label={t("pal.placeholder")} style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2, maxHeight: 430, overflow: "auto" }}>
+        <div ref={listRef} id="pal-rows" role="listbox" aria-label={t("pal.placeholder")} style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2, maxHeight: "min(430px, calc(100vh - 210px))", overflow: "auto" }}>
           {shownProjects.length > 0 && (
             <div className="overline" style={{ padding: "6px 10px" }}>{t("pal.projects")}</div>
           )}

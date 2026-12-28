@@ -11,6 +11,7 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { projectIconPath } from "@/lib/projectIcons";
+import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { allNestedElsewhere, answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
@@ -177,6 +178,9 @@ export class Component extends DCLogic {
       previewWide: false,
       pvEdit: false,
       pvDraft: '',
+      /** The text on the disk that the edit began from, and whether the disk has another one by now. */
+      pvBase: '',
+      pvChanged: false,
       pvFiles: [],
       pvFilesProj: '',
       pvProjectPath: '',
@@ -319,7 +323,7 @@ export class Component extends DCLogic {
       const o = prevP.get(p.id);
       return { ...p, collapsed: o ? o.collapsed : false, weight: o ? o.weight : p.weight, branches: o ? o.branches : [] };
     });
-    this.tileViews.retain(model.sessions.map((x) => x.id));
+    if (!this.props.startupRestoring) this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
       view: x.orphan ? 'chat' : this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
@@ -396,14 +400,19 @@ export class Component extends DCLogic {
   reopenProject(projId) {
     const proj = this.state.projects.find((p) => p.id === projId);
     if (!proj) return;
-    if (proj.hidden?.length && !this.state.sessions.some((x) => x.projId === projId)) {
+    const live = this.state.sessions.find((x) => x.projId === projId && !x.slept);
+    if (live) { this.focusSession(live.id); return; }
+    const sleeping = this.state.sessions.find((x) => x.projId === projId && x.slept);
+    if (sleeping && this.props.actions.wakeProject) {
+      this.props.actions.wakeProject(proj.path).catch((e) => this.notify(String(e)));
+      return;
+    }
+    if (proj.hidden?.length) {
       this.props.actions.showSessions(proj.hidden).catch((e) => this.notify(String(e)));
       return;
     }
     const closed = this.closedOf(proj);
-    if (closed && !this.state.sessions.some((x) => x.projId === projId)) { this.props.actions.restoreClosed(closed.id); return; }
-    const existing = this.state.sessions.find((x) => x.projId === projId);
-    if (existing) { this.focusSession(existing.id); return; }
+    if (closed) { this.props.actions.restoreClosed(closed.id); return; }
     this.props.actions.reopen(proj.path)
       .then(() => this.notify(this.tr('Otwarto ponownie {name}.', { name: proj.name })))
       .catch((e) => this.notify(String(e)));
@@ -559,6 +568,9 @@ export class Component extends DCLogic {
       const activeKind = this.state.previewKind;
       if (explicitRel) {
         await this.loadPreviewFile(projPath, explicitRel, wantedKind);
+      } else if (fileDraftsIn(projPath).length) {
+        // An edit that was left opens again, with the text that was not saved (M-42).
+        await this.loadPreviewFile(projPath, fileDraftsIn(projPath).at(-1).rel);
       } else {
         const picked = pickPreviewFile(files, activeKind);
         if (picked) {
@@ -596,10 +608,22 @@ export class Component extends DCLogic {
     try {
       const res = await this.props.actions.readProjectFile(projPath, rel);
       if (!this.alive || seq !== this.pvSeq) return;
-      this.setState({ pvLoading: false, pvAbsPath: res.absPath, pvText: res.text, pvError: '' });
+      const draft = fileDraft(projPath, rel);
+      const other = !!draft && !sameText(draft.base, res.text) && !sameText(draft.source, res.text);
+      const base = other ? draft.base : res.text;
+      if (draft && !other) keepFileDraft(projPath, rel, draft.source, base);
+      const unsaved = fileDraft(projPath, rel);
+      this.setState({
+        pvLoading: false, pvAbsPath: res.absPath, pvText: res.text, pvError: '', pvBase: base, pvChanged: other,
+        ...(unsaved ? { pvEdit: true, pvDraft: unsaved.source } : {})
+      });
     } catch (e) {
       if (!this.alive || seq !== this.pvSeq) return;
-      this.setState({ pvLoading: false, pvAbsPath: '', pvText: '', pvError: String(e) });
+      const draft = fileDraft(projPath, rel);
+      if (!draft) { this.setState({ pvLoading: false, pvAbsPath: '', pvText: '', pvError: String(e) }); return; }
+      // The file is gone, but the text that was not saved is not.
+      this.setState({ pvLoading: false, pvAbsPath: '', pvText: draft.base, pvError: '', pvBase: draft.base, pvEdit: true, pvDraft: draft.source, pvChanged: true });
+      this.notify(String(e));
     }
   }
 
@@ -674,7 +698,32 @@ export class Component extends DCLogic {
     void this.loadPreviewFile(proj.path, trimmed);
   }
 
-  async savePreviewFile() {
+  typePreview(value) {
+    const s = this.state;
+    this.setState({ pvDraft: value });
+    keepFileDraft(s.pvProjectPath, s.pvRelPath, value, s.pvBase);
+  }
+
+  /** Back to the text on the disk. The message can undo it. */
+  discardPreview() {
+    const { pvProjectPath: project, pvRelPath: rel } = this.state;
+    const draft = fileDraft(project, rel);
+    if (!draft) return;
+    dropFileDraft(project, rel);
+    const reload = () => {
+      const now = this.state;
+      if (this.alive && now.pvProjectPath === project && now.pvRelPath === rel) void this.loadPreviewFile(project, rel, now.previewKind, false);
+    };
+    this.setState({ pvEdit: false, pvDraft: '', pvChanged: false });
+    reload();
+    this.notify(this.tr('Odrzucono zmiany w {path}.', { path: rel }), this.tr('Cofnij'), () => {
+      keepFileDraft(project, rel, draft.source, draft.base);
+      reload();
+    });
+  }
+
+  /** `over`: the person knows that the file has another text by now and wants this one. */
+  async savePreviewFile(over = false) {
     const s = this.state;
     const rel = s.pvRelPath;
     const projPath = s.pvProjectPath;
@@ -687,9 +736,18 @@ export class Component extends DCLogic {
     this.pvSavingKeys.add(saveKey);
     this.setState({ pvSaving: true });
     try {
-      await this.props.actions.saveProjectFile(projPath, rel, absPath, draft);
+      const written = await this.props.actions.saveProjectFile(projPath, rel, absPath, draft, over ? undefined : s.pvBase);
       this.pvSavingKeys.delete(saveKey);
+      if (written !== false) fileDraftSaved(projPath, rel, draft);
       if (!this.alive) return;
+      if (written === false) {
+        this.setState((cur) => ({
+          pvSaving: this.pvSavingKeys.has(`${cur.pvProjectPath}\0${cur.pvRelPath}`),
+          ...(cur.pvProjectPath === projPath && cur.pvRelPath === rel ? { pvChanged: true } : {})
+        }));
+        this.notify(this.tr('Nie zapisano: {name} zmienił się na dysku.', { name: rel }));
+        return;
+      }
       this.setState((cur) => {
         const curKey = `${cur.pvProjectPath}\0${cur.pvRelPath}`;
         const savingPatch = { pvSaving: this.pvSavingKeys.has(curKey) };
@@ -699,6 +757,8 @@ export class Component extends DCLogic {
         return {
           ...savingPatch,
           pvText: draft,
+          pvBase: draft,
+          pvChanged: false,
           pvEdit: cur.pvDraft === draft ? false : cur.pvEdit
         };
       });
@@ -1169,8 +1229,11 @@ export class Component extends DCLogic {
       accountTitle: this.tr('Zmień konto Claude'),
       switchAccount: () => this.props.actions.switchAccount?.(sess.slug),
       canChat: canChat && !sess.cloud,
-      chat: isChat && !sess.cloud,
-      terminal: !isChat && !sess.cloud,
+      // Nothing runs in a tile that sleeps: it says so instead of staying empty.
+      asleep: !!sess.slept,
+      wake: () => this.props.actions.wakeSession?.(sess.slug).catch((e) => this.notify(String(e))),
+      chat: isChat && !sess.cloud && !sess.slept,
+      terminal: !isChat && !sess.cloud && !sess.slept,
       isCloud: !!sess.cloud,
       cloudLogs: sess.cloud ? (sess.cloud.logs || []).map((text) => ({
         ink: text.startsWith('✓') ? 'good' : text.startsWith('✗') ? 'warn' : text.startsWith('Desk:') ? 'note' : text.startsWith('$ ') ? 'cmd' : '',
@@ -1470,7 +1533,7 @@ export class Component extends DCLogic {
       })) : [],
       collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
       expanded,
-      foldText: proj.collapsed ? 'Rozwiń ⌘J' : 'Zwiń ⌘J',
+      foldText: this.tr(proj.collapsed ? "Rozwiń ⌘J" : "Zwiń ⌘J"),
       foldIcon: proj.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
       maximize: () => {
         if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
@@ -1479,7 +1542,7 @@ export class Component extends DCLogic {
           this.setState({ mode: 'full', split: false, focusedProj: proj.id, focusedSess: first.id });
         }
       },
-      maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
+      maxText: this.tr(s.mode === 'full' ? "Wróć do siatki ⌘Esc" : "Pełny ekran ⌘E"),
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
       more: (e) => {
         const pos = this.menuPos(e, 'right');
@@ -1700,8 +1763,8 @@ export class Component extends DCLogic {
 
     const views = [
       { label: 'Siatka', key: '', icon: IC_VIEW_GRID, on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false }) },
-      { label: 'Pełny ekran', key: '⌘E', icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
-      { label: 'Przeglądarka', key: '⌘W', icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
+      { label: 'Pełny ekran', key: fmtKey('⌘E'), icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
+      { label: 'Przeglądarka', key: fmtKey('⌘W'), icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
     ];
 
     const layouts = [
@@ -1806,7 +1869,7 @@ export class Component extends DCLogic {
               agent: 'claude',
               icon: '',
               label: this.tr('Nowy agent Claude'),
-              key: '⌘D',
+              key: fmtKey('⌘D'),
               run: () => {
                 if (this.props.actions && typeof this.props.actions.launch === 'function') {
                   this.props.actions.launch(leadProj.path, 'claude');
@@ -1821,7 +1884,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M4 17l6-6-6-6M12 19h8',
               label: this.tr('Terminal'),
-              key: '⌘T',
+              key: fmtKey('⌘T'),
               run: () => this.addShellTile(),
             },
             {
@@ -1830,7 +1893,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z',
               label: this.tr('Przeglądarka'),
-              key: '⌘W',
+              key: fmtKey('⌘W'),
               run: () => this.toggleBrowser(),
             },
             {
@@ -1839,7 +1902,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4',
               label: this.tr('Markdown'),
-              key: '⌘⇧M',
+              key: fmtKey('⌘⇧M'),
               run: () => {
                 this.selectPreviewKind('md');
                 this.enterPreview();
@@ -1911,11 +1974,14 @@ export class Component extends DCLogic {
 
     const isTauri = !!this.props.isTauri;
     const isTsv = s.pvRelPath.toLowerCase().endsWith('.tsv');
-    const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(s.pvText, isTsv ? '\t' : ',') : { headers: [], rows: [] };
+    // The preview shows what is typed, also before it is saved.
+    const pvShown = fileDraft(s.pvProjectPath, s.pvRelPath)?.source ?? s.pvText;
+    const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(pvShown, isTsv ? '\t' : ',') : { headers: [], rows: [] };
     const pvFileName = s.pvRelPath || '—';
     const pvHasFile = !!s.pvRelPath && !s.pvLoading && !s.pvError;
     const pvIsNativeFile = pvHasFile && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
     const pvEditable = pvHasFile && !pvIsNativeFile && (s.previewKind === 'md' || s.previewKind === 'csv' || s.previewKind === 'code');
+    const pvUnsaved = pvEditable && !!fileDraft(s.pvProjectPath, s.pvRelPath);
     const pvEmpty = s.previewKind !== 'img' && !s.pvLoading && !s.pvError && !s.pvRelPath;
     const pvEmptyText = s.previewKind === 'img' || pvIsNativeFile
       ? (s.pvRelPath ? this.tr('Podgląd obrazów działa w aplikacji desktopowej Desk.') : this.tr('Brak pliku tego typu w projekcie.'))
@@ -2022,9 +2088,9 @@ export class Component extends DCLogic {
       gearToChat: () => this.setSessionView(this.state.focusedSess, 'chat'),
       gearToTerm: () => this.setSessionView(this.state.focusedSess, 'term'),
       gearViews: [
-        { label: 'Jedna sesja', key: '⌘E', on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
+        { label: 'Jedna sesja', key: fmtKey('⌘E'), on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
         { label: 'Siatka', key: '', on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false, barMenu: false }) },
-        { label: 'Przeglądarka', key: '⌘W', on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
+        { label: 'Przeglądarka', key: fmtKey('⌘W'), on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
       ],
       fontDefault: s.font === 12,
       gearShell: () => { this.setState({ barMenu: false }); this.addShellTile(); },
@@ -2120,7 +2186,11 @@ export class Component extends DCLogic {
       pvEditLabel: s.pvEdit ? 'Podgląd' : '✎ Edytuj',
       pvFileName,
       pvDraft: s.pvDraft,
-      typePvDraft: (e) => this.setState({ pvDraft: e.target.value }),
+      typePvDraft: (e) => this.typePreview(e.target.value),
+      pvUnsaved,
+      pvChanged: s.pvChanged && !!pvUnsaved,
+      discardPv: () => this.discardPreview(),
+      savePvMine: () => void this.savePreviewFile(true),
       pvEditKey: (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
@@ -2134,13 +2204,13 @@ export class Component extends DCLogic {
           this.setState({ pvEdit: false });
           return;
         }
-        this.setState({ pvEdit: true, pvDraft: s.pvText });
+        this.setState({ pvEdit: true, pvDraft: fileDraft(s.pvProjectPath, s.pvRelPath)?.source ?? s.pvText });
       },
       savePvFile: () => void this.savePreviewFile(),
-      mdBlocks: s.previewKind === 'md' && pvHasFile ? parseMdBlocks(s.pvText) : [],
+      mdBlocks: s.previewKind === 'md' && pvHasFile ? parseMdBlocks(pvShown) : [],
       csvHeaders: csvParsed.headers,
       csvRows: csvParsed.rows,
-      codeLines: s.previewKind === 'code' && pvHasFile ? String(s.pvText).split('\n').map((line, i) => ({ num: String(i + 1).padStart(2, ' '), text: line })) : [],
+      codeLines: s.previewKind === 'code' && pvHasFile ? String(pvShown).split('\n').map((line, i) => ({ num: String(i + 1).padStart(2, ' '), text: line })) : [],
       closePopovers: () => this.setState({ branchMenuId: null, moreMenuId: null }),
       branchMenuOpen: !!branchProj,
       branchMenuFrame: branchProj ? branchProj.name : '',

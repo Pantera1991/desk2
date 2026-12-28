@@ -212,7 +212,7 @@ exit 3
         std::fs::write(&script, SCRIPT).unwrap();
         let log = tmp.path().join("log");
         let command = |args: &[String]| {
-            let mut command = Command::new("/bin/sh");
+            let mut command = crate::background::command("/bin/sh");
             command.arg(&script).args(args).env("LOG", &log).env("FAKE", fake).env_remove("VIBE_AUTO_COMPACT_THRESHOLD");
             command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             Ok(command)

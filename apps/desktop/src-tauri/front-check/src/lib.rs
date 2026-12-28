@@ -1,6 +1,7 @@
 //! `front-check`: standalone Rust engine for discovering, isolating, mapping,
 //! and incrementally checking web frontends.
 
+pub mod background;
 pub mod cdp;
 pub mod check;
 pub mod chrome;

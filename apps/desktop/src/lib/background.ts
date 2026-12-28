@@ -79,6 +79,8 @@ export function openTasks(source: Pick<typeof backgroundApi, "view" | "busy"> = 
 type Tr = (text: string) => string;
 
 export const isOpen = (task: BackgroundTask) => task.stage === "running" || task.stage === "stopping" || task.stage === "refused";
+/** What "W tle" counts: not a command the answer waits for. A helper counts always, as its model may cost a lot. */
+export const isBehind = (task: BackgroundTask) => isOpen(task) && !(task.answer && task.kind !== "helper");
 /** What "Stop" can ask for. */
 export const canStop = (task: BackgroundTask) => !task.unsure && (task.stage === "running" || task.stage === "refused");
 /** Something surely works that no answer waits for. */
@@ -148,7 +150,7 @@ export function backgroundPlaces(views: BackgroundView[], tiles: Tile[], chats: 
 
 /** "?" and never 0 where Desk does not know. */
 export function countText(places: Pick<BackgroundPlace, "tasks" | "lost" | "blind">[], tr: Tr): string {
-  const known = places.reduce((n, place) => n + place.tasks.filter(isOpen).length, 0);
+  const known = places.reduce((n, place) => n + place.tasks.filter(isBehind).length, 0);
   const unsure = places.some((place) => place.blind || place.lost.length);
   return `${tr("W tle")}: ${known || !unsure ? known : "?"}`;
 }
@@ -211,7 +213,7 @@ export interface SessionBackground {
 
 export function sessionBackground(place: BackgroundPlace, now: number, tr: Tr, open: boolean, toggle: SessionBackground["toggle"]): SessionBackground {
   const text = countText([place], tr);
-  const running = place.tasks.filter(isOpen);
+  const running = place.tasks.filter(isBehind);
   const alert = refused([place]);
   // The model comes first: the end of a long name is cut off.
   const nameOf = (task: BackgroundTask) => (task.model ? `${modelTitle(task.model)} · ${task.name}` : task.name);

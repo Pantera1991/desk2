@@ -42,7 +42,7 @@ exit 0
 /// would use (Git Bash when installed, else PowerShell) and passes its output on.
 pub fn run_statusline() {
     use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     if let (Ok(slug), Ok(dir)) = (std::env::var("DESK_SLUG"), std::env::var("DESK_STATE_DIR"))
@@ -59,15 +59,15 @@ pub fn run_statusline() {
         return;
     }
     let mut cmd = if !cfg!(windows) {
-        let mut c = Command::new("sh");
+        let mut c = crate::background::command("sh");
         c.args(["-c", &user]);
         c
     } else if let Some(bash) = git_bash_exe() {
-        let mut c = Command::new(bash);
+        let mut c = crate::background::command(bash);
         c.args(["-c", &user]);
         c
     } else {
-        let mut c = Command::new("powershell.exe");
+        let mut c = crate::background::command("powershell.exe");
         c.args(["-NoProfile", "-Command", &user]);
         c
     };
@@ -384,6 +384,8 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// Seconds of the wall clock, so that the sleep of the computer counts too. With the screens reading every minute,
 /// what they show is at most 5 minutes old.
 const ACCOUNT_EVERY: u64 = 4 * 60;
+/// How soon Desk looks again for a login that was not there.
+const LOGIN_EVERY: u64 = 5;
 /// Counts `forget_answers`, so that an account asked before it is asked again.
 #[cfg(not(test))]
 static FORGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -426,7 +428,7 @@ pub fn keychain_service(config_dir: Option<&Path>) -> String {
 /// refreshes it (that would rotate the refresh token under Claude Code).
 fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Result<String, Problem> {
     let json = if cfg!(target_os = "macos") && !cfg!(test) {
-        let out = std::process::Command::new("/usr/bin/security")
+        let out = crate::background::command("/usr/bin/security")
             .args(["find-generic-password", "-s", &keychain_service(config_dir), "-w"])
             .output()
             .ok();
@@ -455,17 +457,12 @@ pub fn token_from(creds: &Value, now: u64) -> Option<String> {
 #[cfg(not(test))]
 fn fetch_account(token: &str) -> Option<Value> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new("curl");
+    use std::process::Stdio;
+    let mut cmd = crate::background::command("curl");
     cmd.args(["-sS", "--fail", "--max-time", "10", "-H", "@-", USAGE_URL])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     let mut child = cmd.spawn().ok()?;
     let headers = format!("Authorization: Bearer {token}\nanthropic-beta: oauth-2025-04-20\nAccept: application/json\n");
     child.stdin.take()?.write_all(headers.as_bytes()).ok()?;
@@ -516,7 +513,9 @@ fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> (Option<Answer>,
     let last = guard.get_or_insert_with(HashMap::new);
     let key = config_dir.map_or_else(|| home.join(".claude"), Path::to_path_buf);
     let asks = forget_count();
-    if last.get(&key).is_none_or(|((at, forgot), ..)| at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks) {
+    // Without a login nobody was asked: Desk only looked for it here, and the person may have just signed in.
+    let every = |problem: &Option<Problem>| if matches!(problem, Some(Problem::SignedOut | Problem::Expired)) { LOGIN_EVERY } else { ACCOUNT_EVERY };
+    if last.get(&key).is_none_or(|((at, forgot), _, problem)| at.abs_diff(now) >= every(problem) || *forgot != asks) {
         let got = claude_token(home, config_dir, now)
             .and_then(|t| fetch_account(&t).and_then(|v| Answer::new(v, now)).ok_or(Problem::Unavailable));
         let known = last.remove(&key).and_then(|(_, answer, _)| answer);
@@ -545,7 +544,12 @@ fn codex_account(home: &Path, config_dir: Option<&Path>, now: u64) -> (Option<Co
     let last = guard.get_or_insert_with(HashMap::new);
     let key = config_dir.map_or_else(|| default_codex_dir(home), Path::to_path_buf);
     let asks = forget_count();
-    if last.get(&key).is_none_or(|((at, forgot), ..)| at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks) {
+    // A login writes this file. Only its time is read: asking Codex itself starts a program.
+    let signed_in_after = |at: u64| std::fs::metadata(key.join("auth.json")).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).is_some_and(|t| t.as_secs() > at);
+    if last.get(&key).is_none_or(|((at, forgot), _, problem)| {
+        at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks || (*problem == Some(Problem::SignedOut) && signed_in_after(*at))
+    }) {
         let got = codex::fetch(&key, config_dir.is_some())
             .and_then(|v| CodexAnswer::new(v, now).ok_or(Problem::NoReading));
         let known = last.remove(&key).and_then(|(_, answer, _)| answer);
@@ -990,6 +994,33 @@ mod tests {
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"made-up","expiresAt":1}}"#).unwrap();
         assert_eq!(read(&old, false).problem, Some(Problem::Expired));
+    }
+
+    #[test]
+    fn an_account_signed_in_a_moment_ago_is_not_signed_out_any_more() {
+        let desk = Desk::new();
+        let (state, home) = (desk.dir.path().join("state"), desk.dir.path());
+        let read = |agent: &str, dir: &Path| account_usage(agent, dir, false, &state, home).problem;
+        let claude = home.join(".claude-new");
+        assert_eq!(read("claude", &claude), Some(Problem::SignedOut));
+        fake::login(&claude);
+        desk.account(2.0);
+        fake::wait(LOGIN_EVERY);
+        assert_eq!(read("claude", &claude), None);
+
+        let codex = home.join(".codex-new");
+        std::fs::create_dir_all(&codex).unwrap();
+        fake::codex_answer_for(&codex, Err(Problem::SignedOut));
+        assert_eq!(read("codex", &codex), Some(Problem::SignedOut));
+        fake::wait(LOGIN_EVERY);
+        // Nothing was signed in: Codex is not started again.
+        assert_eq!(read("codex", &codex), Some(Problem::SignedOut));
+        assert_eq!(fake::CODEX_ASKED.get(), 1);
+        let later = UNIX_EPOCH + std::time::Duration::from_secs(fake::clock() + 5);
+        std::fs::File::create(codex.join("auth.json")).unwrap().set_modified(later).unwrap();
+        fake::codex_answer_for(&codex, Err(Problem::NoReading));
+        assert_eq!(read("codex", &codex), Some(Problem::NoReading));
+        assert_eq!(fake::CODEX_ASKED.get(), 2);
     }
 
     #[test]

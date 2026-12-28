@@ -545,24 +545,39 @@ mod tests {
         }));
         let tmp = tempfile::tempdir().unwrap();
         let deaf = ["/bin/sh", "-c", "trap '' HUP; echo old; while :; do sleep 1; done"].map(String::from);
-        n.start("reopen", tmp.path(), &deaf, &[], "claude", 0, "").unwrap();
-        let old_pid = n.pids().into_iter().find(|(s, _)| s == "reopen").unwrap().1;
-        let (tx, rx) = mpsc::channel();
-        n.attach("reopen", 80, 24, sink(tx)).unwrap();
-        collect(&rx, "old");
-
-        // Kill detaches the dying session immediately so a quick reopen starts a fresh process.
-        n.kill("reopen").unwrap();
-        assert!(!n.has("reopen"));
         let fresh = ["/bin/sh", "-c", "echo fresh; cat"].map(String::from);
-        n.start("reopen", tmp.path(), &fresh, &[], "claude", 0, "").unwrap();
+        let alive = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+        let mut tries = 0;
+        let old_pid = loop {
+            n.start("reopen", tmp.path(), &deaf, &[], "claude", 0, "").unwrap();
+            let old_pid = n.pids().into_iter().find(|(s, _)| s == "reopen").unwrap().1;
+            let (tx, rx) = mpsc::channel();
+            n.attach("reopen", 80, 24, sink(tx)).unwrap();
+            collect(&rx, "old");
+
+            // Kill detaches the dying session immediately so a quick reopen starts a fresh process.
+            n.kill("reopen").unwrap();
+            assert!(!n.has("reopen"));
+            n.start("reopen", tmp.path(), &fresh, &[], "claude", 0, "").unwrap();
+            if alive(old_pid) {
+                break old_pid;
+            }
+            // On a busy computer the old one was gone before the new one started. It then
+            // rightly reports its end, and this is not the case under test.
+            tries += 1;
+            assert!(tries < 20, "never reopened within the grace window");
+            n.kill("reopen").unwrap();
+            for _ in 0..2 {
+                exit_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        };
         let (tx2, rx2) = mpsc::channel();
         let viewer = n.attach("reopen", 80, 24, sink(tx2)).unwrap();
         collect(&rx2, "fresh");
 
         // Wait until the old process has actually been reaped by its watcher after GRACE.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while unsafe { libc::kill(old_pid as libc::pid_t, 0) } == 0 {
+        while alive(old_pid) {
             assert!(Instant::now() < deadline, "old process {old_pid} never exited");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -580,7 +595,7 @@ mod tests {
     fn a_plain_shell_gets_its_file_state_after_it_started() {
         let n = Native::new(Arc::new(|_, _| {}));
         let tmp = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(tmp.path())
+        let git = |args: &[&str]| assert!(crate::background::command("git").arg("-C").arg(tmp.path())
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success());
         git(&["init", "-q"]);
         git(&["commit", "-q", "--allow-empty", "-m", "x"]);

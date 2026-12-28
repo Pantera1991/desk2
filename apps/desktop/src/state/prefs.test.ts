@@ -36,14 +36,14 @@ describe("prefs", () => {
     const first = await freshPrefs();
     first.setPrefs({ windowTheme: "las", term: "nord", lang: "pl" });
     const second = await freshPrefs();
-    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false, gesturesEnabled: false, autocorrect: true, railPins: ["start"] });
+    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false, gesturesEnabled: false, gesturesOff: [], autocorrect: true, railPins: ["start"] });
     expect(second.hasStored("term")).toBe(true);
   });
 
   it("falls back to defaults for unknown stored ids", async () => {
     vi.stubGlobal("navigator", { language: "pl" });
     localStorage.setItem("desk2.prefs", JSON.stringify({ lang: "xx", windowTheme: "nope", term: "nope" }));
-    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false, gesturesEnabled: false, autocorrect: true, railPins: ["start"] });
+    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false, gesturesEnabled: false, gesturesOff: [], autocorrect: true, railPins: ["start"] });
   });
 
   it("face unlock is off by default and the choice persists", async () => {
@@ -52,7 +52,10 @@ describe("prefs", () => {
     expect(first.getPrefs().faceUnlock).toBe(false);
     first.setPrefs({ faceUnlock: true });
     expect((await freshPrefs()).getPrefs().faceUnlock).toBe(true);
-    localStorage.setItem("desk2.prefs", JSON.stringify({ faceUnlock: "yes" }));
+    first.setPrefs({ gesturesOff: ["F2"] });
+    expect((await freshPrefs()).getPrefs().gesturesOff).toEqual(["F2"]);
+    localStorage.setItem("desk2.prefs", JSON.stringify({ faceUnlock: "yes", gesturesOff: "F2" }));
+    expect((await freshPrefs()).getPrefs().gesturesOff).toEqual([]);
     expect((await freshPrefs()).getPrefs().faceUnlock).toBe(false);
   });
 

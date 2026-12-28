@@ -289,10 +289,14 @@ pub fn add(app: &AppHandle, id: &str, text: &str) -> Result<Added, String> {
     if !line().active.get(id).ok_or("Połączenie zakończone.")?.waiter.in_progress() {
         return Ok(Added::Later);
     }
+    Ok(add_in_window(app, id, text))
+}
+
+pub(crate) fn add_in_window(app: &AppHandle, id: &str, text: &str) -> Added {
     let until = chrono::Utc::now().timestamp_millis() + ADD_LIMIT.as_millis() as i64;
     let ask = serde_json::json!({ "kind": "botCallAdd", "call": id, "text": text, "note": remote::added_words(text), "until": until });
     let answer = crate::phone_window::ask(app, &ask, ADD_LIMIT + Duration::from_secs(2));
-    Ok(answer.map_or(Added::Later, |how| added(&how)))
+    answer.map_or(Added::Later, |how| added(&how))
 }
 
 fn added(answer: &serde_json::Value) -> Added {
@@ -308,24 +312,49 @@ pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
     if !line().active.get(id).ok_or("Połączenie zakończone.")?.waiter.in_progress() {
         return Ok(());
     }
+    stop_in_window(app, id)
+}
+
+pub(crate) fn stop_in_window(app: &AppHandle, id: &str) -> Result<(), String> {
     let ask = serde_json::json!({ "kind": "botCallStop", "call": id });
     crate::phone_window::ask(app, &ask, Duration::from_secs(10)).map(|_| ()).map_err(String::from)
 }
 
 /// The window asks right before it gives the words to the bot, which may have been busy for long: a call that is over
 /// (also because the phone was unpaired) or a locked Desk starts nothing.
+/// `openai`: in the chat of a session the words may go to OpenAI. Only the window knows it, as a chat that sleeps has no
+/// agent here yet; when it does not say, they may.
 #[tauri::command]
-pub fn bot_call_live(app: AppHandle, id: String) -> bool {
-    !app.state::<crate::lock::Lock>().is_locked() && is_live(&id)
-        && (!uses_codex(&id) || crate::call_allows_openai(&app))
+pub fn bot_call_live(app: AppHandle, id: String, openai: Option<bool>) -> Result<bool, String> {
+    if app.state::<crate::lock::Lock>().is_locked() {
+        return Ok(false);
+    }
+    if is_call(&id) {
+        return Ok(is_live(&id) && (!uses_codex(&id) || crate::call_allows_openai(&app)));
+    }
+    if !crate::agent_calls::is_live(&app, &id) {
+        return Ok(false);
+    }
+    may_say(openai, || crate::call_allows_openai(&app)).map(|_| true)
+}
+
+fn may_say(openai: Option<bool>, consent: impl FnOnce() -> bool) -> Result<(), String> {
+    if openai == Some(false) || consent() {
+        return Ok(());
+    }
+    Err(tr!("Przekazanie słów rozmowy do Codexa wymaga zgody na OpenAI.", "Sending call words to Codex requires consent for OpenAI.").into())
 }
 
 /// The window reports what the bot is doing and what it has written so far during the active turn.
 #[tauri::command]
-pub fn bot_call_progress(id: String, activity: Option<String>, text: Option<String>) {
+pub fn bot_call_progress(app: AppHandle, id: String, activity: Option<String>, text: Option<String>) {
+    if is_call(&id) { show_progress(&id, activity, text) } else { crate::agent_calls::progress_in_chat(&app, &id, activity, text) }
+}
+
+fn show_progress(id: &str, activity: Option<String>, text: Option<String>) {
     let waiter = {
         let line = line();
-        line.active.get(&id).map(|a| a.waiter.clone())
+        line.active.get(id).map(|a| a.waiter.clone())
     };
     if let Some(waiter) = waiter {
         waiter.set_activity(activity);
@@ -454,6 +483,15 @@ mod tests {
     }
 
     #[test]
+    fn words_go_to_openai_only_with_consent_also_when_the_agent_is_not_known() {
+        assert!(may_say(Some(false), || false).is_ok());
+        for openai in [Some(true), None] {
+            assert!(may_say(openai, || false).is_err());
+            assert!(may_say(openai, || true).is_ok());
+        }
+    }
+
+    #[test]
     fn what_desk_adds_to_the_words_is_not_shown_as_them() {
         let ask = ask_to_say("c", "b1", &remote::added_words("Na niebiesko."), None);
         assert_eq!(ask["text"], "Na niebiesko.");
@@ -484,7 +522,7 @@ mod tests {
             },
         );
         let turn = waiter.begin().unwrap();
-        bot_call_progress(id.into(), Some("Czytam plik".into()), Some("Pierwsze zdanie. ".into()));
+        show_progress(id, Some("Czytam plik".into()), Some("Pierwsze zdanie. ".into()));
         assert_eq!(
             progress(id).unwrap(),
             remote::CallProgress {

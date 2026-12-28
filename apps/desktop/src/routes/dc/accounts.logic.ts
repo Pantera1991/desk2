@@ -10,6 +10,7 @@ import {
   decidingOf,
   fmtPace,
   hasKnownReset,
+  isAccountUsable,
   isWindowExpired,
   quotaColor,
   resetsIn,
@@ -60,7 +61,7 @@ export class Component extends DCLogic {
       : allRows;
     const autoSwitch = s.autoSwitchLocal !== undefined ? s.autoSwitchLocal : !!this.props.autoSwitch;
     const nowSec = Math.floor(Date.now() / 1000);
-    const active = allRows.find(a => a.isDefault && a.agent === 'claude') || allRows.find(a => a.isDefault);
+    const active = allRows.find(a => a.isDefault && isAccountUsable(a) && a.agent === 'claude') || allRows.find(a => a.isDefault && isAccountUsable(a));
     const advice = switchAdvice(allRows, nowSec);
     const showAdvice = s.suggest && !s.dismissed && !!advice;
     const shortDays = [this.tr('nd.'), this.tr('pn.'), this.tr('wt.'), this.tr('śr.'), this.tr('czw.'), this.tr('pt.'), this.tr('sob.')];
@@ -92,7 +93,9 @@ export class Component extends DCLogic {
     const readNote = (a) => a.windows.length && a.checkedAt && nowSec - a.checkedAt > OLD_SECONDS ? this.tr('Stan z {when}.', { when: when(a.checkedAt, nowSec) }) : '';
     const accounts = rows.map((a,i) => {
       const source = sources[sourceIndex(a.agent, a.apiProvider)];
-      const current = a.isDefault;
+      const usable = isAccountUsable(a);
+      const current = a.isDefault && usable;
+      const canActivate = !a.isDefault && usable;
       const wide = i < wideCount;
       const windows = a.windows.length ? a.windows.map((w) => {
         const period = w.label === '5h' ? this.tr(source.period) : this.tr('7 dni');
@@ -153,13 +156,19 @@ export class Component extends DCLogic {
         hasForecast: false, forecastText: '', forecastClass: '', hasBudget: false, budgetText: '',
       }];
       const note = [why(a), readNote(a)].filter(Boolean).join(' ');
+      const needsInstall = !a.apiProvider && a.cliInstalled === false;
+      const canLogin = Boolean(a.loginCommand || (needsInstall && a.installable));
       return {
-        ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan,
+        ...a, hasFolder: !a.apiProvider, active: current, inactive: canActivate, avatar: source.avatar, plan: source.plan,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
-        windows, note, hasNote: !!note, canLogin: !!a.loginCommand,
+        windows, note, hasNote: !!note, canLogin,
+        loginLabel: needsInstall ? this.tr('Zainstaluj i zaloguj') : this.tr('Zaloguj'),
         login: async () => {
-          try { await actions.login(a.loginCommand); }
+          try {
+            if (actions.loginAccount) await actions.loginAccount(a);
+            else await actions.login(a.loginCommand);
+          }
           catch (e) { toast(String(e)); }
         },
         toggleMenu: e => { e.stopPropagation(); this.setState({ menu: s.menu === a.id ? null : a.id }); },
@@ -251,7 +260,8 @@ export class Component extends DCLogic {
         if (inUse(name)) return this.setState({ error: this.tr('Wybierz inną nazwę. Takie konto już istnieje.') });
         this.setState({ busy: true, error: '' });
         try {
-          await actions.startLogin(source.agent, name);
+          const started = await actions.startLogin(source.agent, name);
+          if (started === false) { this.setState({ busy: false }); return; }
           this.setState({ connected: true, busy: false, name });
         } catch (e) { this.setState({ busy: false, error: String(e) }); }
       },

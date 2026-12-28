@@ -114,9 +114,18 @@ async fn send(stdin: &mut tokio::process::ChildStdin, value: &Value) -> Result<(
     stdin.flush().await.map_err(|_| "Nie można wysłać żądania do serwera MCP.".to_string())
 }
 
+// Windows resolves npm shims through PATHEXT. Give Rust the full .cmd
+// path and keep passing arguments separately, including paths with spaces.
+fn program(command: &str, windows: bool, find: impl FnOnce(&str) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
+    if windows && command.eq_ignore_ascii_case("npx") {
+        return find(command).unwrap_or_else(|| command.into());
+    }
+    command.into()
+}
+
 async fn stdio(config: Value, timeout: Duration) -> Result<usize, String> {
     let command = config.get("command").and_then(Value::as_str).filter(|v| !v.is_empty()).ok_or("Brak polecenia serwera MCP.")?;
-    let mut cmd = tokio::process::Command::new(command);
+    let mut cmd = crate::background::async_command(program(command, cfg!(windows), crate::agents::which));
     if let Some(args) = config.get("args").and_then(Value::as_array) {
         for arg in args { cmd.arg(arg.as_str().ok_or("Niepoprawny argument serwera MCP.")?); }
     }
@@ -344,4 +353,12 @@ input.on('line', (line) => {
         let t = tempfile::tempdir().unwrap();
         assert_eq!(probe_with_timeout(stdio_fixture(t.path(), "paged"), TIMEOUT).await.unwrap().tools, 3);
     }
+}
+
+#[test]
+fn windows_mcp_uses_the_npx_shim_without_rewriting_explicit_commands() {
+    let shim = std::path::PathBuf::from(r"C:\Program Files\nodejs\npx.cmd");
+    assert_eq!(program("npx", true, |_| Some(shim.clone())), shim);
+    assert_eq!(program("npx", false, |_| unreachable!()), std::path::Path::new("npx"));
+    assert_eq!(program("npx.cmd", true, |_| unreachable!()), std::path::Path::new("npx.cmd"));
 }

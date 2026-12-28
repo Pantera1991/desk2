@@ -53,11 +53,11 @@ pub fn gesture_environment(app: AppHandle) -> Snapshot {
 #[tauri::command]
 pub fn open_camera_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("/usr/bin/open")
+    let result = crate::background::command("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
         .status();
     #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("explorer.exe").arg("ms-settings:privacy-webcam").status();
+    let result = crate::background::command("explorer.exe").arg("ms-settings:privacy-webcam").status();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     return Err(tr!("Włącz dostęp do kamery w ustawieniach prywatności systemu.", "Enable camera access in the system privacy settings.").into());
     #[cfg(any(target_os = "macos", target_os = "windows"))]

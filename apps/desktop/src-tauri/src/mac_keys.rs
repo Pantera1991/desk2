@@ -100,6 +100,9 @@ pub fn select_all(app: &AppHandle) {
 /// ⌘A goes to Desk's page, which knows whether a chat, a terminal, a field or a dialog has the focus. A native page
 /// and any other window (a file picker) keep the one of the Edit menu.
 fn action_of(pressed: &str, in_page: bool, in_main: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
+    if pressed == "⌘T" && in_main && in_page {
+        return Some("newTab");
+    }
     if pressed == "⌘A" {
         return (in_main && !in_page).then_some("selectAll");
     }
@@ -147,9 +150,14 @@ pub fn install(
             let Some(action) = action else {
                 return event.as_ptr();
             };
+            if action == "newTab" && !crate::native_browser::tab_on_screen() {
+                return event.as_ptr();
+            }
             // Held down, it would close one tile after another.
             if !e.isARepeat() {
-                let _ = if in_page && action == "preview" {
+                let _ = if action == "newTab" {
+                    handle.emit_to("main", "native-page-new-tab", ())
+                } else if in_page && action == "preview" {
                     handle.emit_to("main", EVENT_PAGE_CLOSE, ())
                 } else {
                     handle.emit_to("main", "shortcut", action)
@@ -177,8 +185,11 @@ mod tests {
         assert_eq!(action_of("⌘W", true, true, &keys), Some("preview"));
         // Desk's own page handles it itself.
         assert_eq!(action_of("⌘W", false, true, &keys), None);
+        assert_eq!(action_of("⌘T", true, true, &keys), Some("newTab"));
+        assert_eq!(action_of("⌘T", false, true, &keys), None);
+        assert_eq!(action_of("⌘T", true, false, &keys), None);
         // ⌘F, ⌘R, ⌘L, plain letters and the rest belong to the page.
-        for pressed in ["⌘F", "⌘R", "⌘L", "⌘T", "⌘C", "⌘V", "⌘S", "W", "⇧W", "⌥W", "Ctrl+W", "↵", "F5"] {
+        for pressed in ["⌘F", "⌘R", "⌘L", "⌘C", "⌘V", "⌘S", "W", "⇧W", "⌥W", "Ctrl+W", "↵", "F5"] {
             assert_eq!(action_of(pressed, true, true, &keys), None, "{pressed}");
         }
         for in_page in [true, false] {

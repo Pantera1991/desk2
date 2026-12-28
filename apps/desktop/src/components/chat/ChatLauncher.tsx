@@ -243,6 +243,10 @@ export function ChatLauncher({
         <input
           autoFocus
           type="search"
+          autoCorrect="off"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
           className="field"
           aria-label="Szukaj agenta"
           placeholder="Szukaj agenta…"

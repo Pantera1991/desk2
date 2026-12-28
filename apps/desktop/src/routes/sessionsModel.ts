@@ -170,6 +170,8 @@ export interface SesInput {
   programs?: Record<string, ProgramStatus>;
   /** Live unified chat thread overrides keyed by session slug so avatars & models track the picked model. */
   threadOverrides?: Map<string, SessionThreadOverride>;
+  /** Names of kept chats, by slug: a chat is in memory only once it was opened. */
+  chatNames?: ReadonlyMap<string, string>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
   flows?: Map<string, { title: string; project: string }>;
   /** The folder where conversations without a project run. */
@@ -184,16 +186,26 @@ type Tr = (text: string) => string;
 
 /** Copies of the code that workflows and delegating sessions made and the scan of projects has not found yet. */
 function newCopies(i: SesInput): Project[] {
-  const known = new Set(i.projects.map((p) => p.path));
+  const known = new Set(i.projects.map((p) => normalizeProjectPath(p.path)));
   const all = [...i.sessions, ...i.hidden];
+  const mainRoots = [...new Set([
+    ...i.projects.filter((p) => !p.worktreeOf).map((p) => normalizeProjectPath(p.path)),
+    ...all.map((s) => normalizeProjectPath(s.path)),
+  ])];
+  const isWorktreeOf = (child: string, root: string) =>
+    child.startsWith(`${root}-worktrees/`) || child.startsWith(`${root}-worktrees\\`);
   return all.flatMap((s) => {
+    const normPath = normalizeProjectPath(s.path);
     // Only a worktree Desk itself made (<project>-worktrees/…) is taken for a copy of the parent's project.
     const parent = all.find((x) => x.slug === s.parent)?.path;
+    const parentRoot = parent ? rootPathOf(parent, i.projects) : undefined;
+    const fromParent = parentRoot && isWorktreeOf(normPath, parentRoot) ? parentRoot : undefined;
+    const fromKnown = mainRoots.find((root) => isWorktreeOf(normPath, root));
     const from = i.missingFolders?.get(s.path) ?? i.flows?.get(s.slug)?.project ?? projectOnDisk(s.path, i.disks ?? [])
-      ?? (parent && s.path.startsWith(`${rootPathOf(parent, i.projects)}-worktrees/`) ? parent : undefined);
-    if (!from || from === s.path || known.has(s.path)) return [];
-    known.add(s.path);
-    return [{ path: s.path, name: baseName(s.path), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(from, i.projects), claudeSessions: 0 }];
+      ?? fromParent ?? fromKnown;
+    if (!from || normalizeProjectPath(from) === normPath || known.has(normPath)) return [];
+    known.add(normPath);
+    return [{ path: normPath, name: baseName(normPath), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(from, i.projects), claudeSessions: 0 }];
   });
 }
 
@@ -242,7 +254,7 @@ export function normalizeProjectPath(path: string): string {
 export function rootPathOf(path: string, projects: Project[]): string {
   const norm = normalizeProjectPath(path);
   const hit = projects.find((p) => normalizeProjectPath(p.path) === norm);
-  return hit?.worktreeOf ?? path;
+  return normalizeProjectPath(hit?.worktreeOf ?? hit?.path ?? norm);
 }
 
 type Titles = Record<string, string>;
@@ -250,17 +262,19 @@ type Titles = Record<string, string>;
 const givenTitle = (s: SessionInfo, titles: Titles) => titles[s.slug] ?? titles[storedSessionKey(s)] ?? titles[legacySessionKey(s)];
 
 /** What a session is called in the list: the given name, the task of its flow, its chat or terminal, else its agent. */
-export function sessionTitle(s: SessionInfo, titles: Titles, flow: string | undefined, override: SessionThreadOverride | undefined, tr: (key: string) => string): string {
+export function sessionTitle(s: SessionInfo, titles: Titles, flow: string | undefined, override: SessionThreadOverride | undefined, tr: (key: string) => string, kept?: string): string {
   const name = override?.modelLabel || agentName(s.agent);
-  return givenTitle(s, titles) ?? flow ?? (override?.title?.trim() || s.title?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+  return givenTitle(s, titles) ?? flow ?? (override?.title?.trim() || s.title?.trim() || kept?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
 }
 
 export function buildSesModel(input: SesInput): SesModel {
   const i = { ...input, projects: [...input.projects, ...newCopies(input)] };
   const tr = i.tr ?? ((text) => text);
-  const hiddenProjects = new Set(i.layout.hiddenProjects ?? []);
-  const inHiddenProject = (path: string) =>
-    [...hiddenProjects].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
+  const hiddenProjects = new Set((i.layout.hiddenProjects ?? []).map(normalizeProjectPath));
+  const inHiddenProject = (path: string) => {
+    const norm = normalizeProjectPath(path);
+    return [...hiddenProjects].some((root) => norm === root || norm.startsWith(`${root}/`) || norm.startsWith(`${root}\\`));
+  };
   const slept = i.layout.slept ?? [];
   const sleptSlugs = new Set(slept.map((item) => item.slug));
   const liveSessions = i.sessions.filter((session) => !sleptSlugs.has(session.slug) && !inHiddenProject(session.path));
@@ -271,7 +285,10 @@ export function buildSesModel(input: SesInput): SesModel {
   const all = [...liveSessions, ...hiddenLive, ...sleptSessions];
   const visible = new Set(liveSessions.map((s) => s.slug));
   const roots = new Map<string, Project>();
-  for (const p of i.projects) if (!p.worktreeOf && !hiddenProjects.has(p.path)) roots.set(p.path, p);
+  for (const p of i.projects) {
+    const norm = normalizeProjectPath(p.path);
+    if (!p.worktreeOf && !hiddenProjects.has(norm)) roots.set(norm, { ...p, path: norm });
+  }
   const wanted = new Set(i.layout.autostart.flatMap((key) => {
     const parsed = parseStoredSession(key);
     return parsed ? [rootPathOf(parsed.path, i.projects)] : [];
@@ -300,17 +317,23 @@ export function buildSesModel(input: SesInput): SesModel {
   [...wanted].forEach((path, idx) => {
     const root = roots.get(path) ?? ({ path, name: baseName(path), lastActiveMs: 0, isGit: false, worktreeOf: null, claudeSessions: 0 } as Project);
     const mine = all.filter((s) => rootPathOf(s.path, i.projects) === path);
-    const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
+    const wtPaths = [
+      path,
+      ...i.projects.filter((p) => p.worktreeOf && normalizeProjectPath(p.worktreeOf) === path).map((p) => normalizeProjectPath(p.path)),
+      ...mine.map((s) => normalizeProjectPath(s.path)),
+    ];
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
-      .filter((wp) => wp === path || mine.some((s) => s.path === wp))
+      .filter((wp) => wp === path || mine.some((s) => normalizeProjectPath(s.path) === wp))
       .map((wp) => {
-        const branch = i.branches.get(wp) ?? "";
+        const branch = i.branches.get(wp)
+          ?? mine.filter((s) => normalizeProjectPath(s.path) === wp).map((s) => i.branches.get(s.path)).find(Boolean)
+          ?? "";
         const missing = i.missingFolders?.has(wp);
         const name = branch.trim() || baseName(wp) || wp;
         const label = missing ? name + " · " + tr("folder usunięty") : name;
         return { id: wp, branch, path: wp, main: wp === path, label, missing };
       });
-    const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
+    const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => normalizeProjectPath(s.path) === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
     worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
     const mineCloud = activeCloud.filter((r) => rootPathOf(r.projectRoot, i.projects) === path);
@@ -372,11 +395,11 @@ export function buildSesModel(input: SesInput): SesModel {
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = givenTitle(s, i.layout.titles);
-    const title = sessionTitle(s, i.layout.titles, i.flows?.get(s.slug)?.title, override, tr);
+    const title = sessionTitle(s, i.layout.titles, i.flows?.get(s.slug)?.title, override, tr, i.chatNames?.get(s.slug));
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
-      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: s.parent && override?.effort ? `${name} · ${tr(effortLabel(override.effort))}` : name, shortModel: name,
+      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: normalizeProjectPath(s.path), agent: effectiveAgent, name, model: s.parent && override?.effort ? `${name} · ${tr(effortLabel(override.effort))}` : name, shortModel: name,
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,

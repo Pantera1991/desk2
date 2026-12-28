@@ -6,7 +6,7 @@ import { useT } from "@/state/prefs";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
-import { ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
+import { ONBOARDING_QUERY, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
 import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
@@ -43,7 +43,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
   const [showAllAgents, setShowAllAgents] = useState(false);
   const claimed = useRef(false);
   const promptedPermissions = useRef(false);
-  const step = ONBOARDING_STEPS[index];
+  const step = progress.steps[index]?.id;
   const native = isTauriRuntime();
   const patchDraft = (patch: OnboardingPatch) => setDraft(value => ({ ...value, ...patch }));
 
@@ -100,17 +100,26 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
       : step === "phone" ? { phone: snapshot.paired ? "done" : "skipped" }
       : draft.legacy === "done" ? {} : { legacy: "skipped" };
     await save(patch);
-    if (index < ONBOARDING_STEPS.length - 1) setIndex(index + 1);
+    if (index < progress.steps.length - 1) setIndex(index + 1);
     else void navigate({ to: "/" });
   }
 
   const installedAgents = snapshot.agents.filter(a => a.installed);
+  const hasCodingAgent = installedAgents.some(a => a.id !== "shell");
+  const suggestedInstallAgents = !hasCodingAgent
+    ? ["claude", "codex", "antigravity"]
+        .map(id => snapshot.agents.find(a => a.id === id && !a.installed && a.installHint))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+    : [];
   const { primary: coreAgents, extraCount } = onboardingCoreAgents(installedAgents, draft.agent);
   const visibleAgents = showAllAgents ? installedAgents : coreAgents;
   const accounts = snapshot.accounts.filter(a => a.agent === draft.agent);
   const ready = step === "owner" ? Boolean(draft.ownerName.trim())
     : step === "agents" ? snapshot.agents.some(a => a.id === draft.agent && a.installed)
     : step === "phone" ? snapshot.paired : true;
+  const missingHint = !ready
+    ? t(step === "owner" ? "onboard.needOwner" : step === "agents" ? "onboard.needAgent" : "onboard.needPhone")
+    : "";
   const qr = pairing && pairing.expiresAt > now ? qrFor(pairing.payload) : null;
   const permissionList = Object.keys(snapshot.permissions) as PermissionName[];
   // Full disk access is the owner's own choice, never part of "ask for all".
@@ -176,6 +185,23 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                 {showAllAgents ? t("onboard.fewerAgents") : t("onboard.moreAgents", { count: extraCount })}
               </button>
             </div>}
+            {!hasCodingAgent && (
+              <div className="onboard-install-guide stack" role="note">
+                <strong>{t("onboard.noCodingAgentTitle")}</strong>
+                <p className="muted">{t("onboard.noCodingAgentHint")}</p>
+                {suggestedInstallAgents.length > 0 && (
+                  <div className="stack" style={{ gap: 8 }}>
+                    <p className="muted">{t("onboard.installCommand")}</p>
+                    {suggestedInstallAgents.map(a => (
+                      <div key={a.id} className="onboard-account">
+                        <strong>{a.name || a.id}</strong>
+                        <code>{a.installHint}</code>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <p className="muted">{t("onboard.accountHint")}</p>
             {accounts.length ? accounts.map(account => <div className="onboard-account" key={account.id}>
               <div className="onboard-account-head">
@@ -191,7 +217,6 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           </div>}
           {step === "permissions" && <div className="stack">
             <p className="muted">{t("onboard.permissionHint")}</p>
-            {snapshot.platform !== "macos" && <p className="muted">{t("onboard.permissionOther")}</p>}
             {permissionList.map(permission => {
               const status = snapshot.permissions[permission];
               const optional = permission === "fullDisk" && status === "denied";
@@ -215,7 +240,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           {step === "features" && <div className="stack">
             <p className="muted">{t("onboard.featureHint")}</p>
             <div className="onboard-permission"><div><strong>{t("onboard.voice")}</strong><p className="muted">{t("onboard.voiceHint")}</p></div><Switch label={t("onboard.voice")} checked={draft.voiceEnabled === true} onChange={value => patchDraft({ voiceEnabled: value })} /></div>
-            {draft.voiceEnabled === true && native && <ReverbDownloadPanel />}
+            {draft.voiceEnabled === true && native && snapshot.platform === "macos" && <ReverbDownloadPanel />}
             <div className="onboard-permission"><div><strong>{t("onboard.gestures")}</strong><p className="muted">{t("onboard.gesturesHint")}</p></div><Switch label={t("onboard.gestures")} checked={draft.gesturesEnabled === true} onChange={value => patchDraft({ gesturesEnabled: value })} /></div>
           </div>}
           {step === "theme" && <div className="stack">
@@ -249,7 +274,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
         </fieldset>
         <footer className="onboard-footer">
           <button type="button" className="btn-ghost" disabled={busy || index === 0} onClick={() => setIndex(index - 1)}>{t("onboard.back")}</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          <div className="onboard-footer-next">
+            {missingHint && <span className="onboard-footer-hint" role="status">{missingHint}</span>}
+            <button type="button" className="btn btn-primary" disabled={busy || !ready} title={missingHint || undefined} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          </div>
         </footer>
       </div>
     </div>

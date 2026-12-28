@@ -22,7 +22,7 @@ import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
-import { openHistory } from "@/lib/sessionHistory";
+import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
@@ -30,6 +30,8 @@ import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
 import { DiskPauseBar } from "./DiskPauseBar";
+import { ToolsOffBar } from "./ToolsOffBar";
+import { GoneFolderBar, goneText } from "./GoneFolderBar";
 import { PersistentBar } from "./PersistentBar";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
@@ -163,8 +165,14 @@ export function ChatPane({
     enabled: usesSharedMcp,
   });
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
-  const { data: info = [] } = useQuery({ queryKey: ["tile-info", [cwd]], queryFn: () => api.tileInfo([cwd]), enabled: !!cwd && !!thread?.meta.projectPath, staleTime: 30_000 });
+  const { data: info = [] } = useQuery({ queryKey: ["tile-info", [cwd]], queryFn: () => api.tileInfo([cwd]), enabled: !!cwd && (!!thread?.meta.projectPath || (!!cleanDir && cwd !== cleanDir)), staleTime: 30_000 });
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => ({ path: p.path, name: p.name })), [projects]);
+  /** A conversation of Rozmowy whose folder was removed; the session of a tile says so on the list. */
+  const gone = !!thread && isLoose(thread) && !!info[0]?.missing;
+  const goneFrom = useMemo(() => {
+    const root = gone ? projectRoot(info[0]?.worktreeOf ?? cwd, projects) : "";
+    return roots.find((r) => projectRoot(r.path, projects) === root) ?? null;
+  }, [gone, info, cwd, projects, roots]);
   const agyInstalled = useMemo(
     () => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
     [agents],
@@ -182,19 +190,20 @@ export function ChatPane({
   );
   const proofMode = layout?.proofMode ?? "auto";
   const proofCard = useCallback(
-    (cardCwd: string, baseRef?: string | null, session?: string | null) =>
+    (cardCwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) =>
       createElement(ProofCard, {
         cwd: cardCwd,
         baseRef,
         session,
         inChat: true,
         showHeader: true,
+        answerOnly,
         autoRun: false,
         proofMode,
       }),
     [proofMode],
   );
-  const branch = info[0]?.branch ?? null;
+  const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
   const props = useMemo<ChatPaneProps | null>(() => {
@@ -246,6 +255,7 @@ export function ChatPane({
       keys: layout?.keys,
       botAvatar,
       botName,
+      blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {
         // While the disk of the chat is away the message waits in the queue.
         send: (text, attachments) => told(text, () => (store.isSuspended(id) ? queue.add(id, text, attachments) : store.send(id, text, attachments))),
@@ -277,8 +287,8 @@ export function ChatPane({
             return [];
           }
         },
-        attachFiles: async (list, from) => {
-          const paths = await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
+        attachFiles: async (list, from, nativePaths) => {
+          const paths = nativePaths ?? await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
           const { attachments, refused } = await attachFiles(list, paths, { cwd, keep: api.chatKeepImage, terminal: !!thread.meta.mirror });
           if (refused.length) toast(tr("Nie udało się dołączyć: {names}. Wybierz plik przez + → Załącznik.").replace("{names}", refused.join(", ")));
           return attachments;
@@ -472,7 +482,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;
@@ -542,6 +552,8 @@ export function ChatPane({
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
+      {thread && <ToolsOffBar meta={thread.meta} layout={layout} />}
+      {gone && <GoneFolderBar project={goneFrom} onContinue={props.actions.setFolder} />}
       <ChatCardProvider value={cardEnv}>
         <SessionLinksProvider own={thread?.meta.tile}>
           <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />

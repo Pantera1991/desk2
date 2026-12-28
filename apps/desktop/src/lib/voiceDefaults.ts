@@ -2,6 +2,7 @@
 // synced across Start, Settings, Voice, Rozmowa, Bots, the bar over the system, and "Hej Desk".
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CHAT_MODELS } from "./chatCatalog";
+import { isMac } from "./platform";
 import { SCREEN_MODEL } from "./screenLive";
 
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
@@ -69,12 +70,16 @@ export interface VoicePipelineConfig {
   ttsMode: TtsOutputMode;
 }
 
-export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: string; hint: string }[] = [
+/** Reverb needs the helper that only the macOS build has. Elsewhere the local voice is Piper (L-12). */
+const localVoice = (mac: boolean) => (mac ? "Reverb" : "Piper");
+
+export const voiceAgentOptions = (mac: boolean): readonly { id: DefaultVoiceAgent; label: string; hint: string }[] => [
   { id: "gemini", label: "Antigravity", hint: "Natywny głos Google Live (subskrypcja, bez API)" },
   { id: "codex", label: "Codex", hint: "Natywny głos ChatGPT Voice (subskrypcja, bez API)" },
   { id: "claude", label: "Claude", hint: "Rozmawia własnym głosem (subskrypcja, bez API)" },
-  { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
+  { id: "local", label: "Lokalny", hint: `Wbudowany serwer Desk · Qwen3-VL-2B + ${localVoice(mac)} (offline)` },
 ];
+export const VOICE_AGENT_OPTIONS = voiceAgentOptions(isMac());
 
 const CLAUDE_CLICK_MODEL = 0;
 const LOCAL_CLICK_MODEL = 4;
@@ -103,14 +108,18 @@ export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: st
   { id: "dry-run", label: "Tylko podgląd", hint: "Pokazuje kursorem gdzie kliknąć, ale sam nigdy nie klika" },
 ];
 
-export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string; recommended?: true }[] = [
-  { id: "auto", label: "Auto", hint: "W rozmowie własny głos Claude, Codexa i Antigravity, a Reverb, gdy dzwoni agent, i dla Lokalnego. Resztę czyta Piper", recommended: true },
+type TtsModeOption = { id: TtsOutputMode; label: string; hint: string; recommended?: true };
+export const ttsModeOptions = (mac: boolean): readonly TtsModeOption[] => [
+  { id: "auto", label: "Auto", hint: mac
+    ? "W rozmowie własny głos Claude, Codexa i Antigravity, a Reverb, gdy dzwoni agent, i dla Lokalnego. Resztę czyta Piper"
+    : "W rozmowie własny głos Claude, Codexa i Antigravity. Resztę czyta Piper", recommended: true },
   { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
-  { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" },
+  ...(mac ? [{ id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" } as const] : []),
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
 ];
+export const TTS_MODE_OPTIONS = ttsModeOptions(isMac());
 
-export const VOICE_PRESETS: readonly {
+interface VoicePreset {
   id: Exclude<VoicePresetId, "custom">;
   label: string;
   badge: string;
@@ -118,7 +127,8 @@ export const VOICE_PRESETS: readonly {
   config: Omit<VoicePipelineConfig, "clickApproval">;
   /** Only when the set depends on it. */
   dictation?: DictationProvider;
-}[] = [
+}
+export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
   {
     id: "claude",
     label: "Claude",
@@ -150,13 +160,13 @@ export const VOICE_PRESETS: readonly {
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: "Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + Reverb-TTS. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.",
+    desc: `Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
     config: {
       micMode: "live",
       voiceAgent: "local",
       clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
-      ttsMode: "reverb",
+      ttsMode: mac ? "reverb" : "piper",
     },
   },
   {
@@ -173,6 +183,7 @@ export const VOICE_PRESETS: readonly {
     },
   },
 ];
+export const VOICE_PRESETS = voicePresets(isMac());
 
 function emitChanged(): void {
   if (typeof window !== "undefined") {
@@ -268,8 +279,10 @@ export function rememberAsking(ask: boolean): void {
   else if (!ask && mode !== "dry-run") setClickApprovalMode("free");
 }
 
-export function getTtsOutputMode(): TtsOutputMode {
+export function getTtsOutputMode(mac = isMac()): TtsOutputMode {
   const raw = readStorage(TTS_MODE_STORAGE_KEY);
+  // Chosen before Desk stopped offering it here.
+  if (raw === "reverb" && !mac) return "piper";
   return raw === "piper" || raw === "reverb" || raw === "off" || raw === "auto" ? raw : startSet().config.ttsMode;
 }
 

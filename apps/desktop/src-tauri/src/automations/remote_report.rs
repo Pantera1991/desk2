@@ -2,7 +2,6 @@
 use super::Bot;
 use crate::servers::{ServerHost, ServerInventory};
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 pub fn args(bot: &Bot, inventory: &ServerInventory) -> Result<Vec<String>, String> {
@@ -86,7 +85,7 @@ fn target_args(bot: &Bot, host: &ServerHost) -> Result<Vec<String>, String> {
 pub fn read(support: &Path, bot: &Bot) -> Result<String, String> {
     let inventory = crate::servers::load_inventory(&support.join("servers.json"))?;
     let arguments = args(bot, &inventory)?;
-    let mut cmd = Command::new(super::resolve_executable("ssh"));
+    let mut cmd = crate::background::command(super::resolve_executable("ssh"));
     cmd.args(arguments);
     match super::run_command_with_timeout("SSH", cmd, None, Duration::from_secs(30), 32768)? {
         super::CommandOutput::Ok { stdout, .. } => Ok(super::redact(&stdout)),

@@ -20,6 +20,7 @@ export interface NativeBrowserSnapshot {
   activeSession: string;
   activeTabId: string | null;
   visible: boolean;
+  devtools?: boolean;
   tabs: NativeTab[];
   sessionCounts: Record<string, number>;
 }

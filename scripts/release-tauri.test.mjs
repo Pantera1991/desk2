@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { nativeBundleConfig, releaseConfig } from "./release-tauri.mjs";
+
+const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
 test("Windows prerelease uses NSIS and preserves signing settings", () => {
   const { bundle } = releaseConfig({
@@ -47,4 +52,27 @@ test("Windows puts the DLL in the installer root alongside the executable", () =
     resources: { [source]: "sherpa-onnx-c-api.dll" },
     windows: { bundleVCRuntime: true },
   });
+});
+
+test("Linux .deb config recommends tmux and has no unused tauri.deb.conf.json", () => {
+  const confPath = path.join(rootDir, "apps/desktop/src-tauri/tauri.conf.json");
+  const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+  const deb = conf.bundle?.linux?.deb ?? {};
+  assert.ok(
+    Array.isArray(deb.recommends) && deb.recommends.includes("tmux"),
+    "tauri.conf.json bundle.linux.deb.recommends must include tmux",
+  );
+  assert.equal(
+    fs.existsSync(path.join(rootDir, "apps/desktop/src-tauri/tauri.deb.conf.json")),
+    false,
+    "unused tauri.deb.conf.json should be removed",
+  );
+});
+
+test("release workflow lists build-essential and pkg-config for Linux builds", () => {
+  const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/release.yml"), "utf8");
+  const installLine = workflow.split("\n").find((line) => line.includes("libwebkit2gtk-4.1-dev"));
+  assert.ok(installLine, "Linux apt-get install step should exist in release.yml");
+  assert.match(installLine, /\bbuild-essential\b/);
+  assert.match(installLine, /\bpkg-config\b/);
 });

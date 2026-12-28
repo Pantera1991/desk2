@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
+import { displayCombo } from "@/lib/keys";
 import { api } from "@/lib/api";
 import { backgroundApi } from "@/lib/background";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
@@ -286,8 +287,9 @@ describe("Rozmowy: cards only for what the owner opened", () => {
   });
 
   it("keeps the + button out of the strip that scrolls", () => {
-    expect(host.querySelector('.pane-bar [aria-label="Nowa rozmowa ⌘R"]')).toBeTruthy();
-    expect(host.querySelector('.ptabs [aria-label="Nowa rozmowa ⌘R"]')).toBeNull();
+    const button = `[aria-label="Nowa rozmowa ${displayCombo("chat")}"]`;
+    expect(host.querySelector(`.pane-bar ${button}`)).toBeTruthy();
+    expect(host.querySelector(`.ptabs ${button}`)).toBeNull();
   });
 
   it("does not poll background_view while Desk is locked", async () => {

@@ -34,6 +34,26 @@ export function lensesActive(
   return !(layout?.lensesOff ?? []).includes(slug);
 }
 
+/**
+ * `tmux attach-session` always puts the outer xterm into the alternate screen
+ * (`\x1b[?1049h`) for the whole session, so `buffer.active.type === "alternate"`
+ * only indicates a fullscreen app on non-tmux (native PTY) terminals.
+ */
+export function isAlternateFullscreen(tmux: boolean, bufferType: string): boolean {
+  return !tmux && bufferType === "alternate";
+}
+
+/**
+ * Terminal focus reports (`\x1b[I` / `\x1b[O`, from tmux `focus-events on`) and
+ * SGR/X10 mouse reports (from tmux `mouse on`) arrive on `term.onData`, not from
+ * keyboard typing; ignore them so focusing or clicking never aborts a lens.
+ */
+const TERMINAL_CONTROL_INPUT = /\x1b(?:\[[IO]|\[<[0-9;]*[Mm]|\[M[\s\S]{3})/g;
+
+export function stripTerminalControlInput(data: string): string {
+  return data.replace(TERMINAL_CONTROL_INPUT, "");
+}
+
 export function looksLikePrompt(line: string): boolean {
   const t = line.replace(/\s+$/u, "");
   if (!t) return false;
@@ -58,12 +78,14 @@ export function extractCommandOutput(lines: string[], command: string): string |
   return lines.slice(cmdAt + 1, end).join("\n");
 }
 
+// PSReadLine asks for the cursor position (CSI 6n) while repainting a
+// normal prompt. xterm answers it without user input. Only alternate screens
+// and mouse capture are evidence of an interactive program here.
 function interactiveChunk(text: string): boolean {
   return (
     text.includes("\x1b[?1049h") ||
     text.includes("\x1b[?47h") ||
-    text.includes("\x1b[?1047h") ||
-    text.includes("\x1b[6n")
+    text.includes("\x1b[?1047h")
   );
 }
 
@@ -90,14 +112,16 @@ export class LensTracker {
   idleMs = IDLE_MS;
 
   input(data: string): void {
+    const clean = stripTerminalControlInput(data);
+    if (!clean) return;
     if (this.command) {
       this.interactive = true;
       this.command = null;
       this.captured = "";
       return;
     }
-    if (data.includes("\x1b")) this.trusted = false;
-    for (const ch of data) {
+    if (clean.includes("\x1b")) this.trusted = false;
+    for (const ch of clean) {
       if (ch === "\r" || ch === "\n") this.submit();
       else if (ch === "\x7f" || ch === "\b") this.typed = this.typed.slice(0, -1);
       else if (ch === "\x03" || ch === "\x15") {

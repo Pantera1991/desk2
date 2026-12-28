@@ -6,7 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,7 +35,7 @@ pub struct TestAudit {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(dir)
         .args(args)
@@ -110,7 +109,7 @@ pub fn resolve_base_ref(dir: &Path, explicit: Option<&str>) -> Option<String> {
     if let (Some((_, mb)), Some(exp)) = (&nearest_mb, &explicit_sha) {
         // If `exp` is a later commit on the same feature branch (mb is ancestor of exp),
         // keep `mb` so edits committed in earlier turns of this branch are still visible.
-        let mb_is_older = Command::new("git")
+        let mb_is_older = crate::background::command("git")
             .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
             .arg(dir)
             .args(["merge-base", "--is-ancestor", mb, exp])
@@ -522,7 +521,7 @@ mod tests {
 
     fn init_repo(dir: &Path) {
         let run = |args: &[&str]| {
-            let st = Command::new("git").arg("-C").arg(dir).args(args).status().unwrap();
+            let st = crate::background::command("git").arg("-C").arg(dir).args(args).status().unwrap();
             assert!(st.success(), "git {args:?} failed");
         };
         run(&["init", "-q", "-b", "main"]);

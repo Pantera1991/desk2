@@ -1447,7 +1447,12 @@ export const api = {
     invoke<void>("preview_nav", { action }),
   readText: async (path: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("read_text", { path }) : "// Preview file content\n",
-  writeText: async (path: string, text: string): Promise<void> => invoke<void>("write_text", { path, text }),
+  /** False: the file has another text by now than `base`, so nothing was written. */
+  writeText: async (path: string, text: string, base?: string): Promise<boolean> => invoke<boolean>("write_text", { path, text, base: base ?? null }),
+  /** How many files have changes that are not saved: Desk asks before it ends. */
+  filesUnsaved: async (count: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("files_unsaved", { count });
+  },
   searchFiles: async (path: string, query: string): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("search_files", { path, query }) : [],
   revealPath: async (path: string): Promise<void> => {
@@ -1833,8 +1838,8 @@ export const api = {
     isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
   updateResumePlan: async (): Promise<ResumePlan | null> => (isTauriRuntime() ? invoke("update_resume_plan") : null),
   updateResumeClaim: async (chatId: string): Promise<ResumeItem | null> => invoke("update_resume_claim", { chatId }),
-  updateResumeDone: async (version: string, text: string, reason?: "update" | "restart"): Promise<void> =>
-    invoke("update_resume_done", { version, text, reason: reason ?? null }),
+  updateResumeDone: async (version: string, text: string, reason?: "update" | "restart", chat?: string): Promise<void> =>
+    invoke("update_resume_done", { version, text, reason: reason ?? null, chat: chat ?? null }),
   updateInstall: async (version: string, onProgress?: (p: UpdateProgress) => void): Promise<void> => {
     const stop = onProgress && isTauriRuntime() ? await listen<UpdateProgress>("update://progress", (ev) => onProgress(ev.payload)) : undefined;
     try {
@@ -1902,6 +1907,8 @@ export const api = {
   },
   persistentConfirmFinish: async (chatId: string, reviewId?: string): Promise<PersistentStatus> =>
     invoke<PersistentStatus>("persistent_confirm_finish", { chatId, verificationReviewId: reviewId ?? null }),
+  persistentRejectFinish: async (chatId: string): Promise<PersistentStatus> =>
+    invoke<PersistentStatus>("persistent_reject_finish", { chatId }),
   persistentStop: async (chatId: string): Promise<PersistentStatus> => invoke<PersistentStatus>("persistent_stop", { chatId }),
   persistentReset: async (chatId: string): Promise<PersistentStatus> =>
     isTauriRuntime() ? invoke<PersistentStatus>("persistent_reset", { chatId }) : { status: "idle" },
@@ -1997,6 +2004,15 @@ export const api = {
   },
 
   // --- accounts (accounts.rs) ---
+  agentCliCommand: async (
+    agent: string,
+    opts?: { account?: string; runLogin?: boolean },
+  ): Promise<string> =>
+    invoke<string>("agent_cli_command", {
+      agent,
+      ...(opts?.account ? { account: opts.account } : {}),
+      ...(opts?.runLogin ? { runLogin: true } : {}),
+    }),
   accountsList: async (): Promise<Account[]> =>
     isTauriRuntime() ? invoke<Account[]>("accounts_list") : FALLBACK_ACCOUNTS,
   prepareAccountSwitch: async (path: string, fromAccount: string, toAccount: string, resume?: string): Promise<string | null> =>

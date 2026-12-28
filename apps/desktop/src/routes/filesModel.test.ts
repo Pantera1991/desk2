@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildTreeNodes,
   classifyFile,
@@ -12,6 +12,7 @@ import {
   pushRecentFile,
   putBufferSource,
   resolveMarkdownLink,
+  sendFileMentionToSession,
   stepBufferHistory,
 } from "./filesModel";
 
@@ -126,5 +127,63 @@ describe("files model", () => {
     const b1 = putBufferSource(b0, "v2");
     expect(stepBufferHistory(b1, true).source).toBe("v1");
     expect(stepBufferHistory(stepBufferHistory(b1, true), false).source).toBe("v2");
+  });
+
+  it("refuses sleeping sessions, surfaces send failures, and pastes without pressing Enter (M-8, L-11)", async () => {
+    const pasteIntoSession = vi.fn(async (_slug: string, _text: string) => {});
+    const copyToClipboard = vi.fn(async (_text: string) => {});
+
+    // Only sleeping session for project -> reports asleep, never pastes or copies.
+    const asleep = await sendFileMentionToSession({
+      rel: "notatki.txt",
+      projectPath: "/p/sklep",
+      activeSlug: "sklep-shell",
+      sessions: [{ slug: "sklep-shell", path: "/p/sklep" }],
+      slept: [{ slug: "sklep-shell", path: "/p/sklep" }],
+      pasteIntoSession,
+      copyToClipboard,
+    });
+    expect(asleep).toEqual({ kind: "asleep" });
+    expect(pasteIntoSession).not.toHaveBeenCalled();
+
+    // No session for project -> reports noSession.
+    const none = await sendFileMentionToSession({
+      rel: "notatki.txt",
+      projectPath: "/p/sklep",
+      activeSlug: null,
+      sessions: [{ slug: "other-shell", path: "/p/other" }],
+      slept: [],
+      pasteIntoSession,
+      copyToClipboard,
+    });
+    expect(none).toEqual({ kind: "noSession" });
+
+    // Send failure -> reports failed with error message.
+    pasteIntoSession.mockRejectedValueOnce(new Error("pty closed"));
+    const failed = await sendFileMentionToSession({
+      rel: "notatki.txt",
+      projectPath: "/p/sklep",
+      activeSlug: "sklep-live",
+      sessions: [{ slug: "sklep-live", path: "/p/sklep" }],
+      slept: [],
+      pasteIntoSession,
+      copyToClipboard,
+    });
+    expect(failed).toEqual({ kind: "failed", error: "Error: pty closed" });
+
+    // Awake session succeeds -> pastes @notatki.txt (no CR/LF) and copies to clipboard.
+    const sent = await sendFileMentionToSession({
+      rel: "notatki.txt",
+      projectPath: "/p/sklep",
+      activeSlug: "sklep-live",
+      sessions: [{ slug: "sklep-live", path: "/p/sklep" }],
+      slept: [],
+      pasteIntoSession,
+      copyToClipboard,
+    });
+    expect(sent).toEqual({ kind: "sent", slug: "sklep-live" });
+    expect(pasteIntoSession).toHaveBeenLastCalledWith("sklep-live", "@notatki.txt");
+    expect(pasteIntoSession.mock.calls.at(-1)?.[1]).not.toMatch(/[\r\n]/);
+    expect(copyToClipboard).toHaveBeenLastCalledWith("@notatki.txt");
   });
 });

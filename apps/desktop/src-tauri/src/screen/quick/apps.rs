@@ -114,7 +114,7 @@ pub fn find(said: &str) -> Option<PathBuf> {
 }
 
 pub fn open(path: &Path) -> bool {
-    std::process::Command::new("/usr/bin/open")
+    crate::background::command("/usr/bin/open")
         .arg(path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

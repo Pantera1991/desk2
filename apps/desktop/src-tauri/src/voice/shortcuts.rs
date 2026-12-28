@@ -72,7 +72,9 @@ pub(super) fn setup(app: &AppHandle, support: &Path) {
     #[cfg(target_os = "macos")]
     super::quick_key::install(app);
     // Register conflict-free `⌥⇧D` (`Alt+Shift+D`) as a system-wide Quick Write dictation toggle.
-    if let Ok(key) = GLOBAL_DICTATE_TOGGLE.parse::<Shortcut>() {
+    if !crate::dropdown::is_wayland()
+        && let Ok(key) = GLOBAL_DICTATE_TOGGLE.parse::<Shortcut>()
+    {
         let manager = app.global_shortcut();
         if !manager.is_registered(key) {
             let _ = manager.on_shortcut(key, |app, _, event| {
@@ -103,6 +105,9 @@ fn register(app: &AppHandle, binding: Binding) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         Binding::Fn => function_key::install(app),
         Binding::Key(key) => {
+            if crate::dropdown::is_wayland() {
+                return Ok(());
+            }
             let manager = app.global_shortcut();
             if manager.is_registered(key) {
                 return Err(tr!(
@@ -128,10 +133,14 @@ fn unregister(app: &AppHandle, binding: Binding) -> Result<(), String> {
             function_key::remove();
             Ok(())
         }
-        Binding::Key(key) => app
-            .global_shortcut()
-            .unregister(key)
-            .map_err(|e| e.to_string()),
+        Binding::Key(key) => {
+            if crate::dropdown::is_wayland() {
+                return Ok(());
+            }
+            app.global_shortcut()
+                .unregister(key)
+                .map_err(|e| e.to_string())
+        }
     }
 }
 

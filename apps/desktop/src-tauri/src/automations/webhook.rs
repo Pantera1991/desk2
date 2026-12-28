@@ -132,14 +132,26 @@ async fn bind_listener(saved_port: u16) -> Result<TcpListener, String> {
 struct HttpReply {
     status: &'static str,
     retry_after: Option<u32>,
+    /// JSON for the caller, when the status does not say everything.
+    body: String,
 }
 
 const RETRY_AFTER_SECS: u32 = 60;
 
 impl HttpReply {
     fn status(status: &'static str) -> Self {
-        Self { status, retry_after: None }
+        Self { status, retry_after: None, body: String::new() }
     }
+}
+
+fn waits_for_the_morning(until_ms: i64) -> String {
+    let until = chrono::DateTime::from_timestamp_millis(until_ms).unwrap_or_default().with_timezone(&chrono::Local);
+    let time = until.format("%H:%M");
+    let message = tr!(
+        format!("Jest nocna cisza. Praca czeka do rana i ruszy o {time}."),
+        format!("It is quiet at night. The work waits for the morning and starts at {time}.")
+    );
+    serde_json::json!({ "status": "waiting", "until": until.to_rfc3339(), "message": message }).to_string()
 }
 
 pub(super) async fn serve(engine: &Arc<Automations>, report: &Report) -> Result<(), String> {
@@ -176,8 +188,11 @@ pub(super) async fn serve(engine: &Arc<Automations>, report: &Report) -> Result<
                     .map(|secs| format!("Retry-After: {secs}\r\n"))
                     .unwrap_or_default();
                 let response = format!(
-                    "HTTP/1.1 {}\r\n{retry}Connection: close\r\nContent-Length: 0\r\n\r\n",
-                    reply.status
+                    "HTTP/1.1 {}\r\n{retry}{}Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    reply.status,
+                    if reply.body.is_empty() { "" } else { "Content-Type: application/json; charset=utf-8\r\n" },
+                    reply.body.len(),
+                    reply.body
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
             })
@@ -257,16 +272,19 @@ async fn request(
     }
     Some(match engine.fire_event(&event) {
         Ok(fired) if !fired.refused.is_empty() => HttpReply {
-            status: "503 Service Unavailable",
             retry_after: Some(RETRY_AFTER_SECS),
+            ..HttpReply::status("503 Service Unavailable")
         },
-        Ok(fired) if fired.matched => HttpReply::status("202 Accepted"),
+        Ok(fired) if fired.matched => HttpReply {
+            body: fired.night_until.map(waits_for_the_morning).unwrap_or_default(),
+            ..HttpReply::status("202 Accepted")
+        },
         Ok(_) => HttpReply::status("404 Not Found"),
         Err(e) => {
             report(e);
             HttpReply {
-                status: "503 Service Unavailable",
                 retry_after: Some(RETRY_AFTER_SECS),
+                ..HttpReply::status("503 Service Unavailable")
             }
         }
     })

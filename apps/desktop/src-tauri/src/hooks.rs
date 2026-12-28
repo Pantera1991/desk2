@@ -795,6 +795,34 @@ pub fn last_conversation(state_dir: &Path, slug: &str) -> Option<String> {
     (crate::conversations::is_session_id(id) && Path::new(transcript).is_file()).then(|| id.to_string())
 }
 
+/// Latest real model recorded in a Claude terminal session's transcript (so `/model` changes survive restart).
+pub fn last_model(state_dir: &Path, slug: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let text = std::fs::read_to_string(state_dir.join(format!("{slug}.json"))).ok()?;
+    let r: Record = serde_json::from_str(text.trim()).ok()?;
+    let transcript = Path::new(r.payload.get("transcript_path")?.as_str()?);
+    let mut file = std::fs::File::open(transcript).ok()?;
+    let len = file.metadata().ok()?.len();
+    const TAIL: u64 = 256 * 1024;
+    if len > TAIL {
+        file.seek(SeekFrom::Start(len - TAIL)).ok()?;
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines().rev() {
+        if !line.contains("\"model\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let model = v["message"]["model"].as_str();
+        if let Some(m) = model.filter(|m| !m.starts_with('<') && crate::chat::valid_model(m)) {
+            return Some(m.to_string());
+        }
+    }
+    None
+}
+
 /// `state/<slug>.json` -> slug; temp files (leading dot) are ignored.
 pub fn state_slug(path: &Path) -> Option<String> {
     if path.extension()? != "json" {
@@ -1336,7 +1364,7 @@ mod tests {
         let script = files.settings.with_file_name("desk-hook.sh");
         let run = |event: &str, payload: &str| {
             use std::io::Write;
-            let mut child = std::process::Command::new(&script).arg(event).env("DESK_SLUG", "s").env("DESK_STATE_DIR", &files.state_dir)
+            let mut child = crate::background::command(&script).arg(event).env("DESK_SLUG", "s").env("DESK_STATE_DIR", &files.state_dir)
                 .stdin(std::process::Stdio::piped()).spawn().unwrap();
             child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
             assert!(child.wait().unwrap().success());
@@ -1413,7 +1441,7 @@ mod tests {
         let script = files.settings.with_file_name("desk-hook.sh");
         let run = |env: bool, payload: &str| {
             use std::io::Write;
-            let mut c = std::process::Command::new(&script);
+            let mut c = crate::background::command(&script);
             c.arg("UserPromptSubmit")
                 .stdin(std::process::Stdio::piped());
             c.env_remove("DESK_SLUG").env_remove("DESK_STATE_DIR");
@@ -1549,12 +1577,12 @@ mod tests {
     #[test]
     fn script_prints_the_decision_for_its_own_request_and_nothing_otherwise() {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let tmp = tempfile::tempdir().unwrap();
         let files = install(tmp.path()).unwrap();
         let script = files.settings.with_file_name("desk-hook.sh");
         let spawn = |slug: &str, wait: &str| {
-            let mut child = Command::new(&script)
+            let mut child = crate::background::command(&script)
                 .arg("PermissionRequest")
                 .env("DESK_SLUG", slug)
                 .env("DESK_STATE_DIR", &files.state_dir)
@@ -1616,7 +1644,7 @@ mod tests {
     #[test]
     fn review_script_ignores_a_stale_marker() {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let tmp = tempfile::tempdir().unwrap();
         let files = install(tmp.path()).unwrap();
         write_alive(&files.state_dir);
@@ -1628,7 +1656,7 @@ mod tests {
             .set_modified(old)
             .unwrap();
         let started = std::time::Instant::now();
-        let mut child = Command::new(files.settings.with_file_name("desk-hook.sh"))
+        let mut child = crate::background::command(files.settings.with_file_name("desk-hook.sh"))
             .arg("PermissionRequest")
             .env("DESK_SLUG", "s-stale")
             .env("DESK_STATE_DIR", &files.state_dir)

@@ -25,6 +25,16 @@ describe("session history", () => {
     expect(ids("all", "/p/shop")).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("counts a conversation of a removed worktree to its project (M-38)", () => {
+    const all = [
+      session("a", "/p/crm"), session("b", "/p/crm-worktrees/mcp/zadanie-j", { gone: true }),
+      session("c", "/dysk/kopie/zadanie-k", { gone: true, worktreeOf: "/p/crm" }), session("d", "/p/shop-worktrees/mcp/x", { gone: true }),
+    ];
+    const known = [...projects, project("/p")];
+    expect(findSessions(all, "project", "/p/crm", "", known).map((s) => s.id)).toEqual(["a", "b", "c"]);
+    expect(folderNames(["/p/crm-worktrees/mcp/zadanie-j"], known).get("/p/crm-worktrees/mcp/zadanie-j")).toBe("crm / zadanie-j");
+  });
+
   it("searches every word, without Polish letters and case", () => {
     const all = [
       session("a", "/p/crm", { title: "Zaokrąglanie kwot", last: { mine: false, text: "Łączna suma się zgadza" } }),
@@ -48,6 +58,8 @@ describe("session history", () => {
       ["/p/crm", "crm"], ["/p/crm-wt", "crm / crm-wt"], ["/p/crm/apps/web", "crm / apps/web"], ["/p/crm-wt/apps/web", "crm / web"],
       ["/x/notes", "x/notes"], ["/y/notes", "y/notes"], ["/z/shop", "shop"],
     ]);
+    // One parent is not always enough.
+    expect([...folderNames(["/a/one/workspace", "/b/one/workspace", "/b/two/workspace"], []).values()]).toEqual(["a/one/workspace", "b/one/workspace", "two/workspace"]);
   });
 
   it("names models as the chat does", () => {

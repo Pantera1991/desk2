@@ -240,6 +240,7 @@ pub fn goodbye(app: &AppHandle) {
 /// Ends Desk a moment later: saves any running chats for restart resume and lets the windows hear `goodbye`.
 pub fn quit(app: &AppHandle) {
     let app = app.clone();
+    crate::one_copy::leaving();
     std::thread::spawn(move || {
         crate::after_update::prepare_restart(&app);
         goodbye(&app);

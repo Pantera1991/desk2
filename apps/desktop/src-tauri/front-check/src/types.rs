@@ -197,6 +197,17 @@ pub enum FrontReason {
     Lost,
     Limit,
     Person,
+    /// The agent of the session got the next message.
+    Turn,
+    /// Desk or the session was closed.
+    Closed,
+}
+
+impl FrontReason {
+    /// The run was called off, and nothing went wrong in it.
+    pub fn called_off(self) -> bool {
+        matches!(self, Self::Person | Self::Turn | Self::Closed)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

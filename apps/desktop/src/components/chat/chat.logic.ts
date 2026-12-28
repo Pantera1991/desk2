@@ -22,7 +22,7 @@ import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
-import type { ChatView } from "@/lib/answerParts";
+import { changedFiles, type ChatView } from "@/lib/answerParts";
 import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
@@ -30,10 +30,10 @@ import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextFiel
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
-import { hasFileDrag } from "@/lib/dropPath";
+import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
 import { insertNewLine, startsNewLine } from "@/lib/newLine";
 import type { MessageQueue, QueuedMessage } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
@@ -54,6 +54,8 @@ export interface ChatPaneProps {
   /** Folder of clean conversations (shown as a choice in the folder menu). */
   cleanDir: string;
   branch: string | null;
+  /** Why no message can be sent from here now; what was written stays in the field. */
+  blocked?: string;
   dirtyCount?: number | null;
   agyInstalled?: boolean;
   availableAgents?: string[];
@@ -70,7 +72,7 @@ export interface ChatPaneProps {
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
   artifactCard?: (id: string) => ReactNode;
   /** Desk-verified proof card rendered at the end of a completed turn in a project. */
-  proofCard?: (cwd: string, baseRef?: string | null, session?: string | null) => ReactNode;
+  proofCard?: (cwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) => ReactNode;
   /** Collapsed row rendered above the agent's reply when Desk caught & fixed visual issues before "gotowe". */
   frontAutoFix?: (cwd: string) => ReactNode;
   artifacts?: Artifact[];
@@ -109,7 +111,7 @@ export interface ChatPaneProps {
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
     /** Pasted or dropped files, ready to send. */
-    attachFiles?: (files: File[], from: "paste" | "drop") => Promise<PickedAttachment[]>;
+    attachFiles?: (files: File[], from: "paste" | "drop", paths?: string[]) => Promise<PickedAttachment[]>;
     openFolder: () => void;
     /** `/resume [search]`: the conversations to go back to. */
     openHistory?: (search: string) => void;
@@ -216,7 +218,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private grownFor = "";
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
-  private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
+  private unregisterDrop?: () => void;
+  private unregisterDraft?: () => void;
+  private setField = (el: HTMLTextAreaElement | null) => {
+    this.unregisterDrop?.();
+    this.field = el;
+    const talk = this.talkEl();
+    if (talk) this.unregisterDrop = registerFileDrop(talk, (paths) => this.read([], "drop", paths));
+  };
   private historyEl: HTMLElement | null = null;
   private setHistory = (el: HTMLElement | null) => {
     if (this.historyEl === el) return;
@@ -451,7 +460,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Escape closes the open list and nothing else: the persistent mode and a mirrored terminal listen for it too. */
   private escape = (e: KeyboardEvent) => {
     const at = document.activeElement;
-    const mine = !at || at === document.body || !!this.field?.closest(".chat-appearance")?.contains(at);
+    const pane = this.field?.closest(".chat-appearance");
+    // WebKit gives a clicked button no focus: it stays on the session around this chat, which would leave full screen.
+    const mine = !at || at === document.body || (!!pane && (pane.contains(at) || at.contains(pane)));
     if (e.key !== "Escape" || !this.state.menu || !mine || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
@@ -582,7 +593,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   };
 
+  /** Lines sent here from a file go into the message that is being written. */
+  private bindDraft() {
+    this.unregisterDraft?.();
+    this.unregisterDraft = registerComposer(this.id, (edit) => this.setDraft(edit(this.draft)));
+  }
+
   componentDidMount() {
+    this.bindDraft();
     this.growField();
     this.syncScrollKeeper();
     this.bindQueueWatcher();
@@ -607,6 +625,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     el.style.height = `${el.scrollHeight}px`;
   }
   componentWillUnmount() {
+    this.unregisterDraft?.();
     document.removeEventListener("mousedown", this.outside);
     document.removeEventListener("mousedown", this.onPointerDown, true);
     document.removeEventListener("keydown", this.escape, true);
@@ -634,6 +653,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
+      this.bindDraft();
       this.resetThreadMotion(this.props);
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();
@@ -665,19 +685,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Reads pasted or dropped files and attaches them. */
-  private read(files: File[], from: "paste" | "drop") {
+  private read(files: File[], from: "paste" | "drop", paths?: string[]) {
     const { attachFiles } = this.props.actions;
-    if (!files.length || !attachFiles) return;
+    const count = paths?.length || files.length;
+    if (!count || !attachFiles) return;
     const now: Promise<void> = (this.reading ?? Promise.resolve())
-      .then(() => attachFiles(files, from))
+      .then(() => paths ? attachFiles(files, from, paths) : attachFiles(files, from))
       .then((picked) => this.add(picked))
       .catch((e) => this.props.toast(String(e)))
       .finally(() => {
         if (this.reading === now) this.reading = null;
-        this.setState((s) => ({ loading: s.loading - files.length }));
+        this.setState((s) => ({ loading: s.loading - count }));
       });
     this.reading = now;
-    this.setState((s) => ({ loading: s.loading + files.length }));
+    this.setState((s) => ({ loading: s.loading + count }));
   }
 
   /** Attaches files; an image leaves its number at the cursor, so the text can point at it. */
@@ -801,6 +822,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
       attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
     }));
+    this.field?.focus();
+    // At its end, before what was written there already.
+    requestAnimationFrame(() => {
+      if (this.field?.value.startsWith(m.text)) this.field.setSelectionRange(m.text.length, m.text.length);
+    });
   }
 
   /**
@@ -942,6 +968,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const atts = this.atts();
     if (this.command(combined, atts.length > 0, asked)) return;
     if ((!combined && !atts.length) || meta.mcpChanging || (chat.busy && !actions.queue)) return;
+    if (this.props.blocked) return this.props.toast(this.props.blocked);
     // Words that come later would land in the next message.
     if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
     this.deliver(combined, atts);
@@ -1144,7 +1171,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         thread.meta.projectPath &&
         thread.meta.cwd &&
         this.props.proofCard
-          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase, thread.meta.tile ?? thread.meta.id)
+          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase, thread.meta.tile ?? thread.meta.id, changedFiles(t.blocks).size === 0)
           : null,
     };
   }
@@ -1476,7 +1503,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         this.setState({ dropping: false });
         this.read(Array.from(e.dataTransfer!.files), "drop");
       },
-      showPlus: s.menu === "plus", plusMenu: menu("plus"),
+      showPlus: s.menu === "plus",
+      plusMenu: (e: MouseEvent) => {
+        // WebKit can leave focus on the session behind the clicked button.
+        // Keep Escape in this pane even when its composer was not focused.
+        (e.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+        menu("plus")();
+      },
       files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({

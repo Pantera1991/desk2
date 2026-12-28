@@ -48,7 +48,7 @@ mod tests {
     use std::time::Instant;
 
     fn sh(script: &str) -> Command {
-        let mut c = Command::new("/bin/sh");
+        let mut c = crate::background::command("/bin/sh");
         c.args(["-c", script]);
         c
     }

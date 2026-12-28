@@ -3,7 +3,6 @@
 //! Brave, then Chrome), else the system's default browser.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Supported operating systems for path lookup and cross-OS unit tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +40,7 @@ pub const SOURCE_BROWSERS: [&str; 10] = [
 pub fn display_name(id: &str) -> &'static str {
     match id {
         "chrome" => "Chrome",
+        "chrome-for-testing" => "Chrome for Testing",
         "brave" => "Brave",
         "browseros" => "BrowserOS",
         "arc" => "Arc",
@@ -103,6 +103,7 @@ pub fn id_of(browser: &Browser) -> &'static str {
         "Dia" => "dia",
         "Comet" => "comet",
         "Chromium" => "chromium",
+        "Chrome for Testing" => "chrome-for-testing",
         _ if cfg!(target_os = "linux")
             && browser
                 .path
@@ -365,28 +366,57 @@ pub fn find(pref: &str) -> Option<Browser> {
     })
 }
 
+/// A separate macOS app identity for Desk's headless Chrome. Only use it
+/// with its own profile, since it cannot read regular Chrome's sign-ins.
+#[cfg(target_os = "macos")]
+pub(crate) fn chrome_for_testing() -> Option<Browser> {
+    let executable = front_check::chrome::testing_chrome()?;
+    Some(Browser {
+        name: "Chrome for Testing",
+        path: executable.ancestors().nth(3)?.to_owned(),
+    })
+}
+
 /// Exact browser lookup for the same-browser rule. On Linux, `chrome` does not
 /// fall back to `chromium` because their profile encryption keys differ.
 pub fn find_exact(source_id: &str) -> Option<Browser> {
+    #[cfg(target_os = "macos")]
+    if source_id == "chrome-for-testing" {
+        return chrome_for_testing();
+    }
     find_exact_for_source(source_id, None)
 }
 
-/// Find any installed Chromium-based browser suitable for Desk's headless/embedded
-/// engine and isolated per-bot sessions, preferring standard Chromium engines first.
+const CHROMIUM_ORDER: [&str; 10] = [
+    "chrome", "brave", "chromium", "edge", "vivaldi", "arc", "opera", "dia", "comet", "browseros",
+];
+
+/// Find any installed Chromium-based browser, preferring standard engines first.
 pub fn find_any_chromium() -> Option<Browser> {
-    const ORDER: [&str; 10] = [
-        "chrome",
-        "brave",
-        "chromium",
-        "edge",
-        "vivaldi",
-        "arc",
-        "opera",
-        "dia",
-        "comet",
-        "browseros",
-    ];
-    ORDER.iter().find_map(|id| find_exact(id))
+    CHROMIUM_ORDER.iter().find_map(|id| find_exact(id))
+}
+
+/// Select an engine for a fresh Desk profile, never a profile pinned to an engine.
+#[cfg(target_os = "macos")]
+pub(crate) fn find_macos_background_engine(pref: &str) -> Option<Browser> {
+    use front_check::chrome::{is_regular_chrome, running_executables, select_macos_engine};
+
+    let preferred = if matches!(pref, "" | "auto" | "system" | "chrome") {
+        None
+    } else {
+        find(pref).filter(|b| !is_regular_chrome(&executable(b)))
+    };
+    let testing = chrome_for_testing();
+    if preferred.is_some() || testing.is_some() {
+        return select_macos_engine(preferred, testing, [], None);
+    }
+    let running = running_executables();
+    let alternatives = CHROMIUM_ORDER[1..].iter().filter_map(|id| {
+        let browser = find_exact(id)?;
+        let exe = executable(&browser).canonicalize().ok()?;
+        (exe.is_file() && !is_regular_chrome(&exe)).then(|| (browser, running.contains(&exe)))
+    });
+    select_macos_engine(None, None, alternatives, find_exact("chrome"))
 }
 
 /// Select the exact installed browser path matching `source_id` (and for
@@ -483,11 +513,11 @@ fn dirs_home() -> PathBuf {
 /// Open an http(s) `url` (already checked by the caller) in `browser`.
 pub fn open(browser: &Browser, url: &str) -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = Command::new("open");
+        let mut c = crate::background::command("open");
         c.arg("-a").arg(&browser.path);
         c
     } else {
-        Command::new(&browser.path)
+        crate::background::command(&browser.path)
     };
     cmd.arg(url).spawn().map(|_| ()).map_err(|e| format!("{}: {e}", browser.name))
 }

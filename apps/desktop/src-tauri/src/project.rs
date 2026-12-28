@@ -22,7 +22,7 @@ const SKIP_DIRS: &[&str] = &[
 /// `folder/` entry is listed when it is opened ([`dir`]). Only `.git` is left out.
 pub fn files(root: &Path) -> Vec<String> {
     let git = |extra: &[&str]| {
-        std::process::Command::new("git")
+        crate::background::command("git")
             .arg("-C")
             .arg(root)
             .args([
@@ -142,7 +142,7 @@ pub fn open_path_in_editor(file: &Path) -> Result<(), String> {
     let file = file.to_path_buf();
     for editor in ["code", "cursor", "zed", "subl"] {
         if let Some(bin) = crate::agents::which(editor) {
-            let mut cmd = std::process::Command::new(bin);
+            let mut cmd = crate::background::command(bin);
             if editor == "code" || editor == "cursor" {
                 cmd.arg("--goto");
             }
@@ -154,11 +154,11 @@ pub fn open_path_in_editor(file: &Path) -> Result<(), String> {
         }
     }
     let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
+        let mut c = crate::background::command("open");
         c.arg("-t");
         c
     } else if cfg!(windows) {
-        std::process::Command::new("notepad")
+        crate::background::command("notepad")
     } else {
         // Not xdg-open: for a script that may mean running it.
         let editor = [
@@ -175,7 +175,7 @@ pub fn open_path_in_editor(file: &Path) -> Result<(), String> {
             "nie znalazłem edytora tekstu (np. VS Code, gedit, kate)",
             "found no text editor (e.g. VS Code, gedit, kate)"
         ))?;
-        std::process::Command::new(editor)
+        crate::background::command(editor)
     };
     cmd.arg(&file)
         .spawn()
@@ -250,7 +250,7 @@ pub fn search(root: &Path, query: &str) -> Vec<String> {
         return Vec::new();
     }
     let Ok(root) = root.canonicalize() else { return Vec::new() };
-    let candidates: Vec<String> = match std::process::Command::new("git")
+    let candidates: Vec<String> = match crate::background::command("git")
         .arg("-C").arg(&root)
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z",
                "--cached", "--others", "--exclude-standard"])
@@ -280,14 +280,14 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     let mut cmd = {
-        let mut c = std::process::Command::new("open");
+        let mut c = crate::background::command("open");
         c.arg("-R").arg(path);
         c
     };
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
-        let mut c = std::process::Command::new("explorer.exe");
+        let mut c = crate::background::command("explorer.exe");
         // explorer wants `/select,"path"` as one argument, quoted its own way.
         c.raw_arg(format!("/select,\"{}\"", path.display()));
         c
@@ -300,7 +300,7 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         } else {
             path.parent().unwrap_or(path)
         };
-        let mut c = std::process::Command::new("xdg-open");
+        let mut c = crate::background::command("xdg-open");
         c.arg(dir);
         c
     };
@@ -457,7 +457,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/a.txt"), "marker").unwrap();
         for args in [["init", "-q"], ["add", "src"]] {
-            assert!(std::process::Command::new("git").current_dir(&root).args(args).status().unwrap().success());
+            assert!(crate::background::command("git").current_dir(&root).args(args).status().unwrap().success());
         }
         let other = dir.path().join("elsewhere");
         std::fs::rename(root.join("src"), &other).unwrap();
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(search(d, "needle"), ["src/a.ts"]);
         assert!(search(d, "  ").is_empty());
         // A repository: untracked files included, options are data.
-        std::process::Command::new("git")
+        crate::background::command("git")
             .arg("init")
             .arg("-q")
             .arg(d)
@@ -528,7 +528,7 @@ mod tests {
     fn lists_git_ignored_files_and_folders() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
-        std::process::Command::new("git")
+        crate::background::command("git")
             .arg("init")
             .arg("-q")
             .arg(d)

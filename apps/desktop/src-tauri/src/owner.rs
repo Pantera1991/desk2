@@ -15,7 +15,7 @@ fn cached_first_name(cache: &OnceLock<Option<String>>, read: impl FnOnce() -> Op
 #[cfg(all(target_os = "macos", not(test)))]
 fn local_full_name() -> Option<String> {
     // Fixed system executable, no shell, account files, credentials or network service.
-    let output = std::process::Command::new("/usr/bin/id")
+    let output = crate::background::command("/usr/bin/id")
         .arg("-F")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

@@ -130,6 +130,16 @@ impl Drop for TempBaseGuard {
     }
 }
 
+// Mapping discovers states on desktop. A manual recheck must exercise the
+// other detected sizes and themes too, without multiplying every combination.
+pub(super) fn check_variants(project: &FrontProject, scope: FrontRunScope) -> Vec<front_check::VariantSpec> {
+    if scope == FrontRunScope::All {
+        front_check::build_variants(project, front_check::VariantPreset::Usual)
+    } else {
+        Vec::new()
+    }
+}
+
 impl Runner for RealRunner {
     fn execute(
         &self,
@@ -169,6 +179,7 @@ impl Runner for RealRunner {
                     let opts = CheckOptions {
                         changed_files: req.changed_files,
                         all_states: req.scope == FrontRunScope::All,
+                        variants: check_variants(&req.project, req.scope),
                         config_path: req.mock_config_path,
                         save_screenshots_dir: Some(req.shots_dir),
                         update_baseline: true,
@@ -1315,7 +1326,7 @@ impl FrontEngine {
                 };
                 if cancel.is_cancelled() && !matches!(final_run.phase, FrontPhase::Stopped) {
                     final_run.phase = FrontPhase::Stopped;
-                    final_run.reason = Some(FrontReason::Person);
+                    final_run.reason = Some(cancel.reason());
                 }
                 final_map.last_run = Some(final_run.clone());
 
@@ -1405,7 +1416,10 @@ impl FrontEngine {
                         g.active_runs.remove(ws_key);
                         g.workspaces.get_mut(ws_key).map(|ws| {
                             let run = FrontRun {
-                                id: run_id.to_string(),
+                                // The runner publishes its own id after the engine's initial Starting.
+                                // Returning to the superseded id makes live clients discard the failure.
+                                id: ws.map.last_run.as_ref().map(|r| r.id.clone())
+                                    .unwrap_or_else(|| run_id.to_string()),
                                 scope,
                                 changed_files: Vec::new(),
                                 phase: if cancel.is_cancelled() {
@@ -1426,7 +1440,7 @@ impl FrontEngine {
                                 changed: 0,
                                 problems: ws.map.open_problem_count(),
                                 reason: Some(if cancel.is_cancelled() {
-                                    FrontReason::Person
+                                    cancel.reason()
                                 } else {
                                     reason
                                 }),
@@ -1463,15 +1477,12 @@ impl FrontEngine {
     ) {
         let stopped_run_opt = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let still_ours = g
+            let reason = g
                 .active_runs
                 .get(ws_key)
-                .is_some_and(|a| a.run_id == run_id);
-            if !still_ours {
-                // Point 4 & 6: superseded by a newer run -> do NOT clobber newer run's state,
-                // AND deliver our armed ticket cleanly if it belonged to a different session!
-                None
-            } else {
+                .filter(|a| a.run_id == run_id)
+                .map(|a| a.cancel.reason());
+            if let Some(reason) = reason {
                 g.active_runs.remove(ws_key);
                 g.workspaces.get_mut(ws_key).map(|ws| {
                     ws.waiting_reason = None;
@@ -1487,16 +1498,20 @@ impl FrontEngine {
                         checked: 0,
                         changed: 0,
                         problems: ws.map.open_problem_count(),
-                        reason: Some(FrontReason::Person),
+                        reason: Some(reason),
                         log: None,
                         skipped: ws.map.skipped.clone(),
                     });
                     run.phase = FrontPhase::Stopped;
-                    run.reason = Some(FrontReason::Person);
+                    run.reason = Some(reason);
                     ws.map.last_run = Some(run.clone());
                     let _ = save_map_atomic(&map_path(&self.support_dir, cwd, &ws.dir), &ws.map);
                     run
                 })
+            } else {
+                // Point 4 & 6: superseded by a newer run -> do NOT clobber newer run's state,
+                // AND deliver our armed ticket cleanly if it belonged to a different session!
+                None
             }
         };
         if let Some(stopped_run) = stopped_run_opt {
@@ -2152,7 +2167,7 @@ impl FrontEngine {
                         .get(ws_key)
                         .is_some_and(|w| w.root == prefix)
                 {
-                    active.cancel.cancel();
+                    active.cancel.cancel_for(FrontReason::Turn);
                 }
             }
             held
@@ -2175,7 +2190,7 @@ impl FrontEngine {
                     .get(ws_key)
                     .is_some_and(|w| w.root == prefix)
             {
-                active.cancel.cancel();
+                active.cancel.cancel_for(FrontReason::Turn);
             }
         }
     }
@@ -2194,7 +2209,7 @@ impl FrontEngine {
             for active in g.active_runs.values() {
                 if active.turn_session.as_deref() == Some(slug.as_str()) {
                     if closed {
-                        active.cancel.cancel();
+                        active.cancel.cancel_for(FrontReason::Closed);
                     }
                     if let Some(ref t) = active.done_ticket {
                         tickets.push(t.clone());
@@ -2572,7 +2587,7 @@ impl FrontEngine {
             (tokens, tickets, held)
         };
         for tok in tokens {
-            tok.cancel();
+            tok.cancel_for(FrontReason::Closed);
         }
         for t in tickets {
             t.deliver_now();
@@ -2868,7 +2883,7 @@ fn strip_batch_for_phone(batch: &FrontEventBatch) -> FrontEventBatch {
 }
 
 fn detect_git_changed_files(cwd: &Path) -> Vec<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(cwd)
         .args(["status", "--porcelain=v1", "-uall"])

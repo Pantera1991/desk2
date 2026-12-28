@@ -9,6 +9,7 @@ pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 mod after_update;
+mod background;
 pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
@@ -62,6 +63,7 @@ mod shells;
 pub mod hooks;
 pub mod layout;
 pub mod lenses;
+pub mod linux_webview;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
@@ -79,6 +81,8 @@ pub mod native_browser;
 pub mod stage;
 pub mod new_project;
 pub mod onboarding;
+mod one_copy;
+mod text_file;
 #[cfg(target_os = "linux")]
 mod pam;
 pub mod preview;
@@ -191,6 +195,8 @@ struct Bootstrap {
     support_dir: String,
     /// Active tmux socket name (`desk` vs `desk-dev`).
     tmux_socket: String,
+    /// Linux Wayland session where global shortcuts outside Desk are blocked.
+    wayland: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -227,6 +233,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         is_dev: env::is_dev(),
         support_dir: env::support_dir().display().to_string(),
         tmux_socket: env::tmux_socket().to_string(),
+        wayland: dropdown::is_wayland(),
     }
 }
 
@@ -427,7 +434,7 @@ fn computer_name() -> String {
     if let Some(bin) = ["/bin/hostname", "/usr/bin/hostname"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        && let Ok(out) = std::process::Command::new(bin).output()
+        && let Ok(out) = crate::background::command(bin).output()
         && out.status.success()
     {
         let raw = String::from_utf8_lossy(&out.stdout);
@@ -1326,6 +1333,11 @@ impl App {
     fn tiles(&self, chats: &chat::Chats) -> Vec<tiles::Tile> {
         let mut tiles = self.owners().list(self.terminals(), &self.hooks.state_dir, chats);
         for tile in &mut tiles {
+            if tile.view == tiles::View::Chat && !tile.orphan
+                && let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug))
+            {
+                tile.session_id = Some(id);
+            }
             tile.title = self.said.title(&tile.info.slug);
         }
         tiles
@@ -1349,12 +1361,23 @@ fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections
         .filter_map(|t| Some((git::last_commit(Path::new(&t.info.path))?, t.info.slug))).map(|(at, slug)| (slug, at)).collect()
 }
 
+/// Closing the main window or choosing Quit from the app menu must ask first
+/// whenever sessions will end with Desk (no tmux) and at least one session is open (L-3, M-10), or a file
+/// has changes that are not saved (M-42).
+pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize, unsaved_files: usize) -> bool {
+    unsaved_files > 0 || (!persistent && live_sessions > 0)
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
 /// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
 fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
+    }
+    #[cfg(windows)]
+    if let Some(w) = crate::main_window(&handle) {
+        window_place::save_now(&w, &window_place::file(&env::support_dir()));
     }
     artifacts::host::quit(&handle);
     Ok(())
@@ -1381,6 +1404,7 @@ fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::
     let temporary = temp_chat::list(&support);
     found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
     conversations::history::add_leads(&mut found, &conversations::history::keep_leads(&support, &app.hooks.state_dir));
+    conversations::history::mark_gone(&mut found, &app.hooks.state_dir);
     for info in app.terminals() {
         if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
             && let Some(session) = found.iter_mut().find(|s| s.id == id)
@@ -1412,7 +1436,7 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], lock::Permit::Unlocked)
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
 }
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
@@ -1429,15 +1453,17 @@ fn open_session_selected(
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
     extra: &[String],
+    permission: Option<&str>,
     permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
     permit.check(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let app = handle.state::<App>();
     let dir = Path::new(&path);
     worktree_disk::present(dir)?;
     if !dir.is_dir() {
-        return Err(format!("folder does not exist: {path}"));
+        return Err(tr!(format!("nie ma już folderu {path}"), format!("folder does not exist: {path}")));
     }
     let saved_layout = layout::load(&app.layout_path);
     // Resolve the effective account (rejecting unknown explicit IDs) before
@@ -1476,13 +1502,20 @@ fn open_session_selected(
         }
         (instance, slug)
     };
-    // Restore a saved tile's exact conversation if the hook retained its id.
+    // Restore a saved tile's exact conversation, model and effort if retained.
     // With no id, start the ordinary command, not another conversation.
+    let saved_snap = restore
+        .then(|| handle.try_state::<restore::Saver>().and_then(|s| s.store().load(&slug)))
+        .flatten();
     let resume = resume.or_else(|| {
         (restore && agent == "claude")
             .then(|| hooks::last_conversation(&app.hooks.state_dir, &slug))
             .flatten()
-    });
+    }).or_else(|| saved_snap.as_ref().and_then(|s| s.resume.clone()));
+    let model = model
+        .or_else(|| saved_snap.as_ref().and_then(|s| s.model.clone()))
+        .or_else(|| (restore && agent == "claude").then(|| hooks::last_model(&app.hooks.state_dir, &slug)).flatten());
+    let effort = effort.or_else(|| saved_snap.as_ref().and_then(|s| s.effort.clone()));
     let command = if agent == RUN_AGENT {
         // Only a command the project itself defines (see project::run_targets).
         let command = command.unwrap_or_default();
@@ -1550,8 +1583,14 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), permit)
     })?;
+    drop(owners);
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        saver.remember_selection(&slug, model, effort);
+    }
+    // Persist the session snapshot immediately so even a crash before the 20s tick restores it (also without tmux).
+    save_restore_snapshots(handle, false);
     // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
     if !restore && resume.is_none() {
         let _ = handle.emit_to("main", chat_mcp::OPENED_EVENT, serde_json::json!({ "slug": slug, "path": info.path }));
@@ -1747,6 +1786,7 @@ fn open_session(
     branch: Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let task = task.filter(|t| !t.trim().is_empty());
     let ask = cloud::runs::Ask {
         folder: PathBuf::from(&path),
@@ -1760,7 +1800,7 @@ fn open_session(
         return Ok(slug);
     }
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, lock::Permit::Unlocked)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1782,6 +1822,7 @@ fn reopen_session(
     depth: u32,
 ) -> Result<String, String> {
     unlocked(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let app = handle.state::<App>();
     let account = account.filter(|a| !a.is_empty());
     let own = |a: Option<&str>| a.filter(|a| !a.is_empty() && *a != format!("{agent}-default")).map(str::to_string);
@@ -1796,7 +1837,7 @@ fn reopen_session(
     let accounts = accounts::list(&env::support_dir(), &env::home());
     let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
     let opened = open_session_selected(
-        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], lock::Permit::Unlocked,
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, lock::Permit::Unlocked,
     )?;
     let _owners = app.owners();
     tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
@@ -1908,9 +1949,9 @@ fn tile_path(handle: &AppHandle, slug: &str) -> Option<PathBuf> {
 /// The folder of a session that the tile `parent` gave work to and that is still open.
 fn own_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<PathBuf, String> {
     if tiles::parent_of(&handle.state::<App>().hooks.state_dir, slug).as_deref() != Some(parent) {
-        return Err("only a session you opened with a task can be used this way".into());
+        return Err(tr!("tak można użyć tylko sesji, którą ta rozmowa otworzyła z zadaniem", "only a session you opened with a task can be used this way").into());
     }
-    tile_path(handle, slug).ok_or_else(|| "there is no such session, it was closed".into())
+    tile_path(handle, slug).ok_or_else(|| tr!("nie ma takiej sesji, została zamknięta", "there is no such session, it was closed").into())
 }
 
 /// The account of work that the tile `lead` gives away in this folder, by agent, and whose choice it is.
@@ -1933,11 +1974,47 @@ fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str)
     }
 }
 
-/// Closes a session a lead delegated to, once nothing of its work can be lost.
-fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
+/// The worktree of `create_worktree`. One that was there already may belong to a workflow, so only a new one is written
+/// down as made for a session.
+pub(crate) fn make_session_worktree(handle: &AppHandle, project: &Path, group: &str, name: &str) -> Result<PathBuf, String> {
+    let fresh = orchestrator::worktree_folder(project, group, name).is_ok_and(|path| !path.exists());
+    let path = orchestrator::create_worktree(project, group, name)?;
+    if fresh {
+        tiles::checkout::made(&handle.state::<App>().hooks.state_dir, &path);
+    }
+    Ok(path)
+}
+
+/// Where a session or a program works or will go on: a worktree in use must not be removed.
+fn folders_in_use(handle: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    let app = handle.state::<App>();
+    let (_, layout_path, workflows) = call_project_sources(handle);
+    let mut used: Vec<PathBuf> = app.tiles(&handle.state::<chat::Chats>()).into_iter().map(|t| t.info.path.into()).collect();
+    used.extend(layout::load(&layout_path).slept.into_iter().map(|s| PathBuf::from(s.path)));
+    used.extend(workflows.into_iter().map(PathBuf::from));
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        used.extend(saver.store().load_all().into_iter().map(|s| PathBuf::from(s.path)));
+    }
+    if let Some(bots) = handle.try_state::<automations::AppAutomations>() {
+        used.extend(bots.0.list().into_iter().map(|b| PathBuf::from(b.spec.project_path)));
+    }
+    // Windows does not tell, and there it keeps a folder in use by itself.
+    if !cfg!(windows) {
+        let programs = worktree_disk::moving::working_folders();
+        // Desk itself is always among them.
+        if programs.is_empty() {
+            return Err(tr!("nie udało się sprawdzić, czy pracuje w nim jakiś program", "Desk could not check whether a program works in it").into());
+        }
+        used.extend(programs);
+    }
+    Ok(used)
+}
+
+/// Closes a session a lead delegated to, once nothing of its work can be lost, and removes the worktree it had.
+fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
-    let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
+    let lead = tile_path(handle, parent).ok_or_else(|| tr!("nie ma już sesji prowadzącej", "the leading session is gone"))?;
     if tiles::checkout::missing(&child)? {
         tiles::checkout::check(&app.hooks.state_dir, &child, Some(&lead))?;
     } else {
@@ -1948,7 +2025,13 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
         || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
     tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
-    tiles::remember_parent(&app.hooks.state_dir, slug, None)
+    tiles::remember_parent(&app.hooks.state_dir, slug, None)?;
+    // The session is closed whatever becomes of its folder.
+    let kept = tiles::leftover::clear(&app.hooks.state_dir, &lead, &child, || folders_in_use(handle), tiles::leftover::PATIENCE).err();
+    if kept.is_none() {
+        let _ = handle.emit_to("main", chat_mcp::PROJECTS_EVENT, lead.display().to_string());
+    }
+    Ok(tiles::leftover::Folder { path: child, kept })
 }
 
 /// Closes a session for an agent or the phone. The window keeps the tabs that open with Desk, so it hears which one is gone.
@@ -1978,11 +2061,14 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
         persistent_tools::chat_closed(handle, &id);
     }
     front::on_session_closed(handle, &slug);
-    let mut owners = app.owners();
+    let had_chat_tile = {
+        let mut owners = app.owners();
+        owners.seen.remove(&slug);
+        owners.chats.remove(&slug).is_some()
+    };
     // The chat has an agent of its own beside the terminal. The window closes it too, but only one it knows of.
     let ended = chats.close_tile(&slug);
-    owners.seen.remove(&slug);
-    if owners.chats.remove(&slug).is_some() {
+    if had_chat_tile {
         chats.close(&format!("tile:{slug}"));
     } else if !ended || app.sessions.has(&slug) {
         app.sessions.kill(&slug)?;
@@ -2004,30 +2090,62 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     Ok(())
 }
 
-/// Save the screen and exact conversation of every live tmux session.
+/// Save the screen and exact conversation of every live session (tmux and native without tmux).
+fn save_restore_snapshots_for(app: &App, saver: &restore::Saver, prune: bool) {
+    let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+    let selection = |s: &tmux::SessionInfo| {
+        let (mut model, effort) = saver.selection(&s.slug);
+        if s.agent == "claude"
+            && let Some(live_model) = hooks::last_model(&app.hooks.state_dir, &s.slug)
+        {
+            model = Some(live_model);
+        }
+        (model, effort)
+    };
+    match &app.sessions {
+        backend::Backend::Tmux { tmux, .. } => {
+            // Single tmux query for pane activity so idle sessions skip per-pane capture-pane & SSD writes.
+            let activities: std::collections::HashMap<String, i64> =
+                tmux.shown().into_iter().map(|p| (p.slug, p.active)).collect();
+            saver.tick_with_metadata(
+                &live,
+                restore::now(),
+                prune,
+                |s| activities.get(&s.slug).copied(),
+                |s| tmux.capture(&s.slug, restore::SCREEN_LINES).ok(),
+                |s| match s.agent.as_str() {
+                    "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
+                    "codex" => restore::codex_thread(&restore::open_files(tmux.pane_pid(&s.slug)?)),
+                    _ => None,
+                },
+                selection,
+            );
+        }
+        backend::Backend::Native(native) => {
+            let pids: std::collections::HashMap<String, u32> = native.pids().into_iter().collect();
+            saver.tick_with_metadata(
+                &live,
+                restore::now(),
+                prune,
+                |_| None,
+                |s| native.capture_restore(&s.slug).ok().map(|r| r.ansi),
+                |s| match s.agent.as_str() {
+                    "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
+                    "codex" => restore::codex_thread(&restore::open_files(*pids.get(&s.slug)?)),
+                    _ => None,
+                },
+                selection,
+            );
+        }
+    }
+}
+
+/// Save the screen and exact conversation of every live session.
 fn save_restore_snapshots(handle: &AppHandle, prune: bool) {
     let (Some(app), Some(saver)) = (handle.try_state::<App>(), handle.try_state::<restore::Saver>()) else {
         return;
     };
-    let backend::Backend::Tmux { tmux, .. } = &app.sessions else {
-        return;
-    };
-    let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
-    // Single tmux query for pane activity so idle sessions skip per-pane capture-pane & SSD writes.
-    let activities: std::collections::HashMap<String, i64> =
-        tmux.shown().into_iter().map(|p| (p.slug, p.active)).collect();
-    saver.tick_with_activity(
-        &live,
-        restore::now(),
-        prune,
-        |s| activities.get(&s.slug).copied(),
-        |s| tmux.capture(&s.slug, restore::SCREEN_LINES).ok(),
-        |s| match s.agent.as_str() {
-            "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
-            "codex" => restore::codex_thread(&restore::open_files(tmux.pane_pid(&s.slug)?)),
-            _ => None,
-        },
-    );
+    save_restore_snapshots_for(&app, &saver, prune);
 }
 
 /// Saved sessions a restart took, waiting paused until the human resumes them.
@@ -2050,9 +2168,28 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
     let saver = handle.state::<restore::Saver>();
     let snap = saver.store().load(&slug).ok_or_else(|| format!("no saved session {slug}"))?;
     let account = (!snap.account.is_empty()).then(|| snap.account.clone());
-    // The same session goes on, so it keeps its place in the tree and the sessions it opened.
-    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, true, account, 0, tiles::View::Term)?;
-    saver.forget(&slug);
+    // The same session goes on, so it keeps its place in the tree, model, effort and conversation.
+    let opened = open_session_selected(
+        &handle,
+        snap.path,
+        snap.agent,
+        snap.instance,
+        None,
+        snap.resume,
+        true,
+        account,
+        0,
+        tiles::View::Term,
+        snap.model,
+        snap.effort,
+        &[],
+        None,
+        lock::Permit::Unlocked,
+    )?;
+    if opened != slug {
+        saver.forget(&slug);
+    }
+    save_restore_snapshots(&handle, false);
     Ok(opened)
 }
 
@@ -2093,7 +2230,8 @@ fn pty_write(
     app.sessions.write(id, data.as_bytes())
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command(async))]
+#[cfg_attr(not(windows), tauri::command)]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     lock.lock(&handle)?;
     stage::refresh(&handle);
@@ -2117,7 +2255,7 @@ fn unlock_desk(
 }
 
 /// Show a link in the side panel; returns what the address bar shows.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_preview(handle: AppHandle, url: String) -> Result<String, String> {
     preview::open(&handle, &url)
 }
@@ -2138,8 +2276,20 @@ fn read_text(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_text(path: String, text: String) -> Result<(), String> {
-    preview::write_text(Path::new(&path), &text)
+fn write_text(path: String, text: String, base: Option<String>) -> Result<bool, String> {
+    preview::write_text(Path::new(&path), &text, base.as_deref())
+}
+
+/// Files with changes that are not saved yet, as the page counts them.
+static UNSAVED_FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[tauri::command]
+fn files_unsaved(count: usize) {
+    UNSAVED_FILES.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn unsaved_files() -> usize {
+    UNSAVED_FILES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -2642,7 +2792,7 @@ fn automations_delete(
     lock: State<lock::Lock>,
     id: String,
 ) -> Result<(), String> {
-    delete_bot(a, lock, &id)?;
+    delete_bot(&handle, a, lock, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(err) = agent_browser::bring::forget_bot(&handle, &id) {
             eprintln!("the browser of a deleted bot was not emptied: {err}");
@@ -2651,9 +2801,29 @@ fn automations_delete(
     Ok(())
 }
 
-fn delete_bot(a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
+fn delete_bot<R: tauri::Runtime>(handle: &AppHandle<R>, a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
     lock.require_unlocked()?;
-    a.0.delete(id)
+    a.0.delete(id)?;
+    let chat = format!("bot:{id}");
+    inbox::forget(handle, |c| c == chat);
+    evening::forget(handle, |c| c == chat);
+    Ok(())
+}
+
+/// What the lists still hold of bots that were deleted before Desk cleared them away. A store that cannot be read
+/// names no bots, and that says nothing about them.
+fn forget_deleted_bots<R: tauri::Runtime>(handle: &AppHandle<R>, engine: &automations::Automations) {
+    if engine.init_error().is_some() {
+        return;
+    }
+    let bots: std::collections::HashSet<String> = engine.list().into_iter().map(|b| format!("bot:{}", b.id)).collect();
+    let gone = |chat: &str| chat.starts_with("bot:bot-") && !bots.contains(chat);
+    inbox::forget(handle, gone);
+    evening::forget(handle, gone);
+}
+
+fn no_such_bot() -> String {
+    tr!("Nie ma już tego bota ani automatyzacji.", "This bot or automation no longer exists.").into()
 }
 
 #[tauri::command]
@@ -2678,7 +2848,7 @@ fn automations_run_now(
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
-        return Err("no such bot".into());
+        return Err(no_such_bot());
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2700,7 +2870,7 @@ fn automations_wake(
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
-        return Err("no such bot".into());
+        return Err(no_such_bot());
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -3005,7 +3175,7 @@ fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, 
         _ => Err("Invalid file action".into()),
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
     unlocked(&lock)?;
     file_panel_preview::open(&window, Path::new(&path), &file)
@@ -3084,7 +3254,7 @@ fn open_folder_in_editor(path: String) -> Result<(), String> {
     context_open::open_folder_in_editor(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_session_window(handle: AppHandle, kind: String, id: String) -> Result<(), String> {
     context_open::open_session_window(&handle, &kind, &id)
 }
@@ -3094,7 +3264,7 @@ fn open_file(path: String, file: String) -> Result<(), String> {
     project::open_in_editor(Path::new(&path), &file)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_file(
     handle: AppHandle,
     path: String,
@@ -3591,11 +3761,21 @@ async fn review_rerun_workflow(
 
 struct DesktopMcpHost {
     app: AppHandle,
+    approvals_tx: std::sync::mpsc::Sender<Vec<mcp::PendingApproval>>,
 }
 
 impl DesktopMcpHost {
     fn new(app: AppHandle) -> Self {
-        Self { app }
+        let (approvals_tx, approvals_rx) = std::sync::mpsc::channel::<Vec<mcp::PendingApproval>>();
+        let notify_app = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("mcp-approvals".into())
+            .spawn(move || {
+                while let Ok(pending) = approvals_rx.recv() {
+                    owner_events::approvals(&notify_app, &pending);
+                }
+            });
+        Self { app, approvals_tx }
     }
 
     /// The words of Claude, when the limit of the account stopped a session in its terminal before it did anything.
@@ -3896,6 +4076,12 @@ impl mcp::McpHost for DesktopMcpHost {
         let effort = if for_chat.is_some() { None } else {
             req.effort.as_deref().or(usual_effort.filter(|_| matches!(req.agent.as_str(), "claude" | "codex")))
         };
+        let permission = match req.permission {
+            Some(chat::Permission::Yolo) => Some("yolo"),
+            // Only of a Manager: another conversation has always opened sessions with what Options say.
+            Some(_) if req.parent.as_deref().is_some_and(|lead| phone_host::leads(&self.app, lead) != Some(false)) => Some("ask"),
+            _ => None,
+        };
         let (agent, account, opened_at) = (req.agent.clone(), req.account.clone(), chrono::Utc::now().timestamp_millis());
         let slug = open_session_selected(
             &self.app,
@@ -3911,6 +4097,7 @@ impl mcp::McpHost for DesktopMcpHost {
             req.model.clone(),
             effort.map(Into::into),
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
+            permission,
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {
@@ -3923,7 +4110,7 @@ impl mcp::McpHost for DesktopMcpHost {
         if let Some(text) = for_chat {
             use phone_window::Miss;
             begun = true;
-            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str())) {
+            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str()), permission) {
                 Ok(()) => {}
                 // The chat may have it: a second delivery would start the work twice.
                 Err(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the task; check it with read_conversation before you open another one")),
@@ -3960,7 +4147,7 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(slug)
     }
 
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
@@ -4029,7 +4216,7 @@ impl mcp::McpHost for DesktopMcpHost {
         group: &str,
         name: &str,
     ) -> Result<PathBuf, String> {
-        orchestrator::create_worktree(Path::new(project_path), group, name)
+        make_session_worktree(&self.app, Path::new(project_path), group, name)
     }
 
     fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {
@@ -4181,7 +4368,7 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, &pending);
-        owner_events::approvals(&self.app, &pending);
+        let _ = self.approvals_tx.send(pending);
     }
 
     fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
@@ -4510,13 +4697,69 @@ fn only_a_new_page_of_desk_ends_what_the_last_one_has_begun() {
 
 /// One expansion only: it embeds Info.plist, which may be defined once.
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
-    tauri::generate_context!()
+    let ctx: tauri::Context<R> = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let ctx = {
+        let mut ctx = ctx;
+        // Finder paths must be captured during NSDraggingInfo, before the
+        // pasteboard disappears. Desk arranges tiles with pointer events.
+        if let Some(main) = ctx.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.drag_drop_enabled = true;
+        }
+        ctx
+    };
+    ctx
+}
+
+/// Desk ends: its agents, helpers and pages end with it, and what the next start needs is written down.
+/// On Windows the updater calls it too, because it ends the process without `RunEvent::Exit`.
+pub(crate) fn end_work(handle: &AppHandle) {
+    one_copy::leaving();
+    native_browser::persist_session_cookies_on_exit();
+    handle.state::<agent_browser::AgentBrowser>().shutdown();
+    agent_calls::talk::hang_up_all(handle);
+    #[cfg(feature = "voice")]
+    voice::cancel(handle);
+    if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+        mcp.0.shutdown();
+    }
+    if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
+        guardian.0.shutdown();
+    }
+    if let Some(proof) = handle.try_state::<proof::AppProof>() {
+        proof.0.shutdown();
+    }
+    if let Some(front) = handle.try_state::<front::AppFront>() {
+        front.0.shutdown();
+    }
+    handle
+        .state::<DockerLogs>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .1
+        .clear();
+    // Before the chats end: nothing may stay frozen, slowed or with loud fans.
+    let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
+    handle.state::<thermal::Guard>().shutdown(&sessions);
+    // Fallback checkpoint for any still-running chats before shutting them down.
+    after_update::record_running_on_exit(handle);
+    handle.state::<chat::Chats>().shutdown();
+    // One last snapshot while tmux still answers, then detach every
+    // tile; tmux sessions keep running, native ones end.
+    save_restore_snapshots(handle, false);
+    handle.state::<App>().sessions.shutdown();
+    // Sleep goes back to normal (the lid watchdog also notices desk is gone).
+    handle.state::<AppCoffee>().0.shutdown();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let ctx = context();
     env::configure_from_identifier(&ctx.config().identifier);
+    if !one_copy::first(&env::support_dir()) {
+        return;
+    }
     env::init();
     let builder = tauri::Builder::default()
         .on_permission_request(|webview, kind| {
@@ -4552,6 +4795,19 @@ pub fn run() {
     let builder = if cfg!(target_os = "macos") {
         builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
             if event.id() == "quit" {
+                if app.state::<lock::Lock>().is_locked() {
+                    return;
+                }
+                let state = app.state::<App>();
+                let chats = app.state::<chat::Chats>();
+                if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files())
+                    && let Some(w) = crate::main_window(app)
+                {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                    let _ = w.emit("shortcut", "quit");
+                    return;
+                }
                 artifacts::host::quit(app);
             }
         })
@@ -4657,9 +4913,14 @@ pub fn run() {
                 }
             }
             if let Some(w) = crate::main_window(app) {
+                #[cfg(target_os = "linux")]
+                linux_webview::prepare_window(&w);
                 if env::is_dev() {
                     let _ = w.set_title(env::DEV_PRODUCT_NAME);
                 }
+                #[cfg(windows)]
+                window_place::start(&w, &window_place::file(&support), saved.win_place);
+                #[cfg(not(windows))]
                 if window_place::should_remember(saved.win_place) {
                     window_place::restore(&w, &window_place::file(&support));
                 }
@@ -4755,7 +5016,9 @@ pub fn run() {
                 }
             });
             agent_calls::setup(app.handle(), &support);
-            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved)));
+            let engine = automations::start(app.handle(), &support, &saved);
+            forget_deleted_bots(app.handle(), &engine);
+            app.manage(automations::AppAutomations(engine));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
                 Arc::new(DesktopMcpHost::new(app.handle().clone())),
@@ -4839,6 +5102,7 @@ pub fn run() {
             worktree_disk::guard::watch(app.handle());
             #[cfg(feature = "voice")]
             voice::setup(app.handle(), &support);
+            one_copy::listen(app.handle(), &support);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -5176,6 +5440,7 @@ pub fn run() {
             preview_nav,
             read_text,
             write_text,
+            files_unsaved,
             open_external,
             chat_dir,
             prompt_ai::chat_rewrite,
@@ -5205,6 +5470,7 @@ pub fn run() {
             persistent_tools::persistent_resume,
             persistent_tools::persistent_pause,
             persistent_tools::persistent_confirm_finish,
+            persistent_tools::persistent_reject_finish,
             persistent_tools::persistent_stop,
             persistent_tools::persistent_reset,
             persistent_tools::local_worker_get,
@@ -5362,6 +5628,11 @@ pub fn run() {
             chat_mcp::temp_chat_list,
             chat_mcp::handoff_for_session_cmd,
         ])
+        .on_webview_event(|page, event| {
+            if let ("main", tauri::WebviewEvent::DragDrop(event)) = (page.label(), event) {
+                drag::note(&env::support_dir(), event);
+            }
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 file_panel_preview::forget(window);
@@ -5382,6 +5653,10 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 window_place::save_soon(window.app_handle(), window_place::file(&env::support_dir()));
             }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                window_place::save_now(window, &window_place::file(&env::support_dir()));
+            }
             let locked = window.state::<lock::Lock>().is_locked();
             if matches!(event, tauri::WindowEvent::Focused(false)) && !locked {
                 dropdown::blurred(window.app_handle());
@@ -5394,6 +5669,16 @@ pub fn run() {
                 dropdown::moved(window.app_handle());
             }
             if !locked {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.state::<App>();
+                    let chats = window.state::<chat::Chats>();
+                    if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files()) {
+                        api.prevent_close();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                        let _ = window.emit("shortcut", "quit");
+                    }
+                }
                 return;
             }
             match event {
@@ -5418,44 +5703,10 @@ pub fn run() {
                 && handle.state::<lock::Lock>().is_locked()
             {
                 api.prevent_exit();
+                one_copy::stays();
             }
             if let RunEvent::Exit = event {
-                native_browser::persist_session_cookies_on_exit();
-                handle.state::<agent_browser::AgentBrowser>().shutdown();
-                agent_calls::talk::hang_up_all(handle);
-                #[cfg(feature = "voice")]
-                voice::cancel(handle);
-                if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
-                    mcp.0.shutdown();
-                }
-                if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
-                    guardian.0.shutdown();
-                }
-                if let Some(proof) = handle.try_state::<proof::AppProof>() {
-                    proof.0.shutdown();
-                }
-                if let Some(front) = handle.try_state::<front::AppFront>() {
-                    front.0.shutdown();
-                }
-                handle
-                    .state::<DockerLogs>()
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .1
-                    .clear();
-                // Before the chats end: nothing may stay frozen, slowed or with loud fans.
-                let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
-                handle.state::<thermal::Guard>().shutdown(&sessions);
-                // Fallback checkpoint for any still-running chats before shutting them down.
-                after_update::record_running_on_exit(handle);
-                handle.state::<chat::Chats>().shutdown();
-                // One last snapshot while tmux still answers, then detach every
-                // tile; tmux sessions keep running, native ones end.
-                save_restore_snapshots(handle, false);
-                handle.state::<App>().sessions.shutdown();
-                // Sleep goes back to normal (the lid watchdog also notices desk is gone).
-                handle.state::<AppCoffee>().0.shutdown();
+                end_work(handle);
             }
         });
 }
@@ -5759,6 +6010,13 @@ mod acl_tests {
     use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    #[test]
+    fn native_file_drops_only_on_mac() {
+        let ctx = super::context::<tauri::test::MockRuntime>();
+        let main = ctx.config().app.windows.iter().find(|w| w.label == "main").unwrap();
+        assert_eq!(main.drag_drop_enabled, cfg!(target_os = "macos"));
+    }
 
     /// A command missing there is refused only when somebody clicks.
     #[test]
@@ -6245,6 +6503,127 @@ mod session_lock_tests {
         // automations_run_now takes a real AppHandle<Wry>, so the mock runtime cannot call it;
         // its first line is the same unlocked(&lock) check.
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_sessions_save_restore_snapshots_without_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("sklep");
+        let state_dir = dir.path().join("state");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        let native = native::Native::new(Arc::new(|_, _| {}));
+        let slug = "sklep-claude-0";
+        native
+            .start(
+                slug,
+                &project,
+                &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+                &[],
+                "claude",
+                0,
+                "claude-default",
+            )
+            .unwrap();
+        let conv = "11111111-2222-4333-8444-555555555555";
+        let transcript = dir.path().join(format!("{conv}.jsonl"));
+        std::fs::write(&transcript, "{}\n").unwrap();
+        let payload = serde_json::json!({ "session_id": conv, "transcript_path": transcript }).to_string();
+        hooks::record(&state_dir, slug, "Stop", &payload, 1).unwrap();
+
+        let app_state = App {
+            sessions: backend::Backend::Native(native),
+            hooks: hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir,
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: AtomicBool::new(false),
+            win_place: AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        let saver = restore::Saver::new(dir.path());
+        save_restore_snapshots_for(&app_state, &saver, false);
+        app_state.sessions.shutdown();
+
+        // After Desk closes or crashes without tmux, the chat session returns in restore::pending.
+        let pending = restore::pending(&saver.store().load_all(), &[]);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].slug, slug);
+        assert_eq!(pending[0].agent, "claude");
+        assert_eq!(pending[0].resume.as_deref(), Some(conv));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_cli_chat_preserves_conversation_model_and_effort_without_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("sklep");
+        let state_dir = dir.path().join("state");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        let native = native::Native::new(Arc::new(|_, _| {}));
+        let slug = "sklep-claude-cli";
+        native
+            .start(
+                slug,
+                &project,
+                &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+                &[],
+                "claude",
+                0,
+                "claude-default",
+            )
+            .unwrap();
+        let conv = "22222222-3333-4444-8555-666666666666";
+        let transcript = dir.path().join(format!("{conv}.jsonl"));
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-4-5-20251001\",\"content\":[]}}\n",
+        )
+        .unwrap();
+        let payload = serde_json::json!({ "session_id": conv, "transcript_path": transcript }).to_string();
+        hooks::record(&state_dir, slug, "Stop", &payload, 1).unwrap();
+
+        let app_state = App {
+            sessions: backend::Backend::Native(native),
+            hooks: hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir,
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: AtomicBool::new(false),
+            win_place: AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        let saver = restore::Saver::new(dir.path());
+        saver.remember_selection(slug, Some("claude-sonnet-4-6".into()), Some("low".into()));
+        save_restore_snapshots_for(&app_state, &saver, false);
+        app_state.sessions.shutdown();
+
+        let snap = saver.store().load(slug).unwrap();
+        assert_eq!(snap.resume.as_deref(), Some(conv));
+        // Transcript recorded a /model switch to Haiku, while effort stays "low".
+        assert_eq!(snap.model.as_deref(), Some("claude-haiku-4-5-20251001"));
+        assert_eq!(snap.effort.as_deref(), Some("low"));
+        let base = agents::restore_command("claude", snap.resume.as_deref()).unwrap().unwrap();
+        let cmd = agents::selected_command("claude", &base, snap.model.as_deref(), snap.effort.as_deref()).unwrap();
+        assert!(cmd.contains(&format!("--resume {conv}")), "{cmd}");
+        assert!(cmd.contains("--model=claude-haiku-4-5-20251001"), "{cmd}");
+        assert!(cmd.contains("--effort=low"), "{cmd}");
+    }
 }
 
 #[cfg(test)]
@@ -6297,10 +6676,57 @@ mod automations_lock_tests {
         edited.name = "Updated notes".into();
         super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
         assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
-        super::delete_bot(app.state(), app.state(), &bot.id).unwrap();
+        super::delete_bot(app.handle(), app.state(), app.state(), &bot.id).unwrap();
         assert!(super::automations_list(app.state()).unwrap().is_empty());
         let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
         assert!(reloaded.list().is_empty());
+    }
+
+    /// M-23, W-08: the failure of a deleted automation stayed on Start and under the bell, also after a restart.
+    #[test]
+    fn what_a_deleted_bot_has_said_goes_with_it_and_old_leftovers_go_at_the_start() {
+        use super::{evening, inbox, owner_events::What};
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Arc::new(super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {})));
+        let app = mock_builder()
+            .manage(super::lock::Lock::default())
+            .manage(super::automations::AppAutomations(engine.clone()))
+            .manage(inbox::Inbox::new(tmp.path().join("inbox.json")))
+            .build(super::context()).unwrap();
+        let new = |name: &str| {
+            let spec = super::automations::BotSpec { name: name.into(), ..super::automations::BotSpec::default() };
+            super::automations_create(app.state(), app.state(), serde_json::to_value(&spec).unwrap()).unwrap().id
+        };
+        let (gone, stays) = (new("Audit"), new("Notes"));
+        let entry = |id: &str, chat: &str| inbox::Entry::new(id.into(), chat.into(), What::Failed, 1);
+        let say = |id: &str, chat: &str| inbox::add(app.handle(), entry(id, chat), false);
+        let chats = || {
+            let list = inbox::for_phone(app.handle());
+            let mut chats: Vec<String> = list["rows"].as_array().unwrap().iter().map(|r| r["chat"].as_str().unwrap().to_string()).collect();
+            chats.sort();
+            (chats, list["dots"].as_array().unwrap().len())
+        };
+        let (kept, session) = (format!("bot:{stays}"), "claude-shop".to_string());
+        say("bot:run-1", &format!("bot:{gone}"));
+        say("bot:run-2", &kept);
+        say("3", &session);
+        super::delete_bot(app.handle(), app.state(), app.state(), &gone).unwrap();
+        assert_eq!(chats(), (vec![kept.clone(), session.clone()], 2), "neither its row nor its dot is left");
+
+        // From before: a bot that is not there any more, in the list and on the page of the morning.
+        std::fs::write(tmp.path().join("morning.json"), serde_json::json!({ "results": [entry("bot:run-0", "bot:bot-old"), entry("4", &kept)] }).to_string()).unwrap();
+        app.manage(evening::Evening::new(tmp.path()));
+        say("bot:run-0", "bot:bot-old");
+        super::forget_deleted_bots(app.handle(), &engine);
+        assert_eq!(chats(), (vec![kept.clone(), session], 2));
+        let morning = std::fs::read_to_string(tmp.path().join("morning.json")).unwrap();
+        assert!(morning.contains(&kept) && !morning.contains("bot-old"), "{morning}");
+
+        // A store that cannot be read is no proof that its bots are gone.
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::write(broken.path().join("automations.json"), "not-json").unwrap();
+        super::forget_deleted_bots(app.handle(), &super::automations::Automations::new(broken.path(), Arc::new(NoopRunner), Arc::new(|_, _| {})));
+        assert_eq!(chats().0.len(), 2);
     }
 
     #[test]
@@ -6366,7 +6792,7 @@ mod automations_lock_tests {
             super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
-            super::delete_bot(app.state(), app.state(), &bot.id).unwrap_err()
+            super::delete_bot(app.handle(), app.state(), app.state(), &bot.id).unwrap_err()
         ));
 
         // Nothing was mutated while locked.
@@ -6447,5 +6873,34 @@ mod automations_lock_tests {
             (Agent::Opencode, "opencode".into(), "opencode")
         );
         assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
+    }
+
+    #[test]
+    fn confirms_quit_without_tmux_when_sessions_are_open() {
+        assert!(super::should_confirm_quit(false, 1, 0));
+        assert!(super::should_confirm_quit(false, 3, 0));
+        assert!(!super::should_confirm_quit(false, 0, 0));
+        assert!(!super::should_confirm_quit(true, 1, 0));
+        assert!(!super::should_confirm_quit(true, 0, 0));
+    }
+
+    #[test]
+    fn confirms_quit_when_a_file_has_unsaved_changes() {
+        assert!(super::should_confirm_quit(true, 0, 1));
+    }
+}
+
+/// WebView2 deadlocks if the IPC callback waits for a new view on the UI thread.
+#[test]
+fn webview_creation_dispatches_off_the_ipc_thread() {
+    for (source, commands) in [
+        (include_str!("lib.rs"), "open_preview preview_file file_panel_preview open_session_window"),
+        (include_str!("native_browser.rs"), "native_browser_open_tab native_browser_select_session native_browser_navigate"),
+    ] {
+        for name in commands.split_whitespace() {
+            let (before, _) = source.split_once(&format!("fn {name}(")).unwrap();
+            let attr = before.trim_end().trim_end_matches("pub").trim_end();
+            assert!(attr.ends_with("#[tauri::command(async)]"), "{name}");
+        }
     }
 }

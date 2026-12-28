@@ -1,30 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { choiceName, putInPrompt, showsChat } from "@/lib/sessionPrompt";
 import { matchesKeyEvent } from "@/lib/keys";
 import { agentTargets, formatSelection, readDomSelection, type SelectionRef } from "@/lib/sendSelection";
 import { useDesk } from "@/state/deskContext";
+import { useTr } from "@/dc/useTr";
 import { useT } from "@/state/prefs";
 import { useToast } from "./ui/toast";
 
 /** Send selected file or diff lines to an agent's prompt: the shortcut sends to the active (or first) agent, the context menu lets you pick. */
 export function SendSelection({ locked }: { locked: boolean }) {
   const t = useT();
+  const tr = useTr();
   const toast = useToast();
   const { sessions, activeSlug, layout } = useDesk();
   const [menu, setMenu] = useState<{ x: number; y: number; ref: SelectionRef } | null>(null);
   const targets = agentTargets(sessions, activeSlug);
-  const label = (s: { agent: string; path: string }) => `${s.agent} · ${s.path.split(/[\\/]/).filter(Boolean).pop() ?? s.path}`;
+  const label = (s: (typeof targets)[number]) => choiceName(s, showsChat(s, layout ?? {}), tr);
 
   const send = useCallback(
-    (ref: SelectionRef, target: { slug: string; agent: string; path: string }) => {
+    (ref: SelectionRef, target: (typeof targets)[number]) => {
       setMenu(null);
-      void api
-        .pasteIntoSession(target.slug, formatSelection(ref))
+      void putInPrompt(target, formatSelection(ref), layout ?? {}, api.pasteIntoSession)
         .then(() => toast(t("sel.sent", { ref: ref.start ? `${ref.path}:${ref.start}${ref.end !== ref.start ? `-${ref.end}` : ""}` : ref.path, agent: label(target) })))
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, toast],
+    [t, toast, layout],
   );
 
   useEffect(() => {

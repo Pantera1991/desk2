@@ -163,7 +163,7 @@ pub(crate) fn build_mcp_command(
 ) -> Result<std::process::Command, String> {
     let abs_dir = std::path::absolute(mcp_dir).map_err(|e| e.to_string())?;
     let (program, args, uses_npx) = mcp_command_args(&abs_dir, port, which);
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = crate::background::command(program);
     cmd.args(args)
         .current_dir(&abs_dir)
         .env_remove("INIT_CWD")
@@ -208,7 +208,7 @@ pub(crate) fn ensure_mcp_installed(support: &Path) -> Result<PathBuf, String> {
         )
         .to_string()
     })?;
-    let mut cmd = std::process::Command::new(npm);
+    let mut cmd = crate::background::command(npm);
     cmd.current_dir(&dir)
         .env_remove("INIT_CWD")
         .env_remove("NODE_PATH")

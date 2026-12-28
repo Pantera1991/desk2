@@ -9,6 +9,9 @@ import type { WorkStatus } from "@/lib/work";
 import type { CloudAssessment, CloudRun, CloudStatus } from "@/lib/cloud";
 import { setPrefs } from "@/state/prefs";
 
+// The labels looked for here are those of macOS; the tests also run on Linux.
+Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+
 const mock = vi.hoisted(() => ({
   invoke: vi.fn(),
   navigate: vi.fn(),
@@ -28,7 +31,7 @@ vi.mock("@/lib/api", async (orig) => {
 vi.mock("@/state/deskContext", () => ({ useDesk: () => mock.desk }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const kept = { open: () => true, carry: () => () => {} };
+  const kept = { open: () => true, tileNames: () => new Map(), carry: () => () => {} };
   return { useChats: () => ({ store, threads: [], kept }) };
 });
 vi.mock("@/routes/flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));

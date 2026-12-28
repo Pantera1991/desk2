@@ -1252,7 +1252,7 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
         let account = crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?;
         let command = |args: &[String]| -> Result<Command, String> {
             let (exe, args) = resolve_npm_shim(&resolve_executable(&program), args, crate::agents::which);
-            let mut cmd = Command::new(exe);
+            let mut cmd = crate::background::command(exe);
             if let Some(computer) = computer { computer.apply_env(&mut cmd); }
             cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
             cmd.envs(account.iter().map(|(key, value)| (key, value)));
@@ -3248,7 +3248,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metered_child_is_stopped_at_budget_without_waiting_for_its_timeout() {
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = crate::background::command("/bin/sh");
         cmd.args(["-c", "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":80,\"output_tokens\":20}}'; sleep 30"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let before = Instant::now();
@@ -3260,7 +3260,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metered_child_is_stopped_the_moment_it_reports_a_limit() {
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = crate::background::command("/bin/sh");
         cmd.args(["-c", "printf '%s\\n' '{\"type\":\"error\",\"error\":{\"message\":\"You have hit your usage limit\"}}'; sleep 30"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let before = Instant::now();
@@ -4391,7 +4391,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn timeout_kills_descendant_holding_output_pipe() {
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = crate::background::command("/bin/sh");
         cmd.args(["-c", "(sleep 30) & echo started; exit 0"]);
         let start = Instant::now();
         let res = run_command_with_timeout(
@@ -4409,7 +4409,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn runner_helper_sends_multiline_prompt_on_stdin() {
-        let cmd = Command::new("/bin/cat");
+        let cmd = crate::background::command("/bin/cat");
         let prompt = "first line\nsecond line\n--yolo".to_string();
         let out = run_command_with_timeout(
             "cat",
@@ -4431,7 +4431,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn runner_helper_keeps_bounded_failure_details() {
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = crate::background::command("/bin/sh");
         cmd.args(["-c", "printf detail; printf issue >&2; exit 7"]);
         let out = run_command_with_timeout("sh", cmd, None, Duration::from_secs(5), 1024).unwrap();
         match out {
@@ -4446,7 +4446,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn windows_timeout_terminates_process_tree() {
-        let mut cmd = Command::new("cmd.exe");
+        let mut cmd = crate::background::command("cmd.exe");
         cmd.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
         let start = Instant::now();
         let res = run_command_with_timeout(

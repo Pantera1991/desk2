@@ -4,6 +4,7 @@ import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { chatNow, isSpent, taskWaits } from "./childReports";
 import type { MessageQueue, QueuedMessage } from "./messageQueue";
 import type { TeamChannel } from "./teamChannel";
+import { phoneChat } from "@/phone/chatNotices";
 import { TILE_CHAT } from "./tileChat";
 import { NEW_ADDRESSES, updateNote } from "./updateNote";
 
@@ -38,13 +39,13 @@ export interface ResumeBackend {
   plan(): Promise<ResumePlan | null>;
   /** Takes the conversation out of the plan. Null: it had its turn. */
   claim(chatId: string): Promise<ResumeItem | null>;
-  done(version: string, text: string, reason?: "update" | "restart"): Promise<void>;
+  done(version: string, text: string, reason?: "update" | "restart", chat?: string): Promise<void>;
   /** The slugs of the open sessions. */
   sessions(): Promise<string[]>;
   persist(chatId: string): Promise<unknown>;
 }
 
-/** Older ends are no news of this update. */
+/** Older ends are no news of this update; one from before this launch was told after it. */
 const RECENT_MS = 24 * 3600_000;
 /** Between two agents: many of them at once would slow the computer down and fall under one limit. */
 export const GAP_MS = 2_500;
@@ -75,11 +76,13 @@ function unreadOf(turns: readonly Turn[]) {
 }
 
 /** What the page knows a moment before an update restarts Desk. */
-export function planOf({ store, queue, team, waitsForDisk = () => false, now = Date.now }: {
+export function planOf({ store, queue, team, waitsForDisk = () => false, now = Date.now, since = 0 }: {
   store: ChatStore; queue: MessageQueue; team?: Pick<TeamChannel, "replyOf">;
   /** It worked until its disk went away, and goes on when the disk is back. */
   waitsForDisk?: (chatId: string) => boolean;
   now?: () => number;
+  /** When this launch of Desk began. */
+  since?: number;
 }): Pick<ResumePlan, "items" | "left" | "leads"> {
   store.flush();
   const items: ResumeItem[] = [];
@@ -109,10 +112,11 @@ export function planOf({ store, queue, team, waitsForDisk = () => false, now = D
     } else {
       if (meta.managerMode) leads.push(meta.id);
       const last = lastAgent(chat.turns);
-      if (last?.role !== "agent" || now() - (last.endedAt ?? last.at) > RECENT_MS || meta.temporary) continue;
+      const at = last?.role === "agent" ? last.endedAt ?? last.at : 0;
+      if (at < since || now() - at > RECENT_MS || meta.temporary) continue;
       const state = chatNow(thread, false);
       if (state.kind === "failed" && isSpent(state.text ?? "")) leave(thread, "limit");
-      else if (state.kind === "none" && last.interrupted) leave(thread, "stopped");
+      else if (state.kind === "none" && last?.role === "agent" && last.interrupted) leave(thread, "stopped");
     }
   }
   return { items, left, leads };
@@ -207,7 +211,10 @@ export class UpdateResume {
       told.push({ chatId, title: named(store.get(chatId)?.meta ?? meta ?? { id: chatId, title: "", tile: slugOf(chatId) ?? null }), why });
     }
     const report = reportOf(told.filter((t) => !t.why).map((t) => t.title), told.filter((t) => t.why));
-    if (reason) await backend.done(version, report, reason);
+    const uniqueChats = [...new Set(told.map((t) => phoneChat(t.chatId)))];
+    const target = uniqueChats.length === 1 ? uniqueChats[0] : undefined;
+    if (target) await backend.done(version, report, reason, target);
+    else if (reason) await backend.done(version, report, reason);
     else await backend.done(version, report);
   }
 

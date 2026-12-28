@@ -79,7 +79,17 @@ describe("glosModel", () => {
     expect(rows.find((r) => r.id === "whisper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
     expect(rows.find((r) => r.id === "parakeet")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
     expect(rows.find((r) => r.id === "piper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
-    expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, pct: "42%" });
+    expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, unavailable: false, pct: "42%" });
+
+    const linuxRows = speechModelRows({
+      ...status,
+      tts: { engine: "system", reason: "unsupported_platform" },
+      models: status.models.map((m) => (m.id === "reverb" ? { ...m, recommended: true, state: "missing", progress: 0 } : m)),
+    });
+    expect(linuxRows.find((r) => r.id === "reverb")).toMatchObject({ rec: false, idle: false, unavailable: true });
+    // Piper downloaded meanwhile speaks, and has no reason of its own (L-12).
+    const withPiper = speechModelRows({ ...status, tts: { engine: "piper-pl", reason: null, reverb: false }, models: status.models.map((m) => (m.id === "reverb" ? { ...m, state: "missing", progress: 0 } : m)) });
+    expect(withPiper.find((r) => r.id === "reverb")).toMatchObject({ rec: false, idle: false, unavailable: true });
   });
 
   it("excludes demo names from voice reactions", () => {

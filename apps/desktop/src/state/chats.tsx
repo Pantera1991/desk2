@@ -132,6 +132,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     limit: api.sessionLimit, account: api.eveningAccount, moved: api.eveningMoved, sessions: api.listSessions, place: api.placeSession,
     move: (session, account, task) => mover.current(session, account, task),
   }), [store, queue]);
+  const [main] = useState(() => isTauriRuntime() && getCurrentWebview().label === "main");
   const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
     const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
     if (limit) return { limit };
@@ -143,13 +144,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     background: openTasks(), commits: api.childCommits, storage: storage(),
     // Auto looks for another account itself.
     full: async ({ meta }) => (meta.autoModel ? null : api.routingLimited(meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent, meta.account ?? "", threadModel(meta).id)),
-  }), [store, queue, nights]);
-  const [main] = useState(() => isTauriRuntime() && getCurrentWebview().label === "main");
+    ...(main && {
+      open: (slug: string, lead: boolean) => {
+        const id = tileChatId(slug);
+        if (!lead || kept.all().some((r) => r.id === id && r.manager)) kept.open(id);
+      },
+    }),
+  }), [store, queue, kept, nights, main]);
   const night = useNight(main);
   // Before the reports: they ask it whether a session has really ended.
   useEffect(() => {
     store.setAutoSwitch(!!layout?.autoSwitchAccounts);
   }, [store, layout?.autoSwitchAccounts]);
+  useEffect(() => {
+    store.setDeskTools(layout?.mcpEnabled !== false);
+  }, [store, layout?.mcpEnabled]);
   useEffect(() => {
     nights.desk({
       sessions: [...sessions, ...hiddenSessions], states, locked, auto: !!layout?.autoSwitchAccounts,
@@ -178,7 +187,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
     let off: (() => void) | undefined;
     let dead = false;
-    const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked });
+    const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked, since: performance.timeOrigin });
     void api.onUpdateLeaving(() => void api.updateResumeSave(snapshot()).catch(() => {}))
       .then((fn) => (dead ? fn() : (off = fn)));
 
@@ -235,8 +244,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     settings: withBotPermission,
   }), [store, queue, kept, team]);
   useEffect(() => {
-    if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after restart/update", e));
-  }, [resume]);
+    if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after restart/update", e)).finally(() => reports.goOn());
+  }, [resume, reports]);
   const phone = usePhone({ store, queue, kept, team });
   const tileStates = useMemo(() => new Map<string, "open" | "orphan">(), []);
   useEffect(() => {

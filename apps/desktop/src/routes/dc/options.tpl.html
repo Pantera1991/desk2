@@ -30,6 +30,9 @@
 <div class="between">Chowaj, gdy klikniesz inną aplikację<button class="switch" role="switch" aria-label="Chowaj, gdy klikniesz inną aplikację" aria-checked="{{s.hide}}" onClick="{{toggleHide}}"></button></div>
 </div>
 <div class="row muted">W systemach Windows i Linux użyj <span class="kbd">Ctrl+`</span></div>
+<sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
+<div class="surface card" role="note" data-wayland-notice="dropdown">Wayland blokuje skróty działające poza oknem Deska. Skrót działa wewnątrz Deska; żeby wywoływać okno z innych programów, ustaw własny skrót w Ustawieniach systemu → Klawiatura lub uruchom sesję X11.</div>
+</sc-if>
 </div>
 </section>
 </sc-if>
@@ -39,6 +42,9 @@
 <div class="page view-fade">
 <div class="stack"><h1 class="hero-title">Skróty</h1>
 <p class="muted">Kliknij skrót i naciśnij nową kombinację. Esc anuluje zmianę. Zwykłe Esc trafia do terminala, więc dalej przerywa Claude.</p></div>
+<sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
+<div class="surface card" role="note" data-wayland-notice="shortcuts">Na Waylandzie skróty działające poza Deskiem (Dropdown, globalne dyktowanie) są blokowane przez system. Ustaw je w Ustawieniach systemu → Klawiatura lub uruchom sesję X11.</div>
+</sc-if>
 <div class="surface" style="border-radius: 14px; overflow: auto">
 <table class="data">
 <thead><tr><th scope="col">Akcja</th><th scope="col" style="width: 156px; text-align: center">Skrót</th><th scope="col" style="width: 88px; text-align: center">Domyślny</th></tr></thead>
@@ -389,7 +395,7 @@
 </select>
 <span class="opt-select-chev" aria-hidden="true">⌄</span>
 </div></div>
-<div class="between"><div><h2 class="section">Kierownik w YOLO nie pyta o swoje podsesje</h2><span class="opt-hint">Sam je otwiera, daje im zadania i worktree, zmienia ich model i je zamyka, tylko w swoim projekcie. Desk dalej pyta o inny projekt, cudzą sesję, konto na płatny klucz API, boty, workflow i sterowanie komputerem, a także gdy podsesji jest bardzo dużo.</span></div><button class="switch" role="switch" aria-label="Kierownik w YOLO nie pyta o swoje podsesje" aria-checked="{{managerYolo}}" onClick="{{toggleManagerYolo}}"></button></div>
+<div class="between"><div><h2 class="section">Kierownik w YOLO nie pyta o swoje podsesje</h2><span class="opt-hint">Sam je otwiera, daje im zadania i worktree, zmienia ich model i je zamyka, tylko w swoim projekcie. Podsesje też pracują wtedy w YOLO. Desk dalej pyta o inny projekt, cudzą sesję, konto na płatny klucz API, boty, workflow i sterowanie komputerem, a także gdy podsesji jest bardzo dużo.</span></div><button class="switch" role="switch" aria-label="Kierownik w YOLO nie pyta o swoje podsesje" aria-checked="{{managerYolo}}" onClick="{{toggleManagerYolo}}"></button></div>
 <sc-for list="{{freeAgents}}" as="fa" hint-placeholder-count="1">
 <div class="between"><div><h2 class="section">{{fa.title}}</h2><span class="opt-hint">Włącz, gdy model jest Twój, firmowy albo bezpłatny. Kierownik używa wtedy tego agenta bez pytania o koszt i daje mu zadania w pierwszej kolejności.</span></div><button class="switch" role="switch" aria-label="{{fa.title}}" aria-checked="{{fa.on}}" onClick="{{fa.toggle}}"></button></div>
 </sc-for>
@@ -413,7 +419,7 @@
 <h1 class="hero-title">Projekty</h1>
 <div class="stack">
 <div class="between"><div class="row"><h2 class="section">Start z aplikacją</h2><span class="badge mono">{{projectCount}}</span></div>
-<input class="field" type="search" aria-label="Filtruj projekty" style="width: min(250px,100%)" placeholder="Filtruj projekty…" value="{{s.query}}" onChange="{{filterProjects}}"></div>
+<input class="field" type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Filtruj projekty" style="width: min(250px,100%)" placeholder="Filtruj projekty…" value="{{s.query}}" onChange="{{filterProjects}}"></div>
 <div class="surface list opt-list stagger">
 <sc-for list="{{projects}}" as="project" hint-placeholder-count="6">
 <label class="check between" style="gap: 12px; padding: 12px 0"><input type="checkbox" checked="{{project.on}}" onChange="{{project.toggle}}"><span class="ui-strong grow">{{project.name}}</span><span class="mono muted caption" style="overflow-wrap: anywhere">{{project.path}}</span></label>
@@ -514,7 +520,7 @@
 <h2 class="section">Na tym komputerze</h2>
 <div class="surface list opt-list">
 <div class="between wrap">Ustawienia<span class="mono muted" style="overflow-wrap: anywhere">{{supportDir}}</span></div>
-<div class="between wrap">Sesje<span class="mono muted">{{tmuxCommand}}</span></div>
+<sc-if value="{{showTmux}}"><div class="between wrap">Sesje<span class="mono muted">{{tmuxCommand}}</span></div></sc-if>
 </div>
 </div>
 <div class="surface list opt-list">

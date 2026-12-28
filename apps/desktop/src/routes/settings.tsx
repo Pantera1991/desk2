@@ -146,7 +146,7 @@ export function SettingsView() {
           <svg className="opt-search-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
           <input
             type="search"
-            className="opt-search"
+            className="opt-search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
             aria-label={tr("Szukaj w opcjach")}
             placeholder={tr("Szukaj w opcjach…")}
             value={search}
@@ -445,14 +445,16 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
   const [server, setServer] = useState(promptAi.url);
   const [model, setModel] = useState(promptAi.model);
   const [conf, setConf] = useState("");
-  const [vpnError, setVpnError] = useState(false);
+  const [vpnError, setVpnError] = useState("");
   const [vpnRemoved, setVpnRemoved] = useState(false);
   useEffect(() => { setServer(promptAi.url); setModel(promptAi.model); }, [promptAi.url, promptAi.model]);
 
   const { data: vpnServer } = useQuery({ queryKey: ["prompt-ai-vpn"], queryFn: () => api.promptAiVpn() });
   const saveVpn = useMutation({
     mutationFn: (c: string) => api.setPromptAiVpn(c),
-    onSuccess: (srv) => { qc.setQueryData(["prompt-ai-vpn"], srv); setConf(""); },
+    onMutate: () => { setVpnError(""); setVpnRemoved(false); },
+    onSuccess: (srv, c) => { qc.setQueryData(["prompt-ai-vpn"], srv); setConf(""); setVpnRemoved(!c); },
+    onError: (e, c) => setVpnError(t(c ? "opt.vpnBad" : "opt.vpnStays").replace("{why}", () => (e instanceof Error ? e.message : String(e)))),
   });
 
   const font = layout?.fontSize ?? 13;
@@ -611,15 +613,15 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
             </div>
             <hr className="hr" />
             <label className="lbl">{t("opt.vpn")}<textarea className="field mono" rows={4} value={conf} spellCheck={false} placeholder={t("opt.vpnPlaceholder")} onChange={(e) => setConf(e.target.value)} /></label>
-            {vpnError && <div role="alert" className="t-rose">{t("opt.vpnError")}</div>}
+            {vpnError && <div role="alert" className="t-rose">{vpnError}</div>}
             <div className="between wrap">
               <div role="status">
                 {vpnServer && <span className="row t-emerald"><span className="dot dot--emerald" />{t("opt.vpnSaved")} <span className="mono">{vpnServer}</span></span>}
                 {vpnRemoved && !vpnServer && <span className="muted">{t("opt.vpnRemoved")}</span>}
               </div>
               <div className="row wrap">
-                <button type="button" className="btn-ghost" disabled={!vpnServer} onClick={() => { saveVpn.mutate(""); setVpnRemoved(true); }}>{t("opt.vpnClear")}</button>
-                <button type="button" className="btn-primary" onClick={() => { if (!conf.trim()) { setVpnError(true); return; } setVpnError(false); setVpnRemoved(false); saveVpn.mutate(conf); }}>{t("opt.vpnSave")}</button>
+                <button type="button" className="btn-ghost" disabled={!vpnServer} onClick={() => saveVpn.mutate("")}>{t("opt.vpnClear")}</button>
+                <button type="button" className="btn-primary" onClick={() => { if (conf.trim()) saveVpn.mutate(conf); else setVpnError(t("opt.vpnError")); }}>{t("opt.vpnSave")}</button>
               </div>
             </div>
           </div>
@@ -635,7 +637,7 @@ function OtherSections({ tab }: { tab: Tab }) {
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout } = useDesk();
+  const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, wayland, persistent: persistentSessions, updateLayout } = useDesk();
   const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
   const version = deskVersion;
   if (!layout) return null;
@@ -704,7 +706,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       logic={OptionsLogic}
       props={{
         tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, mcpStatus,
-        version, isDev, supportDir, tmuxSocket, actions, go, toast, tr,
+        version, isDev, supportDir, tmuxSocket, wayland, persistentSessions, actions, go, toast, tr,
       }}
       tr={tr}
     />

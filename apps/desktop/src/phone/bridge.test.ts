@@ -421,6 +421,17 @@ describe("sessions", () => {
     expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
   });
 
+  it("starts a session with the permission of its Manager, not the one in Options (M-36)", async () => {
+    const { bridge, backend, now } = setup();
+    for (const [slug, options, permission, expected] of [["a1", "ask", "yolo", "yolo"], ["a2", "yolo", "ask", "ask"], ["a3", "ask", null, "ask"], ["a4", "yolo", null, "yolo"]] as const) {
+      now.layout = { ...now.layout!, permDefault: options, agentPerms: {} };
+      now.sessions = [...now.sessions, session(slug, "/a")];
+      await bridge.answer({ kind: "begin", slug, text: "Zadanie", permission });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith(`seschat:${slug}`, expect.stringContaining("Zadanie"), []));
+      expect((backend.start.mock.calls.at(-1) as unknown[])[5], slug).toBe(expected);
+    }
+  });
+
   it("starts Antigravity on the chosen model, which the models know under another name", async () => {
     const { bridge, backend, now } = setup();
     now.agents = [...now.agents, { id: "antigravity", name: "Antigravity", command: "agy", installed: true, acp: true } as AgentInfo];
@@ -535,9 +546,9 @@ describe("sessions", () => {
 
   it("tells which account the chat of a lead works with", async () => {
     const { bridge, store } = setup();
-    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null, manager: false });
     await store.configure("seschat:a", { account: "claude-office" });
-    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office" });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office", manager: false });
     sessionTileViews.set("a", "term");
     expect(await bridge.answer({ kind: "account", slug: "a" })).toBeNull();
   });
@@ -555,6 +566,21 @@ describe("sessions", () => {
       expect(await rate({ model: "haiku" })).toMatchObject({ model: "haiku", effort: "low", source: "Artificial Analysis", window: 1_000_000 });
       expect(await rate({ model: "" })).toMatchObject({ model: "opus" });
       expect(await rate({ model: "gone" })).toBeNull();
+    });
+
+    it("takes the full name of a model that the list has under a short one", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue({ ...catalog, models: [
+        { ...catalog.models[0], id: "default", name: "Default", full: "claude-opus-5-6" },
+        { ...catalog.models[0], full: "claude-opus-5-6" }, { ...catalog.models[1], full: "claude-haiku-5-5" },
+      ] });
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "claude-haiku-5-5", usualEffort: "low" });
+      const model = () => store.get("seschat:kid")!.meta.selectedModel;
+      expect(model()).toMatchObject({ id: "haiku", name: "Haiku 5.5", effort: "low" });
+      expect(await bridge.answer({ kind: "tune", slug: "kid", model: "claude-opus-5-6" })).toMatchObject({ model: "opus" });
+      expect(model()).toMatchObject({ id: "opus", name: "Opus 5.6" });
+      await expect(bridge.answer({ kind: "tune", slug: "kid", model: "claude-haiku-4-5" })).rejects.toThrow("has no model");
     });
 
     it("tells a stronger model only while Desk chose the present one", async () => {
@@ -707,6 +733,36 @@ describe("bots", () => {
     store.handleEvent({ chatId: "bot:b1", type: "error", message: "Brak sieci" } as never);
     store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
     await expect(next).rejects.toThrow("Brak sieci");
+  });
+
+  it("answers a call of a session in the chat that its tile shows (L-23)", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const { bridge, backend, store } = setup();
+    const say = (text: string, written = false) => bridge.answer({ kind: "botCallSay", call: "agent-call-1", id: "", chat: "a", text, greeting: null, written });
+    const said = say("Co robisz?");
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:a", expect.stringMatching(/desk-note[\s\S]*Co robisz\?$/), []));
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Czytam testy." });
+    store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    expect(await said).toEqual({ text: "Czytam testy." });
+    const next = say("Usuń dist", true);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenLastCalledWith("seschat:a", "Usuń dist", []));
+    store.handleEvent({ chatId: "seschat:a", type: "permission_request", id: "p", tool: "Bash", summary: "{}", cwd: "/b" } as never);
+    await expect(next).rejects.toThrow("Agent czeka na zgodę");
+    await expect(say("Halo?")).rejects.toThrow("Agent czeka na zgodę");
+    expect(invoke).toHaveBeenCalledWith("bot_call_live", { id: "agent-call-1", openai: false });
+    const live = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "bot_call_live").at(-1)?.[1];
+    vi.mocked(invoke).mockImplementation(async (cmd) => { if (cmd === "bot_call_live") throw new Error("zgody na OpenAI"); });
+    await expect(bridge.answer({ kind: "botCallSay", call: "agent-call-2", id: "", chat: "w", text: "Hej", greeting: null })).rejects.toThrow("zgody na OpenAI");
+    expect(live()).toEqual({ id: "agent-call-2", openai: true });
+    // After a limit Desk could move the chat of Claude to Codex by itself.
+    expect(store.mayReachCodex("seschat:a")).toBe(false);
+    store.setAutoSwitch(true);
+    expect(store.mayReachCodex("seschat:a")).toBe(true);
+    expect(store.mayReachCodex("nie ma")).toBe(true);
+    store.setAutoSwitch(false);
+    expect(backend.send).toHaveBeenCalledTimes(2);
+    sessionTileViews.set("a", "term");
+    await expect(say("Halo?")).rejects.toThrow("nie pokazuje już czatu");
   });
 
   it("reports live bot activity and streaming text during a bot voice call", async () => {

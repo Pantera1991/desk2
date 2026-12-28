@@ -5,7 +5,9 @@ use serde_json::{Value,json};
 use std::time::Duration;
 
 #[derive(Debug,Clone,Serialize)]
-pub struct Choice { pub agent: String,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String> }
+pub struct Choice { pub agent: String,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String>,
+ /// The full name behind a short one: "claude-haiku-5-5" of "haiku".
+ #[serde(skip_serializing_if="Option::is_none")] pub full:Option<String> }
 #[derive(Serialize,Default)]
 pub struct Catalog {pub models:Vec<Choice>,pub errors:Vec<String>,pub programs:std::collections::BTreeMap<String,String>}
 fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent::Codex=>"codex",Agent::Gemini=>"gemini",Agent::Opencode=>"opencode",Agent::Acp=>"acp"}}
@@ -13,7 +15,7 @@ fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent
 fn choices(agent:Agent,result:&Value)->Vec<Choice>{
  if agent.acp() && let Some((models, _)) = super::rpc::models(result) {
   return models.into_iter().take(500).map(|m| Choice {
-   agent: agent_id(agent).into(), id: m.id, name: m.name.chars().take(200).collect(), efforts: m.efforts, program: None,
+   agent: agent_id(agent).into(), id: m.id, name: m.name.chars().take(200).collect(), efforts: m.efforts, program: None, full: None,
   }).collect();
  }
  let rows=match agent {Agent::Claude=>result["models"].as_array(),Agent::Codex=>result["data"].as_array(),_=>result["models"]["availableModels"].as_array()};
@@ -26,7 +28,8 @@ fn choices(agent:Agent,result:&Value)->Vec<Choice>{
   };
   let id=id.filter(|id|valid_model(id))?;
   let efforts=efforts.into_iter().flatten().filter_map(|e|e.as_str().or(e["reasoningEffort"].as_str())).filter(|e|EFFORTS.contains(e)).map(str::to_string).collect();
-  Some(Choice{agent:agent_id(agent).into(),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None})
+  let full=row["resolvedModel"].as_str().filter(|full|agent==Agent::Claude&&*full!=id&&valid_model(full)).map(str::to_string);
+  Some(Choice{agent:agent_id(agent).into(),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None,full})
  }).take(500).collect()
 }
 
@@ -117,6 +120,8 @@ fn asked(agent:Option<&str>)->Result<(Vec<Agent>,Vec<&'static str>),String>{
 mod tests{
  use super::*;
  #[test]fn parses_real_protocol_shapes_and_ignores_placeholder_models(){
+  let c=choices(Agent::Claude,&json!({"models":[{"value":"haiku","resolvedModel":"claude-haiku-5-5"},{"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5"},{"value":"odd","resolvedModel":"--bad"}]}));
+  assert_eq!(c.iter().map(|m|m.full.as_deref()).collect::<Vec<_>>(),[Some("claude-haiku-5-5"),None,None]);
   let c=choices(Agent::Claude,&json!({"models":[{"value":"sonnet","displayName":"Sonnet","supportedEffortLevels":["low","high","bogus"]},{"value":"--bad"},{"value":"update","disabled":true}]}));
   assert_eq!(c.len(),1);assert_eq!(c[0].efforts,["low","high"]);
   let c=choices(Agent::Codex,&json!({"data":[{"id":"id","model":"model-1","displayName":"Model","supportedReasoningEfforts":[{"reasoningEffort":"xhigh"}]}]}));

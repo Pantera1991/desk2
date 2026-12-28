@@ -452,7 +452,7 @@ pub fn merge_branch(folder: &Path, branch: &str, base_branch: &str) -> Result<()
         return Err(tr!("Najpierw zatwierdź albo odłóż lokalne zmiany", "First commit or put away the local changes").into());
     }
     // An ordinary merge of the person's: with their name and hooks.
-    let out = std::process::Command::new("git")
+    let out = crate::background::command("git")
         .arg("-C")
         .arg(folder)
         .args(["merge", "--no-edit", &format!("refs/heads/{branch}")])

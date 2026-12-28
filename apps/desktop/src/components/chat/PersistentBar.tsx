@@ -129,8 +129,10 @@ export function PersistentBar({
   }
 
   const last = status.lastVerification;
-  const review = active ? status.verificationReview : undefined;
+  const canDecide = active || status.status === "paused";
+  const review = canDecide ? status.verificationReview : undefined;
   const confirm = () => void run(async () => apply(await api.persistentConfirmFinish(threadId, review?.id)));
+  const reject = () => void run(async () => apply(await api.persistentRejectFinish(threadId)));
   const budget = budgetReason(status.reason);
   return (
     <div className="pm-bar pm-composer-drawer" data-testid="persistent-bar" data-state={status.status}>
@@ -139,7 +141,12 @@ export function PersistentBar({
         <span className="muted">{tr(({ active: "działa", paused: "wstrzymany", done: "zakończony", stopped: "zatrzymany", idle: "" } as const)[status.status])}</span>
         <span className="pm-grow mono" title={status.objective}>{statusLine(status, tr)}</span>
         {active && <button type="button" className="btn-ghost btn-sm" onClick={() => void run(() => api.persistentPause(threadId))}>{tr("Pauza")} (Esc)</button>}
-        {active && status.awaitingConfirm && !review && <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={confirm}>{tr("Potwierdź zakończenie")}</button>}
+        {canDecide && status.awaitingConfirm && !review && (
+          <>
+            <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={confirm}>{tr("Potwierdź zakończenie")}</button>
+            <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={reject}>{tr("Odrzuć")}</button>
+          </>
+        )}
         {status.status === "paused" && <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={resume}>{tr("Wznów")}</button>}
         {(active || status.status === "paused") && <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void run(async () => apply(await api.persistentStop(threadId)))}>{tr("Zatrzymaj")}</button>}
         {(status.status === "done" || status.status === "stopped") && <button type="button" className="btn-ghost btn-sm" onClick={() => void run(async () => apply(await api.persistentReset(threadId)))}>{tr("Zamknij")}</button>}
@@ -154,16 +161,17 @@ export function PersistentBar({
         </div>
       )}
       {last && !last.passed && <div className="pm-out" role="status">{tr("Weryfikacja nie przeszła (kod {code})", { code: last.exitCode })}{last.error ? `: ${last.error}` : ""}{last.output ? `\n${last.output}` : ""}</div>}
-      {review && <VerificationReview review={review} busy={busy} tr={tr} onConfirm={confirm} />}
+      {review && <VerificationReview review={review} busy={busy} tr={tr} onConfirm={confirm} onReject={reject} />}
     </div>
   );
 }
 
-export function VerificationReview({ review, busy, tr, onConfirm }: {
+export function VerificationReview({ review, busy, tr, onConfirm, onReject }: {
   review: NonNullable<PersistentStatus["verificationReview"]>;
   busy: boolean;
   tr: (text: string) => string;
   onConfirm: () => void;
+  onReject?: () => void;
 }) {
   return (
     <section className="pm-review" aria-label={tr("Przegląd weryfikacji")}>
@@ -171,7 +179,10 @@ export function VerificationReview({ review, busy, tr, onConfirm }: {
         ? tr("Weryfikacja przeszła, ale brakuje zapisu plików z początku pracy.")
         : tr("Zweryfikowano, ale zmienił się sam test weryfikujący.")}</strong>
       {!review.baselineMissing && <pre className="pm-out">{review.diff}</pre>}
-      <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={onConfirm}>{tr("Zaakceptuj wynik i zakończ")}</button>
+      <div className="pm-row">
+        <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={onConfirm}>{tr("Zaakceptuj wynik i zakończ")}</button>
+        {onReject && <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={onReject}>{tr("Odrzuć")}</button>}
+      </div>
     </section>
   );
 }

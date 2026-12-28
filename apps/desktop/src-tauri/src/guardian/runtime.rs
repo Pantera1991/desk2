@@ -83,7 +83,7 @@ pub fn build_server_args(cfg: &RuntimeConfig, port: u16) -> Vec<String> {
 }
 
 fn server_command(cfg: &RuntimeConfig, port: u16, api_key: &str) -> Command {
-    let mut cmd = Command::new(&cfg.binary_path);
+    let mut cmd = crate::background::command(&cfg.binary_path);
     // No provider tokens, proxy settings, library overrides, or llama.cpp
     // feature flags from the main app's environment reach the model process.
     cmd.env_clear()

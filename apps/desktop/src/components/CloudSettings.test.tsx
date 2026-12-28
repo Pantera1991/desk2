@@ -5,14 +5,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPrefs } from "@/state/prefs";
 
+// The labels looked for here are those of macOS; the tests also run on Linux.
+Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+
 const fake = vi.hoisted(() => ({ invoke: vi.fn(), toast: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: fake.invoke }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));
-const projects = [
+const usual = [
   { path: "/work/shop", name: "shop", worktreeOf: null },
   { path: "/work/shop-wt", name: "shop-wt", worktreeOf: "/work/shop" },
   { path: "/work/firm", name: "firm", worktreeOf: null },
 ];
+let projects = usual;
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ projects }) }));
 
 import { CloudSettings } from "./CloudSettings";
@@ -77,6 +81,19 @@ describe("Options → Płynna praca → Chmura", () => {
     expect(sent("cloud_consent")).toEqual([{ path: "/work/firm", services: ["claude"] }]);
     expect(byLabel("Zgoda na chmurę: firm").getAttribute("aria-checked")).toBe("true");
     expect(byLabel("Zgoda na chmurę: shop").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("tells projects of one name apart, also in the question", async () => {
+    projects = ["/work/bot-1/workspace", "/work/bot-2/workspace"].map((path) => ({ path, name: "workspace", worktreeOf: null }));
+    try {
+      await act(async () => root.render(<QueryClientProvider key="same" client={new QueryClient()}><CloudSettings /></QueryClientProvider>));
+      await settle();
+      expect([...host.querySelectorAll(".cl-project .grow > span:first-child")].map((el) => el.textContent)).toEqual(["bot-1/workspace", "bot-2/workspace"]);
+      await click(byLabel("Zgoda na chmurę: bot-2/workspace"));
+      expect(document.body.textContent).toContain("Wysyłać „bot-2/workspace” do chmury?");
+    } finally {
+      projects = usual;
+    }
   });
 
   it("is not there when no service works on this computer", async () => {

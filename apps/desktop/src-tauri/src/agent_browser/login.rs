@@ -9,7 +9,7 @@ use super::bring;
 use super::profiles;
 #[cfg(test)]
 use super::process;
-use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, reserve};
+use super::{Running, cdp, ensure_agent_browser_path, find_background_engine, reserve};
 use crate::browser::{self, Browser};
 use crate::{env, layout, native_browser};
 use serde_json::{Value, json};
@@ -115,12 +115,32 @@ pub(super) fn cookie(raw: &Value) -> Option<Cookie<'static>> {
     Some(cookie.build())
 }
 
+fn folder_name(browser: &Browser, session: &str) -> String {
+    let key = native_browser::storage_session(session);
+    let engine = browser::id_of(browser).replace('-', "_");
+    format!("{engine}-{}", key.replace(':', "_"))
+}
+
 /// The folder of the window. Regular sessions share the owner's folder; bots stay isolated.
 fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, String> {
-    let key = native_browser::storage_session(session);
-    let name = format!("{}-{}", browser::id_of(browser), key.replace(':', "_"));
+    let name = folder_name(browser, session);
     let dir = ensure_agent_browser_path(support, &["login", &name]).map_err(|e| e.to_string())?;
     std::path::absolute(dir).map_err(|e| e.to_string())
+}
+
+fn login_engine(support: &Path, pref: &str, session: &str) -> Option<Browser> {
+    #[cfg(target_os = "macos")]
+    if matches!(pref, "" | "auto" | "system" | "chrome")
+        && let Some(chrome) = browser::find_exact("chrome")
+        && support.join("agent-browser/login").join(folder_name(&chrome, session))
+            .join("Default/Preferences").is_file()
+    {
+        // Keep the sign-ins of an existing Chrome login window with Chrome.
+        return Some(chrome);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (support, session);
+    find_background_engine(pref)
 }
 
 /// A hidden start of the folder, only to read the cookies for `addresses`.
@@ -239,7 +259,7 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     let _turn = Turn::take()?;
     let support = env::support_dir();
     let pref = layout::load(&layout::desk2_path(&support)).browser;
-    let browser = find_embed_browser(&pref).or_else(browser::find_any_chromium).ok_or_else(|| {
+    let browser = login_engine(&support, &pref, &session).ok_or_else(|| {
         tr!("Do logowania potrzebna jest przeglądarka Chrome albo Brave.", "Signing in needs Chrome or Brave.").to_string()
     })?;
     let browser_name = browser.name;
@@ -413,7 +433,7 @@ mod tests {
             }
         });
         let dir = tempfile::tempdir().unwrap();
-        let browser = browser::find_any_chromium().unwrap();
+        let browser = process::test_headless_engine();
         let mut window = Running::start_page_hidden(browser.clone(), dir.path(), &site).unwrap();
         std::thread::sleep(Duration::from_secs(4));
         window.quit().unwrap();

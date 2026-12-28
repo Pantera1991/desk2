@@ -93,6 +93,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
     const view = initialTileView(s.agent, layout ?? {});
     const text = (v: TileView) => t(v === "chat" ? "hist.goChat" : "hist.goTerm");
     if (isOpen(s)) return { first: t("hist.goThere"), view };
+    if (s.gone) return { first: t("hist.read"), view: "chat" };
     if (s.path === looseDir) return { first: t("hist.go"), view: "chat" };
     if (!chatSettings(layout ?? {}).on) return { first: text(view), view };
     const other = view === "chat" ? "term" : "chat";
@@ -140,6 +141,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
       <span>{formatRelativeDate(new Date(s.modifiedMs).toISOString(), lang, Date.now())}</span>,
       s.model && <span>{modelName(s.model)}</span>,
       s.branch && <span className="sh-branch sh-cut">{s.branch}</span>,
+      s.gone && <span>{t("hist.gone")}</span>,
     ].filter(Boolean);
   };
 
@@ -159,7 +161,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
             <Search size={15} />
             <input ref={field} className="field" role="combobox" value={query} placeholder={t("hist.search")} aria-label={t("hist.search")}
               aria-expanded="true" aria-autocomplete="list" aria-controls={`${windowId}-list`} aria-activedescendant={current && rowId(current)}
-              autoComplete="off" spellCheck={false}
+              autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
               onChange={(e) => { setQuery(e.target.value); setPicked(""); }} />
           </label>
           {path && (

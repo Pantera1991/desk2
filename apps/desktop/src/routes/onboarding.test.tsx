@@ -87,12 +87,15 @@ describe("first-run view and real rail progress", () => {
     expect(theme.match(/role="radio"/g)).toHaveLength(12);
     expect(theme).toContain('data-theme="obsidian"');
   });
-  it("offers the shared resumable Reverb download only after voice is switched on", () => {
+  it("offers the shared resumable Reverb download only after voice is switched on on macOS", () => {
     const data = fresh();
     data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: null };
     expect(render(data)).not.toContain("data-reverb-download");
     data.state.voiceEnabled = true;
     expect(render(data)).toContain("data-reverb-download");
+    for (const platform of ["linux", "windows"] as const) {
+      expect(render({ ...data, platform })).not.toContain("data-reverb-download");
+    }
   });
   it("offers real pairing only on action and an explicit skip, never a fictional QR", () => {
     const data = fresh();
@@ -107,4 +110,48 @@ describe("first-run view and real rail progress", () => {
     expect(legacy).toContain(onboardingEn["onboard.legacyMissing"]);
     expect(legacy).not.toContain(`>${onboardingEn["onboard.import"]}</button>`);
   });
+
+  it("explains what is missing when Save and continue is disabled (M-3)", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia";
+    // On agents step with no agent chosen yet: Save and continue is disabled and shows a clear hint.
+    const agentsStep = render(data);
+    expect(agentsStep).toContain(onboardingEn["onboard.needAgent"]);
+    expect(agentsStep).toMatch(/<button[^>]*class="btn btn-primary"[^>]*disabled=""/);
+
+    // On phone step before pairing: shows phone skip hint.
+    data.state = { ...data.state, agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
+    const phoneStep = render(data);
+    expect(phoneStep).toContain(onboardingEn["onboard.needPhone"]);
+  });
+
+  it("shows how to install an agent when only the plain terminal is available (L-15)", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia";
+    data.agents = [
+      { id: "shell", name: "shell", command: "", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
+      { id: "claude", name: "Claude Code", command: "claude", installed: false, installable: true, builtin: true, acp: false, installHint: "curl -fsSL https://claude.ai/install.sh | bash" },
+      { id: "codex", name: "Codex", command: "codex", installed: false, installable: true, builtin: true, acp: false, installHint: "npm install -g @openai/codex" },
+    ];
+    const html = render(data);
+    expect(html).toContain(onboardingEn["onboard.noCodingAgentTitle"]);
+    expect(html).toContain("curl -fsSL https://claude.ai/install.sh | bash");
+    expect(html).toContain("npm install -g @openai/codex");
+    expect(html).not.toContain('data-installed="false"');
+    expect(html).toContain(onboardingEn["onboard.installCommand"]);
+    // No sentence about a command without one.
+    data.agents = data.agents.slice(0, 1);
+    expect(render(data)).toContain(onboardingEn["onboard.noCodingAgentTitle"]);
+    expect(render(data)).not.toContain(onboardingEn["onboard.installCommand"]);
+  });
+});
+
+it.each(["windows", "linux"])("skips macOS permissions in the wizard and progress on %s", platform => {
+  const data = fresh();
+  data.platform = platform;
+  data.state.ownerName = "Zofia";
+  data.state.agent = "claude";
+  expect(rail(data)).toContain("2/6");
+  expect(render(data)).not.toContain(onboardingEn["onboard.permissions"]);
+  expect(render(data)).toContain(onboardingEn["onboard.voice"]);
 });

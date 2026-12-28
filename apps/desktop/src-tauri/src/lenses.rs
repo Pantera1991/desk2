@@ -855,7 +855,15 @@ fn ls_long(text: &str) -> Option<LensView> {
         if !mode.starts_with(['-', 'd', 'l', 'b', 'c', 'p', 's']) {
             return None;
         }
-        let name = parts[8..].join(" ");
+        let name_idx = if parts[5].contains('-') && parts[6].contains(':') {
+            7
+        } else {
+            8
+        };
+        if parts.len() <= name_idx {
+            return None;
+        }
+        let name = parts[name_idx..].join(" ");
         rows.push(vec![
             mode.to_owned(),
             parts[2].to_owned(),
@@ -1421,5 +1429,17 @@ mod tests {
         let v = try_lens("git status", &fixture("git_status_dirty.txt")).unwrap();
         assert_eq!(v.id, "git.status");
         assert!(try_lens("ssh remote", &captured).is_none());
+    }
+
+    #[test]
+    fn linux_ls_long_parses_standard_and_iso_timestamps() {
+        let standard = "total 16\ndrwxrwxr-x 3 tester tester 4096 Dec 27 19:53 .\n-rw-r--r-- 1 tester tester 72 Dec 27 19:53 index.html\n";
+        let v = try_lens("ls -la", standard).unwrap();
+        assert_eq!(v.id, "files.ls");
+        assert_eq!(v.rows[1][3], "index.html");
+
+        let iso = "total 8\n-rw-r--r-- 1 tester tester 72 2026-12-27 19:53 index.html\n";
+        let v2 = try_lens("ls -la", iso).unwrap();
+        assert_eq!(v2.rows[0][3], "index.html");
     }
 }

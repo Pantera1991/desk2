@@ -30,6 +30,40 @@ function baseView(over: Partial<ProofView> = {}): ProofView {
 }
 
 describe("ProofCard", () => {
+  it("says nothing under an answer that changed no files, unless there is a proof or a decision to make", () => {
+    const html = (over: Partial<ProofView>, answerOnly = true) =>
+      renderToStaticMarkup(<ProofCard cwd="/p" initialView={baseView(over)} inChat answerOnly={answerOnly} />);
+    expect(html({})).toBe("");
+    expect(html({ needsConfirmation: true, confirmed: [] })).toBe("");
+    // The conversation knows an edited file, or Desk saw that a command changed the code.
+    expect(html({}, false)).toContain("Bez dowodu");
+    expect(html({ turnChanged: true })).toContain("Bez dowodu");
+    // A changed check waits for the owner, and a proof that is there stays.
+    expect(html({ scriptChanges: { "pkg-test": { files: ["package.json"], diff: "-a\n+b" } } })).not.toBe("");
+    expect(html({ overall: "stale", stale: true })).toBe("");
+    expect(html({ overall: "stale", stale: true }, false)).toContain("Wynik nieaktualny");
+    expect(html({ overall: "stale", stale: true, turnChanged: true })).toContain("Wynik nieaktualny");
+    // The same for every state (M-40): what was checked in this folder or in a subsession is not about this answer.
+    for (const overall of ["passed", "passedWithWarning", "failed", "running", "aborted", "noTests", "notRun", "stale"] as const) {
+      expect(html({ overall }), overall).toBe("");
+      expect(html({ overall, turnChanged: true }), overall).not.toBe("");
+    }
+  });
+
+  it("says that a check without its program could not be done, not that the change is wrong (M-40)", () => {
+    const view = baseView({ turnChanged: true });
+    view.run = {
+      runId: "run", projectRoot: "/p", cwd: "/p", codeState: view.codeState, startedAtMs: 1, finishedAtMs: 2,
+      checks: [{ ...view.confirmed[0], status: "notRun", notRunReason: "toolMissing", exitCode: 127, timedOut: false, durationMs: 5, output: "sh: oxlint: command not found", finishedAtMs: 2 }],
+    };
+    const html = renderToStaticMarkup(<ProofCard cwd="/p" initialView={view} inChat answerOnly />);
+    expect(html).toContain("Nie dało się sprawdzić");
+    expect(html).toContain("brak programu albo zależności");
+    expect(html).toContain("oxlint: command not found");
+    expect(html).not.toContain("Sprawdzenie nie przeszło");
+    expect(proofMark(view.overall)).toBe("bez");
+  });
+
   it("never shows green done mark when there are no checks, script changed, or proof is stale/aborted", () => {
     expect(proofMark("notRun")).toBe("bez");
     expect(proofMark("stale")).toBe("bez");

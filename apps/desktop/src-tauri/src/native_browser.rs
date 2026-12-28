@@ -62,6 +62,7 @@ pub struct NativeBrowserSnapshot {
     pub active_session: String,
     pub active_tab_id: Option<String>,
     pub visible: bool,
+    pub devtools: bool,
     pub tabs: Vec<NativeTab>,
     pub session_counts: HashMap<String, usize>,
 }
@@ -173,6 +174,11 @@ impl ManagerState {
 }
 
 static STATE: OnceLock<Mutex<ManagerState>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn tab_on_screen() -> bool {
+    STATE.get().and_then(|state| state.try_lock().ok()).is_some_and(|s| s.on_screen().is_some())
+}
 
 fn lock() -> MutexGuard<'static, ManagerState> {
     STATE
@@ -348,17 +354,17 @@ fn should_open_externally(url: &Url) -> bool {
 fn open_external_url(url: &str) {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = crate::background::command("open").arg(url).spawn();
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
+        let _ = crate::background::command("cmd")
             .args(["/C", "start", "", url])
             .spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        let _ = crate::background::command("xdg-open").arg(url).spawn();
     }
 }
 
@@ -399,6 +405,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
         active_session: st.active_session.clone(),
         active_tab_id,
         visible: st.place.is_some(),
+        devtools: cfg!(debug_assertions),
         tabs,
         session_counts,
     }
@@ -755,6 +762,8 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String
             }
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
+    #[cfg(target_os = "linux")]
+    crate::linux_webview::attach_child(&window, &child);
     #[cfg(target_os = "macos")]
     {
         mac::watch_windows(app, &child, &tab_id);
@@ -2054,7 +2063,7 @@ pub fn native_browser_state() -> NativeBrowserSnapshot {
     snapshot_locked(&lock())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_open_tab(
     app: AppHandle,
     session_id: Option<String>,
@@ -2112,7 +2121,7 @@ pub fn native_browser_close_tab(
     Ok(native_browser_state())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_select_session(
     app: AppHandle,
     session_id: String,
@@ -2141,7 +2150,7 @@ pub fn native_browser_select_session(
     Ok(emit_snapshot(&app))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_navigate(
     app: AppHandle,
     tab_id: String,

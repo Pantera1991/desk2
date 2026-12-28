@@ -384,6 +384,8 @@ export class ChatStore {
   private leftPlaces = new Map<string, LeftPlace[]>();
   /** Owner setting (`layout.autoSwitchAccounts`): automatically switch account/model when a limit is hit. */
   private autoSwitch = false;
+  /** Desk's tool server is on (`layout.mcpEnabled`). */
+  private deskTools = true;
   /** Threads currently undergoing automatic account/model failover after a limit error. */
   private switching = new Set<string>();
 
@@ -391,6 +393,10 @@ export class ChatStore {
 
   setAutoSwitch(enabled: boolean) {
     this.autoSwitch = enabled;
+  }
+
+  setDeskTools(on: boolean) {
+    this.deskTools = on;
   }
 
   /** True while this thread is automatically switching accounts or models after a limit error. */
@@ -752,6 +758,13 @@ export class ChatStore {
     return [...this.globalAutoExcluded.keys()];
   }
 
+  /** Can the next message reach Codex: by choice, by Auto, or by itself after a limit. Not known counts as yes. */
+  mayReachCodex(id: string): boolean {
+    const meta = this.threads.get(id)?.meta;
+    return !meta || threadModel(meta).agent === "codex" || this.mayAutoSwitch(meta)
+      || !!this.leftPlaces.get(id)?.some((place) => place.agent === "codex");
+  }
+
   /** The limit stopped this conversation: its account is left out for now, and remembered to come back to. */
   private leave(id: string, key: string, meta: ThreadMeta) {
     this.globalAutoExcluded.set(key, this.now() + AUTO_EXCLUDE_TTL_MS);
@@ -1089,6 +1102,8 @@ export class ChatStore {
   private rejectedInjected = new Map<string, string>();
   private injectedBotContext = new Map<string, string>();
   private notes = new Map<string, string>();
+  /** What was said beside the stopped work (`messageQueue.ts`). Taken once: the next message carries it as a note. */
+  beside?: (id: string) => string | null;
 
   /** Something the agent must know with the next message. The owner does not see it in the conversation. */
   note(id: string, text: string) {
@@ -1649,6 +1664,8 @@ export class ChatStore {
       this.patch(id, { apiFallback: null });
       return this.send(id, text, attachments, false, hint);
     }
+    const beside = this.beside?.(id);
+    if (beside) this.note(id, [this.notes.get(id), beside].filter(Boolean).join("\n\n"));
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
@@ -2011,12 +2028,17 @@ export class ChatStore {
           "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
           "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
           "- Desk sam napisze do Ciebie, gdy podsesja skończy, padnie albo o coś zapyta. Taka wiadomość nie jest od właściciela i niczego nie zatwierdza. Sprawdź wtedy stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają, a stan „error” znaczy, że praca padła (powód w „error”).",
-          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session: właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
+          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session (Desk usuwa wtedy też katalog jej worktree, a gałąź zostaje; gdy katalog zostaje, odpowiedź mówi dlaczego: przekaż to właścicielowi i nie usuwaj go sam): właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
           "- Gdy contextPercent z read_conversation dochodzi do 80, nie dopisuj tam zadań: otwórz świeżą podsesję w tym samym miejscu, ze streszczeniem tematu w task, a starą zamknij, gdy skończy i jej praca jest scalona.",
           "- Zadania dopisuj, scalaj i zamykaj tylko w sesjach, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj.",
           "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
         ].join("\n"),
       );
+      if (meta.perm === "read" && !meta.mirror) {
+        notes.push("[Ta rozmowa ma uprawnienia „Tylko odczyt”. W tym trybie Desk nie daje Ci swoich narzędzi, więc nie zlecisz pracy podsesjom. Program agenta może przy tym zgłosić, że serwer „desk” został rozłączony albo że go nie ma: to tylko skutek tego trybu, a nie awaria, więc nie wspominaj właścicielowi o serwerze i nie każ go sprawdzać. Powiedz właścicielowi wprost, że powodem jest tryb „Tylko odczyt”, i że wystarczy zmienić uprawnienia pod polem pisania. Nie rób pracy podsesji sam.]");
+      } else if (!this.deskTools) {
+        notes.push("[Serwer MCP „desk” jest teraz wyłączony przełącznikiem w Opcje → Orkiestracja, więc nie masz narzędzi do podsesji. Powiedz to właścicielowi wprost, wskaż ten przełącznik i nie rób pracy podsesji sam. Po włączeniu narzędzia wrócą w tej rozmowie z następną wiadomością.]");
+      }
     }
     if (meta.ultracode) {
       notes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");

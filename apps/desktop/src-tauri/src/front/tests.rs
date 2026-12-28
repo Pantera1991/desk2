@@ -43,7 +43,6 @@ use front_check::{
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -360,6 +359,44 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for condition");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn manual_check_includes_phone_and_dark_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+    let mut project = front_check::discover_fronts(dir.path()).unwrap().remove(0);
+    project.sizes = vec![FrontSize::Desktop, FrontSize::Phone];
+    project.themes = vec!["light".into(), "dark".into()];
+    let variants = super::engine::check_variants(&project, FrontRunScope::All);
+    assert!(variants.iter().any(|v| v.size == FrontSize::Phone));
+    assert!(variants.iter().any(|v| v.theme == "dark"));
+    assert!(super::engine::check_variants(&project, FrontRunScope::Changed).is_empty());
+}
+
+#[test]
+fn startup_error_finishes_the_run_seen_by_live_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+    let host = FakeHost::new();
+    let runner = ScriptedRunner::new(|req, emit| {
+        let mut run = make_map_outcome(req.project, vec![], vec![], vec![]).run;
+        run.id = "map-runner".into();
+        run.phase = FrontPhase::Starting;
+        emit(FrontEvent::Run { run });
+        Err("No Chrome, Chromium, Brave, or Edge browser found on this computer.".into())
+    });
+    let engine = Arc::new(FrontEngine::with_parts(
+        support.path().to_path_buf(), host.clone(), runner, fast_config(), false,
+    ));
+    engine.allow(dir.path(), None, true).unwrap();
+    wait_until(Duration::from_secs(3), || {
+        host.batches.lock().unwrap().iter().flat_map(|b| &b.events).any(|event| {
+            matches!(event, FrontEvent::Run { run } if run.phase == FrontPhase::Failed
+                && run.id == "map-runner" && run.reason == Some(FrontReason::Browser))
+        })
+    });
 }
 
 #[test]
@@ -929,7 +966,7 @@ fn series_of_agent_turns_interrupts_previous_run_and_finishes_latest() {
                 checked: map.views.len(),
                 changed: 0,
                 problems: 0,
-                reason: req.cancel.is_cancelled().then_some(FrontReason::Person),
+                reason: req.cancel.is_cancelled().then(|| req.cancel.reason()),
                 log: None,
                 skipped: Vec::new(),
             };
@@ -979,6 +1016,13 @@ fn series_of_agent_turns_interrupts_previous_run_and_finishes_latest() {
     // Turn 2 starts -> interrupts run #2!
     engine.on_agent_turn_start(dir.path(), "sess-1");
     wait_until(Duration::from_secs(2), || cancelled_first.load(Ordering::SeqCst));
+    // M-26: nobody stopped it by hand, so the state does not say that somebody did.
+    wait_until(Duration::from_secs(2), || {
+        engine
+            .state(dir.path(), None)
+            .and_then(|e| e.snapshot.run)
+            .is_some_and(|r| r.phase == FrontPhase::Stopped && r.reason == Some(FrontReason::Turn))
+    });
 
     // Turn 2 ends -> starts changed check (#3) and finishes cleanly!
     engine.on_agent_turn_end(dir.path(), "sess-1", false);
@@ -1000,7 +1044,7 @@ fn two_worktrees_inherit_map_serialize_runs_and_cleanup_on_removal() {
     fs::create_dir_all(&repo).unwrap();
     make_vite_project(&repo, "vite");
     let git = |cwd: &Path, args: &[&str]| {
-        let st = Command::new("git")
+        let st = crate::background::command("git")
             .arg("-C")
             .arg(cwd)
             .args([

@@ -11,6 +11,8 @@ const fake = vi.hoisted(() => ({ now: null as unknown }));
 vi.mock("@/state/notices", () => ({ useNotices: () => fake.now }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [] }) }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../ui/toast", () => ({ useToast: () => toast }));
 const run = vi.hoisted(() => vi.fn(async (_id: string) => {}));
 vi.mock("@/lib/api", () => ({ api: { automationsRunNow: run, automationsList: async () => [] } }));
 
@@ -136,6 +138,16 @@ describe("a routine that did not finish", () => {
     await act(async () => vi.advanceTimersByTime(800));
     await click("Otwórz");
     expect(notices.open).toHaveBeenCalledWith("bot:bot-1", "run-1");
+  });
+
+  it("says why it did not start, and opens no other bot", async () => {
+    run.mockRejectedValueOnce("Nie ma już tego bota ani automatyzacji.");
+    set(failed("bot:run-1"));
+    await cards();
+    await act(async () => vi.advanceTimersByTime(800));
+    await click("Uruchom teraz");
+    expect(toast).toHaveBeenCalledWith("Nie ma już tego bota ani automatyzacji.");
+    expect(notices.open).not.toHaveBeenCalled();
   });
 
   it("has no such button for a failure that is not a run", async () => {

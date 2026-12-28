@@ -3,7 +3,7 @@
 //! claude would not be found or would mangle UTF-8.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
@@ -65,11 +65,6 @@ pub fn tmux_socket() -> &'static str {
 
 pub fn identifier_for(is_dev: bool) -> &'static str {
     if is_dev { DEV_IDENTIFIER } else { STABLE_IDENTIFIER }
-}
-
-/// Identifier used to scope any single-instance lock so dev and stable never collide.
-pub fn single_instance_lock_id(is_dev: bool) -> &'static str {
-    identifier_for(is_dev)
 }
 
 fn default_support_dir_with(base: PathBuf, is_dev: bool) -> PathBuf {
@@ -268,7 +263,7 @@ fn probe_shell() -> Option<Probe> {
     let (tx, rx) = mpsc::channel();
     let shell = user_shell();
     std::thread::spawn(move || {
-        let mut cmd = Command::new(shell);
+        let mut cmd = crate::background::command(shell);
         cmd.args([
             "-ilc",
             "printf '__DESK_PATH__%s__DESK_CLAUDE__%s__DESK_END__' \"$PATH\" \"$(command -v claude)\"",
@@ -390,7 +385,6 @@ mod tests {
         assert!(identifier_for(true).ends_with(".dev"));
         assert_ne!(data_dir_name(true), data_dir_name(false));
         assert_ne!(tmux_socket_name(true), tmux_socket_name(false));
-        assert_ne!(single_instance_lock_id(true), single_instance_lock_id(false));
 
         let base = PathBuf::from("/tmp/data-base");
         assert_eq!(default_support_dir_with(base.clone(), false), base.join("desk"));

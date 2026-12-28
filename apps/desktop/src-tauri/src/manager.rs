@@ -291,7 +291,7 @@ pub fn run_command(dir: &Path, c: &GateCommand, timeout: Duration) -> (bool, Str
     };
     let Ok(log) = tempfile::tempfile() else { return (false, "Nie można utworzyć pliku wyniku".into()) };
     let Ok(err) = log.try_clone() else { return (false, "Nie można utworzyć pliku wyniku".into()) };
-    let mut child = match std::process::Command::new(program)
+    let mut child = match crate::background::command(program)
         .args(&c.args)
         .current_dir(dir.join(&c.dir))
         .env_clear()

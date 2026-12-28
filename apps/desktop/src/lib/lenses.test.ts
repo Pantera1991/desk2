@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractCommandOutput, LensTracker, lensesActive, looksLikePrompt } from "./lenses";
+import { extractCommandOutput, isAlternateFullscreen, LensTracker, lensesActive, looksLikePrompt } from "./lenses";
 
 describe("command lenses", () => {
   it("turns lenses off globally and per session", () => {
@@ -55,4 +55,40 @@ describe("command lenses", () => {
       output: "On branch main",
     });
   });
+
+  it("ignores tmux focus/mouse reports and allows lenses on tmux outer alternate screen", () => {
+    expect(isAlternateFullscreen(true, "alternate")).toBe(false);
+    expect(isAlternateFullscreen(false, "alternate")).toBe(true);
+    expect(isAlternateFullscreen(false, "normal")).toBe(false);
+
+    const tracker = new LensTracker();
+    // Clicking/focusing a tmux terminal emits focus-in and SGR mouse press/release before typing.
+    tracker.input("\x1b[I");
+    tracker.input("\x1b[<0;12;4M\x1b[<0;12;4m");
+    tracker.input("ls -la\r");
+    expect(tracker.running).toBe(true);
+    // Focus-out or mouse movement while waiting for idle must not abort capture.
+    tracker.input("\x1b[O");
+    tracker.input("\x1b[<35;14;5M");
+    expect(tracker.running).toBe(true);
+    expect(
+      tracker.complete([
+        "tester@desk-linux:~/nowa-proba$ ls -la",
+        "total 16",
+        "-rw-r--r-- 1 tester tester 72 Dec 27 19:53 index.html",
+        "tester@desk-linux:~/nowa-proba$ ",
+      ]),
+    ).toEqual({
+      command: "ls -la",
+      output: "total 16\n-rw-r--r-- 1 tester tester 72 Dec 27 19:53 index.html",
+    });
+  });
+});
+
+it.each(["git status", "git log --oneline", "git branch -v"])("accepts a PowerShell cursor query after %s", command => {
+  const tracker = new LensTracker();
+  tracker.input(command + "\r");
+  tracker.output("\r\nresult\r\n\x1b[6nPS C:\\repo> ");
+  const prompt = "PS C:\\repo> ";
+  expect(tracker.complete([prompt + command, "result", prompt])).toEqual({ command, output: "result" });
 });

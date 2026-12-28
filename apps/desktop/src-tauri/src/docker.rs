@@ -1165,7 +1165,7 @@ pub fn classify_error(stderr: &str) -> DockerError {
 }
 
 fn docker_cmd() -> Command {
-    let mut cmd = Command::new("docker");
+    let mut cmd = crate::background::command("docker");
     cmd.stdin(Stdio::null());
     cmd
 }

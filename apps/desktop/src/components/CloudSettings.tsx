@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { CLOUD_KEY, CLOUD_SERVICES, MOST_IN_CLOUD, RESERVE, cloudApi, type CloudRules, type CloudService } from "@/lib/cloud";
+import { folderNames } from "@/lib/sessionHistory";
 import { fill } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
 import "./cloud.css";
@@ -20,6 +21,9 @@ export function CloudSettings() {
   // A worktree works under the consent of its project.
   const projects = all.filter((p) => !p.worktreeOf);
   const paths = projects.map((p) => p.path);
+  // A consent given to the wrong one of two "workspace" folders would send its code away.
+  const names = folderNames(paths, projects);
+  const nameOf = (p: Project) => names.get(p.path) ?? p.name;
   const { data } = useQuery({ queryKey: [...CLOUD_KEY, ...paths], queryFn: () => cloudApi.status(paths), retry: false });
   const [asked, setAsked] = useState<Project | null>(null);
   // Nothing about the cloud until a service really works on this computer.
@@ -74,9 +78,9 @@ export function CloudSettings() {
               const on = given.length > 0;
               return (
                 <div key={p.path} className="cl-project" title={p.path}>
-                  {row(p.name, on ? "Desk może wysyłać zatwierdzony kod tego projektu do zaznaczonych usług." : "Kod nie wychodzi z tego Maca.",
-                    <Switch label={fill(tr("Zgoda na chmurę: {name}"), { name: p.name })} checked={on} onChange={(yes) => (yes ? setAsked(p) : void change(cloudApi.consent(p.path, [])))} />)}
-                  {on && <Services name={p.name} ready={ready} given={given} onChange={(next) => void change(cloudApi.consent(p.path, next))} />}
+                  {row(nameOf(p), on ? "Desk może wysyłać zatwierdzony kod tego projektu do zaznaczonych usług." : "Kod nie wychodzi z tego Maca.",
+                    <Switch label={fill(tr("Zgoda na chmurę: {name}"), { name: nameOf(p) })} checked={on} onChange={(yes) => (yes ? setAsked(p) : void change(cloudApi.consent(p.path, [])))} />)}
+                  {on && <Services name={nameOf(p)} ready={ready} given={given} onChange={(next) => void change(cloudApi.consent(p.path, next))} />}
                 </div>
               );
             })}
@@ -86,7 +90,7 @@ export function CloudSettings() {
       )}
       {asked && (
         <ConsentDialog
-          name={asked.name}
+          name={nameOf(asked)}
           ready={ready}
           onClose={() => setAsked(null)}
           onAgree={(services) => {

@@ -1,6 +1,7 @@
 import type {AccountUsage,ChatAgent,ChatPermission,Usage} from "@desk2/protocol";
 import {decidingWindows} from "./limits";
-export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string}
+/** `full`: the name behind a short id, "claude-haiku-5-5" of "haiku". */
+export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string;full?:string}
 export interface Catalog {models:DiscoveredModel[];errors:string[];programs?:Record<string,string>}
 export interface SelectedModel {agent:ChatAgent;id:string;name:string;efforts:string[];effort:string|null;program?:string}
 export interface RouteDecision {agent:string;accountId:string;model:string;effort:string;reason:string;skipped:string[]}

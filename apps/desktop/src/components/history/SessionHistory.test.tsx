@@ -181,6 +181,17 @@ describe("the history of sessions", () => {
     expect(fake.resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "c" }), "chat");
   });
 
+  it("says that a conversation without its folder is there to read (M-38)", async () => {
+    vi.mocked(api.sessionHistory).mockResolvedValue([session("a", "/p/crm"), session("j", "/p/crm-worktrees/mcp/zadanie-j", { gone: true })]);
+    await open("/p/crm");
+    expect(titles()).toEqual(["Sesja a", "Sesja j"]);
+    expect(options()[1].textContent).toContain("bez folderu");
+    await key({ key: "ArrowDown" });
+    expect(panel()!.querySelector(".sh-foot")!.textContent).toBe("↑↓wybór⏎czytajSesje: 2");
+    await key({ key: "Enter" });
+    expect(fake.resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "j" }), "chat");
+  });
+
   it("stays open and says why a conversation cannot be opened", async () => {
     let fail = (_: Error) => {};
     fake.resume.mockReturnValue(new Promise((_, reject) => { fail = reject; }));

@@ -8,7 +8,6 @@ use crate::{App, AppCoffee, accounts, agents, artifacts, chat_mcp, coffee, cpu, 
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -268,7 +267,7 @@ fn network() -> Vec<Value> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let out = Command::new("/sbin/ifconfig").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let out = crate::background::command("/sbin/ifconfig").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     wake_addresses(&out).into_iter().map(|(mac, ip, broadcast)| json!({ "mac": mac, "ip": ip, "broadcast": broadcast })).collect()
 }
 
@@ -316,7 +315,7 @@ fn power(act: PowerAct) -> Result<(), String> {
 }
 
 fn start(program: &str, args: &[&str]) -> Result<(), String> {
-    let mut child = Command::new(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
+    let mut child = crate::background::command(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
     // Reaped in the background: caffeinate lives for two seconds.
     std::thread::spawn(move || child.wait());
     Ok(())
@@ -466,9 +465,11 @@ pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> R
 }
 
 /// The first message of a session just opened, in its chat. `effort`: asked for, a model without it is an error.
-/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did.
-pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>) -> Result<(), phone_window::Miss> {
-    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason });
+/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did. `permission`: from
+/// the session that gave the task, instead of the one in Options.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>, permission: Option<&str>) -> Result<(), phone_window::Miss> {
+    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason, "permission": permission });
     phone_window::ask(app, &ask, WRITE).map(drop)
 }
 
@@ -481,6 +482,16 @@ pub(crate) fn shown(app: &AppHandle, slug: &str) -> Result<(), String> {
 pub(crate) fn chat_agent(app: &AppHandle, slug: &str) -> Option<(String, Option<String>)> {
     let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
     Some((answer["agent"].as_str()?.into(), answer["account"].as_str().map(Into::into)))
+}
+
+/// Whether the chat of this tile is in Manager mode. `None`: nobody answered, or the window does not know that chat.
+pub(crate) fn leads(app: &AppHandle, slug: &str) -> Option<bool> {
+    told_manager(&phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?)
+}
+
+/// Only a plain yes or no counts: "I do not know this chat" must not widen what its sessions may do.
+fn told_manager(answer: &Value) -> Option<bool> {
+    answer["manager"].as_bool()
 }
 
 /// What the window knows of a model for new work. An empty `model` lets it take the one that suits the size.
@@ -757,7 +768,7 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
     };
     let instance = chat_mcp::next_instance(app, &path, &agent);
     let slug = crate::open_session_selected(
-        app, path.clone(), agent, instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, &extra, lock::Permit::Unlocked,
+        app, path.clone(), agent, instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, &extra, None, lock::Permit::Unlocked,
     )?;
     if let Some(text) = later {
         let (app, slug) = (app.clone(), slug.clone());
@@ -773,7 +784,7 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
     if let Some(text) = for_chat {
-        begin(app, &slug, &text, None, None, None, None).map_err(|miss| {
+        begin(app, &slug, &text, None, None, None, None, None).map_err(|miss| {
             let why = String::from(miss);
             format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:"))
         })?;
@@ -818,6 +829,16 @@ fn usage_in(support: &Path, home: &Path, state_dir: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M-36: a window that does not know the chat of a lead must not pass for "it is no Manager".
+    #[test]
+    fn only_a_plain_answer_tells_whether_a_chat_is_a_manager() {
+        assert_eq!(told_manager(&json!({ "agent": "claude", "manager": true })), Some(true));
+        assert_eq!(told_manager(&json!({ "agent": "claude", "manager": false })), Some(false));
+        for unknown in [Value::Null, json!({}), json!({ "manager": null }), json!({ "manager": "no" })] {
+            assert_eq!(told_manager(&unknown), None, "{unknown}");
+        }
+    }
 
     #[test]
     fn the_phone_gets_every_account_and_every_limit_of_the_accounts_screen() {

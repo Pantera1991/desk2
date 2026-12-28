@@ -7,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@desk2/protocol";
 import { makeTr } from "@/i18n/tpl";
 import { api } from "@/lib/api";
+import { showBot } from "@/lib/showBot";
 import { draftFromSpec, specFromDraft } from "./automationsModel";
 import { BotsView } from "./bots";
 
-const { env, toast, close } = vi.hoisted(() => ({ env: { lang: "pl" as "pl" | "en" }, toast: vi.fn(), close: vi.fn(async () => {}) }));
+const { env, toast, close, navigate } = vi.hoisted(() => ({ navigate: vi.fn(), env: { lang: "pl" as "pl" | "en" }, toast: vi.fn(), close: vi.fn(async () => {}) }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => makeTr(env.lang) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/state/deskContext", () => {
   // Full access by default: the question comes all the same.
   const desk = { projects: [], layout: { permDefault: "yolo", muted: [] }, home: "/fixture", agents: [], accounts: [], locked: false, paletteOpen: false, runOpen: false, newProjectOpen: false };
@@ -65,6 +66,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   env.lang = "pl";
   toast.mockClear();
+  navigate.mockClear();
   close.mockClear();
   bots = [bot("bot-1", "Notatki"), bot("bot-2", "Poczta")];
   vi.spyOn(api, "automationsList").mockImplementation(async () => bots);
@@ -152,4 +154,39 @@ it("tells a screen reader the whole question", async () => {
   await click(labelled("Usuń bota"));
   expect(dialog()!.getAttribute("aria-label")).toBe("Usuń bota");
   expect(document.getElementById(dialog()!.getAttribute("aria-describedby")!)!.textContent).toContain("Na pewno usunąć bota Notatki?");
+});
+
+describe("what a notice leads to", () => {
+  const shown = () => host.querySelector(".bots-main")!.getAttribute("aria-label");
+
+  it("is its own bot, also one that the list has only just got", async () => {
+    await show();
+    bots = [...bots, bot("bot-3", "Nowy")];
+    await act(async () => showBot("bot-3"));
+    await settle();
+    expect(shown()).toBe("Nowy");
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("is never another bot: a deleted one is said to be gone", async () => {
+    showBot("bot-gone");
+    await show();
+    expect(toast.mock.calls).toEqual([["Nie ma już tego bota ani automatyzacji."]]);
+  });
+
+  it("is said also when no bot is left", async () => {
+    bots = [];
+    await show();
+    await act(async () => showBot("bot-gone"));
+    await settle();
+    expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("is the screen of automations for an automation, which is not on this list", async () => {
+    bots = [...bots, { ...bot("bot-4", "Audyt"), avatar: "" }];
+    showBot("bot-4");
+    await show();
+    expect(navigate).toHaveBeenCalledWith({ to: "/automations" });
+    expect(toast).not.toHaveBeenCalled();
+  });
 });

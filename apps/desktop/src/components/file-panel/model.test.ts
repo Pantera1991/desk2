@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fileEdits, filePath, panelSettings, visibleTree, highlight } from "./model";
+import { fileEdits, filePanelToggleHint, filePath, isFilePanelToggleShortcut, panelSettings, visibleTree, highlight } from "./model";
+import { matchesKeyEvent } from "@/lib/keys";
 import type { Turn } from "@/lib/chatModel";
 
 describe("session file panel", () => {
@@ -42,5 +43,21 @@ describe("session file panel", () => {
     expect(tokens.map(x => x.text).join("")).toBe(text);
     expect(tokens.find(x => x.text === "const")?.kind).toBe("keyword");
     expect(tokens.some(x => x.kind === "string")).toBe(true);
+  });
+  it("keeps file panel toggle distinct from Ctrl+Shift+E fullscreen on Linux and Windows", () => {
+    const ctrlShiftE = { metaKey: false, ctrlKey: true, shiftKey: true, altKey: false, key: "E", code: "KeyE" };
+    const ctrlShiftAltE = { metaKey: false, ctrlKey: true, shiftKey: true, altKey: true, key: "E", code: "KeyE" };
+    const cmdShiftE = { metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, key: "E", code: "KeyE" };
+    const cmdE = { metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, key: "e", code: "KeyE" };
+
+    expect(matchesKeyEvent(ctrlShiftE, "full", {}, false)).toBe(true);
+    expect(isFilePanelToggleShortcut(ctrlShiftE, false)).toBe(false);
+    expect(isFilePanelToggleShortcut(ctrlShiftAltE, false)).toBe(true);
+    expect(filePanelToggleHint(false)).toBe("Ctrl+Shift+Alt+E");
+
+    expect(matchesKeyEvent(cmdE, "full", {}, true)).toBe(true);
+    expect(isFilePanelToggleShortcut(cmdE, true)).toBe(false);
+    expect(isFilePanelToggleShortcut(cmdShiftE, true)).toBe(true);
+    expect(filePanelToggleHint(true)).toBe("⌘⇧E");
   });
 });

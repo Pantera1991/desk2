@@ -2,6 +2,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { routeNativeDrop } from "@/lib/dropPath";
 import { setPrefs } from "@/state/prefs";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
@@ -31,6 +32,21 @@ it("the model button marks a pricier model, also for a screen reader", () => {
   const opus = on("claude-opus-5-6", "Opus 5.6");
   expect(opus).toContain("Opus 5.6");
   expect(opus).not.toMatch(/price-mark|droższy/);
+});
+
+it("keeps what was written when nothing can be sent from here, and says why (M-38)", () => {
+  const s = screen(false);
+  const draft = () => (s.logic.state as unknown as { drafts: Record<string, string> }).drafts["tile:p-claude-0"];
+  const send = () => (s.logic.renderVals() as unknown as { send: () => void }).send();
+  s.logic.setState({ drafts: { "tile:p-claude-0": "Popraw jeszcze test" } } as never);
+  s.logic.props.blocked = "Folderu tej rozmowy już nie ma.";
+  send();
+  expect(s.toast).toHaveBeenCalledWith("Folderu tej rozmowy już nie ma.");
+  expect(s.actions.send).not.toHaveBeenCalled();
+  expect(draft()).toBe("Popraw jeszcze test");
+  s.logic.props.blocked = "";
+  send();
+  expect(s.actions.send).toHaveBeenCalledWith("Popraw jeszcze test", []);
 });
 
 describe("cards of what happened beside the conversation", () => {
@@ -153,6 +169,24 @@ describe("attachments in the composer", () => {
     const vals = () => s.logic.renderVals() as unknown as Vals;
     return { ...s, attachFiles, paste, vals };
   }
+
+  it("attaches Finder paths to the chat under the pointer without a DOM FileList", async () => {
+    const c = composer("native-drop");
+    const talk = document.createElement("div");
+    talk.className = "cx-talk";
+    const field = talk.appendChild(document.createElement("textarea"));
+    const { fieldRef } = c.logic.renderVals() as unknown as { fieldRef: (el: HTMLTextAreaElement | null) => void };
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(field);
+    try {
+      fieldRef(field);
+      routeNativeDrop({ x: 41, y: 82 }, ["/tmp/test file.txt"]);
+      expect(hit).toHaveBeenCalledWith(41, 82);
+      await vi.waitFor(() => expect(c.attachFiles).toHaveBeenCalledWith([], "drop", ["/tmp/test file.txt"]));
+    } finally {
+      fieldRef(null);
+      hit.mockRestore();
+    }
+  });
 
   it("takes a pasted image, marks it in the text and sends it", async () => {
     const c = composer("att-1");
@@ -309,6 +343,61 @@ describe("the \"/\" list", () => {
     expect(c.vals().draft).toBe("/clear ");
     expect(c.own.clear).not.toHaveBeenCalled();
     expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps Escape inside + when WebKit leaves focus on the fullscreen session", () => {
+    const c = composer();
+    const session = document.body.appendChild(document.createElement("div"));
+    session.tabIndex = 0;
+    const chat = session.appendChild(document.createElement("div"));
+    chat.className = "chat-appearance";
+    const field = chat.appendChild(document.createElement("textarea"));
+    const plus = chat.appendChild(document.createElement("button"));
+    const { fieldRef, plusMenu } = c.logic.renderVals() as unknown as {
+      fieldRef: (el: HTMLTextAreaElement | null) => void; plusMenu: (e: MouseEvent) => void;
+    };
+    fieldRef(field);
+    c.logic.componentDidMount();
+    const exitFull = vi.fn();
+    session.addEventListener("keydown", exitFull);
+    try {
+      session.focus();
+      plus.addEventListener("click", plusMenu);
+      plus.click();
+      expect(c.logic.state.menu).toBe("plus");
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(c.logic.state.menu).toBe("");
+      expect(exitFull).not.toHaveBeenCalled();
+    } finally {
+      c.logic.componentWillUnmount();
+      session.remove();
+    }
+  });
+
+  it("closes only the list of models when a click in it left the focus on the fullscreen session", () => {
+    const c = composer();
+    const session = document.body.appendChild(document.createElement("div"));
+    session.tabIndex = 0;
+    const chat = session.appendChild(document.createElement("div"));
+    chat.className = "chat-appearance";
+    (c.logic.renderVals() as unknown as { fieldRef: (el: HTMLTextAreaElement) => void }).fieldRef(chat.appendChild(document.createElement("textarea")));
+    c.logic.componentDidMount();
+    const exitFull = vi.fn();
+    session.addEventListener("keydown", exitFull);
+    const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    try {
+      c.enter("/model");
+      expect(c.vals()).toMatchObject({ showModels: true });
+      session.focus();
+      escape();
+      expect(c.vals()).toMatchObject({ showModels: false });
+      expect(exitFull).not.toHaveBeenCalled();
+      escape();
+      expect(exitFull).toHaveBeenCalledTimes(1);
+    } finally {
+      c.logic.componentWillUnmount();
+      session.remove();
+    }
   });
 
   it("closes on Escape, which goes no further while a list is open", () => {
@@ -609,6 +698,20 @@ describe("Claude terminal model picker", () => {
     const agentTurns = vals.turns.filter((t) => t.agentTurn);
     expect(agentTurns[0]).toMatchObject({ agent: "claude", model: "Opus 5.6", hasText: false, showMetaActions: true });
     expect(agentTurns[1]).toMatchObject({ agent: "codex", model: "GPT-6.3-Astra", hasText: true, showMetaActions: true });
+  });
+
+  it("tells the proof card whether the answer edited a file", () => {
+    const proofCard = vi.fn(() => null);
+    const edit = { kind: "tool" as const, id: "t1", name: "Edit", input: "{}", status: "ok" as const,
+      changes: [{ path: "/p/a.ts", kind: "update" as const, added: 1, removed: 0, hunks: [] }] };
+    for (const [blocks, answerOnly] of [[[{ kind: "text", text: "Gotowe" }], true], [[edit], false]] as const) {
+      const s = screen(false);
+      Object.assign(s.logic.props.thread.meta, { projectPath: "/p", cwd: "/p" });
+      s.logic.props.proofCard = proofCard;
+      s.logic.props.thread.chat.turns = [{ id: "a1", role: "agent", blocks: [...blocks], running: false, interrupted: false, error: null, at: 1, endedAt: 2 }] as never;
+      s.logic.renderVals();
+      expect((proofCard.mock.calls.at(-1) as unknown[])[3]).toBe(answerOnly);
+    }
   });
 
   it("changes account in-place on headless tile chats (without restarting session) and for multi-account Codex, and explains when auto-switch is off", async () => {

@@ -939,7 +939,7 @@ mod tests {
         let which = std::env::var("QUICK_ENGINE").unwrap_or_else(|_| "parakeet".into());
         let memory = || {
             let pid = std::process::id().to_string();
-            let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &pid]).output().unwrap();
+            let out = crate::background::command("ps").args(["-o", "rss=", "-p", &pid]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().unwrap() / 1024
         };
         let (before, began) = (memory(), std::time::Instant::now());

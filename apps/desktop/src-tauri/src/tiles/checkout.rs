@@ -28,7 +28,11 @@ pub fn observe(state: &Path, path: &Path) -> Option<String> {
     let branch = git::branch(path);
     if path.join(".git").is_file() {
         let root = discovery::project_of(path);
-        if path.canonicalize().is_ok_and(|p| p != root) {
+        if path
+            .canonicalize()
+            .map(discovery::strip_verbatim_on_windows)
+            .is_ok_and(|p| p != root)
+        {
             let now = Checkout {
                 path: path.into(),
                 root,
@@ -46,6 +50,17 @@ pub fn observe(state: &Path, path: &Path) -> Option<String> {
     branch
 }
 
+/// `create_worktree` made this worktree for a session of an agent. A workflow has its worktrees in the same place.
+pub fn made(state: &Path, path: &Path) {
+    let _ = std::fs::write(file(state, path).with_extension("made"), "");
+}
+pub fn was_made(state: &Path, path: &Path) -> bool {
+    file(state, path).with_extension("made").is_file()
+}
+pub fn forget_made(state: &Path, path: &Path) {
+    let _ = std::fs::remove_file(file(state, path).with_extension("made"));
+}
+
 pub fn missing(path: &Path) -> Result<bool, String> {
     worktree_disk::present(path)?;
     match path.symlink_metadata() {
@@ -57,7 +72,7 @@ pub fn missing(path: &Path) -> Result<bool, String> {
                     .next()
                     .is_some_and(|v| Path::new("/Volumes").join(v).is_dir())
                 {
-                    return Err("Worktree disk unavailable".into());
+                    return Err(disk_away());
                 }
             }
             Ok(true)
@@ -110,7 +125,7 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
     worktree_disk::present(root)?;
     let entry = worktree_disk::entry(root, child);
     let branch = match entry {
-        Some(e) => Some(e.branch.ok_or("Cannot verify a detached worktree")?),
+        Some(e) => Some(e.branch.ok_or_else(|| tr!("ten worktree nie stoi na żadnej gałęzi, więc nie wiadomo, czy jego praca jest scalona", "the worktree is on no branch, so Desk cannot tell whether its work is merged"))?),
         None => last
             .as_ref()
             .and_then(|c| c.branch.clone())
@@ -133,7 +148,7 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
                 ],
             )?;
             if holders.trim().is_empty() {
-                return Err(format!("Commit {branch} is not merged yet"));
+                return Err(tr!(format!("commit {branch} nie jest jeszcze scalony"), format!("commit {branch} is not merged yet")));
             }
         }
         return Ok(());
@@ -149,17 +164,21 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
         ],
     )?;
     if holders.lines().all(|r| r == own) {
-        return Err(format!("The commits on branch {branch} are not merged yet"));
+        return Err(tr!(format!("commity na gałęzi {branch} nie są jeszcze scalone"), format!("the commits on branch {branch} are not merged yet")));
     }
     Ok(())
 }
 
+fn disk_away() -> String {
+    tr!("dysk z tym worktree nie jest podłączony", "the disk with this worktree is not plugged in").into()
+}
+
 pub fn idle(working: bool, held: bool) -> Result<(), String> {
     if held {
-        return Err("Worktree disk unavailable".into());
+        return Err(disk_away());
     }
     if working {
-        return Err("The session is still working".into());
+        return Err(tr!("ta sesja jeszcze pracuje", "the session is still working").into());
     }
     Ok(())
 }

@@ -424,6 +424,10 @@ export interface HistorySession {
   lead?: string | null;
   /** How many conversations it gave work to. */
   children?: number;
+  /** Its folder is no longer there: it can be read, but not continued in that place. */
+  gone?: boolean;
+  /** The project of a worktree that is gone. */
+  worktreeOf?: string | null;
 }
 
 export interface Bootstrap {
@@ -440,6 +444,7 @@ export interface Bootstrap {
   isDev?: boolean;
   supportDir?: string;
   tmuxSocket?: string;
+  wayland?: boolean;
 }
 
 export interface TileInfo {
@@ -506,7 +511,7 @@ export const PROOF_CHANGED_EVENT = "proof://changed";
 export type ProofMode = "auto" | "ask" | "manual";
 export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
 export type ProofAbortReason = "newMessage" | "user" | "timeout" | "codeChanged" | "shutdown";
-export type ProofNotRunReason = "noChecks" | "noTests" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
+export type ProofNotRunReason = "noChecks" | "noTests" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir" | "toolMissing";
 export type ProofOverall =
   | "passed"
   | "passedWithWarning"
@@ -598,6 +603,8 @@ export interface ProofView {
   stale: boolean;
   overall: ProofOverall;
   testAudit: ProofTestAudit;
+  /** The last turn of the asked session changed the code, also with a command. */
+  turnChanged?: boolean;
 }
 
 export const REJECTED_CHANGED_EVENT = "rejected://changed";
@@ -2507,6 +2514,8 @@ export interface VoiceModelStatus {
 export interface VoiceEngineStatus {
   engine: "reverb" | "piper-pl" | "system" | "unavailable";
   reason: "helper_missing" | "weights_missing" | "start_failed" | "unsupported_platform" | null;
+  /** This build can run Reverb, whichever engine speaks now. */
+  reverb?: boolean;
 }
 
 export type VoiceEngineChoice = "auto" | "local" | "openai" | "gemini" | "claude";

@@ -33,6 +33,12 @@ pub struct Snapshot {
     /// Exact conversation id of the agent (Claude session UUID, Codex thread).
     #[serde(default)]
     pub resume: Option<String>,
+    /// Selected model for CLI chat sessions (restored with `--model=...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Selected reasoning/effort level for CLI chat sessions (restored with `--effort=...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// Unix seconds of the last save.
     pub saved_at: u64,
     /// Visible pane and scrollback, secrets masked, capped to `PANE_CAP`.
@@ -51,6 +57,10 @@ pub struct Pending {
     pub instance: u32,
     pub account: String,
     pub resume: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub saved_at: u64,
     pub preview: String,
 }
@@ -64,6 +74,8 @@ impl Pending {
             instance: s.instance,
             account: s.account.clone(),
             resume: s.resume.clone(),
+            model: s.model.clone(),
+            effort: s.effort.clone(),
             saved_at: s.saved_at,
             preview: tail_lines(&s.screen, 12),
         }
@@ -237,12 +249,11 @@ pub fn descendants(ps: &str, root: u32) -> Vec<u32> {
 /// Paths of the files a pane's process tree holds open (`lsof`); empty where
 /// that is not available.
 pub fn open_files(pane_pid: u32) -> Vec<String> {
-    use std::process::Command;
-    let Ok(ps) = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+    let Ok(ps) = crate::background::command("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
         return Vec::new();
     };
     let pids: Vec<String> = descendants(&String::from_utf8_lossy(&ps.stdout), pane_pid).iter().map(u32::to_string).collect();
-    let Ok(out) = Command::new("lsof").args(["-Fn", "-p", &pids.join(",")]).output() else {
+    let Ok(out) = crate::background::command("lsof").args(["-Fn", "-p", &pids.join(",")]).output() else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -371,6 +382,8 @@ pub struct Saver {
     last_activity: Mutex<std::collections::HashMap<String, i64>>,
     /// In-memory cache of last written snapshots so unchanged ticks never hit SSD.
     last_saved: Mutex<std::collections::HashMap<String, Snapshot>>,
+    /// Model and effort chosen when starting each live CLI session.
+    selections: Mutex<std::collections::HashMap<String, (Option<String>, Option<String>)>>,
 }
 
 impl Saver {
@@ -380,7 +393,31 @@ impl Saver {
             seen: Mutex::default(),
             last_activity: Mutex::default(),
             last_saved: Mutex::default(),
+            selections: Mutex::default(),
         }
+    }
+
+    pub fn remember_selection(&self, slug: &str, model: Option<String>, effort: Option<String>) {
+        if model.is_none() && effort.is_none() {
+            return;
+        }
+        let mut selections = self.selections.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = selections.entry(slug.to_string()).or_insert((None, None));
+        if model.is_some() {
+            entry.0 = model;
+        }
+        if effort.is_some() {
+            entry.1 = effort;
+        }
+    }
+
+    pub fn selection(&self, slug: &str) -> (Option<String>, Option<String>) {
+        self.selections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(slug)
+            .cloned()
+            .unwrap_or((None, None))
     }
 
     pub fn store(&self) -> &Store {
@@ -415,6 +452,20 @@ impl Saver {
         screen: impl Fn(&SessionInfo) -> Option<String>,
         conversation: impl Fn(&SessionInfo) -> Option<String>,
     ) {
+        self.tick_with_metadata(live, now, prune, activity, screen, conversation, |s| self.selection(&s.slug));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_with_metadata(
+        &self,
+        live: &[SessionInfo],
+        now: u64,
+        prune: bool,
+        activity: impl Fn(&SessionInfo) -> Option<i64>,
+        screen: impl Fn(&SessionInfo) -> Option<String>,
+        conversation: impl Fn(&SessionInfo) -> Option<String>,
+        selection: impl Fn(&SessionInfo) -> (Option<String>, Option<String>),
+    ) {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_activity = self.last_activity.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_saved = self.last_saved.lock().unwrap_or_else(|e| e.into_inner());
@@ -427,6 +478,7 @@ impl Saver {
             }
             seen.insert(s.slug.clone());
 
+            let (sel_model, sel_effort) = selection(s);
             let pane_act = activity(s);
             if let (Some(act), Some(cached)) = (pane_act, last_saved.get(&s.slug))
                 && last_activity.get(&s.slug) == Some(&act)
@@ -434,6 +486,8 @@ impl Saver {
                 && cached.agent == s.agent
                 && cached.instance == s.instance
                 && cached.account == s.account
+                && (sel_model.is_none() || cached.model == sel_model)
+                && (sel_effort.is_none() || cached.effort == sel_effort)
             {
                 continue;
             }
@@ -444,12 +498,16 @@ impl Saver {
                 .or_else(|| before.as_ref().map(|b| b.screen.clone()))
                 .unwrap_or_default();
             let resume = conversation(s).or_else(|| before.as_ref().and_then(|b| b.resume.clone()));
+            let model = sel_model.or_else(|| before.as_ref().and_then(|b| b.model.clone()));
+            let effort = sel_effort.or_else(|| before.as_ref().and_then(|b| b.effort.clone()));
             let unchanged = before.as_ref().is_some_and(|b| {
                 b.path == s.path
                     && b.agent == s.agent
                     && b.instance == s.instance
                     && b.account == s.account
                     && b.resume == resume
+                    && b.model == model
+                    && b.effort == effort
                     && b.screen == screen_text
             });
             if pane_act.is_some() && unchanged {
@@ -469,6 +527,8 @@ impl Saver {
                 instance: s.instance,
                 account: s.account.clone(),
                 resume,
+                model,
+                effort,
                 saved_at: now,
                 screen: screen_text,
             };
@@ -485,11 +545,13 @@ impl Saver {
         }
         if prune && !live.is_empty() {
             let gone: Vec<String> = seen.iter().filter(|slug| !live.iter().any(|l| &l.slug == *slug)).cloned().collect();
+            let mut selections = self.selections.lock().unwrap_or_else(|e| e.into_inner());
             for slug in gone {
                 self.store.remove(&slug);
                 seen.remove(&slug);
                 last_activity.remove(&slug);
                 last_saved.remove(&slug);
+                selections.remove(&slug);
             }
         }
         if wrote_any {
@@ -502,6 +564,7 @@ impl Saver {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
         self.last_activity.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
         self.last_saved.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
+        self.selections.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
         self.store.remove(slug);
     }
 }
@@ -622,7 +685,7 @@ mod tests {
         let saver = Saver::new(dir.path());
         saver.tick(&[info("app-run", "run")], 1, false, |_| Some("x".into()), |_| None);
         assert!(saver.store().load_all().is_empty());
-        let mut bad = Snapshot { slug: "../evil".into(), path: "/p".into(), agent: "claude".into(), instance: 0, account: String::new(), resume: None, saved_at: 1, screen: String::new() };
+        let mut bad = Snapshot { slug: "../evil".into(), path: "/p".into(), agent: "claude".into(), instance: 0, account: String::new(), resume: None, model: None, effort: None, saved_at: 1, screen: String::new() };
         assert!(saver.store().save(&bad).is_err());
         bad.slug = ".hidden".into();
         assert!(saver.store().save(&bad).is_err());
@@ -634,7 +697,7 @@ mod tests {
         let store = Store::new(dir.path());
         let mk = |slug: &str, n: usize| Snapshot {
             slug: slug.into(), path: "/p".into(), agent: "claude".into(), instance: 0, account: String::new(),
-            resume: Some(ID.into()), saved_at: 1, screen: "abcdefgh\n".repeat(n),
+            resume: Some(ID.into()), model: None, effort: None, saved_at: 1, screen: "abcdefgh\n".repeat(n),
         };
         store.save(&mk("big", 1000)).unwrap();
         store.save(&mk("small", 10)).unwrap();
@@ -650,7 +713,7 @@ mod tests {
     fn a_live_session_is_reattached_not_offered_for_restore_so_nothing_runs_twice() {
         let snap = |slug: &str, instance: u32| Snapshot {
             slug: slug.into(), path: "/work/app".into(), agent: "claude".into(), instance, account: "claude-default".into(),
-            resume: Some(ID.into()), saved_at: 1, screen: "one\ntwo\n".into(),
+            resume: Some(ID.into()), model: None, effort: None, saved_at: 1, screen: "one\ntwo\n".into(),
         };
         let snaps = [snap("app-claude", 0), snap("app-claude1", 1)];
         // tmux survived (only Desk quit): instance 0 lives, instance 1 is gone.
@@ -670,8 +733,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn real_tmux_screen_is_saved_and_survives_the_server_going_away() {
-        use std::process::Command;
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }
@@ -759,5 +821,22 @@ mod tests {
         );
         assert_eq!(captures.load(Ordering::Relaxed), 2);
         assert_eq!(saver.store().load("idle-pane").unwrap().saved_at, 50);
+    }
+
+    #[test]
+    fn snapshot_preserves_cli_conversation_model_and_effort_for_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::new(dir.path());
+        let live = [info("sklep-claude", "claude")];
+        saver.remember_selection("sklep-claude", Some("claude-sonnet-4-6".into()), Some("low".into()));
+        saver.tick(&live, 100, true, |_| Some("ok\n".into()), |_| Some(ID.into()));
+        let loaded = saver.store().load("sklep-claude").unwrap();
+        assert_eq!(loaded.resume.as_deref(), Some(ID));
+        assert_eq!(loaded.model.as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(loaded.effort.as_deref(), Some("low"));
+        let p = pending(&saver.store().load_all(), &[]);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].model.as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(p[0].effort.as_deref(), Some("low"));
     }
 }

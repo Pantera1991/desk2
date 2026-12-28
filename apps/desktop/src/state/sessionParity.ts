@@ -42,6 +42,10 @@ function absolute(path: string): boolean {
   return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\\\");
 }
 
+function stripVerbatim(path: string): string {
+  return /^\\\\\?\\[a-zA-Z]:/.test(path) ? path.slice(4) : path;
+}
+
 export function parseStoredSession(key: string): StoredSession | null {
   if (key.startsWith("account:")) {
     try {
@@ -52,17 +56,17 @@ export function parseStoredSession(key: string): StoredSession | null {
         Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= 0xffffffff &&
         typeof row[3] === "string" && row[3] !== ""
       ) {
-        return { path: row[0], agent: row[1], instance: row[2], account: row[3] };
+        return { path: stripVerbatim(row[0]), agent: row[1], instance: row[2], account: row[3] };
       }
     } catch { /* malformed preference */ }
     return null;
   }
-  if (absolute(key)) return { path: key, agent: "claude", instance: 0 };
+  if (absolute(key)) return { path: stripVerbatim(key), agent: "claude", instance: 0 };
   const old = /^([a-z0-9][a-z0-9_-]*)#(\d+):(.+)$/i.exec(key);
   if (!old || !absolute(old[3])) return null;
   const instance = Number(old[2]);
   return Number.isSafeInteger(instance) && instance <= 0xffffffff
-    ? { agent: old[1], instance, path: old[3] }
+    ? { agent: old[1], instance, path: stripVerbatim(old[3]) }
     : null;
 }
 
@@ -79,6 +83,7 @@ export function restoreAccount(session: StoredSession, layout?: Pick<Layout, "ti
 export function startupKeys(layout: Pick<Layout, "lanes" | "autostart" | "slept" | "hiddenProjects">): string[] {
   const slept = layout.slept ?? [];
   const hidden = layout.hiddenProjects ?? [];
+  const inLanes = new Set(layout.lanes.flat());
   return [...new Set([...layout.lanes.flat(), ...layout.autostart])]
     .filter((key) => parseStoredSession(key) !== null)
     .filter((key) => {
@@ -87,7 +92,9 @@ export function startupKeys(layout: Pick<Layout, "lanes" | "autostart" | "slept"
       if (hidden.some((path) => session.path === path || session.path.startsWith(`${path}/`) || session.path.startsWith(`${path}\\`))) {
         return false;
       }
-      if (key === session.path) {
+      // A bare-path autostart entry (not an explicit open lane) skips the project when any session in it sleeps;
+      // an open Claude instance-0 tile saved in `lanes` only skips when that exact tile is slept.
+      if (key === session.path && !inLanes.has(key)) {
         return !slept.some((item) => item.path === session.path || item.path.startsWith(`${session.path}/`) || item.path.startsWith(`${session.path}\\`));
       }
       return !slept.some((item) => item.path === session.path && item.agent === session.agent && item.instance === session.instance);
