@@ -1894,7 +1894,7 @@ where
     let mut policy_rx = core.bridge().call_voice_changed_rx();
     let original_policy = policy_rx.clone();
     let unchanged = || original_policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true));
-    let allows_live = || unchanged() && core.bridge().call_voice_allows_openai();
+    let allows_live = || unchanged() && core.bridge().call_voice_allows_openai_for(call_id);
     if !allows_live() {
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {

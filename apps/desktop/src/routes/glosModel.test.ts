@@ -19,9 +19,9 @@ describe("glosModel", () => {
     expect(SPEECH.map((model) => model.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
     expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/MLX/);
   });
-  it("contains all 6 gesture groups including Kawa i blokada (F1, F2, F3)", () => {
+  it("contains only the five recognized gestures", () => {
     expect(GROUPS).toContain("Kawa i blokada");
-    expect(GESTURES).toHaveLength(30);
+    expect(GESTURES.map((g) => g.id)).toEqual(["C1", "C5", "F1", "F2", "F3"]);
     const groupF = filterGesturesByGroup(5);
     expect(groupF.map((g) => g.id)).toEqual(["F1", "F2", "F3"]);
     expect(groupF.map((g) => g.name)).toEqual(["Kawa", "Blokada", "Odblokowanie twarzą"]);

@@ -679,7 +679,8 @@ impl remote::Bridge for AppBridge {
 
     fn call_agent_is_codex(&self, call_id: &str) -> bool {
         if bot_calls::is_call(call_id) {
-            return bot_calls::uses_codex(call_id);
+            // Bot calls have their own consent, checked before answering and before sending words.
+            return false;
         }
         if agent_calls::is_call(&self.app, call_id) {
             return agent_calls::uses_codex(&self.app, call_id);
@@ -779,6 +780,11 @@ impl remote::Bridge for AppBridge {
         call_allows_openai(&self.app)
     }
 
+    fn call_voice_allows_openai_for(&self, call: &str) -> bool {
+        self.call_voice_allows_openai()
+            && (!bot_calls::is_call(call) || bot_calls::allows_openai(&self.app, call))
+    }
+
     fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(remote_audio_codex::subscribe_call_voice_policy())
     }
@@ -820,6 +826,17 @@ impl remote::Bridge for AppBridge {
             false,
         ));
         remote_audio_codex::decide_call_voice(choice, consent, &probe)
+    }
+
+    fn call_voice_decision_for(&self, call: &str) -> remote_audio_codex::CallVoiceStatus {
+        if bot_calls::is_call(call) && !bot_calls::allows_openai(&self.app, call) {
+            return remote_audio_codex::decide_call_voice(
+                remote_audio_codex::CALL_VOICE_LOCAL,
+                "",
+                &remote_audio_codex::CodexProbe::default(),
+            );
+        }
+        self.call_voice_decision()
     }
 
     fn call_voice_should_use_codex(&self) -> bool {
@@ -1366,6 +1383,32 @@ fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections
 /// has changes that are not saved (M-42).
 pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize, unsaved_files: usize) -> bool {
     unsaved_files > 0 || (!persistent && live_sessions > 0)
+}
+
+#[cfg(target_os = "macos")]
+mod mac_quit;
+
+#[tauri::command]
+fn cancel_system_quit(_app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    mac_quit::resolve(&_app, false);
+}
+
+#[tauri::command]
+fn system_quit_dialog_shown() {
+    #[cfg(target_os = "macos")]
+    mac_quit::dialog_shown();
+}
+
+fn show_quit_dialog(window: &tauri::Window) {
+    show_quit_dialog_for(window, "quit");
+}
+
+fn show_quit_dialog_for(window: &tauri::Window, shortcut: &str) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = window.emit("shortcut", shortcut);
 }
 
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
@@ -2336,6 +2379,7 @@ fn routing_allowed_agents(permission: Option<chat::Permission>, unscoped: Option
 /// Resolve only: the launcher/chat still owns human launch and permission gates.
 #[tauri::command(async)]
 async fn routing_resolve(
+    handle: AppHandle,
     lock: State<'_, lock::Lock>,
     agent: String,
     model: String,
@@ -2348,6 +2392,7 @@ async fn routing_resolve(
     permission: Option<chat::Permission>,
     unscoped: Option<bool>,
     has_images: Option<bool>,
+    bot_call_chat: Option<String>,
 ) -> Result<router::Decision, String> {
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -2375,7 +2420,15 @@ async fn routing_resolve(
         }
         let mut profile = profile.unwrap_or_else(|| router::profile_from_prompt(&prompt));
         profile.needs_vision |= has_images.unwrap_or(false);
-        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
+        let excluded = excluded.unwrap_or_default();
+        if agent == router::AUTO
+            && bot_call_chat.as_deref().is_some_and(|chat| !bot_calls::chat_has_consent(&handle, chat))
+        {
+            routing_runtime::record_excluded_cooldown(&excluded);
+            return router::resolve_with(&env::support_dir(), "session", &profile, &av, &excluded,
+                chrono::Utc::now().timestamp_millis(), true);
+        }
+        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded)
     }).await.map_err(|e| e.to_string())?
 }
 /// Why the account cannot take work with this model now, for a chat that Auto moved away from it. None: its limit is back.
@@ -3059,6 +3112,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
     if prev.call_voice != normalized.call_voice
         || prev.call_voice_consent != normalized.call_voice_consent
+        || prev.bot_call_openai != normalized.bot_call_openai
     {
         remote_audio_codex::notify_call_voice_policy_changed();
     }
@@ -4803,9 +4857,7 @@ pub fn run() {
                 if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files())
                     && let Some(w) = crate::main_window(app)
                 {
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                    let _ = w.emit("shortcut", "quit");
+                    show_quit_dialog(&w);
                     return;
                 }
                 artifacts::host::quit(app);
@@ -5162,6 +5214,7 @@ pub fn run() {
             mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
+            bot_calls::bot_call_check_ring,
             bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
@@ -5556,6 +5609,8 @@ pub fn run() {
             recent_conversations,
             session_history, session_transcript, session_limit,
             quit_desk,
+            cancel_system_quit,
+            system_quit_dialog_shown,
             automations_list,
             automations_create,
             automations_update,
@@ -5675,9 +5730,7 @@ pub fn run() {
                     let chats = window.state::<chat::Chats>();
                     if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files()) {
                         api.prevent_close();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                        let _ = window.emit("shortcut", "quit");
+                        show_quit_dialog(window);
                     }
                 }
                 return;
@@ -5700,7 +5753,12 @@ pub fn run() {
         .build(ctx)
         .expect("error while building desk")
         .run(|handle, event| {
-            if let RunEvent::ExitRequested { api, .. } = &event
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Ready = event {
+                mac_quit::install(handle);
+            }
+            if let RunEvent::ExitRequested { api, code, .. } = &event
+                && *code != Some(tauri::RESTART_EXIT_CODE)
                 && handle.state::<lock::Lock>().is_locked()
             {
                 api.prevent_exit();

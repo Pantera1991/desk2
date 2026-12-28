@@ -913,21 +913,23 @@ pub fn classify_startup_error(err: &str) -> &'static str {
     if lower.contains("eperm") || lower.contains("operation not permitted") {
         "lost"
     } else if lower.contains("cannot find module")
+        || lower.contains("cannot find package")
         || lower.contains("err_module_not_found")
-        || lower.contains("node_modules")
+        || lower.contains("node_modules missing")
     {
         "packages"
-    } else if lower.contains("command not found")
-        || lower.contains("no such file or directory")
-        || lower.contains("enoent")
-    {
-        "command"
     } else if lower.contains("syntaxerror")
         || lower.contains("failed to parse")
         || lower.contains("failed to compile")
         || lower.contains("build failed")
     {
         "code"
+    } else if lower.contains("command not found")
+        || lower.contains("missing script:")
+        || ((lower.starts_with("cannot start frontend server") || lower.contains("sandbox-exec: execvp"))
+            && (lower.contains("no such file or directory") || lower.contains("enoent")))
+    {
+        "command"
     } else if lower.contains("did not respond within") || lower.contains("timed out") {
         "timeout"
     } else {

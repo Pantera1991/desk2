@@ -28,7 +28,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         {
           create: (opts) => store.create(opts),
           openBot: (id, greeting) => phone.openBotCall(id, greeting),
-          send: (chatId, text, attachments, written) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT),
+          send: (chatId, text, attachments, written, botCall) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT, botCall),
           interrupt: (chatId) => store.interrupt(chatId),
           flush: () => store.flush(),
           isBusy: (chatId) => Boolean(store.get(chatId)?.chat.busy),
@@ -42,6 +42,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceWarm: () => api.voiceSpeak("", "reverb"),
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
+          botCallCheckRing: api.botCallCheckRing,
           agentCallAnswer: agentCalls.answer,
           agentCallSay: agentCalls.say,
           agentCallTalk: agentCalls.talk,
@@ -84,10 +85,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     track(api.onVoiceSpeaking(engine.handleVoiceSpeaking));
     track(api.onVoiceError(engine.handleVoiceError));
     track(api.onChatEvent(engine.handleChatEvent));
+    let lastBotRoute: object | undefined;
     const offStore = store.subscribe(() => {
       const snap = engine.getSnapshot();
-      if (snap.phase !== "active" || !snap.chatId) return;
-      const err = store.get(snap.chatId)?.chat.error;
+      if (snap.phase !== "active" || !snap.chatId) {
+        lastBotRoute = undefined;
+        return;
+      }
+      const thread = store.get(snap.chatId);
+      const route = thread?.meta.autoDecision;
+      if (snap.call?.botId && route?.botCallNotice && route !== lastBotRoute) {
+        lastBotRoute = route;
+        engine.showBotCallNotice(route.botCallNotice);
+      }
+      const err = thread?.chat.error;
       if (err) engine.reportChatError(snap.chatId, err);
     });
     return () => {

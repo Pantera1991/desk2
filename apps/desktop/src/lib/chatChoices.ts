@@ -4,8 +4,8 @@ import {decidingWindows} from "./limits";
 export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string;full?:string}
 export interface Catalog {models:DiscoveredModel[];errors:string[];programs?:Record<string,string>}
 export interface SelectedModel {agent:ChatAgent;id:string;name:string;efforts:string[];effort:string|null;program?:string}
-export interface RouteDecision {agent:string;accountId:string;model:string;effort:string;reason:string;skipped:string[]}
-export interface ChatRouteOptions {permission: ChatPermission; unscoped: boolean; hasImages: boolean; excluded?: string[]}
+export interface RouteDecision {agent:string;accountId:string;model:string;effort:string;reason:string;skipped:string[];botCallNotice?:string}
+export interface ChatRouteOptions {permission: ChatPermission; unscoped: boolean; hasImages: boolean; excluded?: string[]; botCallChat?: string}
 export const modelChoiceKey=(m:DiscoveredModel)=>m.agent+":"+m.id;
 
 /** Maps an agent + executable program into the matching brand logo id for AgentAvatar. */

@@ -32,7 +32,7 @@ import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
-import { CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
+import { BotCallConsentNotice, CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import { watchClipNotices } from "@/lib/clipNotice";
 import { NoticesProvider, useNotices } from "@/state/notices";
@@ -61,7 +61,7 @@ import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "upd" } | { kind: "quit" } | null;
+type Dlg = { kind: "upd" } | { kind: "quit"; system?: boolean } | null;
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
@@ -572,11 +572,14 @@ function ShellInner() {
       else if (id === "preview") ctx.openPreview();
       else if (id === "restore") ctx.reopenTerminal();
       else if (id === "account") ctx.requestAccountSwitch();
-      else if (id === "quit") {
+      else if (id === "quit" || id === "system-quit") {
         ctx.setPaletteOpen(false);
         ctx.setRunOpen(false);
         ctx.setNewProjectOpen(false);
-        setDlg({ kind: "quit" });
+        setDlg({ kind: "quit", system: id === "system-quit" });
+        if (id === "system-quit") void api.systemQuitDialogShown().catch(() => {});
+      } else if (id === "system-quit-expired") {
+        setDlg((dialog) => dialog?.kind === "quit" && dialog.system ? null : dialog);
       } else if (id === "close" && ctx.activeSlug) {
         askClose({ kind: "session", slug: ctx.activeSlug, sleep: true });
       } else if (id === "kill" && ctx.activeSlug) {
@@ -775,6 +778,7 @@ function ShellInner() {
       <TopRightStack behind={historyOpen || paletteOpen}>
         <NoticeCards locked={locked} quiet={active === "opcje" || active === "start"} onSettings={openNoticeSettings} />
         <CallVoiceConsentNotice locked={locked} />
+        <BotCallConsentNotice locked={locked} />
         <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>

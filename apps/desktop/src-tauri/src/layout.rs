@@ -188,6 +188,8 @@ pub struct Layout {
     /// Remembered answer to the one-time OpenAI call audio consent prompt:
     /// `""` (not answered yet — calls stay local), `"allow"` (ChatGPT allowed), or `"deny"` (stay local).
     pub call_voice_consent: String,
+    /// Personal bots whose calls may send audio or words to OpenAI.
+    pub bot_call_openai: Vec<String>,
     /// Automatically switch to the next eligible account when a usage limit is reached.
     pub auto_switch_accounts: bool,
     /// Allow live computer control (input events) from Options.
@@ -458,6 +460,7 @@ impl Default for Layout {
             dictation_provider: String::new(),
             call_voice: crate::remote_audio_codex::CALL_VOICE_AUTO.into(),
             call_voice_consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET.into(),
+            bot_call_openai: Vec::new(),
             auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,

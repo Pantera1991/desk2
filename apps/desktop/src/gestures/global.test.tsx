@@ -64,7 +64,7 @@ vi.mock("@/components/notices/NoticeStack", () => ({ NoticeCards: () => null, To
 vi.mock("@/components/notices/NoticeBox", () => ({ NoticeBox: () => null }));
 vi.mock("@/components/UnsavedFiles", () => ({ UnsavedFilesCount: () => null }));
 vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
-vi.mock("@/components/CallVoiceConsentNotice", () => ({ CallVoiceConsentNotice: () => null }));
+vi.mock("@/components/CallVoiceConsentNotice", () => ({ CallVoiceConsentNotice: () => null, BotCallConsentNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));
 vi.mock("@/components/StatusBar", () => ({ StatusBar: () => null }));

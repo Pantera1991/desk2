@@ -1165,6 +1165,31 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(b.send).toHaveBeenCalledTimes(2);
   });
 
+  it("passes the bot call to server routing when its Claude account hits a limit", async () => {
+    const { b } = backend();
+    const refusal = "OpenAI consent is required";
+    b.resolveAuto = vi.fn(async (_prompt, options) => {
+      expect(options.botCallChat).toBe("bot:b2");
+      throw new Error(refusal);
+    });
+    const store = new ChatStore(b, () => 1000);
+    const id = store.create({
+      id: "bot:b2", cwd: "/tmp/ws", projectPath: null, projectName: "",
+      modelIdx: 0, autoModel: false, autoFailover: true,
+    });
+
+    await store.send(id, "Zrób raport", [], false, undefined, true);
+    expect(b.send).toHaveBeenCalledWith(id, expect.stringContaining("Zrób raport"), [], true);
+    store.handleEvent(ev(id, { type: "turn_start" }));
+    store.handleEvent(ev(id, { type: "error", message: "You've hit your weekly limit · resets 10pm" }));
+    store.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    store.flush();
+
+    await vi.waitFor(() => expect(store.get(id)?.chat.error).toContain(refusal));
+    expect(b.send).toHaveBeenCalledTimes(1);
+    expect(b.resolveAuto).toHaveBeenCalledOnce();
+  });
+
   it("refuses foreign Claude accounts on an Antigravity thread without dropping its session", async () => {
     const { b } = backend();
     const s = new ChatStore(b);

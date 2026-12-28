@@ -263,6 +263,7 @@ export interface Layout {
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
   callVoiceConsent?: "" | "allow" | "deny";
+  botCallOpenai?: string[];
   /** Automatically try the next eligible account when a usage limit is reached. */
   autoSwitchAccounts?: boolean;
   computerUse?: boolean;
@@ -2637,6 +2638,8 @@ export interface IncomingCallEvent {
   greeting?: string;
   /** A bot calls: the call goes on in its own conversation. */
   botId?: string;
+  /** Desk core identified the configured bot recipient as OpenAI or unknown. */
+  botWordsNeedOpenai?: boolean;
   cwd?: string | null;
   initialPrompt?: string | null;
   workflowId?: string | null;

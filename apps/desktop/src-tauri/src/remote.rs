@@ -1018,6 +1018,10 @@ pub trait Bridge: Send + Sync {
         )
     }
     /// Single unified call-voice decision shared by UI, WebRTC, and Codex STT fallback.
+    fn call_voice_allows_openai_for(&self, _call: &str) -> bool {
+        self.call_voice_allows_openai()
+    }
+
     fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
         let probe = crate::remote_audio_codex::CodexProbe {
             installed: true,
@@ -1033,6 +1037,10 @@ pub trait Bridge: Send + Sync {
             &probe,
         )
     }
+    fn call_voice_decision_for(&self, _call: &str) -> crate::remote_audio_codex::CallVoiceStatus {
+        self.call_voice_decision()
+    }
+
     /// Hard gate: true ONLY when the unified decision selects live Codex WebRTC voice.
     fn call_voice_should_use_codex(&self) -> bool {
         self.call_voice_decision().effective == crate::remote_audio_codex::CALL_VOICE_CODEX
@@ -1538,11 +1546,10 @@ impl Core {
     }
 
     fn check_call_recipient(&self, id: &str, text: &str) -> Result<(), String> {
-        if !text.trim().is_empty() && self.bridge.call_agent_is_codex(id) && !self.bridge.call_voice_allows_openai() {
-            return Err(tr!("Przekazanie słów rozmowy do Codexa wymaga zgody na OpenAI.",
-                "Sending call words to Codex requires consent for OpenAI.").into());
-        }
-        Ok(())
+        crate::bot_calls::may_say(
+            Some(!text.trim().is_empty() && self.bridge.call_agent_is_codex(id)),
+            || self.bridge.call_voice_allows_openai(),
+        )
     }
 
     pub(crate) fn call_say(&self, id: &str, text: &str) -> Result<String, String> {

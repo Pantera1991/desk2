@@ -21,7 +21,7 @@ export function UnsavedFiles() {
   return (
     <div className="surface card stack" role="group" aria-label={tr("Niezapisane zmiany")} style={{ gap: 6, border: "1px solid var(--amber)" }}>
       <div style={{ fontWeight: 600 }}>{tr("Niezapisane zmiany")}</div>
-      <div className="muted caption">{tr("Tych zmian nie ma jeszcze w plikach. Desk zachowa je i pokaże po ponownym uruchomieniu.")}</div>
+      <div className="muted caption">{tr("Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.")}</div>
       <div className="stack" style={{ gap: 4, maxHeight: "30vh", overflow: "hidden auto" }}>
         {drafts.map((d) => (
           <div key={`${d.project}\0${d.rel}`} className="row between" style={{ gap: 8 }}>

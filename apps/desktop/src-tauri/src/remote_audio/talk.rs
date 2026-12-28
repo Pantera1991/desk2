@@ -218,7 +218,7 @@ impl Talk {
                 && !stt_cancel.load(Ordering::Acquire)
                 && !self.external_stt_disabled.load(Ordering::Acquire)
                 && self.policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true))
-                && self.core.bridge().call_voice_allows_openai()
+                && self.core.bridge().call_voice_allows_openai_for(&self.call_id)
         };
         let mut other_script: Option<String> = None;
         let codex_text = if allow_openai_send() {

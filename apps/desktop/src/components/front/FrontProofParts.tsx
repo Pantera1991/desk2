@@ -128,11 +128,13 @@ export function buildFrontProofModel(
 
   if (run.phase === "failed") {
     const why = run.reason ? frontReasonText(run.reason, lang) : tr("Front projektu się nie uruchamia");
+    const missing = run.reason === "packages" || run.reason === "command";
+    const title = tr(missing ? "Wygląd: nie sprawdzono" : "Wygląd: nie wstało");
     return {
-      section: "failed",
-      title: tr("Wygląd: nie wstało"),
+      section: missing ? "notRun" : "failed",
+      title,
       subtitle: why,
-      shortLine: `${tr("Wygląd: nie wstało")} (${why})`,
+      shortLine: `${title} (${why})`,
       pair,
       canOpenWall: true,
     };

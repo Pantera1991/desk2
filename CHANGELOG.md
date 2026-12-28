@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
 - Closing, sleeping, hiding or removing a session or a project no longer scrolls the Sessions sidebar to the top, also after Undo. Desk now moves to the neighbouring session; a jump you make yourself still scrolls to it.
 - In chat, /mcp opens Desk’s server panel even while Claude is working. It shows live Claude connection status and lets you reconnect, sign in, or toggle a server. Other agents show the configuration Desk can read.
+- Bot calls ask for consent when the recipient may send words to OpenAI. After a limit, Desk can switch to a provider outside OpenAI without consent. OpenAI audio still requires consent. Revoke a bot’s consent in Chat and Voice settings.
+- The gesture library and shortcuts show gestures that Desk recognizes on this system.
+- On macOS, system quit asks about unsaved files and warns which drafts will be lost. Repeated quit requests share the dialog, unresponsive pages time out, and update restarts proceed directly. A locked Desk does not hold up logout when nothing would be lost.
+- Proof cards show appearance as unchecked when the worktree lacks a launch command or dependencies.
 
 ## [2.0.17] - 2026-12-28
 

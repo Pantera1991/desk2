@@ -388,6 +388,20 @@ pub(crate) fn valid_session(id: &str) -> bool {
 }
 
 impl Config {
+    fn check_call_recipient(&self, consent: Option<bool>) -> Result<(), String> {
+        let Some(consent) = consent else { return Ok(()) };
+        let agent = match self.agent {
+            Agent::Claude => "claude",
+            Agent::Gemini if is_agy(&self.program) => "agy",
+            Agent::Gemini => "gemini",
+            Agent::Codex => "codex",
+            Agent::Opencode => "opencode",
+            Agent::Acp => self.acp.as_ref().map_or("unknown", |acp| acp.id.as_str()),
+        };
+        let recipient = crate::bot_calls::sends_to_openai(agent, self.model.as_deref().unwrap_or_default());
+        crate::bot_calls::may_say(Some(recipient), || consent)
+    }
+
     /// Reject option-like model/effort values before anything is spawned.
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.disabled_mcp.len()>100 || self.disabled_mcp.iter().any(|name| !connectors::valid_name(name)){
@@ -1518,7 +1532,7 @@ impl Chat {
     }
 
     fn send(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::send_for_turn(shared, text, attachments, None)
+        Self::send_for_turn(shared, text, attachments, None, None)
     }
 
     fn send_for_turn(
@@ -1526,6 +1540,7 @@ impl Chat {
         text: String,
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
+        call_consent: Option<bool>,
     ) -> Result<(), String> {
         #[cfg(test)]
         let register_hook;
@@ -1543,6 +1558,7 @@ impl Chat {
             {
                 return Err("Turn expired before sending".into());
             }
+            chat.config.check_call_recipient(call_consent)?;
             let (text, stopped) = chat.background.note(text);
             let (prompt, images) = chat.config.prompt(text, attachments)?;
             chat.turn_serial += 1;
@@ -1699,12 +1715,13 @@ impl Chat {
     /// A message for the turn that runs now. Claude reads its input while it works and takes the
     /// message in at its next step (`MessageTaken`); other agents only read a message when a turn starts.
     /// `id`: a new UUID.
+    #[cfg(test)]
     fn steer(shared: &Shared, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::steer_turn(shared, None, id, text, attachments)
+        Self::steer_turn(shared, None, id, text, attachments, None)
     }
 
     /// `turn_id`: only for this turn, which a chat of another module must name.
-    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
+    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>, call_consent: Option<bool>) -> Result<(), String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1722,6 +1739,7 @@ impl Chat {
             if !crate::conversations::is_session_id(&id) {
                 return Err("Invalid message id".into());
             }
+            chat.config.check_call_recipient(call_consent)?;
             let paths = attachments.iter().map(|a| match a {
                 Attachment::Path(path) | Attachment::Picked { path, .. } => path.clone(),
             }).collect();
@@ -2194,7 +2212,7 @@ impl Chats {
         turn_id: u64,
         text: String,
     ) -> Result<(), String> {
-        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id))
+        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id), None)
     }
 
     pub(crate) fn answer(&self, id: &str, request: &str, allow: bool) -> Result<(), String> {
@@ -2234,7 +2252,7 @@ impl Chats {
     pub(crate) fn steer_text_for_turn(&self, id: &str, turn_id: u64, text: String) -> Result<(), String> {
         let random = format!("{:032x}", rand::random::<u128>());
         let message = format!("{}-{}-4{}-8{}-{}", &random[..8], &random[8..12], &random[13..16], &random[17..20], &random[20..]);
-        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![])
+        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![], None)
     }
 
     /// Asks the agent to end the turn `turn_id`, if `safe` still holds. The process and the conversation stay. The events
@@ -2669,8 +2687,10 @@ pub fn chat_send(
     chat_id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
 ) -> Result<(), String> {
-    send_message(&handle, &chats, &lock, &chat_id, text, attachments)
+    let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
+    send_message(&handle, &chats, &lock, &chat_id, text, attachments, consent)
 }
 
 fn send_message<R: tauri::Runtime>(
@@ -2680,6 +2700,7 @@ fn send_message<R: tauri::Runtime>(
     chat_id: &str,
     text: String,
     attachments: Vec<Attachment>,
+    call_consent: Option<bool>,
 ) -> Result<(), String> {
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
@@ -2687,7 +2708,7 @@ fn send_message<R: tauri::Runtime>(
     crate::front::on_human_chat_message(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
-    Chat::send(&shared, text, attachments)
+    Chat::send_for_turn(&shared, text, attachments, None, call_consent)
 }
 
 #[tauri::command(async)]
@@ -2699,12 +2720,14 @@ pub fn chat_steer(
     id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
+    let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
     crate::front::on_human_chat_message(&handle, &chat_id, &text);
-    Chat::steer(&shared, id, text, attachments)
+    Chat::steer_turn(&shared, None, id, text, attachments, consent)
 }
 
 #[tauri::command(async)]
@@ -2819,6 +2842,25 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn checks_the_running_config_again_when_a_bot_call_moves_to_another_model() {
+        let mut harmless = config(Agent::Claude, Permission::Ask);
+        harmless.model = Some("opus[1m]".into());
+        assert!(harmless.check_call_recipient(Some(false)).is_ok());
+        let mut fallback = config(Agent::Codex, Permission::Ask);
+        fallback.model = Some("gpt-5.4".into());
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        assert!(fallback.check_call_recipient(Some(true)).is_ok());
+        fallback.agent = Agent::Opencode;
+        fallback.model = Some("openai/gpt-5.4".into());
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        fallback.agent = Agent::Acp;
+        fallback.model = None;
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        fallback.acp = Some(generic::AcpAgent { id: "mistral-vibe".into(), args: vec![] });
+        assert!(fallback.check_call_recipient(Some(false)).is_ok());
     }
 
     #[cfg(unix)]
@@ -3372,7 +3414,8 @@ mod tests {
                 &app.state::<crate::lock::Lock>(),
                 "chat1",
                 "test".into(),
-                vec![]
+                vec![],
+                None
             )
             .is_err()
         );

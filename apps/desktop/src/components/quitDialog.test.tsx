@@ -34,6 +34,14 @@ describe("QuitDialog (M-10)", () => {
     expect(fileDraft("/p/app", "a.md")).toBeUndefined();
   });
 
+  it("warns that a secret draft will be lost on quit (M-43)", async () => {
+    keepFileDraft("/p/app", ".env", "test change", "base");
+    await act(async () => root.render(<QuitDialog persistent onClose={vi.fn()} />));
+    expect(box.textContent).toContain("app/.env");
+    expect(box.textContent).toContain("przepadnie po zamknięciu");
+    expect(box.textContent).not.toContain("Desk zachowa je");
+  });
+
   it("promises tmux persistence only when persistent is true", async () => {
     await act(async () => {
       root.render(<QuitDialog persistent={true} tmuxMissing={false} onClose={vi.fn()} />);

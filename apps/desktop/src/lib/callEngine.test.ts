@@ -288,6 +288,22 @@ describe("CallEngine answer needs the one atomic claim", () => {
 describe("a bot that calls", () => {
   const greeting = "Siema, tu Naprawy. Dzwonię z wynikiem zaplanowanej pracy.";
 
+  it("keeps the bot ringing without a microphone or chat until Rust authorizes it", async () => {
+    const check = vi.fn<NonNullable<CallBackend["botCallCheckRing"]>>()
+      .mockRejectedValueOnce(new Error("OpenAI consent is required"))
+      .mockResolvedValueOnce(undefined);
+    const a = make({ backend: { botCallCheckRing: check } });
+    a.engine.handleIncoming(incoming({ id: "bot-call-1", botId: "b1", greeting }));
+    await a.engine.answer();
+    expect(a.engine.getSnapshot().phase).toBe("ringing");
+    expect(a.calls).not.toContain("voiceStart");
+    expect(a.dismissed).toEqual([]);
+    expect(a.sent).toEqual([]);
+
+    await a.engine.answer();
+    expect(a.engine.getSnapshot()).toMatchObject({ phase: "active", chatId: "bot:b1" });
+  });
+
   it("introduces itself and goes on in its own conversation", async () => {
     const a = make();
     a.engine.handleIncoming(incoming({ id: "bot-call-1", botId: "b1", reason: "Bot ma wynik.", greeting }));
