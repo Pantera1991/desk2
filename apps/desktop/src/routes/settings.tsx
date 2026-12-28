@@ -67,6 +67,7 @@ import { HeatSettings } from "@/components/HeatSettings";
 import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
+import { localSttStatusLine, normalizeLocalSttChoice, type LocalSttChoice } from "./glosModel";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "pl", label: "Polski" },
@@ -194,9 +195,29 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const toast = useToast();
   const qc = useQueryClient();
   const { layout, updateLayout } = useDesk();
   const mac = isMac();
+  const localStt = normalizeLocalSttChoice(layout?.localSttEngine);
+  const { data: voiceModels } = useQuery({
+    queryKey: ["voice-models"],
+    queryFn: () => api.voiceModelStatus(),
+    refetchInterval: 2500,
+    retry: false,
+  });
+  const tinyModel = voiceModels?.models.find((m) => m.id === "tinyasr");
+  const tinyHelperMissing = voiceModels?.stt?.helperAvailable === false;
+  const pickLocalStt = (next: LocalSttChoice) => {
+    void updateLayout({ localSttEngine: next === "tinyasr" ? "tinyasr" : "" })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const downloadTinyAsr = () => {
+    void api.voiceModelDownload("tinyasr")
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
   const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
   const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
   const { data: callVoiceStatus } = useQuery({
@@ -382,6 +403,37 @@ function VoiceAndDictationSettings() {
             onChange={(v) => setTtsMode(v as TtsOutputMode)}
             options={TTS_MODE_OPTIONS.map(marked)}
           />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("4a. Lokalne rozpoznawanie mowy (STT)")}</span>
+            <span className="opt-hint" data-local-stt-status="">
+              {localSttStatusLine(voiceModels, tr)}
+            </span>
+          </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Seg
+              label={tr("Silnik rozpoznawania mowy")}
+              value={localStt}
+              onChange={(v) => pickLocalStt(v as LocalSttChoice)}
+              options={[
+                { id: "auto", label: tr("Domyślny (Whisper / Parakeet)") },
+                { id: "tinyasr", label: tr("TinyASR (szybki, mały)") },
+              ]}
+            />
+            {localStt === "tinyasr" && !tinyHelperMissing && tinyModel && tinyModel.state !== "ready" && (
+              tinyModel.state === "downloading" ? (
+                <span className="mono opt-hint">
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(tinyModel.progress)))}
+                </span>
+              ) : (
+                <button type="button" className="btn-ghost btn-sm" onClick={downloadTinyAsr}>
+                  {tr("Pobierz TinyASR (34 MB)")}
+                </button>
+              )
+            )}
+          </div>
         </div>
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>

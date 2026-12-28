@@ -50,9 +50,59 @@ export interface SpeechCatalogEntry {
 export const SPEECH: readonly SpeechCatalogEntry[] = [
   { id: "whisper-pl", name: "Whisper Large-v3-Turbo PL", kind: "rozpoznawanie mowy · PL (809M)", note: "3× dokładniejszy po polsku niż Small (rozumie slang i krótkie słowa, language=\"pl\"), 4-warstwowy szybki dekoder. Licencja MIT.", size: "988 MB", rec: true },
   { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich (auto-wykrywanie języka).", size: "740 MB", rec: false },
+  { id: "tinyasr", name: "TinyASR (szybki, mały)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", note: "Bardzo szybki (~60 ms) i lekki model w osobnym programie pomocniczym. Domyślnie wyłączony; przy awarii lub pustym wyniku wraca do Whispera lub Parakeeta.", size: "34 MB", rec: false },
   { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: true },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
+
+export type LocalSttChoice = "auto" | "tinyasr";
+
+export function normalizeLocalSttChoice(raw: string | undefined | null): LocalSttChoice {
+  return raw?.trim().toLowerCase() === "tinyasr" ? "tinyasr" : "auto";
+}
+
+export function localSttModelLabel(id: string | null | undefined, tr: (text: string) => string): string {
+  switch (id) {
+    case "tinyasr":
+      return tr("TinyASR (szybki, mały)");
+    case "whisper-pl":
+      return "Whisper Large-v3-Turbo PL";
+    case "parakeet":
+      return "Parakeet TDT v3";
+    default:
+      return tr("Brak pobranego modelu lokalnego");
+  }
+}
+
+export function localSttStatusLine(
+  status: VoiceModelStatus | null | undefined,
+  tr: (text: string) => string,
+): string {
+  if (!status) return tr("Sprawdzanie silnika rozpoznawania mowy…");
+  const stt = status.stt;
+  const activeId = stt?.active ?? status.activeSttId;
+  const activeName = localSttModelLabel(activeId, tr);
+  if (!activeId && !stt?.reason) {
+    return tr("Pracuje teraz: brak pobranego modelu lokalnego");
+  }
+  const prefix = activeId
+    ? tr("Pracuje teraz: {name}").replace("{name}", activeName)
+    : tr("Pracuje teraz: brak pobranego modelu lokalnego");
+  switch (stt?.reason) {
+    case "fallback_after_errors":
+      return `${prefix} · ${tr("TinyASR wyłączony do restartu po 3 awariach")}`;
+    case "helper_missing":
+      return `${prefix} · ${tr("brak pomocnika desk-stt-helper w tej paczce")}`;
+    case "model_missing":
+      return `${prefix} · ${tr("pobierz model TinyASR (34 MB)")}`;
+    case "fallback_empty":
+      return `${prefix} · ${tr("ostatni pusty wynik przejął zapasowy silnik")}`;
+    case "fallback_error":
+      return `${prefix} · ${tr("ostatni błąd przejął zapasowy silnik")}`;
+    default:
+      return prefix;
+  }
+}
 
 export const ICONS: Record<string, string> = {
   open: "M18 11V6a2 2 0 0 0-4 0v5m0-1V4a2 2 0 0 0-4 0v6m0 .5V6a2 2 0 0 0-4 0v8l-1-1a2 2 0 0 0-3 3l4 4c1.4 1.4 3 2 6 2h2a8 8 0 0 0 8-8V8a2 2 0 0 0-4 0v3",
@@ -290,9 +340,10 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
   // The reason is about the engine that speaks now: with Piper there is none, and Reverb still cannot run (L-12).
   const reverbUnsupported = status?.tts?.reverb === false || status?.tts?.reason === "unsupported_platform";
+  const tinyUnsupported = status?.stt?.helperAvailable === false;
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
-    const unsupported = entry.id === "reverb" && reverbUnsupported;
+    const unsupported = (entry.id === "reverb" && reverbUnsupported) || (entry.id === "tinyasr" && tinyUnsupported);
     const state = info?.state ?? "missing";
     const pctNum = Math.max(0, Math.min(100, Math.round(info?.progress ?? (state === "ready" ? 100 : 0))));
     const size = info && info.sizeBytes > 0 ? formatModelSize(info.sizeBytes) : entry.size;

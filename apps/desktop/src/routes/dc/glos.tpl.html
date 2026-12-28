@@ -306,6 +306,15 @@ Zadzwoń teraz (test)
 
 <section class="surface card stack dv-block">
 <div class="between"><h2 class="heading">Modele mowy i głosu</h2><sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><span class="row" style="gap: 10px"><span class="muted">Pobieraj zalecane po instalacji</span><button class="switch" role="switch" aria-checked="{{autoDl}}" onClick="{{toggleAutoDl}}" aria-label="Pobieraj zalecane modele po instalacji"></button></span></sc-if></div>
+<div class="between wrap" style="gap: 12px">
+<div class="stack" style="gap: 2px">
+<b>Lokalne rozpoznawanie mowy</b>
+<span class="muted" style="font-size: 13px" data-stt-active-line="">{{sttActiveLine}}</span>
+</div>
+<div class="seg" role="group" aria-label="Silnik rozpoznawania mowy">
+<sc-for list="{{sttEngines}}" as="se" hint-placeholder-count="2"><button aria-pressed="{{se.active}}" onClick="{{se.pick}}">{{se.name}}</button></sc-for>
+</div>
+</div>
 <div class="muted" style="font-size: 13px; line-height: 20px">Zalecany zestaw po polsku: Whisper Large-v3-Turbo PL (809M, MIT, wymuszony polski) + Piper PL (64 MB, MIT, &lt; 50 ms). Po pobraniu Turbo Desk automatycznie przełączy się z Whisper Small.</div>
 <div class="list">
 <sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="4">

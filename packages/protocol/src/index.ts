@@ -258,6 +258,8 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
+  /** Local STT engine choice: `""` / `"auto"` (Whisper/Parakeet, default) or `"tinyasr"`. */
+  localSttEngine?: "auto" | "tinyasr" | string;
   /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
@@ -2583,12 +2585,28 @@ export interface VoiceModelInfo {
   error: string | null;
 }
 
+export interface VoiceSttStatus {
+  configured: "auto" | "tinyasr";
+  active: string | null;
+  helperAvailable: boolean;
+  disabled: boolean;
+  failures: number;
+  reason:
+    | "helper_missing"
+    | "model_missing"
+    | "fallback_after_errors"
+    | "fallback_error"
+    | "fallback_empty"
+    | null;
+}
+
 export interface VoiceModelStatus {
   models: VoiceModelInfo[];
   activeSttId: string | null;
   activeTtsId: string | null;
   running: boolean;
   tts?: VoiceEngineStatus;
+  stt?: VoiceSttStatus;
 }
 
 export interface VoiceEngineStatus {

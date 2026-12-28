@@ -29,8 +29,10 @@ import {
   filterGesturesByGroup,
   GROUPS,
   LIVE_HISTORY_SEED,
+  localSttStatusLine,
   LOOP,
   matchVoiceReaction,
+  normalizeLocalSttChoice,
   ENGINE_CHOICES,
   MODELS,
   RIPPLES,
@@ -460,6 +462,19 @@ export class Component extends DCLogic {
       detail: this.tr(p.detail),
     }));
 
+    const sttChoice = normalizeLocalSttChoice(this.props.localSttEngine ?? this.props.voiceStatus?.stt?.configured);
+    const sttEngines = [
+      ["auto", "Domyślny (Whisper / Parakeet)"],
+      ["tinyasr", "TinyASR (szybki, mały)"],
+    ].map(([id, name]) => ({
+      name: this.tr(name),
+      active: sttChoice === id,
+      pick: () => {
+        if (this.props.setLocalSttEngine) this.props.setLocalSttEngine(id);
+      },
+    }));
+    const sttActiveLine = localSttStatusLine(this.props.voiceStatus, (text) => this.tr(text));
+
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
       idle: !sm.unavailable && sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
@@ -577,6 +592,8 @@ export class Component extends DCLogic {
         this.setState({ autoDl: on });
         if (on && actions.downloadRecommended) void actions.downloadRecommended();
       },
+      sttEngines,
+      sttActiveLine,
       speechModels,
       liveOn: live.phase !== "idle",
       liveIdle: live.phase === "idle",

@@ -25,6 +25,7 @@ const stateListeners = new Set<Listener<VoiceEvents["voice://state"]>>();
 const MB = 1024 * 1024;
 const models: VoiceModelInfo[] = [
   { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * MB, recommended: true, state: "ready", progress: 100, error: null },
+  { id: "tinyasr", name: "TinyASR (szybki, mały)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", sizeBytes: 34 * MB, recommended: false, state: "missing", progress: 0, error: null },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "ready", progress: 100, error: null },
 ];
 
@@ -135,6 +136,7 @@ export function voiceFixtureModelStatus(): VoiceModelStatus {
     activeSttId: "parakeet",
     activeTtsId: "reverb",
     tts: { engine: "reverb", reason: null },
+    stt: { configured: "auto", active: "parakeet", helperAvailable: true, disabled: false, failures: 0, reason: null },
     running,
   };
 }

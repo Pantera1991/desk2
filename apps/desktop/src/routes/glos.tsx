@@ -20,6 +20,7 @@ import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOp
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
 import { choiceName, showsChat } from "@/lib/sessionPrompt";
 import { Component } from "./dc/glos.logic";
+import { normalizeLocalSttChoice, type LocalSttChoice } from "./glosModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { useTr } from "@/dc/useTr";
@@ -492,6 +493,12 @@ export function GlosView() {
       logic={Component}
       props={{
         voiceStatus,
+        localSttEngine: normalizeLocalSttChoice(layout?.localSttEngine),
+        setLocalSttEngine: (next: LocalSttChoice) => {
+          void updateLayout({ localSttEngine: next === "tinyasr" ? "tinyasr" : "" })
+            .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+            .catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
         installedAgents,
         engineLabel: voiceEngineView(voiceStatus?.tts, lang).label,
         voiceLevel,

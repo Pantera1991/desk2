@@ -63,6 +63,7 @@ describe("Głos wake panel", () => {
     expect(values.speechModels.map((model: { id: string }) => model.id)).toEqual([
       "whisper-pl",
       "parakeet",
+      "tinyasr",
       "piper-pl",
       "reverb",
     ]);
