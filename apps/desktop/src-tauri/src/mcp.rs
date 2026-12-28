@@ -9285,7 +9285,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let bin = project.join("node_modules/.bin/vitest");
             std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-            std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+            let ran = tmp.path().join("ran");
+            std::fs::write(&bin, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", ran.display())).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
             let (_, _ask_lease) = engine
@@ -9296,13 +9297,15 @@ mod tests {
             // No owner approves within 120ms -> times out and does NOT run.
             let ask_err = engine.call_tool_blocking(&ask_sess, crate::check_changed::TOOL, &json!({})).unwrap_err();
             assert!(ask_err.contains("timed out") || ask_err.contains("Approval"), "{ask_err}");
-            assert!(!host.approvals.lock().unwrap().is_empty());
+            assert!(!ran.exists(), "nothing may run without the owner");
+            assert!(host.approvals.lock().unwrap().is_empty(), "the card goes away with the question");
 
             // Yolo runs immediately without adding a new approval card.
             let before = host.approvals.lock().unwrap().len();
             let res = engine.call_tool_blocking(&vibe_sess, crate::check_changed::TOOL, &json!({})).unwrap();
             assert_eq!(res["ok"], true);
             assert_eq!(res["status"], "passed");
+            assert!(ran.exists());
             assert_eq!(host.approvals.lock().unwrap().len(), before);
         }
     }

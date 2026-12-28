@@ -324,7 +324,7 @@ mod tests {
         lock(&answers).agent_says(r#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"claude"}}}"#, false);
         lock(&answers).agent_says(r#"{"method":"notifications/initialized"}"#, false);
 
-        let mut command = Command::new("/bin/sh");
+        let mut command = crate::background::command("/bin/sh");
         command.args(["-c", r#"read -r a; echo "$a" > heard; echo '{"id":"desk-late-start","result":{}}'
             read -r b; echo "$b" >> heard; read -r c; echo "$c" >> heard; echo '{"id":9,"result":{"content":[]}}'; cat > /dev/null"#]);
         command.current_dir(dir.path());

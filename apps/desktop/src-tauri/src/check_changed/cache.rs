@@ -132,8 +132,8 @@ impl CacheStore {
         if total <= self.max_bytes {
             return;
         }
-        // Oldest mtime first.
-        files.sort_by_key(|(mtime, _, path)| (*mtime, path.clone()));
+        // Oldest first, by the full time: two entries written within one second are common.
+        files.sort_by_cached_key(|(_, _, path)| (fs::metadata(path).and_then(|m| m.modified()).ok(), path.clone()));
         for (_, sz, path) in files {
             if total <= self.max_bytes {
                 break;
