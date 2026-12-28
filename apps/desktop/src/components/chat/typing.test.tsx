@@ -92,3 +92,41 @@ it("saves during long typing without a pause, and a sent message does not come b
     expect(stored()).toBeUndefined();
   } finally { vi.useRealTimers(); }
 });
+
+it("puts the chosen file in on Enter and Tab instead of sending what is typed after @", async () => {
+  const p = { ...props(long), files: ["docs/notatki.md", "docs/notes.md", "src/app.ts"] };
+  await show(p);
+  const press = async (key: string) => {
+    const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    await act(async () => void field().dispatchEvent(e));
+    return e;
+  };
+  // An active descendant tells the autocorrection that this Enter does not send.
+  const chosen = () => document.getElementById(field().getAttribute("aria-activedescendant") ?? "")?.textContent?.trim();
+
+  await type("zobacz @not");
+  expect(chosen()).toBe("docs/notatki.md");
+  await press("ArrowDown");
+  expect(chosen()).toBe("docs/notes.md");
+  expect((await press("Enter")).defaultPrevented).toBe(true);
+  expect(field().value).toBe("zobacz @docs/notes.md ");
+  expect(host.querySelector(".plus-menu")).toBeNull();
+  await type("@app");
+  await press("Tab");
+  expect(field().value).toBe("zobacz @docs/notes.md @src/app.ts ");
+  expect(p.actions.send).not.toHaveBeenCalled();
+
+  // Nothing found, or the list closed: Enter sends as always.
+  await type("@nic");
+  expect(field().hasAttribute("aria-activedescendant")).toBe(false);
+  await press("Enter");
+  expect(p.actions.send).toHaveBeenCalledOnce();
+
+  // A command of the shell runs as it was written.
+  const runShell = vi.fn(async () => {});
+  await show({ ...p, actions: { ...p.actions, runShell } });
+  await type("!ssh ja@x @not");
+  expect(host.querySelector(".plus-menu")).toBeNull();
+  await press("Enter");
+  expect(runShell).toHaveBeenCalledWith("ssh ja@x @not");
+});

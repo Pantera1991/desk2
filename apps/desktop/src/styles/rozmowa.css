@@ -162,6 +162,7 @@
 .dc-talk button.meta-btn:hover,.dc-talk .meta-btn[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .plus-menu { width:500px; display:grid; grid-template-columns:1fr 1fr; gap:6px }
 .dc-talk .plus-menu .choice { display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px }
+.dc-talk .plus-menu .choice[aria-selected="true"] { background:color-mix(in oklab,var(--fg) 9%,var(--elevated)); color:var(--fg) }
 .dc-talk .perm-note { display:flex; gap:12px; align-items:flex-start; padding:var(--space-3) var(--space-4); border-radius:12px; border:1px solid color-mix(in oklab,var(--amber) 35%,transparent); background:var(--elevated); color:var(--amber); font-size:14px; line-height:21px }
 .dc-talk .stamp { align-self:center; color:var(--fg-subtle); font-size:13px; padding:4px 0 6px }
 .dc-talk .bot-item { display:flex; align-items:center; gap:var(--space-2\.5); width:100%; padding:var(--space-2); border-radius:var(--radius-lg); text-align:left; border:1px solid transparent }

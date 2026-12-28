@@ -934,6 +934,32 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return true;
   }
 
+  /** The files of the open "@" list and the chosen one. */
+  private shownFiles(): { files: string[]; at: number } {
+    const shell = !!this.props.actions.runShell && parseOwnerShell(this.draft).kind === "shell";
+    const mention = this.state.menu === "plus" && !shell ? MENTION.exec(this.draft)?.[2] ?? "" : "";
+    if (mention[0] !== "@") return { files: this.props.files.slice(0, 8), at: -1 };
+    const q = mention.slice(1).toLowerCase();
+    const files = this.props.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 8);
+    return { files, at: files.length ? Math.max(0, files.indexOf(this.state.chosen)) : -1 };
+  }
+
+  private pickFile(path: string) {
+    this.insert("@" + path + " ");
+  }
+
+  /** Keys of the open "@" list, as of the "/" list. Without a file on it Enter sends the message. */
+  private fileKey(e: KeyboardEvent): boolean {
+    const { files, at } = this.shownFiles();
+    if (at < 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (step) this.setState({ chosen: files[(at + step + files.length) % files.length] });
+    else if (e.key === "Tab" || e.key === "Enter") this.pickFile(files[at]);
+    else return false;
+    e.preventDefault();
+    return true;
+  }
+
   /** A message that waited goes back to the field, before what is written there. */
   private editQueued(m: QueuedMessage) {
     // Its images come first, so the ones already in the field get the following numbers.
@@ -1391,7 +1417,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   renderVals(): Vals {
-    const { thread, files, skills, mcp, projects, cleanDir, branch, actions } = this.props;
+    const { thread, skills, mcp, projects, cleanDir, branch, actions } = this.props;
     const { meta, chat } = thread;
     const owner = this.props.ownerFirstName?.trim() ?? "";
     const s = this.state;
@@ -1436,7 +1462,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : draft;
     const mention = MENTION.exec(draft)?.[2] ?? "";
     const q = mention.slice(1).toLowerCase();
-    const fileList = (mention[0] === "@" ? files.filter((f) => f.toLowerCase().includes(q)) : files).slice(0, 8);
+    const { files: fileList, at: fileAt } = this.shownFiles();
+    const filesId = `cx-files-${meta.id}`;
     const skillList = (mention[0] === "/" ? skills.filter((f) => f.toLowerCase().includes(q)) : skills).slice(0, 6);
     const atts = this.atts();
     const queueing = chat.busy && !!actions.queue && (!!displayDraft.trim() || atts.length > 0);
@@ -1596,7 +1623,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       typeDraft: (e: { target: { value: string } }) => {
         const v = e.target.value;
         this.untypedDrafts.delete(this.id);
-        const typing = typedCommand(v) !== null ? "cmds" : MENTION.test(v) ? "plus" : "";
+        // In a command of the shell "@host" and "/tmp" are its own words, and Enter runs exactly what is written.
+        const shell = !!actions.runShell && parseOwnerShell(v).kind === "shell";
+        const typing = typedCommand(v) !== null ? "cmds" : !shell && MENTION.test(v) ? "plus" : "";
         this.setDraft(v, { partialDraft: "", chosen: "", menu: typing || (s.menu === "plus" || s.menu === "cmds" ? "" : s.menu) });
         if (typing !== "cmds" || s.menu === "cmds") return;
         this.setState({ room: roomOver(this.field?.closest(".composer")) });
@@ -1610,7 +1639,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           if (!e.repeat) void this.rewrite();
           return;
         }
-        if (this.commandKey(e) || this.recallKey(e)) return;
+        if (this.commandKey(e) || this.fileKey(e) || this.recallKey(e)) return;
         if (startsNewLine(e) && this.field) {
           e.preventDefault();
           insertNewLine(this.field);
@@ -1629,8 +1658,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             onPick: (c) => this.pickCommand(c),
           })
         : null,
-      cmdsId: cmds.rows.length ? cmdsId : null,
-      cmdsChosen: cmds.rows.length ? commandId(cmdsId, cmds.rows[cmds.at].name) : null,
+      // While one is chosen, Enter belongs to the list: the autocorrection reads it too.
+      cmdsId: cmds.rows.length ? cmdsId : fileAt >= 0 ? filesId : null,
+      cmdsChosen: cmds.rows.length ? commandId(cmdsId, cmds.rows[cmds.at].name) : fileAt >= 0 ? `${filesId}-${fileAt}` : null,
+      filesId,
       fieldRef: this.setField,
       attachments: atts.map((p, i) => {
         const src = isImage(p) ? previewOf(p.path) : undefined;
@@ -1676,7 +1707,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         (e.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
         menu("plus")();
       },
-      files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
+      files: fileList.map((path, i) => ({ path, id: `${filesId}-${i}`, chosen: i === fileAt ? "true" : "false", add: () => this.pickFile(path) })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
       mcpPanel: s.menu === "mcp" && createElement(McpPanel, {
         key: this.id,
