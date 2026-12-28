@@ -191,3 +191,18 @@ figure.cx-card { margin:0 }
   .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
   .cx-shimmer-glint, .cx-dprev { display:none }
 }
+
+.cx-ctx.cx-mcp {
+  width: min(440px, 100%);
+  max-height: min(50vh, 360px);
+  padding: var(--space-3);
+}
+.cx-mcp-server {
+  display: grid;
+  gap: var(--space-1);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--space-2);
+}
+.cx-mcp-server strong { min-width: 0; overflow-wrap: anywhere }
+.cx-mcp-actions { display: flex; flex-wrap: wrap; gap: var(--space-1) }
+.cx-mcp .sbtn { height: var(--space-7) }

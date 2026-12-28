@@ -30,6 +30,7 @@ export interface OwnCommands {
   compact: false | "plain" | "hint";
   rename: boolean;
   model: boolean;
+  mcp?: boolean;
 }
 
 export function deskCommands(can: OwnCommands, tr: (text: string) => string): CommandRow[] {
@@ -40,6 +41,7 @@ export function deskCommands(can: OwnCommands, tr: (text: string) => string): Co
     ...(can.clear ? [row("clear", "", "Zacznij od pustej rozmowy", "", "new", "reset")] : []),
     ...(can.compact ? [row("compact", can.compact === "hint" ? "[wskazówki]" : "", "Streść rozmowę, żeby zwolnić kontekst", "")] : []),
     ...(can.rename ? [row("rename", "[nazwa]", "Zmień nazwę tej rozmowy", "", "name")] : []),
+    ...(can.mcp ? [row("mcp", "", "Pokaż serwery MCP", "desk")] : []),
     ...(can.model ? [row("model", "", "Wybierz model i wysiłek", "desk", "effort")] : []),
   ];
 }

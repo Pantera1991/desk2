@@ -209,15 +209,20 @@ impl Chat {
 
     /// Takes the answer to `ask`. It may come between two turns, when every other line is skipped.
     pub(super) fn answered(&mut self, line: &str) -> bool {
-        if self.asked.is_empty() || !line.contains("control_response") {
+        if !line.contains("control_response") {
             return false;
         }
         let Ok(mut message) = serde_json::from_str::<Value>(line) else { return false };
         if message["type"] != "control_response" {
             return false;
         }
-        let Some(waiting) = message["response"]["request_id"].as_str().and_then(|id| self.asked.remove(id)) else { return false };
-        let _ = waiting.try_send(message["response"].take());
+        if let Some(waiting) = message["response"]["request_id"].as_str().and_then(|id| self.asked.remove(id)) {
+            let _ = waiting.try_send(message["response"].take());
+        }
+        // Our replies can include configuration and OAuth URLs. Discard even late replies.
+        else if !message["response"]["request_id"].as_str().is_some_and(|id| id.starts_with("ask-")) {
+            return false;
+        }
         true
     }
 }
