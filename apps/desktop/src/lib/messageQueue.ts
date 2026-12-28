@@ -39,10 +39,12 @@ const TAKE_TIMEOUT_MS = 15_000;
 const turnText = (t: Turn) =>
   t.role === "user"
     ? "User: " + t.text
-    : "Assistant: " + t.blocks
-      .map((b) => (b.kind === "text" ? b.text : b.kind === "peer" ? `[Message from session ${b.from}: ${b.text}]` : b.kind === "tool" ? `[${b.name} ${describeTool(b.name, b.input).target} - ${b.status}]` : ""))
-      .filter(Boolean)
-      .join("\n");
+    : t.role === "shell"
+      ? `Owner shell: ${t.command} (${t.stopped ? "stopped" : t.exitCode !== null ? `exit ${t.exitCode}` : "error"})`
+      : "Assistant: " + t.blocks
+        .map((b) => (b.kind === "text" ? b.text : b.kind === "peer" ? `[Message from session ${b.from}: ${b.text}]` : b.kind === "tool" ? `[${b.name} ${describeTool(b.name, b.input).target} - ${b.status}]` : ""))
+        .filter(Boolean)
+        .join("\n");
 
 const spoken = (m: QueuedMessage) => m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ");
 

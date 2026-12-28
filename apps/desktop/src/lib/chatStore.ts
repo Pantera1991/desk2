@@ -12,6 +12,7 @@ import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplici
 import { parseCommand } from "./slashCommands";
 import { asksOnly, freePeers, isAcp, threadModel } from "./tileChat";
 import { buildCarryOverNote, type CarryOverReason } from "./chatHandoff";
+import { formatOwnerShellNote, hasRunningShell, undeliveredShells } from "./ownerShell";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
 export interface PickedAttachment { path: string; external: boolean; image: string | null }
@@ -533,7 +534,7 @@ export class ChatStore {
 
     for (const [id, t] of this.threads) {
       if (!t.meta.started || t.meta.mirror) continue;
-      if (t.chat.busy || t.chat.pending || t.chat.persistent?.status === "active") continue;
+      if (t.chat.busy || t.chat.pending || t.chat.persistent?.status === "active" || hasRunningShell(t.chat)) continue;
       if (!t.chat.sessionId || ChatStore.fresh(t.meta)) continue;
       if (this.starting.has(id) || this.configuring.has(id) || this.activeSend.has(id) || this.closing.has(id)) continue;
       if (keepIds?.has(id)) continue;
@@ -581,7 +582,8 @@ export class ChatStore {
   }
 
   private stampLatestAgentTurn(chat: ChatState, stamp: { agent: string; program?: string; model: string; account?: string }): ChatState {
-    const idx = chat.turns.length - 1;
+    let idx = chat.turns.length - 1;
+    while (idx >= 0 && chat.turns[idx]?.role === "shell") idx--;
     const last = idx >= 0 ? chat.turns[idx] : undefined;
     if (!last || last.role !== "agent" || (last.agent && last.model)) return chat;
     const turns = chat.turns.slice();
@@ -696,7 +698,8 @@ export class ChatStore {
   /** The message that its agent could not read, because it has no such conversation. Null: nothing to send again. */
   private unread(id: string, t: Thread): SentMessage | null {
     const sent = this.lastSent.get(id);
-    const [asked, failed] = [t.chat.turns.at(-2), t.chat.turns.at(-1)];
+    const nonShell = t.chat.turns.filter((turn) => turn.role !== "shell");
+    const [asked, failed] = [nonShell.at(-2), nonShell.at(-1)];
     // An answer that says or did anything has read it: sent again, it could be done twice.
     if (!sent || sent.again || !this.isCurrent(id, sent.gen) || t.meta.mirror || t.chat.persistent?.status === "active") return null;
     return asked?.id === sent.userTurnId && failed?.role === "agent" && !failed.interrupted && !failed.blocks.length ? sent : null;
@@ -728,7 +731,8 @@ export class ChatStore {
     // No process runs for a thread that is not started: the event is a late one of a closed process. The persistent
     // mode is Desk's own: it is paused exactly when the process is closed, and waits for the owner after a restart.
     const t = this.threads.get(e.chatId);
-    if (t?.meta.started === false && e.type !== "persistent") {
+    const isShellEvent = e.type === "shell_start" || e.type === "shell_output" || e.type === "shell_end";
+    if (t?.meta.started === false && e.type !== "persistent" && !isShellEvent) {
       // Stopped in its first answer, it is only now known which conversation goes on after `resume`.
       if ((e.type === "turn_end" || e.type === "session") && e.sessionId && !t.chat.sessionId && this.suspended.has(e.chatId)) {
         this.threads.set(e.chatId, { ...t, chat: { ...t.chat, sessionId: e.sessionId } });
@@ -828,11 +832,12 @@ export class ChatStore {
   private failedAgentTurnAfter(chat: ChatState, userTurnId: string): { turnIndex: number; hasRealAnswer: boolean; asksPending: boolean } {
     const userIdx = chat.turns.findIndex((t) => t.id === userTurnId);
     if (userIdx < 0) return { turnIndex: -1, hasRealAnswer: false, asksPending: Boolean(chat.pending) };
-    const nextIdx = userIdx + 1;
+    let nextIdx = userIdx + 1;
+    while (nextIdx < chat.turns.length && chat.turns[nextIdx]?.role === "shell") nextIdx++;
     const next = chat.turns[nextIdx];
     if (!next || next.role !== "agent") return { turnIndex: -1, hasRealAnswer: false, asksPending: Boolean(chat.pending) };
     const asksPending = Boolean(chat.pending) || next.blocks.some((b) => b.kind === "permission" && (b.state === "pending" || b.state === "cancelled"));
-    if (chat.turns.length > nextIdx + 1) return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
+    if (chat.turns.slice(nextIdx + 1).some((t) => t.role !== "shell")) return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
     const hasNonText = next.blocks.some((b) => b.kind === "tool" || b.kind === "subagent" || b.kind === "permission");
     if (hasNonText) return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
     const text = next.blocks
@@ -1022,8 +1027,12 @@ export class ChatStore {
     try {
       const target = await this.api!.target();
       if (!target) return fail("Zapas Claude API nie jest już skonfigurowany.");
-      const answer = await this.api!.resume(target, t.meta.cwd, sessionId, withNotes(hint ? [hint] : [], text));
+      const shells = undeliveredShells(t.chat.turns);
+      const shellNote = formatOwnerShellNote(shells);
+      const apiNotes = [hint, shellNote].filter((n): n is string => Boolean(n));
+      const answer = await this.api!.resume(target, t.meta.cwd, sessionId, withNotes(apiNotes, text));
       if (!this.isCurrent(id, g)) return;
+      if (shells.length) this.enqueue(id, { type: "shells_delivered", ids: shells.map((s) => s.id) });
       for (const event of [{ type: "turn_start" }, { type: "text_delta", text: answer }, { type: "turn_end", sessionId, interrupted: false }] as const) {
         this.enqueue(id, { type: "event", event: { chatId: id, ...event }, at: this.now() });
       }
@@ -1200,7 +1209,7 @@ export class ChatStore {
     if (moved) this.moves.set(meta.id, options!.moveFrom!.from);
     if (owner && chat.sessionId) this.owners.set(meta.id, owner);
     else this.owners.delete(meta.id);
-    if (!meta.mirror && chat.turns.length && (!chat.sessionId || ChatStore.fresh(meta))) {
+    if (!meta.mirror && chat.turns.some((t) => t.role !== "shell") && (!chat.sessionId || ChatStore.fresh(meta))) {
       if (options?.carryOver) this.carryOver.set(meta.id, "switch");
       else this.unknown.add(meta.id);
     }
@@ -1234,7 +1243,7 @@ export class ChatStore {
     if (!this.accepts(id)) return false;
     const { meta, chat } = this.threads.get(id)!;
     this.gen.set(id, ++this.nextGen);
-    if (meta.started) void this.closeProcess(id);
+    if (meta.started || hasRunningShell(chat)) void this.closeProcess(id);
     this.forgetNotes(id);
     this.forgetChanges(id);
     this.autoAttempt.delete(id);
@@ -1584,8 +1593,16 @@ export class ChatStore {
   /** `messageId`: a new UUID, which `message_taken` repeats. False: the agent did not get it. */
   async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = [], botCall?: true): Promise<boolean> {
     if (!this.canSteer(id)) return false;
+    const t = this.threads.get(id);
+    const shells = t ? undeliveredShells(t.chat.turns) : [];
+    const shellNote = formatOwnerShellNote(shells);
+    const payload = shellNote ? withNotes([shellNote], text) : text;
     try {
-      await this.backend.steer!(id, messageId, text, attachments, ...(botCall ? [botCall] as const : []));
+      await this.backend.steer!(id, messageId, payload, attachments, ...(botCall ? [botCall] as const : []));
+      if (shells.length) {
+        this.enqueue(id, { type: "shells_delivered", ids: shells.map((s) => s.id) });
+        this.flush();
+      }
       return true;
     } catch {
       return false;
@@ -1647,12 +1664,20 @@ export class ChatStore {
       // Local slash commands may never produce a transcript entry or turn_end.
       const at = this.now();
       const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
+      const isSlash = text.trimStart().startsWith("/");
+      const shells = isSlash ? [] : undeliveredShells(t.chat.turns);
+      const shellNote = formatOwnerShellNote(shells);
+      const payload = shellNote ? `${shellNote}\n\n${text}` : text;
       const chat = chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: paths, at });
-      if (text.trimStart().startsWith("/")) chat.busy = t.chat.busy;
+      if (isSlash) chat.busy = t.chat.busy;
       this.threads.set(id, { ...t, chat });
       this.publish();
       try {
-        await this.mirror.send(id, text, paths);
+        await this.mirror.send(id, payload, paths);
+        if (shells.length) {
+          this.enqueue(id, { type: "shells_delivered", ids: shells.map((s) => s.id) });
+          this.flush();
+        }
       } catch (e) {
         this.enqueue(id, { type: "failed", message: String(e), at: this.now() });
         this.flush();
@@ -1921,7 +1946,10 @@ export class ChatStore {
       const note = this.notes.get(id);
       const sent = this.lastSent.get(id);
       if (sent?.gen === g) sent.note = note;
+      const shells = undeliveredShells(cur.chat.turns);
+      const shellNote = formatOwnerShellNote(shells);
       const notes = this.deskNotes(id, cur.meta, text);
+      if (shellNote) notes.unshift(shellNote);
       if (note) notes.unshift(note);
       if (sent?.hint) notes.unshift(sent.hint);
       const botContext = cur.meta.botContext?.trim() ?? "";
@@ -1938,7 +1966,13 @@ export class ChatStore {
       await this.backend.send(id, withNotes(notes, text), attachments, ...callArgs);
       void this.nameByAi(id, g, mySend.interrupted);
       if (this.later.has(id)) void this.adjust(id);
-      if (this.isCurrent(id, g)) this.carryOver.delete(id);
+      if (this.isCurrent(id, g)) {
+        this.carryOver.delete(id);
+        if (shells.length) {
+          this.enqueue(id, { type: "shells_delivered", ids: shells.map((s) => s.id) });
+          this.flush();
+        }
+      }
       if (this.isCurrent(id, g) && this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {
@@ -2221,6 +2255,7 @@ export class ChatStore {
     const prevGen = this.gen.get(id) ?? 0;
     const prevThread = this.threads.get(id)!;
     const started = prevThread.meta.started;
+    const runningShell = hasRunningShell(prevThread.chat);
     const sid = prevThread.chat.sessionId;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {
       this.gen.set(id, ++this.nextGen);
@@ -2231,6 +2266,7 @@ export class ChatStore {
         this.publish();
       }
       if (started) await this.mirror.close(id).catch(() => {});
+      if (runningShell) await this.backend.close(id).catch(() => {});
       return;
     }
     const wasStarting = this.starting.has(id);
@@ -2250,7 +2286,7 @@ export class ChatStore {
       this.order = this.order.filter((x) => x !== id);
     }
     this.publish();
-    if (started) {
+    if (started || runningShell) {
       await this.closeProcess(id, sid);
     } else if (wasStarting) {
       // Do not block close() on a pending start: send() closes the late process

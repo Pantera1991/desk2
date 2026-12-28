@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
+import { AnswerParts, hasActivePartShimmer, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { PriceMark } from "@/components/PriceMark";
@@ -30,6 +30,7 @@ import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chat
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
+import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
 import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
@@ -138,6 +139,10 @@ export interface ChatPaneProps {
     fork?: (turnId: string) => void;
     copy?: (text: string) => Promise<void>;
     improve?: (text: string) => Promise<string>;
+    /** Runs a shell command typed by the owner with "!" in this window's composer. */
+    runShell?: (command: string) => Promise<void>;
+    /** Stops a running owner shell command by run id. */
+    stopShell?: (runId: string) => Promise<void>;
   };
   tr: (text: string, vars?: Record<string, string | number>) => string;
   lang: Lang;
@@ -265,6 +270,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private dropTimer: number | undefined;
   /** The sent message that the arrow up put in the field. It counts only as long as nothing in the field has changed. */
   private recalled: { turnId: string; text: string; attachments: PickedAttachment[] } | null = null;
+  /** Threads whose current draft arrived via voice dictation or programmatic insert without owner typing confirmation. */
+  private untypedDrafts = new Set<string>();
   private flowCardsCache: {
     turns: ChatPaneProps["thread"]["chat"]["turns"];
     tile: string | null;
@@ -597,7 +604,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Lines sent here from a file go into the message that is being written. */
   private bindDraft() {
     this.unregisterDraft?.();
-    this.unregisterDraft = registerComposer(this.id, (edit) => this.setDraft(edit(this.draft)));
+    this.unregisterDraft = registerComposer(this.id, (edit) => {
+      this.untypedDrafts.add(this.id);
+      this.setDraft(edit(this.draft));
+    });
   }
 
   componentDidMount() {
@@ -771,6 +781,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       rename: !!actions.rename || terminal,
       model: !meta.mirror || terminal,
       mcp: true,
+      shell: !!actions.runShell,
     }, (text) => this.tr(text));
   }
   private allCommands(): CommandRow[] {
@@ -797,7 +808,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Takes a line of the "/" list. */
-  private pickCommand({ name, from }: CommandRow) {
+  private pickCommand({ name, from, prefix }: CommandRow) {
+    if (prefix === "!") {
+      this.untypedDrafts.delete(this.id);
+      this.setDraft("!", { menu: "" });
+      this.field?.focus();
+      return;
+    }
     this.setDraft(`/${name}${from === "desk" ? "" : " "}`, { menu: "" });
     this.field?.focus();
     // These only open a window of Desk. The rest waits for Enter: something can follow, and "/c" must not clear.
@@ -945,6 +962,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
   private heard(text: string) {
+    this.untypedDrafts.add(this.id);
     this.setDraft((this.draft.trimEnd() + " " + text).trim(), { partialDraft: "" });
     if (this.lastWords !== undefined) this.sendHeard();
   }
@@ -971,16 +989,32 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     // Pressed again, it does not wait any more.
     this.forgetLastWords();
     if (this.reading) return void this.reading.then(() => this.submit());
-    const combined = (this.state.partialDraft
+    const rawDraft = this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
-      : this.draft
-    ).trim();
+      : this.draft;
     const atts = this.atts();
+    const canShell = Boolean(actions.runShell) && !heard && !this.state.listening && !this.state.partialDraft && !this.untypedDrafts.has(this.id);
+    const parsedShell = canShell ? parseOwnerShell(rawDraft) : { kind: "normal" as const };
+    if (parsedShell.kind === "shell") {
+      if (!parsedShell.command) return;
+      if (this.props.blocked) return this.props.toast(this.props.blocked);
+      this.animateComposerShrink();
+      this.setState((s) => ({
+        drafts: { ...s.drafts, [this.id]: "" },
+        menu: "",
+        partialDraft: "",
+      }));
+      this.field?.focus();
+      void actions.runShell!(parsedShell.command).catch((e) => this.props.toast(String(e)));
+      return;
+    }
+    const combined = (parsedShell.kind === "escaped" ? parsedShell.text : rawDraft).trim();
     if (this.command(combined, atts.length > 0, asked)) return;
     if ((!combined && !atts.length) || meta.mcpChanging || (chat.busy && !actions.queue)) return;
     if (this.props.blocked) return this.props.toast(this.props.blocked);
     // Words that come later would land in the next message.
     if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
+    this.untypedDrafts.delete(this.id);
     this.deliver(combined, atts);
     this.setState((s) => ({
       drafts: { ...s.drafts, [this.id]: "" },
@@ -1242,22 +1276,34 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const i = startIdx + offset;
       return [
         ...eventsBefore(t.at),
-        t.role === "user"
+        t.role === "shell"
           ? {
-              user: true,
+              user: false,
               agentTurn: false,
-              userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
+              event: true,
               at: t.at,
-              text: t.text,
-              hasText: !!t.text,
-              files: t.attachments.filter((p) => !previewOf(p)).map(base),
-              images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-              hasImages: t.attachments.some(previewOf),
-              time: hhmm(t.at),
-              copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
-              quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+              card: createElement(OwnerShellCard, {
+                turn: t,
+                chatId: meta.id,
+                onStop: actions.stopShell ? () => void actions.stopShell!(t.id) : undefined,
+              }),
             }
-          : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
+          : t.role === "user"
+            ? {
+                user: true,
+                agentTurn: false,
+                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
+                at: t.at,
+                text: t.text,
+                hasText: !!t.text,
+                files: t.attachments.filter((p) => !previewOf(p)).map(base),
+                images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+                hasImages: t.attachments.some(previewOf),
+                time: hhmm(t.at),
+                copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
+                quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+              }
+            : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
@@ -1343,6 +1389,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : this.listing && !s.commands ? this.tr("Wczytuję polecenia…")
       : "";
     const submittingMcp = /^\/mcp(?:\s|$)/.test(displayDraft.trim());
+    const shellParsed = actions.runShell && !s.listening && !partial && !this.untypedDrafts.has(this.id)
+      ? parseOwnerShell(draft)
+      : { kind: "normal" as const };
+    const shellMode = shellParsed.kind === "shell";
+    const shellCommand = shellMode ? shellParsed.command : "";
     const canCondense = this.ownCommands().some((c) => c.name === "compact");
 
     const originText = meta.projectName
@@ -1398,9 +1449,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       // composer
       draft: displayDraft,
       streamingDraft: Boolean(partial),
-      promptHint: s.listening ? this.tr("Mów teraz — słowa pojawią się tutaj…") : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
+      shellMode,
+      shellModeLabel: this.tr("Polecenie powłoki · wykona się lokalnie, bez agenta"),
+      shellModeCwd: meta.projectName || base(meta.cwd || cleanDir),
+      promptHint: s.listening
+        ? this.tr("Mów teraz — słowa pojawią się tutaj…")
+        : actions.runShell
+          ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
+          : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
       typeDraft: (e: { target: { value: string } }) => {
         const v = e.target.value;
+        this.untypedDrafts.delete(this.id);
         const typing = typedCommand(v) !== null ? "cmds" : MENTION.test(v) ? "plus" : "";
         this.setDraft(v, { partialDraft: "", chosen: "", menu: typing || (s.menu === "plus" || s.menu === "cmds" ? "" : s.menu) });
         if (typing !== "cmds" || s.menu === "cmds") return;
@@ -1705,9 +1764,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
-      showSend: submittingMcp || !chat.busy || queueing || (s.listening && !!actions.queue),
-      disabled: !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
-      sendLabel: submittingMcp ? this.tr("Pokaż serwery MCP") : chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
+      showSend: submittingMcp || shellMode || !chat.busy || queueing || (s.listening && !!actions.queue),
+      disabled: shellMode ? !shellCommand : !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
+      sendLabel: shellMode
+        ? this.tr("Uruchom polecenie (Enter)")
+        : submittingMcp
+          ? this.tr("Pokaż serwery MCP")
+          : chat.busy
+            ? this.tr("Dodaj do kolejki (Enter)")
+            : this.tr("Wyślij (Enter)"),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,

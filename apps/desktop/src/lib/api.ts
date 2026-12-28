@@ -1863,6 +1863,12 @@ export const api = {
   },
   chatMcpLive: (chatId: string, operation?: McpOperation): Promise<McpServer[]> =>
     isTauriRuntime() ? invoke("chat_mcp_live", { chatId, operation: operation ?? null }) : Promise.resolve([]),
+  chatShellRun: (chatId: string, cwd: string, command: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("chat_shell_run", { chatId, cwd, command })
+      : Promise.reject(new Error("Polecenia powłoki działają tylko w aplikacji desktopowej Desk.")),
+  chatShellStop: (runId: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("chat_shell_stop", { runId }) : Promise.resolve(false),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },

@@ -118,6 +118,11 @@ function collectSteps(blocks: readonly Block[], out: string[], seen: Set<string>
 }
 
 export function formatTurnForHandoff(turn: Turn, skipText?: string): string {
+  if (turn.role === "shell") {
+    const code = turn.stopped ? "stopped" : turn.exitCode !== null ? `exit ${turn.exitCode}` : "error";
+    const cmd = oneLine(turn.command, MAX_CMD_CHARS);
+    return `Owner shell: \`${cmd}\` (${code})`;
+  }
   if (turn.role === "user") {
     const lines: string[] = [];
     if (turn.text.trim()) lines.push(`User: ${turn.text}`);

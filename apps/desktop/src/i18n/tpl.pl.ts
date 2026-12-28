@@ -887,4 +887,12 @@ export const tplPl = {
   "mcp.30": "Zmień tryb czatu, aby zarządzać połączeniami.",
   "mcp.31": "Desk nie ma listy serwerów dla tego czatu.",
   "mcp.32": "Narzędzia tego serwera są wyłączone w ustawieniach czatu.",
+  "sh.0": "Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce",
+  "sh.1": "Polecenie powłoki · wykona się lokalnie, bez agenta",
+  "sh.2": "Uruchom polecenie (Enter)",
+  "sh.3": "Uruchom polecenie w powłoce (bez agenta)",
+  "sh.4": "[polecenie]",
+  "sh.5": "kod {code}",
+  "sh.6": "zatrzymano",
+  "sh.8": "Wybierz folder rozmowy, aby uruchomić polecenie.",
 } as const;

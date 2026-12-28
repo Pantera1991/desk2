@@ -51,7 +51,7 @@ const start = (storage = memory()) => {
   const resumed = () => (b.start.mock.calls as unknown[][]).map((c) => c[6]);
   const said = () => b.send.mock.calls.map((c) => c[1]);
   const turns = () => store.get(ID)!.chat.turns;
-  const texts = () => turns().map((t) => (t.role === "user" ? t.text : t.blocks.map((x) => (x.kind === "text" ? x.text : x.kind)).join(" ")));
+  const texts = () => turns().map((t) => (t.role === "user" ? t.text : t.role === "shell" ? t.command : t.blocks.map((x) => (x.kind === "text" ? x.text : x.kind)).join(" ")));
   const settle = () => new Promise((r) => setTimeout(r, 0));
   return { b, store, storage, open, events, answers, lost, resumed, said, turns, texts, settle };
 };

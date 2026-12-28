@@ -465,3 +465,29 @@ describe("forgetTileChat", () => {
     }
   });
 });
+
+describe("owner shell card persistence", () => {
+  it("persists completed shell output and exit code across reopening even without agent turns", async () => {
+    const storage = memory();
+    const { store, create, kept } = mk(storage);
+    create("c1");
+    store.handleEvent({ chatId: "c1", type: "shell_start", id: "sh-1", command: "echo ok", cwd: "/p" });
+    store.flush();
+    store.handleEvent({ chatId: "c1", type: "shell_end", id: "sh-1", ok: true, exitCode: 0, stopped: false, output: "ok\n", ms: 25 });
+    store.flush();
+    await store.close("c1");
+
+    const { store: reopenedStore, kept: reopenedKept } = mk(storage);
+    expect(reopenedKept.open("c1")).toBe(true);
+    expect(reopenedStore.get("c1")!.chat.turns).toMatchObject([
+      { role: "shell", id: "sh-1", command: "echo ok", status: "ok", exitCode: 0, output: "ok\n", delivered: false },
+    ]);
+  });
+
+  it("marks a running shell command as stopped when reopened after exit", () => {
+    const state = reopened("c1", [
+      { id: "sh-1", role: "shell", command: "sleep 60", cwd: "/p", status: "running", output: "", exitCode: null, at: 1, endedAt: null },
+    ]);
+    expect(state.turns[0]).toMatchObject({ role: "shell", status: "error", stopped: true });
+  });
+});

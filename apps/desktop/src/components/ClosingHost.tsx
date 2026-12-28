@@ -12,6 +12,7 @@ import { forgetTileChat } from "@/lib/keptChats";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
+import { hasRunningShell } from "@/lib/ownerShell";
 import { isMoving, whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
 import { focusQuietly } from "@/lib/quietFocus";
@@ -61,8 +62,8 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       slug: s.slug,
       title: layout?.titles[s.slug] ?? layout?.titles[storedSessionKey(s)] ?? layout?.titles[legacySessionKey(s)] ?? (chat.title?.trim() || s.title?.trim() || automatic),
       parent: s.parent,
-      // A question of the agent is an unfinished answer too.
-      working: status === "working" || status === "waiting" || !!thread?.chat.busy || !!thread?.chat.pending || thread?.chat.persistent?.status === "active",
+      // A question of the agent or a running owner shell command is unfinished work too.
+      working: status === "working" || status === "waiting" || !!thread?.chat.busy || !!thread?.chat.pending || thread?.chat.persistent?.status === "active" || hasRunningShell(thread?.chat),
       // A terminal has no Manager mode to turn on: it leads once it has given work, as its crown says.
       manager: chat.manager || (!chat.title && all.some((x) => x.parent === s.slug)),
       queued: waitingIn(s.slug).filter((m) => m.mode !== "now" && !isReport(m.text)).length,
