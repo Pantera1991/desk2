@@ -288,6 +288,8 @@ describe("ChatStore", () => {
     const sent = () => vi.mocked(b.send).mock.lastCall![1];
     expect(sent()).toMatch(/„Tylko odczyt”[^\n]*nie daje Ci swoich narzędzi/);
     expect(sent()).not.toContain("jest teraz wyłączony przełącznikiem");
+    // Claude Code itself tells the agent that the server is gone.
+    expect(sent()).toMatch(/„Tylko odczyt”[^\n]*„desk” został rozłączony[^\n]*skutek tego trybu[^\n]*nie wspominaj właścicielowi o serwerze/);
     s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
     s.flush();
     s.setDeskTools(true);
