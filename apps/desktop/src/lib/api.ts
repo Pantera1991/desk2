@@ -84,7 +84,6 @@ import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
 import {
   ARTIFACT_EVENT,
-  PROOF_CHANGED_EVENT,
   REJECTED_CHANGED_EVENT,
   type Artifact,
   type ArtifactEvent,
@@ -96,7 +95,6 @@ import {
   type FrontSnapshot,
   type FrontText,
   type Passes,
-  type ProofView,
   type RejectedIdea,
   type RejectedSource,
 } from "@desk2/protocol";
@@ -2517,20 +2515,6 @@ export const api = {
     if (isTauriRuntime()) await invoke<void>("ci_return_stop", { path, stop });
   },
 
-  // --- Desk-verified proof (proof/) ---
-  proofView: async (cwd: string, baseRef?: string | null, session?: string | null): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null, session: session ?? null }) : null,
-  proofConfirm: async (cwd: string, checkIds: string[]): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_confirm", { cwd, checkIds }) : null,
-  proofRun: async (cwd: string, baseRef?: string | null, force = false): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_run", { cwd, baseRef: baseRef ?? null, force }) : null,
-  proofCancel: async (cwd: string): Promise<boolean> =>
-    isTauriRuntime() ? invoke<boolean>("proof_cancel", { cwd }) : false,
-  onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
-    if (!isTauriRuntime()) return () => {};
-    return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
-  },
-
   // --- Frontend screen checker (front/) ---
   frontDetect: async (cwd: string): Promise<FrontProject[]> =>
     isTauriRuntime() ? invoke<FrontProject[]>("front_detect", { cwd }) : [],
@@ -2587,14 +2571,6 @@ export const api = {
   frontPrepareMocks: async (cwd: string, dir?: string | null): Promise<FrontFixResult | null> =>
     isTauriRuntime()
       ? invoke<FrontFixResult>("front_prepare_mocks", { cwd, dir: dir ?? null })
-      : null,
-  frontSetAutoFix: async (
-    cwd: string,
-    enabled: boolean,
-    dir?: string | null,
-  ): Promise<FrontStateEnvelope | null> =>
-    isTauriRuntime()
-      ? invoke<FrontStateEnvelope>("front_set_auto_fix", { cwd, dir: dir ?? null, enabled })
       : null,
   onFrontEvent: async (cb: (batch: FrontEventBatch) => void): Promise<() => void> => {
     if (!isTauriRuntime()) return () => {};

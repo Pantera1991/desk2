@@ -2453,9 +2453,6 @@ fn open_chat<R: tauri::Runtime>(
     };
     let chats = handle.state::<Chats>();
     let key = chat_id.clone();
-    let proof_cwd = (!config.cwd.as_os_str().is_empty()
-        && !support.as_ref().is_some_and(|s| crate::temp_chat::is_temp(s, &chat_id)))
-    .then(|| config.cwd.clone());
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if let Some(limits) = &limits {
@@ -2467,12 +2464,6 @@ fn open_chat<R: tauri::Runtime>(
                 let _ = crate::conversations::history::remember(support, id, &chat_id);
             }
             crate::agent_calls::chat_event(&app, &chat_id, &event);
-            if matches!(event, ChatEvent::TurnStart) {
-                crate::front::on_chat_turn_start(&app, &chat_id);
-                crate::proof::on_chat_turn_start(&app, &chat_id, proof_cwd.as_deref());
-            } else if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. }) {
-                crate::proof::on_chat_tool_event(&app, &chat_id, proof_cwd.as_deref(), &event);
-            }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2485,8 +2476,6 @@ fn open_chat<R: tauri::Runtime>(
             if let Some(interrupted) = ended {
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
-                crate::front::on_chat_turn_end(&app, &chat_id, interrupted, errored);
-                crate::proof::on_chat_turn_end(&app, &chat_id, proof_cwd.as_deref(), interrupted, errored);
             }
         })?;
     chats.on_session(&key, named)
@@ -2683,7 +2672,6 @@ fn send_message<R: tauri::Runtime>(
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
-    crate::front::on_human_chat_message(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
     Chat::send(&shared, text, attachments)
@@ -2702,7 +2690,6 @@ pub fn chat_steer(
     unlocked(&lock)?;
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
-    crate::front::on_human_chat_message(&handle, &chat_id, &text);
     Chat::steer(&shared, id, text, attachments)
 }
 
@@ -2767,7 +2754,6 @@ pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: Stat
 fn close_chat<R: tauri::Runtime>(handle: &AppHandle<R>, chats: &Chats, chat_id: &str) {
     // Pause first: the closing turn's end must not start another round.
     crate::persistent_tools::chat_closed(handle, chat_id);
-    crate::front::on_session_closed(handle, chat_id);
     // Close the chat before touching `App.open_lock` so Process::drop / TurnEnd
     // never re-enter `open_lock` while the caller holds it.
     if let Some(slug) = chat_id.strip_prefix("tile:") {
@@ -3916,12 +3902,6 @@ mod tests {
             fn dispatch_to_session(&self, _: &Path, _: crate::front::engine::DispatchTarget<'_>, _: &str) -> Result<(String, bool), String> { Ok((String::new(), false)) }
             fn ai_limit_exhausted(&self, _: &str) -> bool { false }
         }
-        struct NoopProofHost;
-        impl crate::proof::Host for NoopProofHost {
-            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> { Ok(()) }
-            fn release_slot(&self, _: &str) {}
-            fn changed(&self, _: &str) {}
-        }
 
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("sklep-test");
@@ -3963,10 +3943,6 @@ mod tests {
             .manage(crate::front::AppFront(Arc::new(crate::front::engine::FrontEngine::new(
                 dir.path().to_path_buf(),
                 Arc::new(NoopFrontHost),
-            ))))
-            .manage(crate::proof::AppProof(Arc::new(crate::proof::ProofEngine::new(
-                dir.path().to_path_buf(),
-                Arc::new(NoopProofHost),
             ))))
             .build(crate::context())
             .unwrap();
@@ -4048,6 +4024,214 @@ mod tests {
         );
         worker.join().unwrap();
         poller.join().unwrap();
+    }
+
+    #[test]
+    fn turn_end_after_file_edit_starts_no_project_check_or_front_run() {
+        use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
+        if let Ok(kind) = std::env::var("DESK_TEST_CHAT_PIPE") {
+            return fixture(&kind);
+        }
+
+        struct CountingFrontHost {
+            slots: std::sync::atomic::AtomicUsize,
+        }
+        impl crate::front::engine::Host for CountingFrontHost {
+            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> {
+                self.slots.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            fn release_slot(&self, _: &str) {}
+            fn emit(&self, _: crate::front::FrontEventBatch) {}
+            fn dispatch_to_session(&self, _: &Path, _: crate::front::engine::DispatchTarget<'_>, _: &str) -> Result<(String, bool), String> {
+                Ok((String::new(), false))
+            }
+            fn ai_limit_exhausted(&self, _: &str) -> bool { false }
+        }
+        struct CountingFrontRunner {
+            runs: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl crate::front::engine::Runner for CountingFrontRunner {
+            fn execute(
+                &self,
+                req: crate::front::engine::RunRequest,
+                _: &mut (dyn FnMut(front_check::FrontEvent) + Send),
+            ) -> Result<crate::front::engine::RunOutput, String> {
+                self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let run = front_check::FrontRun {
+                    id: "explicit-run".into(),
+                    scope: req.scope,
+                    changed_files: vec![],
+                    phase: front_check::FrontPhase::Done,
+                    started_at: 1,
+                    ms: 1,
+                    states: 0,
+                    views: 0,
+                    checked: 0,
+                    changed: 0,
+                    problems: 0,
+                    reason: None,
+                    log: None,
+                    skipped: vec![],
+                };
+                let mut map = req.existing_map.unwrap_or_else(|| front_check::FrontMap {
+                    version: 1,
+                    project: req.project,
+                    last_run: Some(run.clone()),
+                    states: vec![],
+                    views: Default::default(),
+                    problems: Default::default(),
+                    review: Default::default(),
+                    meta: Default::default(),
+                    baselines: Default::default(),
+                    skipped: vec![],
+                    shared_files: vec![],
+                    suspected_dead_clicks: vec![],
+                    unanswered_requests: vec![],
+                    observed_api_shapes: Default::default(),
+                    pending_frontier: vec![],
+                    mapped_at: 1,
+                    timing_ms: Default::default(),
+                });
+                map.last_run = Some(run.clone());
+                Ok(crate::front::engine::RunOutput::Map(front_check::MapOutcome {
+                    run,
+                    map,
+                    views: vec![],
+                    problems: vec![],
+                    review: vec![],
+                    review_count: 0,
+                    coverage_bench: Default::default(),
+                }))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("demo-web");
+        fs::create_dir_all(project.join("src")).unwrap();
+        let marker = dir.path().join("project-check-ran.txt");
+        let marker_cmd = format!("echo ran > \"{}\"", marker.display());
+        fs::write(
+            project.join("package.json"),
+            serde_json::json!({
+                "name": "demo-web",
+                "version": "1.0.0",
+                "dependencies": { "react": "19.0.0" },
+                "devDependencies": { "vite": "6.0.0" },
+                "scripts": {
+                    "dev": "vite",
+                    "test": marker_cmd,
+                    "check": marker_cmd,
+                    "lint": marker_cmd,
+                    "typecheck": marker_cmd
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(project.join("vite.config.ts"), "export default { server: { port: 5173 } };\n").unwrap();
+        fs::write(project.join("index.html"), "<!doctype html><html><body><div id='root'></div></body></html>\n").unwrap();
+        fs::write(project.join("src/App.tsx"), "export function App() { return <main>Hello</main>; }\n").unwrap();
+
+        let front_host = Arc::new(CountingFrontHost {
+            slots: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let front_runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let front_engine = Arc::new(crate::front::engine::FrontEngine::with_parts(
+            dir.path().to_path_buf(),
+            front_host.clone(),
+            Arc::new(CountingFrontRunner { runs: front_runs.clone() }),
+            crate::front::engine::EngineConfig {
+                batch_interval: Duration::from_millis(5),
+                slot_poll: Duration::from_millis(5),
+                ..Default::default()
+            },
+            false,
+        ));
+        // Even with explicit consent already granted for the Screens map, post-turn must NOT run it!
+        front_engine.allow(&project, None, false).unwrap();
+
+        let app_state = crate::App {
+            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            hooks: crate::hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir: dir.path().join("state"),
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: std::sync::atomic::AtomicBool::new(false),
+            win_place: std::sync::atomic::AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        app_state
+            .owners()
+            .open(
+                crate::tmux::SessionInfo {
+                    slug: "demo-web".into(),
+                    path: project.to_string_lossy().into_owned(),
+                    agent: "claude".into(),
+                    instance: 0,
+                    account: String::new(),
+                },
+                crate::tiles::View::Chat,
+                None,
+                || Ok(()),
+            )
+            .unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .manage(Chats::default())
+            .manage(crate::lock::Lock::default())
+            .manage(crate::front::AppFront(front_engine.clone()))
+            .build(crate::context())
+            .unwrap();
+
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+        let (tx, rx) = mpsc::channel::<String>();
+        window.listen("chat://event", move |event| {
+            let payload: Value = serde_json::from_str(event.payload()).unwrap();
+            if let Some(kind) = payload["type"].as_str() {
+                let _ = tx.send(kind.to_string());
+            }
+        });
+
+        let mut cfg = config(Agent::Claude, Permission::Yolo);
+        cfg.cwd = project.clone();
+        open_chat(app.handle(), "tile:demo-web".into(), cfg, None, None, None, None).unwrap();
+
+        let shared = app.state::<Chats>().get("tile:demo-web").unwrap();
+        launch_fixture(&shared, "claude");
+        // Modify a project file during the turn and complete the turn.
+        fs::write(project.join("index.ts"), "export const x = 1;\n").unwrap();
+        app.state::<Chats>().send_text("tile:demo-web", "edit file".into()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let kind = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            if kind == "turn_end" {
+                break;
+            }
+        }
+        // Give any accidental background task a brief moment to appear; none may start.
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!marker.exists(), "no project test/check/lint/typecheck script may run after a turn");
+        assert_eq!(front_runs.load(std::sync::atomic::Ordering::SeqCst), 0, "no automatic front check may start after a turn");
+        assert_eq!(front_host.slots.load(std::sync::atomic::Ordering::SeqCst), 0, "no Smooth work check slot may be taken after a turn");
+
+        // Explicit human/MCP run still works on demand.
+        front_engine.run(&project, None, front_check::FrontRunScope::Map, vec![]).unwrap();
+        let run_deadline = Instant::now() + Duration::from_secs(3);
+        while front_runs.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < run_deadline, "explicit front run did not execute");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        close_chat(app.handle(), &app.state::<Chats>(), "tile:demo-web");
     }
 
     #[test]

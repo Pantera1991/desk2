@@ -300,7 +300,7 @@ pub struct Work {
     standby: bool,
     /// Desk quits: nobody waits any more.
     ended: bool,
-    /// Proof checks currently run by Desk itself, counted against the test limit.
+    /// Screen checks currently run by Desk itself, counted against the test limit.
     desk_tests: HashMap<String, (String, Instant)>,
 }
 

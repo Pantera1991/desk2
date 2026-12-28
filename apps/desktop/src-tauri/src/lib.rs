@@ -72,7 +72,6 @@ pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
-pub mod proof;
 pub mod rejected;
 pub mod native;
 pub mod browser_extensions;
@@ -2060,7 +2059,6 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
         persistent_tools::chat_closed(handle, &id);
     }
-    front::on_session_closed(handle, &slug);
     let had_chat_tile = {
         let mut owners = app.owners();
         owners.seen.remove(&slug);
@@ -3084,9 +3082,6 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         let mut disabled = normalized.guardian.clone();
         disabled.enabled = false;
         guardian.0.apply_settings(disabled);
-    }
-    if let Some(proof) = handle.try_state::<proof::AppProof>() {
-        proof.0.set_mode(proof::ProofMode::parse(&normalized.proof_mode));
     }
     if let Some(guard) = handle.try_state::<thermal::Guard>() {
         guard.configure(
@@ -4219,10 +4214,6 @@ impl mcp::McpHost for DesktopMcpHost {
         make_session_worktree(&self.app, Path::new(project_path), group, name)
     }
 
-    fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {
-        crate::proof::on_worktree_created(&self.app, session, Path::new(project_path), worktree);
-    }
-
     fn wait_for_worktree(&self, slug: &str, project_path: &str, group: &str, name: &str) -> Result<String, String> {
         worktree_disk::commands::queue_worktree(slug, project_path, group, name).map(|t| t.disk)
     }
@@ -4726,9 +4717,6 @@ pub(crate) fn end_work(handle: &AppHandle) {
     if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
         guardian.0.shutdown();
     }
-    if let Some(proof) = handle.try_state::<proof::AppProof>() {
-        proof.0.shutdown();
-    }
     if let Some(front) = handle.try_state::<front::AppFront>() {
         front.0.shutdown();
     }
@@ -5079,7 +5067,6 @@ pub fn run() {
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             pictures::host::setup(app.handle(), &support);
-            proof::setup(app.handle(), &support, &saved.proof_mode);
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
@@ -5130,10 +5117,6 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
-            proof::proof_view,
-            proof::proof_confirm,
-            proof::proof_run,
-            proof::proof_cancel,
             front::front_detect,
             front::front_state,
             front::front_allow,
@@ -5144,7 +5127,6 @@ pub fn run() {
             front::front_fix,
             front::front_fix_start,
             front::front_prepare_mocks,
-            front::front_set_auto_fix,
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,

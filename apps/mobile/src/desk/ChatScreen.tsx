@@ -276,7 +276,7 @@ function useTyping(): boolean {
   return on;
 }
 
-export function ChatScreen({ w, locale, now, chat, run, made, frontEntry, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
   load?: OnDemand;
@@ -284,8 +284,6 @@ export function ChatScreen({ w, locale, now, chat, run, made, frontEntry, ask, a
   run?: { at: number; card: ReactNode };
   /** Mockups of this conversation that wait for a decision, under the last answer. */
   made?: ReactNode;
-  /** Optional Front ("Ekrany") summary row under the finished reply (absent on older Desk). */
-  frontEntry?: ReactNode;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
   /** What waits to be sent, above the field. */
   queue?: ReactNode;
@@ -434,7 +432,6 @@ export function ChatScreen({ w, locale, now, chat, run, made, frontEntry, ask, a
                     </MotionEnter>
                   ))}
                   {end ? made : null}
-                  {end && !busy ? frontEntry : null}
                   {busy ? null : <TurnEnd w={w} turn={turn} reported={reported(turn.started)} fresh={freshTurn || (end && seenRef.current!.busy)} onReport={() => onReport(turn, model)} onChanges={() => setSheet({ k: 'changes', started: turn.started })} onCopy={copy} onQuote={onQuote} />}
                 </View>
               );

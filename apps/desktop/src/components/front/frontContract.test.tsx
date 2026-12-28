@@ -29,7 +29,7 @@ import { FRONT_EVENT, type FrontEventBatch, type FrontMeta, type FrontStateEnvel
 import { getFrontStore, resetFrontStores, setFrontDataSource } from "@/lib/frontSource";
 import { FrontConnectedView } from "./FrontConnectedView";
 import { clearFrontShotCache } from "./frontShots";
-import { buildFrontProofModel } from "./FrontProofParts";
+import { frontText } from "./frontText";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -328,14 +328,9 @@ describe("Desktop Front real Tauri contract (items 2, 4, 5, 6, 7)", () => {
   });
 
   it("7. renders waitingReason in the selected language (EN vs PL)", () => {
-    const queue = {
-      queued: true,
-      reason: { pl: "czeka na kompilację", en: "waiting for build" },
-    };
-    const plModel = buildFrontProofModel(null, queue, [], (s) => s, "pl");
-    const enModel = buildFrontProofModel(null, queue, [], (s) => s, "en");
-    expect(plModel?.subtitle).toBe("czeka na kompilację");
-    expect(enModel?.subtitle).toBe("waiting for build");
+    const reason = { pl: "czeka na kompilację", en: "waiting for build" };
+    expect(frontText(reason, "pl")).toBe("czeka na kompilację");
+    expect(frontText(reason, "en")).toBe("waiting for build");
   });
 
   it("8. resyncs automatically when Desk restarts and resets seq to 1 with a new epoch", async () => {

@@ -2,10 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Account, Bot, BotRun, EveningView, HistorySession, NoticeView, ProofView } from "@desk2/protocol";
+import type { Account, Bot, BotRun, EveningView, HistorySession, NoticeView } from "@desk2/protocol";
 import { translate, type MessageKey } from "@/i18n";
-import { api } from "@/lib/api";
-import * as frontProof from "@/components/front/FrontProofParts";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
 import { partsOf } from "@/lib/notices";
 
@@ -403,59 +401,14 @@ describe("the rest of Start", () => {
     await act(async () => host.querySelector<HTMLButtonElement>(".st-functions [aria-pressed=false]")!.click());
     expect(toggle).toHaveBeenCalledTimes(1);
   });
-  it("shows honest proof warning instead of green done mark on finished items when test script changed", async () => {
-    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
-    vi.spyOn(api, "proofView").mockResolvedValue({
-      projectRoot: "/p",
-      cwd: "/p",
-      codeState: { head: "abc", dirty: true, fingerprint: "fp1", label: "abc" },
-      discovered: [],
-      confirmed: [],
-      needsConfirmation: false,
-      scriptChanges: { "pkg-test": { files: ["package.json"], diff: "+echo ok" } },
-      stale: false,
-      overall: "passedWithWarning",
-      testAudit: { baseRef: null, warnings: [] },
-      run: {
-        runId: "r1",
-        projectRoot: "/p",
-        cwd: "/p",
-        codeState: { head: "abc", dirty: true, fingerprint: "fp1", label: "abc" },
-        startedAtMs: 1,
-        finishedAtMs: 2,
-        checks: [{
-          id: "pkg-test",
-          name: "pnpm test",
-          command: "pnpm test",
-          source: "package.json",
-          cwd: ".",
-          status: "passed",
-          exitCode: 0,
-          timedOut: false,
-          durationMs: 100,
-          output: "ok",
-          finishedAtMs: 2,
-        }],
-      },
-    } satisfies ProofView);
+  it("shows finished items cleanly without proof cards or 'Bez dowodu' copy", async () => {
     set(noticeFixture("#/?notices=all"));
     await show();
-    await act(async () => { await Promise.resolve(); });
     const finishedSection = host.querySelector('[aria-label="Skończone"]')!;
-    expect(finishedSection.textContent).toContain("uwaga: zmieniono sprawdzenie");
-    expect(finishedSection.querySelector(".is-wait")).not.toBeNull();
-  });
-  it("M-27: a finished item is not green when the look has a problem", async () => {
-    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
-    vi.spyOn(api, "proofView").mockResolvedValue({ cwd: "/p", overall: "passed", scriptChanges: {}, run: { checks: [{ status: "passed" }] } } as unknown as ProofView);
-    const look = vi.spyOn(frontProof, "useFrontProof").mockReturnValue({ section: "failed", title: "", subtitle: "", shortLine: "Wygląd: 1 problem", pair: null, canOpenWall: true });
-    set(noticeFixture("#/?notices=all"));
-    await show();
-    await act(async () => { await Promise.resolve(); });
-    const finished = host.querySelector('[aria-label="Skończone"]')!;
-    expect(finished.textContent).toContain("Wygląd: 1 problem");
-    expect(finished.querySelector(".is-done")).toBeNull();
-    expect(finished.querySelector(".is-bad")).not.toBeNull();
-    look.mockRestore();
+    expect(finishedSection.querySelector(".is-done")).not.toBeNull();
+    expect(finishedSection.textContent).not.toContain("Bez dowodu");
+    expect(finishedSection.textContent).not.toContain("bez dowodu");
+    expect(finishedSection.textContent).not.toContain("Wynik nieaktualny");
+    expect(finishedSection.textContent).not.toContain("Nie dało się sprawdzić");
   });
 });

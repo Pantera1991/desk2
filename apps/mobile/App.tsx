@@ -18,7 +18,7 @@ import { Composer, QueueRow } from './src/desk/Composer';
 import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
 import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
 import { fetchFrontShotChunked, fetchFrontSnapshot, pollFrontUpdates, runFrontFix, runFrontKeep, type MobileFrontProjectState } from './src/desk/frontClient';
-import { FrontMobileFlow, FrontSummaryEntry } from './src/desk/FrontScreens';
+import { FrontMobileFlow } from './src/desk/FrontScreens';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
@@ -1142,9 +1142,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     const run = bot && botRun?.bot === bot.id ? botRun.run : null;
-    const activeSession = sessions?.find((s) => s.slug === at1.slug);
-    const projPath = activeSession?.project?.path ?? activeSession?.path ?? '';
-    const projFront = projPath ? frontByProject[projPath]?.state : undefined;
     return (
       <ChatScreen
         run={bot && run ? {
@@ -1152,15 +1149,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           card: <RunCard key={run.id} w={w} locale={locale} now={now} run={run} busy={busy || run.status === 'running'}
             onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [], true)).then(askChat); }} onCopy={copy} />,
         } : undefined}
-        frontEntry={
-          projFront && projPath ? (
-            <FrontSummaryEntry
-              state={projFront}
-              locale={locale}
-              onPress={() => open({ k: 'front', path: projPath, name: activeSession?.project?.name ?? folderName(projPath) })}
-            />
-          ) : undefined
-        }
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}

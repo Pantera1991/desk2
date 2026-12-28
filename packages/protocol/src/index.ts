@@ -253,8 +253,6 @@ export interface Layout {
   agentPerms?: Record<string, "ask" | "edits" | "auto" | "yolo">;
   /** Agent CLI update behavior: "off" | "remind" | "auto". */
   agentCliUpdates?: "off" | "remind" | "auto";
-  /** Automatic code verification after agent work: "auto" (default) | "ask" | "manual". */
-  proofMode?: ProofMode;
   /** Show a 5-minute prompt cache countdown in the sidebar when Claude goes idle. */
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
@@ -504,107 +502,6 @@ export interface EveningMorning {
   steps: EveningStep[];
   /** What had finished by the end, whether or not it was read since. */
   results: Omit<Notice, "part" | "card" | "muted">[];
-}
-
-export const PROOF_CHANGED_EVENT = "proof://changed";
-
-export type ProofMode = "auto" | "ask" | "manual";
-export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
-export type ProofAbortReason = "newMessage" | "user" | "timeout" | "codeChanged" | "shutdown";
-export type ProofNotRunReason = "noChecks" | "noTests" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir" | "toolMissing";
-export type ProofOverall =
-  | "passed"
-  | "passedWithWarning"
-  | "failed"
-  | "noTests"
-  | "running"
-  | "aborted"
-  | "stale"
-  | "notRun";
-
-export interface ProofCodeState {
-  head: string | null;
-  dirty: boolean;
-  fingerprint: string;
-  label: string;
-}
-
-export interface ProofDiscoveredCheck {
-  id: string;
-  name: string;
-  command: string;
-  source: string;
-  cwd: string;
-}
-
-export interface ProofConfirmedCheck extends ProofDiscoveredCheck {
-  confirmedAtMs: number;
-  baseline: Record<string, string>;
-}
-
-export interface ProofScriptChange {
-  files: string[];
-  diff: string;
-}
-
-export interface ProofCheckRun {
-  id: string;
-  name: string;
-  command: string;
-  source: string;
-  cwd: string;
-  status: ProofCheckStatus;
-  exitCode: number | null;
-  timedOut: boolean;
-  durationMs: number;
-  output: string;
-  notRunReason?: ProofNotRunReason;
-  waitingReason?: string;
-  scriptChange?: ProofScriptChange;
-  coveredBy?: string;
-  finishedAtMs: number | null;
-}
-
-export interface ProofRun {
-  runId: string;
-  projectRoot: string;
-  cwd: string;
-  codeState: ProofCodeState;
-  startedAtMs: number;
-  finishedAtMs: number | null;
-  abortReason?: ProofAbortReason;
-  checks: ProofCheckRun[];
-}
-
-export type ProofTestWarningKind = "modified" | "deleted" | "removed" | "disabled";
-
-export interface ProofTestWarning {
-  path: string;
-  kind: ProofTestWarningKind;
-  detail: string;
-}
-
-export interface ProofTestAudit {
-  baseRef: string | null;
-  warnings: ProofTestWarning[];
-}
-
-export interface ProofView {
-  projectRoot: string;
-  cwd: string;
-  placeLabel?: string;
-  codeState: ProofCodeState;
-  discovered: ProofDiscoveredCheck[];
-  confirmed: ProofConfirmedCheck[];
-  proposed?: ProofDiscoveredCheck[];
-  needsConfirmation: boolean;
-  scriptChanges: Record<string, ProofScriptChange>;
-  run: ProofRun | null;
-  stale: boolean;
-  overall: ProofOverall;
-  testAudit: ProofTestAudit;
-  /** The last turn of the asked session changed the code, also with a command. */
-  turnChanged?: boolean;
 }
 
 export const REJECTED_CHANGED_EVENT = "rejected://changed";

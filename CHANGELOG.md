@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+- Automatic post-turn verification checks (`proof`) and the proof card under replies, on Start, on the morning page, in "Done for today", and on the phone. Desk no longer runs project test, lint, or typecheck scripts automatically after an agent finishes, and the related setting in Options -> Agents has been removed. Existing `proofMode`, `proof-config.json`, and `proof-runs.json` files are ignored without being modified or deleted.
+- Automatic post-turn frontend screen checking and auto-fix before "done", along with the appearance summary rows under replies. The Screens map remains available on demand when opened and started manually, and the `front_problems` and `front_check_changed` MCP tools still work when explicitly invoked.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

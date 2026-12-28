@@ -18,10 +18,10 @@
 use super::consent::check_start_brake;
 use super::engine::{
     DispatchTarget, EngineConfig, FrontEngine, Host, RunOutput, RunRequest, Runner,
-    canonical_session_slug, mark_interrupted_runs_on_startup,
+    mark_interrupted_runs_on_startup,
 };
 use super::sanitize::{
-    build_fix_prompt, build_fix_start_prompt, build_prepare_mocks_prompt, is_human_message,
+    build_fix_prompt, build_fix_start_prompt, build_prepare_mocks_prompt,
 };
 use super::storage::{
     MIN_FREE_BYTES_FOR_MAP, enforce_disk_budget, load_validated_mock_path, map_path,
@@ -29,9 +29,7 @@ use super::storage::{
     validate_shot_name, workspace_key,
 };
 use super::{
-    AppFront, FrontEventBatch, FrontSandboxInfo, SessionCandidate, TestSessionPaths,
-    deferred_map, intercept_finished, on_chat_turn_end, on_human_chat_message, on_session_closed,
-    on_terminal_hook, select_dispatch_candidate,
+    FrontEventBatch, FrontSandboxInfo, SessionCandidate, select_dispatch_candidate,
 };
 use front_check::{
     CheckOutcome, CheckTiming, FrontDataMode, FrontEvent, FrontKind, FrontMap, FrontPhase,
@@ -55,10 +53,6 @@ struct FakeHost {
     slots_released: AtomicUsize,
     batches: Mutex<Vec<FrontEventBatch>>,
     dispatches: Mutex<Vec<(PathBuf, Option<String>, String, bool)>>,
-    fail_exact_dispatch: AtomicBool,
-    deferred_done: Mutex<Vec<String>>,
-    delivered_news_ids: Mutex<Vec<String>>,
-    on_dispatch: Mutex<Option<Box<dyn Fn(&str, &str) + Send + Sync>>>,
 }
 
 impl FakeHost {
@@ -71,19 +65,7 @@ impl FakeHost {
             slots_released: AtomicUsize::new(0),
             batches: Mutex::new(Vec::new()),
             dispatches: Mutex::new(Vec::new()),
-            fail_exact_dispatch: AtomicBool::new(false),
-            deferred_done: Mutex::new(Vec::new()),
-            delivered_news_ids: Mutex::new(Vec::new()),
-            on_dispatch: Mutex::new(None),
         })
-    }
-
-    fn delivered_news_ids(&self) -> Vec<String> {
-        self.delivered_news_ids.lock().unwrap().clone()
-    }
-
-    fn set_on_dispatch(&self, cb: impl Fn(&str, &str) + Send + Sync + 'static) {
-        *self.on_dispatch.lock().unwrap() = Some(Box::new(cb));
     }
 
     fn set_slot_err(&self, err: Option<crate::heavy::Reason>) {
@@ -100,10 +82,6 @@ impl FakeHost {
 
     fn dispatches(&self) -> Vec<(PathBuf, Option<String>, String, bool)> {
         self.dispatches.lock().unwrap().clone()
-    }
-
-    fn deferred_done(&self) -> Vec<String> {
-        self.deferred_done.lock().unwrap().clone()
     }
 }
 
@@ -135,12 +113,7 @@ impl Host for FakeHost {
         text: &str,
     ) -> Result<(String, bool), String> {
         let (sid, opened_new, pref) = match target {
-            DispatchTarget::ExactOnly(slug) => {
-                if self.fail_exact_dispatch.load(Ordering::SeqCst) {
-                    return Err(format!("target session {slug} unavailable"));
-                }
-                (slug.to_string(), false, Some(slug.to_string()))
-            }
+            DispatchTarget::ExactOnly(slug) => (slug.to_string(), false, Some(slug.to_string())),
             DispatchTarget::FolderOrOpen => ("sess-1".to_string(), true, None),
         };
         self.dispatches.lock().unwrap().push((
@@ -149,26 +122,11 @@ impl Host for FakeHost {
             text.to_string(),
             opened_new,
         ));
-        if let Some(ref cb) = *self.on_dispatch.lock().unwrap() {
-            cb(&sid, text);
-        }
         Ok((sid, opened_new))
     }
 
     fn ai_limit_exhausted(&self, _session_id: &str) -> bool {
         self.ai_exhausted.load(Ordering::SeqCst)
-    }
-
-    fn deliver_deferred_done(&self, session_id: &str, _cwd: &Path) {
-        let slug = canonical_session_slug(session_id);
-        self.deferred_done.lock().unwrap().push(slug.clone());
-        if let Some(news) = deferred_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&slug)
-        {
-            self.delivered_news_ids.lock().unwrap().push(news.entry.id);
-        }
     }
 }
 
@@ -348,7 +306,6 @@ fn fast_config() -> EngineConfig {
         disk_budget_bytes: 2 * 1024 * 1024 * 1024,
         batch_interval: Duration::from_millis(5),
         slot_poll: Duration::from_millis(5),
-        max_done_wait: Duration::from_secs(60),
         sandbox_override: None,
     }
 }
@@ -927,114 +884,6 @@ fn smooth_work_queue_waits_and_reports_reason() {
 }
 
 #[test]
-fn series_of_agent_turns_interrupts_previous_run_and_finishes_latest() {
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let run_num = Arc::new(AtomicUsize::new(0));
-    let cancelled_first = Arc::new(AtomicBool::new(false));
-    let rn = run_num.clone();
-    let cf = cancelled_first.clone();
-
-    let runner = ScriptedRunner::new(move |req, _| {
-        let n = rn.fetch_add(1, Ordering::SeqCst) + 1;
-        if n == 2 {
-            // First post-turn `changed` run sleeps until cancelled by the next agent turn!
-            for _ in 0..200 {
-                if req.cancel.is_cancelled() {
-                    cf.store(true, Ordering::SeqCst);
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-        if let Some(mut map) = req.existing_map {
-            let run = FrontRun {
-                id: format!("chk-{n}"),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: if req.cancel.is_cancelled() {
-                    FrontPhase::Stopped
-                } else {
-                    FrontPhase::Done
-                },
-                started_at: now_unix_ms(),
-                ms: 10,
-                states: map.states.len(),
-                views: map.views.len(),
-                checked: map.views.len(),
-                changed: 0,
-                problems: 0,
-                reason: req.cancel.is_cancelled().then(|| req.cancel.reason()),
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: vec![],
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        FakeHost::new(),
-        runner,
-        fast_config(),
-        false,
-    ));
-
-    // Initial map.
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    // Turn 1 ends -> starts changed check (#2).
-    engine.on_agent_turn_end(dir.path(), "sess-1", false);
-    wait_until(Duration::from_secs(2), || run_num.load(Ordering::SeqCst) >= 2);
-
-    // Turn 2 starts -> interrupts run #2!
-    engine.on_agent_turn_start(dir.path(), "sess-1");
-    wait_until(Duration::from_secs(2), || cancelled_first.load(Ordering::SeqCst));
-    // M-26: nobody stopped it by hand, so the state does not say that somebody did.
-    wait_until(Duration::from_secs(2), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Stopped && r.reason == Some(FrontReason::Turn))
-    });
-
-    // Turn 2 ends -> starts changed check (#3) and finishes cleanly!
-    engine.on_agent_turn_end(dir.path(), "sess-1", false);
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.id == "chk-3" && r.phase == FrontPhase::Done)
-    });
-}
-
-#[test]
 fn two_worktrees_inherit_map_serialize_runs_and_cleanup_on_removal() {
     let base = tempfile::tempdir().unwrap();
     let repo = base.path().join("repo");
@@ -1172,134 +1021,6 @@ fn two_worktrees_inherit_map_serialize_runs_and_cleanup_on_removal() {
     assert!(!map_path(support.path(), &wt_b, "").exists());
     assert!(!wt_shots.exists());
     assert!(map_path(support.path(), &repo, "").exists());
-}
-
-#[test]
-fn auto_fix_before_done_caps_at_two_rounds_respects_toggle_and_ai_limit() {
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let host = FakeHost::new();
-    let return_problem = Arc::new(AtomicBool::new(false));
-    let rp = return_problem.clone();
-
-    let runner = ScriptedRunner::new(move |req, _| {
-        if let Some(mut map) = req.existing_map {
-            let probs = if rp.load(Ordering::SeqCst) {
-                vec![sample_problem(
-                    "p-new",
-                    "st_1:desktop-light-en-normal",
-                    FrontProblemStatus::New,
-                )]
-            } else {
-                vec![]
-            };
-            map.problems.clear();
-            for p in &probs {
-                map.problems.insert(p.id.clone(), p.clone());
-            }
-            let run = FrontRun {
-                id: format!("chk-{}", now_unix_ms()),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: FrontPhase::Done,
-                started_at: now_unix_ms(),
-                ms: 15,
-                states: 1,
-                views: 1,
-                checked: 1,
-                changed: 1,
-                problems: probs.len(),
-                reason: None,
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: probs,
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        host.clone(),
-        runner,
-        fast_config(),
-        false,
-    ));
-
-    // Initial clean map.
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    // Enable problem -> turn 1 triggers round 1 auto-fix (no "gotowe" yet).
-    return_problem.store(true, Ordering::SeqCst);
-    assert!(engine.on_agent_turn_end(dir.path(), "sess-a", true));
-    wait_until(Duration::from_secs(3), || host.dispatches().len() == 1);
-    assert!(host.deferred_done().is_empty());
-
-    // Turn 2 still has problem -> round 2 auto-fix (still no "gotowe").
-    engine.on_agent_turn_start(dir.path(), "sess-a");
-    assert!(engine.on_agent_turn_end(dir.path(), "sess-a", true));
-    wait_until(Duration::from_secs(3), || host.dispatches().len() == 2);
-    assert!(host.deferred_done().is_empty());
-
-    // Turn 3 still has problem -> hits 2-round cap! Does NOT send a 3rd message; delivers "gotowe".
-    assert!(!engine.on_agent_turn_end(dir.path(), "sess-a", true));
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.meta.last_auto_fix)
-            .is_some()
-    });
-    assert_eq!(host.dispatches().len(), 2, "must cap auto-fix at 2 rounds per human turn");
-    // Wait until turn 3's run finishes cleanly before checking round reset.
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    // Human writes a new message -> resets budget, but AI limit exhausted prevents sending!
-    engine.on_human_turn(dir.path(), "sess-a", "sprawdź proszę znowu");
-    host.ai_exhausted.store(true, Ordering::SeqCst);
-    assert!(!engine.on_agent_turn_end(dir.path(), "sess-a", true));
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-    assert_eq!(host.dispatches().len(), 2, "must not auto-fix when AI limit is exhausted");
-
-    // Disabling auto_fix for the project also prevents sending.
-    host.ai_exhausted.store(false, Ordering::SeqCst);
-    engine.set_auto_fix(dir.path(), None, false).unwrap();
-    assert!(!engine.state(dir.path(), None).unwrap().meta.auto_fix);
-    assert!(!engine.on_agent_turn_end(dir.path(), "sess-a", true));
 }
 
 #[test]
@@ -1520,884 +1241,6 @@ fn live_fixture_end_to_end_allow_map_change_fix_and_shutdown() {
     engine.shutdown();
     std::thread::sleep(Duration::from_millis(500));
 }
-
-// =========================================================================
-// Review regression tests (Points 1-10) — each fails on f9fb26a5!
-// =========================================================================
-
-fn make_hook_state(slug: &str, state: crate::hooks::State, event: &str) -> crate::hooks::SessionState {
-    crate::hooks::SessionState {
-        slug: slug.into(),
-        state,
-        event: event.into(),
-        ts: 1,
-        message: None,
-        session_id: None,
-        cache_expires_ms: None,
-        asks: None,
-        background: Vec::new(),
-        wakes_at: None,
-    }
-}
-
-fn make_finished_news(id: &str, chat: &str, project: &Path) -> crate::owner_events::News {
-    let mut news = crate::owner_events::News::new(
-        id.into(),
-        crate::owner_events::What::Finished,
-        chat.into(),
-    );
-    news.entry.project = project.display().to_string();
-    news
-}
-
-/// Points 1, 2, 10: Real wiring test through `tauri::test::mock_app()` using the REAL functions
-/// (`on_chat_turn_end`, `intercept_finished`, `on_human_chat_message`, `on_terminal_hook`) with
-/// mixed prefixed IDs (`seschat:` / `tile:`).
-/// - Echoes Desk's auto-fix messages back into BOTH `on_human_chat_message` (simulating `chat::send_message`)
-///   AND a real hook JSON file via `on_terminal_hook` (`UserPromptSubmit`), including a delayed echo.
-/// - Verifies `on_chat_turn_end` + `intercept_finished` join the SAME check run (1 run per turn).
-/// - Series test: an agent that NEVER fixes the problem receives EXACTLY 2 auto-fix messages
-///   and the owner receives EXACTLY 1 "gotowe" across the series.
-/// - Then a genuine human message unlocks the hard cap.
-#[test]
-fn real_wiring_chat_and_terminal_never_reset_two_round_cap_and_unify_slugs() {
-    use tauri::Manager;
-
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    let hooks_dir = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let host = FakeHost::new();
-    let run_count = Arc::new(AtomicUsize::new(0));
-    let rc = run_count.clone();
-    let after_human = Arc::new(AtomicBool::new(false));
-    let ah = after_human.clone();
-
-    // Runner always reports a persistent new problem after initial clean map.
-    let runner = ScriptedRunner::new(move |req, _| {
-        let n = rc.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(mut map) = req.existing_map {
-            // Brief yield so `on_chat_turn_end` + `intercept_finished` overlap as in production.
-            std::thread::sleep(Duration::from_millis(25));
-            let pid = if ah.load(Ordering::SeqCst) {
-                "p-after-human"
-            } else {
-                "p-persistent"
-            };
-            let prob = sample_problem(
-                pid,
-                "st_1:desktop-light-en-normal",
-                FrontProblemStatus::New,
-            );
-            map.problems.clear();
-            map.problems.insert(prob.id.clone(), prob.clone());
-            let run = FrontRun {
-                id: format!("chk-{n}"),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: FrontPhase::Done,
-                started_at: now_unix_ms(),
-                ms: 25,
-                states: 1,
-                views: 1,
-                checked: 1,
-                changed: 1,
-                problems: 1,
-                reason: None,
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: vec![prob],
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        host.clone(),
-        runner,
-        fast_config(),
-        false,
-    ));
-
-    let app = tauri::test::mock_app();
-    let mut paths = std::collections::HashMap::new();
-    paths.insert("wiring-demo-1".to_string(), dir.path().to_path_buf());
-    app.manage(TestSessionPaths(Mutex::new(paths)));
-    app.manage(AppFront(engine.clone()));
-    let handle = app.handle().clone();
-
-    // Initial clean map.
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-    assert_eq!(run_count.load(Ordering::SeqCst), 1);
-
-    // Every time Desk dispatches an auto-fix message, echo it right back through BOTH real hooks:
-    // 1) `on_human_chat_message` (as `chat::send_message` does in the desktop window)
-    // 2) `on_terminal_hook` with a real JSON hook file (`UserPromptSubmit`)
-    let h_cb = handle.clone();
-    let hooks_path = hooks_dir.path().to_path_buf();
-    let last_auto_text = Arc::new(Mutex::new(String::new()));
-    let last_auto_c = last_auto_text.clone();
-    host.set_on_dispatch(move |slug, text| {
-        assert_eq!(
-            slug, "wiring-demo-1",
-            "Point 2: assign must receive canonical slug without seschat:/tile: prefix"
-        );
-        assert!(
-            !is_human_message(text),
-            "Point 1: auto-fix prompt must carry Desk marker so sender check distinguishes it"
-        );
-        *last_auto_c.lock().unwrap() = text.to_string();
-
-        // Simulate window sending the assigned message via `chat::send_message`.
-        on_human_chat_message(&h_cb, &format!("seschat:{slug}"), text);
-
-        // Simulate terminal hook writing `UserPromptSubmit` with the exact same prompt.
-        let hook_file = hooks_path.join(format!("{slug}.json"));
-        fs::write(
-            &hook_file,
-            serde_json::json!({
-                "event": "UserPromptSubmit",
-                "ts": 100,
-                "payload": { "prompt": text }
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let st = make_hook_state(slug, crate::hooks::State::Working, "UserPromptSubmit");
-        on_terminal_hook(&h_cb, &hook_file, &st);
-    });
-
-    let mut immediate_gotowe_count = 0usize;
-
-    // --- Turn 1: `on_chat_turn_end` ("seschat:...") + `intercept_finished` ("tile:...") ---
-    on_chat_turn_end(&handle, "seschat:wiring-demo-1", false, false);
-    if intercept_finished(
-        &handle,
-        make_finished_news("n-1", "tile:wiring-demo-1", dir.path()),
-    )
-    .is_some()
-    {
-        immediate_gotowe_count += 1;
-    }
-    wait_until(Duration::from_secs(3), || host.dispatches().len() == 1);
-    assert_eq!(
-        run_count.load(Ordering::SeqCst),
-        2,
-        "Point 2: chat TurnEnd and intercept_finished must join into ONE check run, not two"
-    );
-    assert_eq!(immediate_gotowe_count, 0);
-    assert_eq!(host.deferred_done().len(), 0);
-
-    // Delayed queued echo of Desk's round-1 message arriving later must STILL not reset counter!
-    let delayed_text = last_auto_text.lock().unwrap().clone();
-    on_human_chat_message(&handle, "seschat:wiring-demo-1", &delayed_text);
-
-    // --- Turn 2: agent responds without fixing the problem ---
-    on_chat_turn_end(&handle, "seschat:wiring-demo-1", false, false);
-    if intercept_finished(
-        &handle,
-        make_finished_news("n-2", "tile:wiring-demo-1", dir.path()),
-    )
-    .is_some()
-    {
-        immediate_gotowe_count += 1;
-    }
-    wait_until(Duration::from_secs(3), || host.dispatches().len() == 2);
-    assert_eq!(run_count.load(Ordering::SeqCst), 3);
-    assert_eq!(immediate_gotowe_count, 0);
-    assert_eq!(host.deferred_done().len(), 0);
-
-    // Even if a stripped copy of the Desk message (without `[Desk:` prefix!) were somehow echoed
-    // via a terminal queue, the hard cap lock + fingerprint must keep the 2-round cap intact!
-    let stripped_auto = last_auto_text
-        .lock()
-        .unwrap()
-        .lines()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let stripped_file = hooks_dir.path().join("wiring-demo-1-stripped.json");
-    fs::write(
-        &stripped_file,
-        serde_json::json!({
-            "event": "UserPromptSubmit",
-            "ts": 101,
-            "payload": { "prompt": "" }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    on_terminal_hook(
-        &handle,
-        &stripped_file,
-        &make_hook_state("wiring-demo-1", crate::hooks::State::Working, "UserPromptSubmit"),
-    );
-    assert!(!stripped_auto.is_empty());
-
-    // --- Turn 3: agent STILL didn't fix the problem -> cap reached! ---
-    // Must send ZERO more auto-fix messages and deliver EXACTLY ONE "gotowe" to the human!
-    on_chat_turn_end(&handle, "seschat:wiring-demo-1", false, false);
-    if intercept_finished(
-        &handle,
-        make_finished_news("n-3", "tile:wiring-demo-1", dir.path()),
-    )
-    .is_some()
-    {
-        immediate_gotowe_count += 1;
-    }
-    wait_until(Duration::from_secs(3), || {
-        run_count.load(Ordering::SeqCst) == 4
-            && engine
-                .state(dir.path(), None)
-                .and_then(|e| e.snapshot.run)
-                .is_some_and(|r| r.id == "chk-4" && r.phase == FrontPhase::Done)
-    });
-
-    // Total across the entire series (Turns 1, 2, 3):
-    // - EXACTLY 2 auto-fix messages sent to the agent
-    // - EXACTLY 1 "gotowe" delivered to the human (immediate OR deferred, never 0, never 2!)
-    assert_eq!(
-        host.dispatches().len(),
-        2,
-        "Point 1 & 10: agent that never fixes problem must get EXACTLY 2 auto-fix messages"
-    );
-    let total_gotowe = immediate_gotowe_count + host.deferred_done().len();
-    assert_eq!(
-        total_gotowe, 1,
-        "Point 1 & 10: human must receive EXACTLY 1 'gotowe' across the series (immediate={immediate_gotowe_count}, deferred={:?})",
-        host.deferred_done()
-    );
-
-    // --- Turn 4 without ANY human message -> hard cap stays locked (still 2 dispatches total!) ---
-    on_chat_turn_end(&handle, "seschat:wiring-demo-1", false, false);
-    assert!(
-        intercept_finished(
-            &handle,
-            make_finished_news("n-4", "tile:wiring-demo-1", dir.path()),
-        )
-        .is_some(),
-        "Point 1: hard cap must stay locked until a genuine human writes a message"
-    );
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.id == "chk-5" && r.phase == FrontPhase::Done)
-    });
-    assert_eq!(host.dispatches().len(), 2);
-
-    // --- Genuine human message via `on_human_chat_message` unlocks the cap! ---
-    after_human.store(true, Ordering::SeqCst);
-    on_human_chat_message(&handle, "seschat:wiring-demo-1", "Sprawdź jeszcze przycisk zapisu");
-    assert!(
-        intercept_finished(
-            &handle,
-            make_finished_news("n-5", "tile:wiring-demo-1", dir.path()),
-        )
-        .is_none()
-    );
-    wait_until(Duration::from_secs(3), || host.dispatches().len() == 3);
-}
-
-/// Point 3: Auto-fix targets ONLY the finishing session (never another session in the same folder).
-/// Manual "Napraw" prefers an idle session, else queues on a working session, and NEVER picks a
-/// session that is waiting for human input.
-#[test]
-fn auto_fix_targets_only_finishing_session_and_manual_fix_skips_waiting_sessions() {
-    // 1. Candidate selection rules (exact-only vs manual folder-or-open).
-    let waiting_only = vec![SessionCandidate {
-        slug: "sess-wait".into(),
-        state: Some("waiting".into()),
-        instance: 1,
-    }];
-    assert_eq!(
-        select_dispatch_candidate(&waiting_only, DispatchTarget::FolderOrOpen),
-        None,
-        "Manual fix must NEVER send to a session waiting for human input"
-    );
-    assert_eq!(
-        select_dispatch_candidate(&waiting_only, DispatchTarget::ExactOnly("sess-wait")),
-        None,
-        "Auto-fix must NEVER send to a session waiting for human input"
-    );
-
-    let mixed = vec![
-        SessionCandidate {
-            slug: "sess-wait".into(),
-            state: Some("waiting".into()),
-            instance: 1,
-        },
-        SessionCandidate {
-            slug: "sess-work".into(),
-            state: Some("working".into()),
-            instance: 2,
-        },
-        SessionCandidate {
-            slug: "sess-idle".into(),
-            state: Some("idle".into()),
-            instance: 3,
-        },
-    ];
-    assert_eq!(
-        select_dispatch_candidate(&mixed, DispatchTarget::FolderOrOpen),
-        Some("sess-idle".to_string()),
-        "Manual fix must prefer an idle session over working/waiting"
-    );
-    assert_eq!(
-        select_dispatch_candidate(&mixed[..2], DispatchTarget::FolderOrOpen),
-        Some("sess-work".to_string()),
-        "Manual fix queues on a working session when no idle session exists (skipping waiting)"
-    );
-    assert_eq!(
-        select_dispatch_candidate(&mixed, DispatchTarget::ExactOnly("sess-other")),
-        None,
-        "Auto-fix must NEVER fall back to another idle session in the same folder"
-    );
-    assert_eq!(
-        select_dispatch_candidate(&mixed, DispatchTarget::ExactOnly("sess-idle")),
-        Some("sess-idle".to_string())
-    );
-
-    // 2. End-to-end engine check: when ExactOnly dispatch fails, engine shows problems & delivers
-    //    "gotowe" immediately without falling back to any other session!
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let host = FakeHost::new();
-    let runner = ScriptedRunner::new(|req, _| {
-        if let Some(mut map) = req.existing_map {
-            let prob = sample_problem(
-                "p-err",
-                "st_1:desktop-light-en-normal",
-                FrontProblemStatus::New,
-            );
-            map.problems.insert(prob.id.clone(), prob.clone());
-            let run = FrontRun {
-                id: "chk-p3".into(),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: FrontPhase::Done,
-                started_at: now_unix_ms(),
-                ms: 10,
-                states: 1,
-                views: 1,
-                checked: 1,
-                changed: 1,
-                problems: 1,
-                reason: None,
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: vec![prob],
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        host.clone(),
-        runner,
-        fast_config(),
-        false,
-    ));
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    host.fail_exact_dispatch.store(true, Ordering::SeqCst);
-    assert!(engine.on_agent_turn_end(dir.path(), "p3-finishing-sess", true));
-    wait_until(Duration::from_secs(3), || {
-        host.deferred_done().contains(&"p3-finishing-sess".to_string())
-    });
-    assert!(
-        host.dispatches().is_empty(),
-        "must not dispatch to any fallback session when exact session is unavailable"
-    );
-    let st = engine.state(dir.path(), None).unwrap();
-    assert_eq!(st.snapshot.problems.len(), 1);
-    assert_eq!(st.snapshot.problems[0].status, FrontProblemStatus::New);
-}
-
-/// Point 4: "Gotowe" is NEVER lost across:
-/// (a) superseded by another session in the same folder
-/// (b) worker thread panic
-/// (c) worktree removed mid-run
-/// (d) session interrupted/errored (`on_chat_turn_end(..., interrupted=true)` / `StopFailure`)
-/// (e) session closed (`on_session_closed` / terminal `Exited`)
-/// (f) Desk shutdown mid-run
-/// (g) missing workspace / no frontend folder
-#[test]
-fn deferred_done_is_never_lost_across_supersede_panic_worktree_close_abort_and_shutdown() {
-    use tauri::Manager;
-
-    // --- (a) Superseded by another session in the same folder ---
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let support = tempfile::tempdir().unwrap();
-        make_vite_project(dir.path(), "vite");
-
-        let host = FakeHost::new();
-        let started_a = Arc::new(AtomicBool::new(false));
-        let sa = started_a.clone();
-        let runner = ScriptedRunner::new(move |req, _| {
-            if let Some(mut map) = req.existing_map {
-                if !sa.swap(true, Ordering::SeqCst) {
-                    // Run for sess-a waits until cancelled by sess-b.
-                    for _ in 0..400 {
-                        if req.cancel.is_cancelled() {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                }
-                let run = FrontRun {
-                    id: format!("chk-{}", now_unix_ms()),
-                    scope: FrontRunScope::Changed,
-                    changed_files: vec!["src/App.tsx".into()],
-                    phase: if req.cancel.is_cancelled() {
-                        FrontPhase::Stopped
-                    } else {
-                        FrontPhase::Done
-                    },
-                    started_at: now_unix_ms(),
-                    ms: 10,
-                    states: 1,
-                    views: 1,
-                    checked: 1,
-                    changed: 0,
-                    problems: 0,
-                    reason: None,
-                    log: None,
-                    skipped: Vec::new(),
-                };
-                map.last_run = Some(run.clone());
-                Ok(RunOutput::Check {
-                    outcome: CheckOutcome {
-                        run,
-                        views: map.views.values().cloned().collect(),
-                        problems: vec![],
-                        review: vec![],
-                        review_count: 0,
-                        timing: CheckTiming::default(),
-                    },
-                    updated_map: map,
-                })
-            } else {
-                Ok(RunOutput::Map(make_map_outcome(
-                    req.project,
-                    vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                    vec![sample_view("st_1", None)],
-                    vec![],
-                )))
-            }
-        });
-        let engine = Arc::new(FrontEngine::with_parts(
-            support.path().to_path_buf(),
-            host.clone(),
-            runner,
-            fast_config(),
-            false,
-        ));
-        engine.allow(dir.path(), None, true).unwrap();
-        wait_until(Duration::from_secs(3), || {
-            engine
-                .state(dir.path(), None)
-                .and_then(|e| e.snapshot.run)
-                .is_some_and(|r| r.phase == FrontPhase::Done)
-        });
-
-        assert!(engine.on_agent_turn_end(dir.path(), "p4-sess-a", true));
-        wait_until(Duration::from_secs(2), || started_a.load(Ordering::SeqCst));
-        // Second session finishes in the same folder and supersedes sess-a!
-        assert!(engine.on_agent_turn_end(dir.path(), "p4-sess-b", true));
-        wait_until(Duration::from_secs(3), || {
-            let d = host.deferred_done();
-            d.contains(&"p4-sess-a".to_string()) && d.contains(&"p4-sess-b".to_string())
-        });
-        let d = host.deferred_done();
-        assert_eq!(d.iter().filter(|s| s.as_str() == "p4-sess-a").count(), 1);
-        assert_eq!(d.iter().filter(|s| s.as_str() == "p4-sess-b").count(), 1);
-    }
-
-    // --- (b) Worker thread panics inside Runner::execute ---
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let support = tempfile::tempdir().unwrap();
-        make_vite_project(dir.path(), "vite");
-
-        let host = FakeHost::new();
-        let runner = ScriptedRunner::new(|req, _| {
-            if req.existing_map.is_some() {
-                panic!("simulated worker panic");
-            }
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        });
-        let engine = Arc::new(FrontEngine::with_parts(
-            support.path().to_path_buf(),
-            host.clone(),
-            runner,
-            fast_config(),
-            false,
-        ));
-        engine.allow(dir.path(), None, true).unwrap();
-        wait_until(Duration::from_secs(3), || {
-            engine
-                .state(dir.path(), None)
-                .and_then(|e| e.snapshot.run)
-                .is_some_and(|r| r.phase == FrontPhase::Done)
-        });
-
-        assert!(engine.on_agent_turn_end(dir.path(), "p4-panic", true));
-        wait_until(Duration::from_secs(3), || {
-            host.deferred_done() == vec!["p4-panic".to_string()]
-        });
-    }
-
-    // --- (c) Worktree removed mid-run & (f) Shutdown mid-run ---
-    for is_shutdown in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let support = tempfile::tempdir().unwrap();
-        make_vite_project(dir.path(), "vite");
-
-        let host = FakeHost::new();
-        let entered = Arc::new(AtomicBool::new(false));
-        let ent = entered.clone();
-        let runner = ScriptedRunner::new(move |req, _| {
-            if let Some(map) = req.existing_map {
-                ent.store(true, Ordering::SeqCst);
-                for _ in 0..400 {
-                    if req.cancel.is_cancelled() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                let run = FrontRun {
-                    id: "chk-stop".into(),
-                    scope: FrontRunScope::Changed,
-                    changed_files: vec![],
-                    phase: FrontPhase::Stopped,
-                    started_at: now_unix_ms(),
-                    ms: 10,
-                    states: 1,
-                    views: 1,
-                    checked: 0,
-                    changed: 0,
-                    problems: 0,
-                    reason: Some(FrontReason::Person),
-                    log: None,
-                    skipped: Vec::new(),
-                };
-                Ok(RunOutput::Check {
-                    outcome: CheckOutcome {
-                        run,
-                        views: vec![],
-                        problems: vec![],
-                        review: vec![],
-                        review_count: 0,
-                        timing: CheckTiming::default(),
-                    },
-                    updated_map: map,
-                })
-            } else {
-                Ok(RunOutput::Map(make_map_outcome(
-                    req.project,
-                    vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                    vec![sample_view("st_1", None)],
-                    vec![],
-                )))
-            }
-        });
-        let engine = Arc::new(FrontEngine::with_parts(
-            support.path().to_path_buf(),
-            host.clone(),
-            runner,
-            fast_config(),
-            false,
-        ));
-        engine.allow(dir.path(), None, true).unwrap();
-        wait_until(Duration::from_secs(3), || {
-            engine
-                .state(dir.path(), None)
-                .and_then(|e| e.snapshot.run)
-                .is_some_and(|r| r.phase == FrontPhase::Done)
-        });
-
-        let slug = if is_shutdown { "p4-shutdown" } else { "p4-wt-rm" };
-        assert!(engine.on_agent_turn_end(dir.path(), slug, true));
-        wait_until(Duration::from_secs(2), || entered.load(Ordering::SeqCst));
-        if is_shutdown {
-            engine.shutdown();
-        } else {
-            engine.on_worktree_removed(dir.path());
-        }
-        wait_until(Duration::from_secs(3), || {
-            host.deferred_done() == vec![slug.to_string()]
-        });
-    }
-
-    // --- (d) Interrupted / errored after auto-fix round & (e) Session closed & (g) Missing workspace ---
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let empty_dir = tempfile::tempdir().unwrap();
-        let support = tempfile::tempdir().unwrap();
-        make_vite_project(dir.path(), "vite");
-
-        let host = FakeHost::new();
-        let runner = ScriptedRunner::new(|req, _| {
-            if let Some(mut map) = req.existing_map {
-                let prob = sample_problem(
-                    "p-held",
-                    "st_1:desktop-light-en-normal",
-                    FrontProblemStatus::New,
-                );
-                map.problems.insert(prob.id.clone(), prob.clone());
-                let run = FrontRun {
-                    id: format!("chk-{}", now_unix_ms()),
-                    scope: FrontRunScope::Changed,
-                    changed_files: vec!["src/App.tsx".into()],
-                    phase: FrontPhase::Done,
-                    started_at: now_unix_ms(),
-                    ms: 10,
-                    states: 1,
-                    views: 1,
-                    checked: 1,
-                    changed: 1,
-                    problems: 1,
-                    reason: None,
-                    log: None,
-                    skipped: Vec::new(),
-                };
-                map.last_run = Some(run.clone());
-                Ok(RunOutput::Check {
-                    outcome: CheckOutcome {
-                        run,
-                        views: map.views.values().cloned().collect(),
-                        problems: vec![prob],
-                        review: vec![],
-                        review_count: 0,
-                        timing: CheckTiming::default(),
-                    },
-                    updated_map: map,
-                })
-            } else {
-                Ok(RunOutput::Map(make_map_outcome(
-                    req.project,
-                    vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                    vec![sample_view("st_1", None)],
-                    vec![],
-                )))
-            }
-        });
-        let engine = Arc::new(FrontEngine::with_parts(
-            support.path().to_path_buf(),
-            host.clone(),
-            runner,
-            fast_config(),
-            false,
-        ));
-        engine.allow(dir.path(), None, true).unwrap();
-        wait_until(Duration::from_secs(3), || {
-            engine
-                .state(dir.path(), None)
-                .and_then(|e| e.snapshot.run)
-                .is_some_and(|r| r.phase == FrontPhase::Done)
-        });
-
-        let app = tauri::test::mock_app();
-        let mut paths = std::collections::HashMap::new();
-        paths.insert("p4-abort".to_string(), dir.path().to_path_buf());
-        paths.insert("p4-close".to_string(), dir.path().to_path_buf());
-        paths.insert("p4-empty".to_string(), empty_dir.path().to_path_buf());
-        app.manage(TestSessionPaths(Mutex::new(paths)));
-        app.manage(AppFront(engine.clone()));
-        let handle = app.handle();
-
-        // (g) Missing workspace / no frontend -> `intercept_finished` returns `Some(news)` immediately.
-        assert!(
-            intercept_finished(handle, make_finished_news("n-empty", "p4-empty", empty_dir.path()))
-                .is_some()
-        );
-
-        // (d) Hold "gotowe" during round-1 auto-fix, then session finishes with error -> flushes!
-        assert!(
-            intercept_finished(handle, make_finished_news("n-abort", "tile:p4-abort", dir.path()))
-                .is_none()
-        );
-        wait_until(Duration::from_secs(3), || host.dispatches().len() == 1);
-        assert!(host.deferred_done().is_empty());
-        on_chat_turn_end(handle, "seschat:p4-abort", false, true);
-        wait_until(Duration::from_secs(2), || {
-            host.delivered_news_ids().contains(&"n-abort".to_string())
-        });
-
-        // (e) Hold "gotowe" during round-1 auto-fix, then session is closed -> flushes!
-        assert!(
-            intercept_finished(handle, make_finished_news("n-close", "tile:p4-close", dir.path()))
-                .is_none()
-        );
-        wait_until(Duration::from_secs(3), || host.dispatches().len() == 2);
-        on_session_closed(handle, "seschat:p4-close");
-        wait_until(Duration::from_secs(2), || {
-            host.delivered_news_ids().contains(&"n-close".to_string())
-        });
-    }
-}
-
-/// Point 5: Deferred "gotowe" waits at most `max_done_wait` (60s in prod) INCLUDING Smooth work
-/// queue time; then releases "gotowe", lets the check finish in the background for the card,
-/// and does NOT send an automatic fix for that timed-out turn.
-#[test]
-fn deferred_done_releases_after_max_wait_while_queued_and_skips_auto_fix() {
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let host = FakeHost::new();
-    let runner = ScriptedRunner::new(|req, _| {
-        if let Some(mut map) = req.existing_map {
-            let prob = sample_problem(
-                "p-late",
-                "st_1:desktop-light-en-normal",
-                FrontProblemStatus::New,
-            );
-            map.problems.insert(prob.id.clone(), prob.clone());
-            let run = FrontRun {
-                id: "chk-after-timeout".into(),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: FrontPhase::Done,
-                started_at: now_unix_ms(),
-                ms: 15,
-                states: 1,
-                views: 1,
-                checked: 1,
-                changed: 1,
-                problems: 1,
-                reason: None,
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: vec![prob],
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let mut cfg = fast_config();
-    cfg.max_done_wait = Duration::from_millis(80);
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        host.clone(),
-        runner,
-        cfg,
-        false,
-    ));
-
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    // Block Smooth work slot so the check sits in the queue beyond `max_done_wait`.
-    host.set_slot_err(Some(crate::heavy::Reason::Hot));
-    assert!(engine.on_agent_turn_end(dir.path(), "p5-queued", true));
-
-    // "gotowe" must be released after `max_done_wait` EVEN WHILE still waiting in the queue!
-    wait_until(Duration::from_secs(2), || {
-        host.deferred_done() == vec!["p5-queued".to_string()]
-    });
-
-    // Release Smooth work slot -> check finishes and populates the card, WITHOUT sending auto-fix!
-    host.set_slot_err(None);
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.id == "chk-after-timeout" && r.phase == FrontPhase::Done)
-    });
-    assert_eq!(
-        engine.state(dir.path(), None).unwrap().snapshot.problems.len(),
-        1,
-        "results must still reach the card after timeout"
-    );
-    assert!(
-        host.dispatches().is_empty(),
-        "Point 5: Desk must NOT send an automatic fix after 'gotowe' timed out"
-    );
-    assert_eq!(host.deferred_done().len(), 1, "'gotowe' must be delivered only once");
-}
-
 /// Point 6: A superseded run drops its in-flight events and NEVER overwrites the newer run
 /// in memory or on disk (`map.json`).
 #[test]
@@ -2482,118 +1325,6 @@ fn superseded_run_drops_events_and_never_overwrites_newer_run_or_disk() {
         disk_map.states[0].id, "st_fresh",
         "Point 6: superseded Run 1 must never overwrite map.json on disk"
     );
-}
-
-/// Point 7: `on_human_turn` and `on_agent_turn_start` of a second session in the same folder
-/// do NOT cancel or corrupt the first session's active check; the first finishes cleanly and
-/// checking runs after the second session's turn finishes too.
-#[test]
-fn other_session_human_message_and_turn_start_do_not_cancel_first_session_check() {
-    let dir = tempfile::tempdir().unwrap();
-    let support = tempfile::tempdir().unwrap();
-    make_vite_project(dir.path(), "vite");
-
-    let host = FakeHost::new();
-    let check1_entered = Arc::new(AtomicBool::new(false));
-    let allow_check1_finish = Arc::new(AtomicBool::new(false));
-    let check1_saw_cancel = Arc::new(AtomicBool::new(false));
-    let check_num = Arc::new(AtomicUsize::new(0));
-
-    let c1_in = check1_entered.clone();
-    let c1_go = allow_check1_finish.clone();
-    let c1_cancel = check1_saw_cancel.clone();
-    let cnum = check_num.clone();
-
-    let runner = ScriptedRunner::new(move |req, _| {
-        if let Some(mut map) = req.existing_map {
-            let n = cnum.fetch_add(1, Ordering::SeqCst) + 1;
-            if n == 1 {
-                c1_in.store(true, Ordering::SeqCst);
-                wait_until(Duration::from_secs(3), || c1_go.load(Ordering::SeqCst));
-                if req.cancel.is_cancelled() {
-                    c1_cancel.store(true, Ordering::SeqCst);
-                }
-            }
-            let run = FrontRun {
-                id: format!("p7-chk-{n}"),
-                scope: FrontRunScope::Changed,
-                changed_files: vec!["src/App.tsx".into()],
-                phase: FrontPhase::Done,
-                started_at: now_unix_ms(),
-                ms: 10,
-                states: 1,
-                views: 1,
-                checked: 1,
-                changed: 0,
-                problems: 0,
-                reason: None,
-                log: None,
-                skipped: Vec::new(),
-            };
-            map.last_run = Some(run.clone());
-            Ok(RunOutput::Check {
-                outcome: CheckOutcome {
-                    run,
-                    views: map.views.values().cloned().collect(),
-                    problems: vec![],
-                    review: vec![],
-                    review_count: 0,
-                    timing: CheckTiming::default(),
-                },
-                updated_map: map,
-            })
-        } else {
-            Ok(RunOutput::Map(make_map_outcome(
-                req.project,
-                vec![sample_state("st_1", "Home", &["src/App.tsx"])],
-                vec![sample_view("st_1", None)],
-                vec![],
-            )))
-        }
-    });
-
-    let engine = Arc::new(FrontEngine::with_parts(
-        support.path().to_path_buf(),
-        host.clone(),
-        runner,
-        fast_config(),
-        false,
-    ));
-    engine.allow(dir.path(), None, true).unwrap();
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.phase == FrontPhase::Done)
-    });
-
-    // Session A finishes -> starts check #1.
-    assert!(engine.on_agent_turn_end(dir.path(), "p7-sess-a", true));
-    wait_until(Duration::from_secs(2), || check1_entered.load(Ordering::SeqCst));
-
-    // Session B in the SAME folder gets a human message and starts its agent turn!
-    engine.on_human_turn(dir.path(), "p7-sess-b", "Dodaj nową sekcję");
-    engine.on_agent_turn_start(dir.path(), "p7-sess-b");
-
-    // Release check #1 -> it MUST NOT have been cancelled by Session B!
-    allow_check1_finish.store(true, Ordering::SeqCst);
-    wait_until(Duration::from_secs(3), || {
-        host.deferred_done().contains(&"p7-sess-a".to_string())
-    });
-    assert!(
-        !check1_saw_cancel.load(Ordering::SeqCst),
-        "Point 7: session B's human/agent turn must NOT cancel session A's check"
-    );
-
-    // Session B now finishes -> check #2 runs and delivers Session B's "gotowe".
-    assert!(engine.on_agent_turn_end(dir.path(), "p7-sess-b", true));
-    wait_until(Duration::from_secs(3), || {
-        engine
-            .state(dir.path(), None)
-            .and_then(|e| e.snapshot.run)
-            .is_some_and(|r| r.id == "p7-chk-2" && r.phase == FrontPhase::Done)
-            && host.deferred_done().contains(&"p7-sess-b".to_string())
-    });
 }
 
 /// Point 8: `phone_events_since` signals `resync: true` when `after_seq` fell out of the 64-batch
@@ -2742,4 +1473,85 @@ fn phone_state_and_events_strip_run_log_changed_files_paths_and_consent_diff() {
             .is_none_or(|v| v.as_array().is_some_and(|a| a.is_empty())),
         "Point 9: phone problem events must not carry repro steps"
     );
+}
+
+#[test]
+fn manual_fix_skips_waiting_sessions() {
+    let waiting_only = vec![SessionCandidate {
+        slug: "sess-wait".into(),
+        state: Some("waiting".into()),
+        instance: 1,
+    }];
+    assert_eq!(
+        select_dispatch_candidate(&waiting_only, DispatchTarget::FolderOrOpen),
+        None,
+        "Manual fix must NEVER send to a session waiting for human input"
+    );
+    let mixed = vec![
+        SessionCandidate {
+            slug: "sess-wait".into(),
+            state: Some("waiting".into()),
+            instance: 1,
+        },
+        SessionCandidate {
+            slug: "sess-work".into(),
+            state: Some("working".into()),
+            instance: 2,
+        },
+        SessionCandidate {
+            slug: "sess-idle".into(),
+            state: Some("idle".into()),
+            instance: 3,
+        },
+    ];
+    assert_eq!(
+        select_dispatch_candidate(&mixed, DispatchTarget::FolderOrOpen),
+        Some("sess-idle".to_string())
+    );
+    assert_eq!(
+        select_dispatch_candidate(&mixed[..2], DispatchTarget::FolderOrOpen),
+        Some("sess-work".to_string())
+    );
+}
+
+#[test]
+fn phone_state_reports_empty_auto_fix_and_preserves_legacy_proof_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+
+    // Pre-existing legacy proof files must neither break startup nor be deleted.
+    let legacy_cfg = support.path().join("proof-config.json");
+    let legacy_runs = support.path().join("proof-runs.json");
+    fs::write(&legacy_cfg, r#"{"projects":{"/old":{"confirmed":[]}}}"#).unwrap();
+    fs::write(&legacy_runs, r#"{"runs":[]}"#).unwrap();
+
+    let runner = ScriptedRunner::new(|req, _| {
+        Ok(RunOutput::Map(make_map_outcome(
+            req.project,
+            vec![sample_state("st_1", "Home", &["src/App.tsx"])],
+            vec![sample_view("st_1", None)],
+            vec![],
+        )))
+    });
+    let engine = Arc::new(FrontEngine::with_parts(
+        support.path().to_path_buf(),
+        FakeHost::new(),
+        runner,
+        fast_config(),
+        false,
+    ));
+    let state = engine.state(dir.path(), None).unwrap();
+    assert!(!state.meta.auto_fix);
+    assert!(state.meta.last_auto_fix.is_none());
+
+    let ps = engine.phone_state("phone-compat", dir.path(), None).unwrap();
+    assert!(!ps.auto_fix);
+    assert!(ps.last_auto_fix.is_none());
+
+    assert_eq!(
+        fs::read_to_string(&legacy_cfg).unwrap(),
+        r#"{"projects":{"/old":{"confirmed":[]}}}"#
+    );
+    assert_eq!(fs::read_to_string(&legacy_runs).unwrap(), r#"{"runs":[]}"#);
 }

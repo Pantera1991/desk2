@@ -38,15 +38,11 @@ import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
 import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
-import { ProofCard } from "@/components/ProofCard";
-import { FrontAutoFixSummary } from "@/components/front/FrontProofParts";
 import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 const artifactCard = (id: string) => createElement(ArtifactCard, { id });
-const frontAutoFix = (cwd: string) =>
-  createElement(FrontAutoFixSummary, { cwd });
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -188,21 +184,6 @@ export function ChatPane({
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
   );
-  const proofMode = layout?.proofMode ?? "auto";
-  const proofCard = useCallback(
-    (cardCwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) =>
-      createElement(ProofCard, {
-        cwd: cardCwd,
-        baseRef,
-        session,
-        inChat: true,
-        showHeader: true,
-        answerOnly,
-        autoRun: false,
-        proofMode,
-      }),
-    [proofMode],
-  );
   const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
@@ -244,8 +225,6 @@ export function ChatPane({
       persistentBar,
       flowCard,
       artifactCard,
-      proofCard,
-      frontAutoFix,
       artifacts,
       events,
       focusRun,
@@ -482,7 +461,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;
