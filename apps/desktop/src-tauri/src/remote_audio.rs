@@ -999,7 +999,7 @@ pub async fn serve_dictation_stream<R, W>(
                                 } else if let Some(snapshot) = vad.partial_fast()
                                     && !partial_inflight.swap(true, Ordering::AcqRel)
                                 {
-                                    let gen = utterance_gen.load(Ordering::Acquire);
+                                    let generation = utterance_gen.load(Ordering::Acquire);
                                     let samples = snapshot.to_vec();
                                     let c = core.clone();
                                     let tx = out_tx.clone();
@@ -1016,7 +1016,7 @@ pub async fn serve_dictation_stream<R, W>(
                                         .unwrap_or_default();
                                         inflight.store(false, Ordering::Release);
                                         if stop_flag.load(Ordering::Acquire)
-                                            || ugen.load(Ordering::Acquire) != gen
+                                            || ugen.load(Ordering::Acquire) != generation
                                         {
                                             return;
                                         }
