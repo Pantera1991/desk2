@@ -5,7 +5,7 @@ use super::def::{Definition, Role, Seat};
 use super::prompt::has_no_tools;
 use super::{brief, copies, limits};
 use super::run::{BUSY, CopyRun, Event, Limit, Phase, Run, Tested, Turn, TurnState};
-use super::runner::{AccountName, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
+use super::runner::{AccountName, AvailableAgent, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const RUN_EVENT: &str = "flow://run";
@@ -136,7 +136,8 @@ impl DeskHost {
         let agent = installed(&role.agent, &agents::list(&layout.agents))?;
         let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
         let (account, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
-        Ok(OpensOn { agent, trusted: run.git && trusts(agent, &home, &env, Path::new(&run.project)), account })
+        let trusted = run.git && (run.trust_folder || trusts(agent, &home, &env, Path::new(&run.project)));
+        Ok(OpensOn { agent, trusted, account })
     }
 
     /// The saved run identifies its copy after restart; the pane identifies the
@@ -145,12 +146,13 @@ impl DeskHost {
         let Some(flows) = self.app.try_state::<AppFlows>() else { return false };
         let account = match pane.agent.as_str() {
             "antigravity" => None,
-            "claude" if !pane.account.is_empty() => Some(pane.account.as_str()),
+            "claude" | "codex" => (!pane.account.is_empty()).then_some(pane.account.as_str()),
             _ => return false,
         };
         let Ok((_, env)) = accounts::resolve_env(&crate::env::support_dir(), home, &pane.agent, account) else { return false };
         flows.0.runs().iter().any(|run| {
-            opened_project(run, slug, &pane.cwd).is_some_and(|project| trusts(&pane.agent, home, &env, project))
+            opened_project(run, slug, &pane.cwd)
+                .is_some_and(|project| run.trust_folder || trusts(&pane.agent, home, &env, project))
         })
     }
 }
@@ -227,21 +229,34 @@ impl Host for DeskHost {
         installed(agent, &agents::list(&layout.agents)).is_ok_and(|id| !matches!(layout.perm_for(id), "auto" | "yolo"))
     }
 
-    fn startup_warning(&self, project: &Path, def: &Definition) -> Option<String> {
+    fn needs_trust(&self, project: &Path, def: &Definition) -> bool {
         if !def.is_swarm() {
-            return None;
+            return false;
         }
         let home = crate::env::home();
         let layout = self.layout();
+        let all_agents = agents::list(&layout.agents);
         let project_name = project.to_string_lossy();
+        def.roles.iter().filter(|r| r.session.is_none()).flat_map(Role::seats).any(|s| {
+            let Ok(id) = installed(&s.agent, &all_agents) else { return false };
+            if !matches!(id, "claude" | "codex" | "antigravity") {
+                return false;
+            }
+            let account = account_of(id, s.account.as_ref(), &project_name, &layout.project_accounts);
+            accounts::resolve_env(&crate::env::support_dir(), &home, id, account.as_deref())
+                .is_ok_and(|(_, env)| !trusts(id, &home, &env, project))
+        })
+    }
+
+    fn startup_warning(&self, _project: &Path, def: &Definition) -> Option<String> {
+        if !def.is_swarm() {
+            return None;
+        }
+        let layout = self.layout();
         let seats = || def.roles.iter().filter(|r| r.session.is_none()).flat_map(Role::seats);
         let bypass = seats().any(|s| s.agent == "claude" && layout.perm_for("claude") == "yolo");
-        let trust = seats().filter(|s| matches!(s.agent.as_str(), "claude" | "codex")).any(|s| {
-            let account = account_of(&s.agent, s.account.as_ref(), &project_name, &layout.project_accounts);
-            accounts::resolve_env(&crate::env::support_dir(), &home, &s.agent, account.as_deref())
-                .is_ok_and(|(_, env)| !trusts(&s.agent, &home, &env, project))
-        });
-        startup_question_warning(trust, bypass)
+        // Folder trust is asked directly on the swarm card before Start (`needs_trust`).
+        startup_question_warning(false, bypass)
     }
 
     fn heard(&self, slug: &str, text: &str) -> Option<bool> {
@@ -286,6 +301,20 @@ impl Host for DeskHost {
         all.into_iter().map(|a| AccountName { agent: a.agent, id: a.id, name: a.name, is_default: a.is_default }).collect()
     }
 
+    fn available_agents(&self) -> Vec<AvailableAgent> {
+        let (support, home, layout) = (crate::env::support_dir(), crate::env::home(), self.layout());
+        let all_agents = agents::list(&layout.agents);
+        let all_accounts = accounts::list(&support, &home);
+        super::def::AGENTS
+            .iter()
+            .map(|agent| {
+                let resolved = installed(agent, &all_agents).ok();
+                let signed_in = resolved.is_some_and(|id| is_signed_in(id, &home, &all_accounts));
+                AvailableAgent { agent: (*agent).into(), installed: resolved.is_some(), signed_in }
+            })
+            .collect()
+    }
+
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn> {
         let app = self.app.state::<App>();
         let Ok(tmux) = app.sessions.chat_tmux() else { return BTreeMap::new() };
@@ -298,7 +327,7 @@ impl Host for DeskHost {
             }
             !paused
         };
-        slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, tmux, s, now))).collect()
+        slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, &tmux, s, now))).collect()
     }
 
     fn spent(&self, slug: &str) -> Option<u64> {
@@ -352,7 +381,20 @@ impl Host for DeskHost {
             self.seen().insert(slug.clone(), Seen::new(&slug));
             return Ok(Opened { slug, dir: path, branch });
         };
-        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
+        let swarm_member = run.def.is_swarm();
+        let permission = (swarm_member && run.auto_approve && !matches!(self.layout().perm_for(agent), "auto" | "yolo")).then_some("auto");
+        let slug = open_new(
+            &self.app,
+            &path,
+            agent,
+            account,
+            role.model.clone(),
+            role.effort.clone(),
+            &arguments(agent, trusted, &path, swarm_member),
+            permission,
+            swarm_member,
+            lock::Permit::OwnersRun,
+        )?;
         self.seen().insert(slug.clone(), Seen::new(&slug));
         Ok(Opened { slug, dir: path, branch })
     }
@@ -471,11 +513,16 @@ impl Host for DeskHost {
         let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
         // The app says it inside its window; the owner may be looking at another one.
         let elsewhere = crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true));
+        let swarm = card.def.as_ref().is_some_and(Definition::is_swarm);
         let word = Word {
             chat: &flow_chat(Path::new(&card.project), &card.id, "draft"),
             what: What::Finished,
             title: name,
-            body: tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."),
+            body: if swarm {
+                tr!("Ten rój czeka na Twoje sprawdzenie.", "This swarm is waiting for you to check it.")
+            } else {
+                tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it.")
+            },
             project: &card.project,
         };
         self.notify(word, !elsewhere);
@@ -506,9 +553,72 @@ fn installed(agent: &str, all: &[agents::AgentInfo]) -> Result<&'static str, Str
     })
 }
 
+/// Non-blocking local check of whether an installed CLI has a sign-in or API key.
+fn is_signed_in(id: &str, home: &Path, all: &[accounts::Account]) -> bool {
+    let has_env = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let keychain_has = |service: &str| -> bool {
+        if !cfg!(target_os = "macos") || cfg!(test) {
+            return false;
+        }
+        crate::background::command("/usr/bin/security")
+            .args(["find-generic-password", "-s", service])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let json_has = |path: PathBuf, key: &str| -> bool {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get(key).cloned())
+            .is_some_and(|v| !v.is_null())
+    };
+    match id {
+        "claude" => {
+            has_env("ANTHROPIC_API_KEY")
+                || all.iter().filter(|a| a.agent == "claude").any(|a| {
+                    if a.api_provider.is_some() {
+                        return true;
+                    }
+                    let dir = Path::new(&a.dir);
+                    if json_has(dir.join(".credentials.json"), "claudeAiOauth")
+                        || json_has(dir.join(".claude.json"), "oauthAccount")
+                        || (a.builtin && json_has(home.join(".claude.json"), "oauthAccount"))
+                    {
+                        return true;
+                    }
+                    let custom = if a.builtin {
+                        std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+                    } else {
+                        Some(dir.to_path_buf())
+                    };
+                    keychain_has(&crate::usage::keychain_service(custom.as_deref()))
+                })
+        }
+        "codex" => {
+            has_env("OPENAI_API_KEY")
+                || all.iter().filter(|a| a.agent == "codex").any(|a| a.api_provider.is_some() || Path::new(&a.dir).join("auth.json").is_file())
+                || keychain_has("Codex Auth")
+        }
+        "antigravity" => home.join(".gemini/antigravity-cli/antigravity-oauth-token").is_file(),
+        "gemini" => {
+            has_env("GEMINI_API_KEY")
+                || all.iter().filter(|a| a.agent == "gemini").any(|a| {
+                    a.api_provider.is_some()
+                        || Path::new(&a.dir).join(".gemini/oauth_creds.json").is_file()
+                        || Path::new(&a.dir).join(".gemini/google_accounts.json").is_file()
+                })
+        }
+        _ => false,
+    }
+}
+
 /// What an agent needs so that no question stops it at night.
-fn arguments(agent: &str, trusted: bool, dir: &str) -> Vec<String> {
+fn arguments(agent: &str, trusted: bool, dir: &str, swarm_member: bool) -> Vec<String> {
     match agent {
+        // Swarm members hand their work in via Desk's workflow_report tool; allow only that tool silently.
+        "claude" if swarm_member => vec![format!("--allowedTools=mcp__desk__{}", super::tools::REPORT)],
         "codex" => vec!["-c".into(), "check_for_update_on_startup=false".into()],
         // For this session only; nothing is written to its settings.
         "antigravity" if trusted => vec!["--settings".into(), json!({ "trustedWorkspaces": [dir] }).to_string()],
@@ -523,7 +633,7 @@ pub(crate) fn delegated_arguments(agent: &str, home: &Path, env: &[(String, Stri
     let real = |p: &Path| p.canonicalize().map(crate::discovery::strip_verbatim_on_windows).unwrap_or_else(|_| p.into());
     let (from, to) = (real(lead), real(Path::new(dir)));
     let own = from == to || crate::orchestrator::verify_worktree_link(&from, &to).is_ok();
-    arguments(agent, own && trusts(agent, home, env, lead), dir)
+    arguments(agent, own && trusts(agent, home, env, lead), dir, false)
 }
 
 fn startup_question_warning(trust: bool, bypass: bool) -> Option<String> {
@@ -580,10 +690,38 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 
 /// Opens a session next to the ones already there; never takes over one of them.
 #[allow(clippy::too_many_arguments)]
-fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
+fn open_new(
+    app: &AppHandle,
+    path: &str,
+    agent: &str,
+    account: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    extra: &[String],
+    permission: Option<&str>,
+    approve_workflow_report: bool,
+    permit: lock::Permit,
+) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, None, permit)?;
+    let slug = crate::open_session_selected(
+        app,
+        path.into(),
+        agent.into(),
+        instance,
+        None,
+        None,
+        false,
+        account,
+        0,
+        tiles::View::Term,
+        model,
+        effort,
+        extra,
+        permission,
+        approve_workflow_report,
+        permit,
+    )?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
@@ -695,10 +833,17 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
 /// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
 fn can_hand_in(def: &Definition, tools: bool, tmux: bool) -> Result<(), String> {
     if !tmux {
-        return Err(tr!(
-            "Workflow działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
-            "A workflow needs tmux: without it Desk cannot see when a session has finished."
-        )
+        return Err(if def.is_swarm() {
+            tr!(
+                "Rój działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
+                "A swarm needs tmux: without it Desk cannot see when a session has finished."
+            )
+        } else {
+            tr!(
+                "Workflow działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
+                "A workflow needs tmux: without it Desk cannot see when a session has finished."
+            )
+        }
         .into());
     }
     if tools || def.roles.iter().all(has_no_tools) {
@@ -803,32 +948,203 @@ pub fn flow_peek(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     app.state::<App>().sessions.capture(&slug, 0).map(|s| last_lines(&s, PEEK))
 }
 
-/// The session to change a workflow in: the one that wrote it, or a new one that is told about it.
+/// A pending permission request Desk knows in full and can let the owner approve/deny on the Swarm screen (N-15).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowApproval {
+    pub role: String,
+    pub slug: String,
+    pub request_id: String,
+    pub tool: String,
+    pub input: String,
+    pub can_allow: bool,
+}
+
+fn dialog_request_id(agent: &str, body: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    agent.hash(&mut h);
+    body.hash(&mut h);
+    format!("dialog:{:016x}", h.finish())
+}
+
+fn read_approval(app: &App, tmux: &Tmux, role: &str, slug: &str) -> Option<FlowApproval> {
+    let now_s = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+    if let Some(ev) = crate::hooks::read_pending_requests(&app.hooks.state_dir, now_s)
+        .into_iter()
+        .find(|e| e.slug == slug)
+    {
+        let can_allow = ev.tool.is_some() && ev.input.is_some() && !ev.input_truncated;
+        let input = ev.input.or(ev.message).unwrap_or_default();
+        if !input.is_empty() || ev.tool.is_some() {
+            return Some(FlowApproval {
+                role: role.into(),
+                slug: slug.into(),
+                request_id: format!("hook:{}", ev.id),
+                tool: ev.tool.unwrap_or_default(),
+                input,
+                can_allow,
+            });
+        }
+    }
+    let home = crate::env::home();
+    let pane = tmux.chat_pane(slug, &home).ok()?;
+    let (title, screen) = tmux.chat_screen(&pane).ok()?;
+    if pane.agent == "claude" {
+        let ev = crate::hooks::read_permission_request(&app.hooks.state_dir.join(format!("{slug}.json")))?;
+        if !crate::mirror::shows_permission_dialog(&screen) {
+            return None;
+        }
+        let can_allow = ev.tool.is_some()
+            && ev.input.is_some()
+            && !ev.input_truncated
+            && crate::mirror::selected_permission_is_once(&screen);
+        let input = ev.input.or(ev.message).unwrap_or_default();
+        if input.is_empty() && ev.tool.is_none() {
+            return None;
+        }
+        return Some(FlowApproval {
+            role: role.into(),
+            slug: slug.into(),
+            request_id: format!("term:{}", ev.id),
+            tool: ev.tool.unwrap_or_default(),
+            input,
+            can_allow,
+        });
+    }
+    let dialog = crate::mirror::dialog::Dialog::read(&pane.agent, &title, &screen)?;
+    Some(FlowApproval {
+        role: role.into(),
+        slug: slug.into(),
+        request_id: dialog_request_id(&pane.agent, dialog.body()),
+        tool: pane.agent,
+        input: dialog.body().to_string(),
+        can_allow: dialog.allows_once(),
+    })
+}
+
+/// Pending permission prompts Desk can show in full on the Swarm screen.
+#[tauri::command(async)]
+pub fn flow_approvals(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, run: String) -> Result<Vec<FlowApproval>, String> {
+    unlocked(&lock)?;
+    let Some(run) = flows.0.runs().into_iter().find(|r| r.id == run) else {
+        return Ok(Vec::new());
+    };
+    let state = app.state::<App>();
+    let Ok(tmux) = state.sessions.chat_tmux() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (role_id, r) in &run.roles {
+        let waiting = r.phase == Phase::Approval || (r.phase == Phase::Opening && r.turn == TurnState::Approval);
+        if waiting
+            && let Some(slug) = &r.slug
+            && let Some(item) = read_approval(&state, &tmux, role_id, slug)
+        {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves a waiting swarm agent's permission prompt directly from the Swarm screen (only on explicit human click).
+#[tauri::command(async)]
+pub fn flow_approve(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, run: String, role: String, request_id: String, allow: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    let expired = || -> String {
+        tr!(
+            "To pytanie o zgodę nie jest już aktualne. Otwórz sesję, żeby sprawdzić jej stan.",
+            "This permission prompt is no longer active. Open the session to check its state."
+        )
+        .into()
+    };
+    let slug = flows
+        .0
+        .runs()
+        .into_iter()
+        .find(|r| r.id == run)
+        .and_then(|r| {
+            let entry = r.roles.get(&role)?;
+            let waiting = entry.phase == Phase::Approval || (entry.phase == Phase::Opening && entry.turn == TurnState::Approval);
+            waiting.then(|| entry.slug.clone()).flatten()
+        })
+        .ok_or_else(expired)?;
+    let state = app.state::<App>();
+    if let Some(id) = request_id.strip_prefix("hook:") {
+        let now_s = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+        if !crate::hooks::read_pending_requests(&state.hooks.state_dir, now_s)
+            .iter()
+            .any(|e| e.id == id && e.slug == slug)
+        {
+            return Err(expired());
+        }
+        return crate::hooks::answer_request(&state.hooks.state_dir, id, allow, now_s);
+    }
+    let tmux = state.sessions.chat_tmux()?;
+    let pane = tmux.chat_pane(&slug, &crate::env::home())?;
+    if let Some(req_id) = request_id.strip_prefix("term:") {
+        let hook_file = state.hooks.state_dir.join(format!("{slug}.json"));
+        let current = crate::hooks::read_permission_request(&hook_file).ok_or_else(expired)?;
+        if current.id != req_id {
+            return Err(expired());
+        }
+        if allow && (current.tool.is_none() || current.input.is_none() || current.input_truncated) {
+            return Err(tr!("Pełna treść pytania nie jest znana. Odpowiedz w sesji.", "The full prompt is not shown. Answer in the session.").into());
+        }
+        return tmux.answer_chat_permission(&pane, if allow { "Enter" } else { "Escape" }, |_, screen| {
+            let live = crate::hooks::read_permission_request(&hook_file).ok_or_else(expired)?;
+            if live.id != req_id
+                || !crate::mirror::shows_permission_dialog(screen)
+                || (allow && !crate::mirror::selected_permission_is_once(screen))
+            {
+                return Err(expired());
+            }
+            Ok(())
+        });
+    }
+    if request_id.starts_with("dialog:") {
+        let (title, screen) = tmux.chat_screen(&pane)?;
+        let dialog = crate::mirror::dialog::Dialog::read(&pane.agent, &title, &screen).ok_or_else(expired)?;
+        if dialog_request_id(&pane.agent, dialog.body()) != request_id {
+            return Err(expired());
+        }
+        let key = dialog.key(&pane.agent, allow).ok_or_else(|| {
+            tr!("Ten wybór nie jest jednorazowy. Odpowiedz w Terminalu.", "This choice is not a one-time approval. Answer in Terminal.").to_string()
+        })?;
+        return tmux.answer_chat_permission(&pane, key, |t, s| {
+            if crate::mirror::dialog::Dialog::read(&pane.agent, t, s).as_ref() == Some(&dialog) {
+                Ok(())
+            } else {
+                Err(expired())
+            }
+        });
+    }
+    Err(expired())
+}
+
+/// Legacy process-scoped MCP chat slug (`chat-<32hex>`) that cannot be reopened as a chat.
+fn is_ephemeral_chat_slug(s: &str) -> bool {
+    s.strip_prefix("chat-").is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The chat or session to change a workflow in: the one that wrote it, or empty so the UI opens a new chat.
 #[tauri::command(async)]
 pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String) -> Result<String, String> {
     unlocked(&lock)?;
     let folder = Path::new(&project);
-    let def = flows.0.store.load(folder, &id)?;
-    if let Some(author) = flows.0.store.author(folder, &id).filter(|slug| app.state::<App>().sessions.has(slug)) {
-        return Ok(author);
-    }
-    let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
-    let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
-    let slug = open_new(&app, &project, agent, None, None, None, &[], lock::Permit::Unlocked)?;
-    let text = tr!(
-        format!("W pliku .desk/workflows/{id}.json jest workflow „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
-        format!("The file .desk/workflows/{id}.json holds the workflow \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
-    );
-    let (app, to) = (app.clone(), slug.clone());
-    std::thread::spawn(move || {
-        // It may ask about trust first: the owner is right there and answers.
-        let until = Instant::now() + Duration::from_secs(120);
-        let locked = || app.state::<lock::Lock>().is_locked();
-        while Instant::now() < until && (locked() || send(&app, None, &to, &text).is_err()) {
-            std::thread::sleep(Duration::from_millis(500));
+    let _def = flows.0.store.load(folder, &id)?;
+    if let Some(author) = flows.0.store.author(folder, &id) {
+        if author.starts_with("seschat:") {
+            return Ok(author);
         }
-    });
-    Ok(slug)
+        if !author.is_empty() && !is_ephemeral_chat_slug(&author) {
+            if app.state::<App>().sessions.has(&author) {
+                return Ok(author);
+            }
+            return Ok(format!("chat:{author}"));
+        }
+    }
+    Ok(String::new())
 }
 
 #[cfg(test)]
@@ -966,9 +1282,10 @@ mod tests {
 
     #[test]
     fn only_a_trusted_copy_is_opened_without_a_question() {
-        assert_eq!(arguments("antigravity", true, "/k \"x\""), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
-        assert!(arguments("antigravity", false, "/k").is_empty() && arguments("claude", true, "/k").is_empty());
-        assert_eq!(arguments("codex", false, "/k"), ["-c", "check_for_update_on_startup=false"]);
+        assert_eq!(arguments("antigravity", true, "/k \"x\"", false), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
+        assert!(arguments("antigravity", false, "/k", false).is_empty() && arguments("claude", true, "/k", false).is_empty());
+        assert_eq!(arguments("claude", false, "/k", true), ["--allowedTools=mcp__desk__workflow_report"]);
+        assert_eq!(arguments("codex", false, "/k", false), ["-c", "check_for_update_on_startup=false"]);
     }
 
     #[test]

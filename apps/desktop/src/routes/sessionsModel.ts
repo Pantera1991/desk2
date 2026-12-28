@@ -175,7 +175,7 @@ export interface SesInput {
   /** Names of kept chats, by slug: a chat is in memory only once it was opened. */
   chatNames?: ReadonlyMap<string, string>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
-  flows?: Map<string, { title: string; project: string }>;
+  flows?: Map<string, { title: string; project: string; waiting?: boolean }>;
   /** Projects with a swarm on the list; they stay on it also when no session of theirs is open. */
   swarms?: string[];
   /** The folder where conversations without a project run. */
@@ -393,8 +393,9 @@ export function buildSesModel(input: SesInput): SesModel {
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
     const override = i.threadOverrides?.get(s.slug);
     const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
+    const flowWaiting = Boolean(!asleep && i.flows?.get(s.slug)?.waiting);
     const status: TabStatus = asleep ? baseStatus
-      : override?.waiting ? "waiting"
+      : (override?.waiting || flowWaiting) ? "waiting"
         : override?.busy ? "working"
           : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
     // The terminal under a chat knows nothing of its answers: its last change is older.

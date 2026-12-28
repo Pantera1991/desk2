@@ -1457,7 +1457,16 @@ impl Chat {
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
+        let in_swarm = self.desk_mcp.as_ref().is_some_and(|mcp| {
+            let slug = mcp
+                .chat_id
+                .strip_prefix("seschat:")
+                .or_else(|| mcp.chat_id.strip_prefix("tile:"))
+                .unwrap_or(&mcp.chat_id);
+            mcp.engine.is_swarm_session(slug)
+        });
         let response = if let Some(rpc) = &mut process.rpc {
+            rpc.set_desk_mcp(process.desk_mcp.is_some(), in_swarm);
             let reply = rpc.receive(line, &self.config, &process.images, turn, &mut events)?;
             match rpc.brake(&mut events, nobody, &mut self.consents) {
                 Some((answer, undone)) => {
@@ -1476,7 +1485,7 @@ impl Chat {
             } else {
                 turn.allow_looking(&mut events).or_else(|| {
                     (self.config.permission != Permission::Read && process.desk_mcp.is_some())
-                        .then(|| turn.allow_desk_gated(&mut events))
+                        .then(|| turn.allow_desk_gated(&mut events, in_swarm))
                         .flatten()
                 })
             }
@@ -4204,7 +4213,7 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
 
         let app_state = crate::App {
-            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            sessions: crate::backend::Backend::native_for_test(crate::native::Native::new(Arc::new(|_, _| {}))),
             hooks: crate::hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir: dir.path().join("state"),
@@ -4448,7 +4457,7 @@ mod tests {
         front_engine.allow(&project, None, false).unwrap();
 
         let app_state = crate::App {
-            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            sessions: crate::backend::Backend::native_for_test(crate::native::Native::new(Arc::new(|_, _| {}))),
             hooks: crate::hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir: dir.path().join("state"),

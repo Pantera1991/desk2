@@ -45,8 +45,16 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
         .results(&role.id)
         .into_iter()
         .map(|on| {
-            let next: Vec<String> = run.def.links.iter().filter(|l| l.from == base(&role.id) && l.on == on).map(|l| run.role_name(&l.to)).collect();
-            if next.is_empty() {
+            let next: Vec<String> = run
+                .def
+                .links
+                .iter()
+                .filter(|l| l.from == base(&role.id) && l.on == on && !(role.id.contains('~') && run.def.role(&l.to).is_some_and(|r| r.after_join)))
+                .map(|l| run.role_name(&l.to))
+                .collect();
+            if next.is_empty() && role.after_join && on == "nie-przeszlo" {
+                tr!("„nie-przeszlo” (do poprawy po złączeniu)", "\"nie-przeszlo\" (back for repair)").to_string()
+            } else if next.is_empty() {
                 tr!(format!("„{on}” (koniec)"), format!("\"{on}\" (the end)"))
             } else {
                 let next = next.join(", ");
@@ -207,7 +215,7 @@ fn handing_out(run: &Run, role: &Role) -> String {
             "\n\n## Rozdawanie zadań\nPodziel pracę na zadania dla innych sesji. Ty sam nie zmieniasz kodu. {how}\n\
             - title: krótka nazwa. detail: wszystko, co ta sesja musi wiedzieć, bo nie widzi tej rozmowy ani innych zadań.\n\
             - to: kto to zrobi: {targets}.\n\
-            - files: pliki i foldery, których zadanie dotknie. Zadania na tych samych Desk puszcza po kolei, więc dziel pracę tak, żeby się nie pokrywały.\n\
+            - files: pliki i foldery, których zadanie dotknie (w tym własne pliki testów tej części, np. `test/...`, gdy zadanie prosi o testy). Zadania na tych samych Desk puszcza po kolei, więc dziel pracę tak, żeby się nie pokrywały.\n\
             - after: numery wcześniejszych zadań, na które to ma czekać. Dostanie ich wyniki.\n\
             Możesz dodać jeszcze {left} z {max} zadań. Naraz pracują najwyżej {sessions} sesje, reszta czeka w kolejce. Sprawdzanie, łączenie zmian i testy projektu Desk organizuje sam. Nie zlecaj commitów: Desk zapisuje zmiany po sprawdzeniu.\n\
             Po rozdaniu zakończ turę bez oddawania wyniku. Nie czekaj i nie sprawdzaj, jak idzie: Desk obudzi Cię z wynikami, gdy wszystkie się skończą. Możesz wtedy dodać następne."
@@ -216,7 +224,7 @@ fn handing_out(run: &Run, role: &Role) -> String {
             "\n\n## Handing out tasks\nDivide the work into tasks for other sessions. You do not change code yourself. {how}\n\
             - title: a short name. detail: everything that session has to know, because it sees neither this conversation nor the other tasks.\n\
             - to: who does it: {targets}.\n\
-            - files: files and folders the task will touch. Desk runs tasks on the same ones one after another, so divide the work so that they do not overlap.\n\
+            - files: files and folders the task will touch (including dedicated test files for that part, e.g. `test/...`, when the task asks for tests). Desk runs tasks on the same ones one after another, so divide the work so that they do not overlap.\n\
             - after: the numbers of earlier tasks this one has to wait for. It gets their results.\n\
             You can add {left} more of {max} tasks. At most {sessions} sessions work at a time, the rest wait in the queue. Desk arranges reviews, joins changes and runs project tests. Do not assign commits: Desk commits the changes after review.\n\
             Then end your turn without handing in a result. Do not wait and do not look how it goes: Desk wakes you with the results once all of them are done. You can add more tasks then."
@@ -553,8 +561,8 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             tr!("## Pliki tej sprawy", "## The files of this case"),
             fence(&tag, &files),
             tr!(
-                "Zmieniaj tylko te pliki i foldery: resztę zmieniają w tym czasie inne sesje. Gdy bez zmiany gdzie indziej się nie da, zrób ją jak najmniejszą i napisz o niej w podsumowaniu.",
-                "Change only these files and folders: other sessions change the rest at the same time. If you cannot do without a change elsewhere, keep it as small as possible and name it in the summary."
+                "Zmieniaj tylko te pliki i foldery (oraz własne pliki testów dla tej sprawy, gdy zadanie o nie prosi): resztę zmieniają w tym czasie inne sesje. Gdy bez zmiany gdzie indziej się nie da, zrób ją jak najmniejszą i napisz o niej w podsumowaniu.",
+                "Change only these files and folders (plus dedicated test files for this case when the task asks for tests): other sessions change the rest at the same time. If you cannot do without a change elsewhere, keep it as small as possible and name it in the summary."
             )
         );
     }
@@ -646,6 +654,12 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
         out.push_str(tr!(
             "Pracujesz w osobnej kopii kodu, w bieżącym folderze. Nie wychodź poza niego.\n",
             "You work in a separate copy of the code, in the current folder. Stay inside it.\n"
+        ));
+    }
+    if job.whole_copy.is_some() {
+        out.push_str(tr!(
+            "Wszystkie części są już złączone w tym folderze. Sprawdź złączoną całość razem z testami.\n",
+            "All parts are already joined in this folder. Check the joined whole together with the tests.\n"
         ));
     }
     if run.part_of(job.id).is_some() {

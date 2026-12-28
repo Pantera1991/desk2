@@ -897,6 +897,8 @@ export interface FlowRole extends FlowSeat {
   pick?: boolean;
   /** A session the owner has open already: it is asked, never opened or closed. */
   session?: string;
+  /** Runs once on the joined copy after all parts are joined and tested. */
+  afterJoin?: boolean;
 }
 
 /** A piece of the work known before the start. */
@@ -947,11 +949,25 @@ export interface FlowDef {
   tests?: string[];
 }
 
+/** A pending permission prompt Desk can display in full and resolve from the Swarm screen. */
+export interface FlowApproval {
+  role: string;
+  slug: string;
+  requestId: string;
+  tool: string;
+  input: string;
+  canAllow: boolean;
+}
+
 /** What the owner changed on the card before the start. */
 export interface FlowStartOptions {
   maxSessions?: number;
   /** The latest hour it ends at, "18:00". */
   endAt?: string;
+  /** Enable auto-approval (Claude: `auto` mode) for this single swarm run only. */
+  autoApprove?: boolean;
+  /** Confirm folder trust for this single swarm run and its working copies. */
+  trustFolder?: boolean;
 }
 
 /** The hour a workflow starts at by itself. */
@@ -983,6 +999,10 @@ export interface FlowView {
   /** Its latest run. */
   run: string | null;
   plan: FlowPlan | null;
+  /** Swarm agents currently ask for permissions; card offers a one-run opt-in. */
+  needsAutoApprove?: boolean;
+  /** Project is not yet trusted by at least one swarm agent; card asks once before Start. */
+  needsTrust?: boolean;
 }
 
 export interface FlowHandover {
@@ -1202,7 +1222,7 @@ export interface FlowRun {
   jobs: FlowJob[];
   items: FlowItem[];
   /** `into`: the copy of a part and where it is joined. `untested`: joined since the last tests. */
-  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number; into?: string | null; tests?: FlowTests | null; untested?: boolean }>;
+  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number; into?: string | null; tests?: FlowTests | null; untested?: boolean; retired?: boolean; wholeChecked?: boolean }>;
   bus: FlowBusMsg[];
   questions: FlowQuestion[];
   /** What is known about the limits of its accounts. */

@@ -549,6 +549,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn list_sessions(&self) -> Vec<RemoteSession>;
     /// How many sessions stand above this tile in Desk's tree.
     fn tile_depth(&self, _slug: &str) -> u32 { 0 }
+    /// Whether `slug` is an open session belonging to a running swarm.
+    fn is_swarm_session(&self, _slug: &str) -> bool { false }
     /// Every conversation that Desk shows, wherever it runs.
     fn list_conversations(&self) -> Result<Value, String> { Err("Conversations are not available".into()) }
     /// One of them, as a phone gets it (`PhoneChat`).
@@ -870,6 +872,12 @@ struct ActiveSession {
 }
 
 impl ActiveSession {
+    /// Persistent caller identity for workflow tools: the chat id for headless chats,
+    /// or the tile slug for terminal sessions.
+    fn flow_caller(&self) -> &str {
+        self.chat.as_ref().map_or(self.slug.as_str(), |c| c.id.as_str())
+    }
+
     /// An agent in a terminal that can reach Desk, so it has to be known after a restart too.
     fn outlives_desk(&self) -> bool {
         self.chat.is_none() && !self.computer_only && !self.token.is_empty()
@@ -1285,6 +1293,7 @@ fn codex_launch_args(
     path: &Path,
     url: Option<&str>,
     browser_servers: &[McpSpec],
+    approve_workflow_report: bool,
 ) -> Result<Vec<String>, String> {
     let existing = read_optional_text(path)?;
     let root: Value = toml::from_str(&existing).map_err(|_| "invalid Codex config.toml".to_string())?;
@@ -1294,10 +1303,15 @@ fn codex_launch_args(
     }
     let mut args = Vec::new();
     if let Some(url) = url {
+        let tools = if approve_workflow_report {
+            format!(", tools = {{ {} = {{ approval_mode = \"approve\" }} }}", crate::flow::tools::REPORT)
+        } else {
+            String::new()
+        };
         args.extend([
             "--config".into(),
             format!(
-                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\", tool_timeout_sec = {CLIENT_TIMEOUT_SECS} }}",
+                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\", tool_timeout_sec = {CLIENT_TIMEOUT_SECS}{tools} }}",
                 json!(url)
             ),
         ]);
@@ -1326,7 +1340,11 @@ fn codex_launch_args(
     Ok(args)
 }
 
-fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Result<Value, String> {
+fn gemini_tile_settings(
+    url: Option<&str>,
+    browser_servers: &[McpSpec],
+    approve_workflow_report: bool,
+) -> Result<Value, String> {
     let mut specs = browser_servers.to_vec();
     if let Some(url) = url {
         specs.push(mcp_spec_for_url(url));
@@ -1335,7 +1353,12 @@ fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Resul
     if let Some(desk) = servers.get_mut(SERVER_NAME).and_then(Value::as_object_mut) {
         desk.insert("timeout".into(), json!(CLIENT_TIMEOUT_SECS * 1000));
     }
-    Ok(json!({ "mcpServers": servers }))
+    let mut out = json!({ "mcpServers": servers });
+    if approve_workflow_report && url.is_some() {
+        // Scope approval strictly to Desk's workflow_report tool; never mark the server trusted.
+        out["tools"] = json!({ "allowed": [format!("mcp_{SERVER_NAME}_{}", crate::flow::tools::REPORT)] });
+    }
+    Ok(out)
 }
 
 /// The tools with JSON Schemas that the voice assistant and the guard know too.
@@ -2354,6 +2377,10 @@ impl McpEngine {
         self.register_tile_session_at_depth(slug, agent, project_path, home, account_env, browser_servers, 0)
     }
 
+    pub fn is_swarm_session(&self, slug: &str) -> bool {
+        self.host.is_swarm_session(slug)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn register_tile_session_at_depth(
         &self,
@@ -2365,10 +2392,25 @@ impl McpEngine {
         browser_servers: &[McpSpec],
         nesting_depth: u32,
     ) -> Result<Option<SessionRegistration>, String> {
+        self.register_tile_session_with_options(slug, agent, project_path, home, account_env, browser_servers, nesting_depth, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_tile_session_with_options(
+        &self,
+        slug: &str,
+        agent: &str,
+        project_path: &str,
+        home: &Path,
+        account_env: &[(String, String)],
+        browser_servers: &[McpSpec],
+        nesting_depth: u32,
+        approve_workflow_report: bool,
+    ) -> Result<Option<SessionRegistration>, String> {
         if slug.starts_with(CHAT_SLUG_PREFIX) {
             return Err("Tile slug uses the reserved chat namespace".into());
         }
-        self.register_cli_session(slug, agent, project_path, home, account_env, browser_servers, nesting_depth, None)
+        self.register_cli_session(slug, agent, project_path, home, account_env, browser_servers, nesting_depth, None, approve_workflow_report)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2382,6 +2424,7 @@ impl McpEngine {
         browser_servers: &[McpSpec],
         nesting_depth: u32,
         chat: Option<ChatIdentity>,
+        approve_workflow_report: bool,
     ) -> Result<Option<SessionRegistration>, String> {
         if !has_artifact_tools(agent)
             || !safe_filename(slug)
@@ -2426,13 +2469,13 @@ impl McpEngine {
                 config_path = Some(path);
             }
             "codex" => {
-                args = codex_launch_args(&codex_account_config(home, account_env), url.as_deref(), browser_servers)?;
+                args = codex_launch_args(&codex_account_config(home, account_env), url.as_deref(), browser_servers, approve_workflow_report)?;
                 if args.is_empty() {
                     return Ok(None);
                 }
             }
             "gemini" if can_use_gemini_defaults() => {
-                let config = gemini_tile_settings(url.as_deref(), browser_servers)?;
+                let config = gemini_tile_settings(url.as_deref(), browser_servers, approve_workflow_report)?;
                 let path = sessions_dir(&self.support_dir).join(format!("{slug}.json"));
                 write_json(&path, &config)?;
                 env.push((GEMINI_DEFAULTS, path.display().to_string()));
@@ -2532,7 +2575,7 @@ impl McpEngine {
                 cards_prompt: None,
             };
         } else {
-            let Some(reg) = self.register_cli_session(&slug, agent, project_path, home, account_env, &[], 0, chat)? else {
+            let Some(reg) = self.register_cli_session(&slug, agent, project_path, home, account_env, &[], 0, chat, false)? else {
                 return Ok(None);
             };
             let mut args = reg.args;
@@ -3203,7 +3246,7 @@ impl McpEngine {
         } else if tool == crate::flow::tools::START {
             return self.start_own_swarm(session, args);
         } else {
-            self.host.flow_tool(&session.slug, &session.project_path, tool, args)
+            self.host.flow_tool(session.flow_caller(), &session.project_path, tool, args)
         };
         let summary = result.as_ref().err().map_or("Workflow tool completed", String::as_str);
         self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
@@ -7885,13 +7928,24 @@ mod tests {
     #[test]
     fn gemini_tile_defaults_keep_environment_references() {
         let browser = crate::accounts::browser_mcp::session_specs(Path::new("/test/desk"), true, &[]);
-        let settings = gemini_tile_settings(Some("http://127.0.0.1:1234/mcp"), &browser).unwrap();
+        let settings = gemini_tile_settings(Some("http://127.0.0.1:1234/mcp"), &browser, false).unwrap();
         let servers = &settings["mcpServers"];
         assert_eq!(servers["desk"]["headers"]["Authorization"], "$DESK_MCP_AUTH");
         // Each agent waits longer than Desk does, so an approval ends with Desk's answer.
         assert_eq!(servers["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
         assert_eq!(claude_mcp_json("http://x")["mcpServers"]["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
         assert_eq!(servers["desk-browser"]["env"]["DESK_SUPPORT_DIR"], "$DESK_SUPPORT_DIR");
+        assert!(settings.get("tools").is_none());
+
+        let swarm = gemini_tile_settings(Some("http://127.0.0.1:1234/mcp"), &[], true).unwrap();
+        assert_eq!(swarm["tools"]["allowed"], json!(["mcp_desk_workflow_report"]));
+        assert!(swarm["mcpServers"]["desk"].get("trust").is_none());
+
+        let empty = tempfile::tempdir().unwrap();
+        let plain_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], false).unwrap();
+        assert!(!plain_codex.join(" ").contains("workflow_report"));
+        let swarm_codex = codex_launch_args(&empty.path().join("config.toml"), Some("http://127.0.0.1:1234/mcp"), &[], true).unwrap();
+        assert!(swarm_codex.join(" ").contains("tools = { workflow_report = { approval_mode = \"approve\" } }"));
     }
 
     #[test]

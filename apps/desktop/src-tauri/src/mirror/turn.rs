@@ -28,15 +28,15 @@ pub(crate) enum Screen {
 }
 
 pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
-    let mark = match agent {
-        "claude" => '❯',
-        "codex" => '›',
-        _ => '>',
+    let strip_mark = |row: &str| match agent {
+        "claude" => row.strip_prefix('❯').or_else(|| row.strip_prefix('>')),
+        "codex" => row.strip_prefix('›'),
+        _ => row.strip_prefix('>'),
     };
     let rows: Vec<&str> = look.screen.lines().collect();
     let rule = |row: &str| row.trim().starts_with("────────");
     let field = rows.iter().enumerate().rev().find_map(|(i, row)| {
-        let typed = row.trim_start().strip_prefix(mark)?.trim();
+        let typed = strip_mark(row.trim_start())?.trim();
         // A menu marks its choice the same way: "› 1. Update now".
         let menu = typed.split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
         let framed = i > 0 && rule(rows[i - 1]);
@@ -62,23 +62,28 @@ pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
 /// One key towards "yes", only for a trust dialog with two unambiguous choices.
 pub(crate) fn trust_key(agent: &str, text: &str) -> Option<&'static str> {
     let look = ChatLook { screen: text.into(), ..Default::default() };
-    if !matches!(agent, "claude" | "antigravity") || screen(agent, &look) != Screen::Trust {
+    if !matches!(agent, "claude" | "antigravity" | "codex") || screen(agent, &look) != Screen::Trust {
         return None;
     }
-    let marker = if agent == "claude" { '❯' } else { '>' };
     let heading = |row: &str| matches!(row.trim(),
         "Trust this folder?" | "Trust this repository?" | "Do you trust the contents of this project?"
-        | "Do you trust the files in this folder?");
+        | "Do you trust the files in this folder?" | "Do you trust the contents of this directory?");
     let mut rows = text.lines();
     rows.find(|row| heading(row))?;
     let mut choices = rows.enumerate().filter_map(|(i, row)| {
         let row = row.trim();
-        let selected = row.starts_with(marker);
-        let row = row.trim_start_matches(marker).trim_start();
+        let (selected, rest) = match agent {
+            "claude" => row.strip_prefix('❯').or_else(|| row.strip_prefix('>')).map_or((false, row), |r| (true, r)),
+            "codex" => row.strip_prefix('›').or_else(|| row.strip_prefix('>')).map_or((false, row), |r| (true, r)),
+            _ => row.strip_prefix('>').map_or((false, row), |r| (true, r)),
+        };
+        let row = rest.trim_start();
         let label = row.strip_prefix("1. ").or_else(|| row.strip_prefix("2. ")).unwrap_or(row);
-        let yes = match label {
-            "Yes, I trust this folder" | "Yes, I trust this repository" => true,
-            "No, exit" => false,
+        let yes = match (agent, label) {
+            ("codex", "Yes, continue") => true,
+            ("codex", "No, quit") => false,
+            ("claude" | "antigravity", "Yes, I trust this folder" | "Yes, I trust this repository") => true,
+            ("claude" | "antigravity", "No, exit") => false,
             _ => return None,
         };
         Some((i, selected, yes))
@@ -100,7 +105,7 @@ fn above_status(screen: &str) -> &str {
     let rows: Vec<(usize, &str)> = screen.split_inclusive('\n').scan(0, |at, row| Some((std::mem::replace(at, *at + row.len()), row))).collect();
     let rules: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].1.trim().starts_with("────────")).collect();
     match rules[..] {
-        [.., top, bottom] if rows[top + 1].1.trim_start().starts_with('❯') => &screen[..rows[bottom].0],
+        [.., top, bottom] if rows[top + 1].1.trim_start().starts_with(['❯', '>']) => &screen[..rows[bottom].0],
         _ => screen,
     }
 }
@@ -546,6 +551,10 @@ mod tests {
         let repository = CLAUDE_TRUST.replace("folder", "repository").replace("No, exit", "1. No, exit")
             .replace("Yes, I trust", "2. Yes, I trust");
         assert_eq!(trust_key("claude", &repository), Some("Down"));
+        let ascii_claude = CLAUDE_TRUST.replace('❯', ">").replace("folder", "repository");
+        assert_eq!(trust_key("claude", &ascii_claude), Some("Down"));
+        assert_eq!(trust_key("codex", "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit"), Some("Enter"));
+        assert_eq!(trust_key("codex", "Do you trust the contents of this directory?\n  1. Yes, continue\n› 2. No, quit"), Some("Up"));
         assert_eq!(trust_key("antigravity", AGY_TRUST), Some("Enter"));
         let moved = AGY_TRUST.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit");
         assert_eq!(trust_key("antigravity", &moved), Some("Up"));

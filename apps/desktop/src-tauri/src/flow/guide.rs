@@ -41,7 +41,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 ```
 
 ## Sesje (`roles`, najwyżej 24)
-- `agent`: claude, codex albo gemini. Opcjonalnie `model`, `effort` (minimal, low, medium, high, xhigh, max) i `account` (identyfikator konta w Desku).
+- `agent`: claude, codex albo gemini — używaj wyłącznie agentów oznaczonych jako dostępni w sekcji „Agenci w tym Desku” na końcu tej instrukcji (szkic z niezainstalowanym agentem zostanie odrzucony). Opcjonalnie `model`, `effort` (minimal, low, medium, high, xhigh, max) i `account` (identyfikator konta w Desku).
 - `access`: `czyta` albo `zmienia`.
 - `copy`: nazwa kopii kodu. Sesje z tą samą nazwą widzą swoje zmiany i pracują w niej po kolei. Bez tego pola wszystkie mają jedną wspólną kopię. Daj osobne nazwy tylko sesjom, które mają zmieniać kod równocześnie.
 - Każda sesja to zwykła sesja Deska i zostaje otwarta między rundami, więc pamięta, co robiła.
@@ -68,10 +68,11 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 ## Praca obok siebie (`forEach`)
 - `"forEach": true` przy sesji: każda pozycja, która do niej trafi, dostaje osobną sesję i osobną kopię kodu, więc kilka robi się naraz. Desk sam łączy sprawdzone części w jedną gałąź. Użyj tego, gdy właściciel chce, żeby kilku agentów robiło części jednego zadania.
 - Dalsze sesje na drodze części (sprawdzająca) też są osobne dla każdej części. Nie dawaj im `forEach`.
-- Każdy wynik sesji z `forEach`, która zmienia kod, musi prowadzić do innej sesji, która część sprawdzi. Daj sprawdzającej innego agenta niż autorowi. Sprawdzająca odsyła część do autora wynikiem `nie-przeszlo`.
+- Każdy wynik sesji z `forEach`, która zmienia kod, musi prowadzić do innej sesji, która część sprawdzi. Gdy w tym Desku jest więcej niż jeden dostępny agent, daj sprawdzającej innego agenta niż autorowi; w przeciwnym razie użyj dostępnego agenta w osobnej sesji. Sprawdzająca odsyła część do autora wynikiem `nie-przeszlo`.
 - Części, które zmieniają to samo, wracają do autora, żeby połączył je ze złączoną pracą. Dlatego dziel zadanie tak, żeby części dotykały różnych plików.
 - Ile sesji pracuje naraz, mówi `maxSessions` (domyślnie 3, najwyżej 12). Reszta czeka w kolejce.
 - Po złączeniu wszystkiego Desk sam uruchamia testy projektu. Gdy nie przechodzą, zleca naprawę. `tests` w definicji to lista poleceń zamiast tych, które Desk znajdzie sam, np. `"tests": ["pnpm test koszyk"]`. Nie dodawaj sesji, która ma tylko łączyć zmiany albo uruchamiać testy na końcu.
+- Gdy właściciel prosi o sprawdzenie całości na końcu (po złączeniu wszystkich części), dodaj osobną sesję z `"afterJoin": true` i `"access": "czyta"` (bez `forEach`). Desk uruchomi ją raz po złączeniu wszystkich części i przejściu testów projektu, w złączonej kopii kodu. Jeśli odeśle `"nie-przeszlo"`, Desk zleci poprawkę i sprawdzi całość ponownie. Nigdy nie stawiaj roli sprawdzającej całość w łańcuchu części bez `"afterJoin": true`, bo uruchomiłaby się osobno dla każdej części przed złączeniem.
 - Gdy sesje zmienią skrypty albo ustawienia testów, Desk pokaże te pliki właścicielowi i uruchomi testy dopiero po jego zgodzie.
 - Przykład: `podziel` (czyta, oddaje listę części) → `robi` (`forEach`, zmienia) → `sprawdza` (czyta, `nie-przeszlo` wraca do `robi`).
 - To jest rój. Gdy właściciel pisze „rój”, „rojem”, „swarm” albo „kilku agentów naraz”, ułóż go tutaj i nie używaj w zamian własnych pomocników, zespołów ani worktree.
@@ -92,8 +93,8 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
     {"from": "sprawdza", "to": "robi", "on": "nie-przeszlo", "label": "do poprawy"}
   ],
   "tasks": [
-    {"title": "Koszyk", "detail": "Suma koszyka ma uwzględniać rabat…", "to": "robi", "files": ["src/koszyk"]},
-    {"title": "Stopka", "detail": "Stopka ma pokazywać godziny otwarcia…", "to": "robi", "files": ["src/stopka"]}
+    {"title": "Koszyk", "detail": "Suma koszyka ma uwzględniać rabat…", "to": "robi", "files": ["src/koszyk", "test/koszyk.test.ts"]},
+    {"title": "Stopka", "detail": "Stopka ma pokazywać godziny otwarcia…", "to": "robi", "files": ["src/stopka", "test/stopka.test.ts"]}
   ],
   "maxSessions": 2
 }
@@ -104,7 +105,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - Od niej prowadź połączenie z `"on": "zadanie"` do każdej sesji, której może dawać zadania. Zwykłe połączenia od niej (`ok`) są na koniec całości.
 - Między zadaniami ta sesja śpi i nie zużywa limitu. Budzi ją Desk, gdy zadania się skończą albo staną. W `task` napisz jej, co ma być na końcu i po czym pozna, że całość jest gotowa. Jak rozdawać zadania, powie jej Desk.
 - `maxTasks`: ile zadań najwyżej może powstać (domyślnie 20). Innych sesji, kont ani praw niż te na karcie ta sesja dać nie może.
-- `tasks`: zadania znane już teraz, bez sesji, która je rozdaje, albo jako jej początek. Każde to `{"title", "detail", "to", "files", "after"}`. `to` to sesja, która je zrobi, `files` to pliki i foldery, których dotknie, a `after` to numery wcześniejszych zadań (od 1), na które czeka i których wynik dostanie.
+- `tasks`: zadania znane już teraz, bez sesji, która je rozdaje, albo jako jej początek. Każde to `{"title", "detail", "to", "files", "after"}`. `to` to sesja, która je zrobi, `files` to pliki i foldery, których dotknie (w tym własne pliki testów tej części, np. `test/rabat.test.js`, gdy zadanie prosi o testy), a `after` to numery wcześniejszych zadań (od 1), na które czeka i których wynik dostanie.
 - Zadania na tych samych plikach Desk puszcza po kolei. Pozycje listy oddawanej przez zwykłą sesję też mogą mieć `files`.
 - Przykład: `dzieli` (`leader`, czyta) → `"on": "zadanie"` → `robi` (`forEach`, zmienia) → `sprawdza` (czyta, `nie-przeszlo` wraca do `robi`).
 
