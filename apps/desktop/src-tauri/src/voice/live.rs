@@ -1775,6 +1775,20 @@ async fn connect_ws(
     Ok(socket)
 }
 
+fn should_clear_openai_playback(event: &Value) -> bool {
+    matches!(
+        event.get("type").and_then(Value::as_str),
+        Some("input_audio_buffer.speech_started" | "response.cancelled")
+    )
+}
+
+fn should_clear_gemini_playback(event: &Value) -> bool {
+    event
+        .pointer("/serverContent/interrupted")
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 async fn run_openai(
     app: AppHandle,
     key: String,
@@ -1823,6 +1837,11 @@ async fn run_openai(
                 return Err(FailReason::Auth);
             }
             return Err(FailReason::Provider);
+        }
+        if should_clear_openai_playback(&event)
+            && let Some(player) = playback.as_ref()
+        {
+            player.clear();
         }
         if kind == "response.output_audio.delta" || kind == "response.audio.delta" {
             if let (Some(player), Some(delta)) = (playback.as_ref(), event.get("delta").and_then(Value::as_str))
@@ -1949,6 +1968,11 @@ async fn run_gemini(
             let _ = socket
                 .send(Message::text(gemini_tool_response(&results).to_string()))
                 .await;
+        }
+        if should_clear_gemini_playback(&event)
+            && let Some(player) = playback.as_ref()
+        {
+            player.clear();
         }
         if let Some(parts) = event.pointer("/serverContent/modelTurn/parts").and_then(Value::as_array) {
             for part in parts {
@@ -2231,6 +2255,15 @@ mod tests {
         assert!((speech - 0.5).abs() < 0.01, "{speech}");
         assert_eq!(loudness(&[0.9; 1024])["level"], 1.0);
         assert_eq!(loudness(&[])["level"], 0.0);
+    }
+
+    #[test]
+    fn paid_live_engines_clear_playback_on_server_interruption_events() {
+        assert!(should_clear_openai_playback(&json!({ "type": "input_audio_buffer.speech_started" })));
+        assert!(should_clear_openai_playback(&json!({ "type": "response.cancelled" })));
+        assert!(!should_clear_openai_playback(&json!({ "type": "response.output_audio.delta" })));
+        assert!(should_clear_gemini_playback(&json!({ "serverContent": { "interrupted": true } })));
+        assert!(!should_clear_gemini_playback(&json!({ "serverContent": { "turnComplete": true } })));
     }
 
     #[test]
