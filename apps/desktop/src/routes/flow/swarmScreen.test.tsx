@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], agents: [] as { id: string; installed: boolean }[], usage: [] as unknown[], approvals: [] as unknown[], tmuxMissing: false }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), openProjectSession: vi.fn(async () => "nowy-czat"), sessions: [] as { slug: string }[], accounts: [] as unknown[], agents: [] as { id: string; installed: boolean }[], usage: [] as unknown[], approvals: [] as unknown[], tmuxMissing: false }));
 
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => false,
@@ -34,15 +34,17 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/state/deskContext", () => ({
-  useDesk: () => ({ accounts: mocks.accounts, agents: mocks.agents, sessions: mocks.sessions, hiddenSessions: [], tmuxMissing: mocks.tmuxMissing, setActiveSlug: mocks.setActiveSlug, restoreSessionTiles: vi.fn(async () => {}) }),
+  useDesk: () => ({ accounts: mocks.accounts, agents: mocks.agents, sessions: mocks.sessions, hiddenSessions: [], tmuxMissing: mocks.tmuxMissing, setActiveSlug: mocks.setActiveSlug, openProjectSession: mocks.openProjectSession, restoreSessionTiles: vi.fn(async () => {}) }),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
 import { api } from "@/lib/api";
+import { sessionTileViews } from "@/lib/chatUi";
 import * as ready from "@/lib/swarmReady";
 import { showSwarm } from "@/lib/shownSwarm";
+import { ChatsCoreContext, type ChatsCoreValue } from "@/state/chatsCoreContext";
 import { SwarmPlan } from "./SwarmPlan";
 import { SwarmRow } from "./SwarmRows";
 import { SwarmScreen } from "./SwarmScreen";
@@ -201,6 +203,43 @@ describe("the screen of a swarm", () => {
     await step(() => card("Lista zwrotów").querySelector<HTMLButtonElement>(".rj-pick")!.click());
     await click("Otwórz sesję", area("Wybrany agent"));
     expect(mocks.setActiveSlug).toHaveBeenLastCalledWith(slug);
+  });
+
+  it("returns to the authoring chat tile, or opens a new visible chat when it is gone (N-16)", async () => {
+    const run = swarmDemoRun("large", "work", NOW);
+    mocks.sessions = [{ slug: "kino-czat-1" }];
+    vi.mocked(api.flowEdit).mockResolvedValueOnce("seschat:kino-czat-1");
+    await render(<SwarmScreen run={run} />);
+    await click("Zmień słowami");
+    expect(mocks.setActiveSlug).toHaveBeenCalledWith("kino-czat-1");
+    expect(sessionTileViews.get("kino-czat-1", "claude")).toBe("chat");
+
+    // When the authoring chat no longer exists, open a new visible chat with the prompt (never a hidden terminal).
+    const created: unknown[] = [];
+    const sent: unknown[][] = [];
+    const fakeChats = {
+      store: {
+        get: () => undefined,
+        create: (opts: unknown) => { created.push(opts); return "seschat:nowy-czat"; },
+        send: (...args: unknown[]) => { sent.push(args); return Promise.resolve(); },
+      },
+      kept: { open: () => false },
+    } as unknown as ChatsCoreValue;
+    mocks.sessions = [];
+    mocks.agents = [{ id: "claude", installed: true }];
+    vi.mocked(api.flowEdit).mockResolvedValueOnce("");
+    await render(
+      <ChatsCoreContext.Provider value={fakeChats}>
+        <SwarmScreen run={run} />
+      </ChatsCoreContext.Provider>,
+    );
+    await click("Zmień słowami");
+    expect(mocks.openProjectSession).toHaveBeenCalledWith(run.project, "claude", expect.objectContaining({ view: "chat" }));
+    expect(created).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0][0]).toBe("seschat:nowy-czat");
+    expect(String(sent[0][1])).toContain(`.desk/workflows/${run.flowId}.json`);
+    expect(mocks.setActiveSlug).toHaveBeenLastCalledWith("nowy-czat");
   });
 
   it("says when the session has closed meanwhile", async () => {

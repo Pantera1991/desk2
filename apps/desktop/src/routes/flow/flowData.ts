@@ -1,15 +1,19 @@
 import type { FlowDraftEvent, FlowRun, FlowView } from "@desk2/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { belongsToProject } from "@/lib/contextMenu";
+import { showLoose } from "@/lib/keptChats";
+import { readLastChoice, startChoice } from "@/lib/lastChoice";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { showSwarm } from "@/lib/shownSwarm";
+import { TILE_CHAT, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { ChatsCoreContext } from "@/state/chatsCoreContext";
 import { useDesk } from "@/state/deskContext";
 import { fill, flowKey, newer } from "./flowModel";
 
@@ -63,7 +67,7 @@ export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean
 }
 
 /** Shows a session on the Sessions screen, in its terminal when asked to. */
-export function useOpenSession(): (slug: string | null | undefined, view?: "term") => Promise<void> {
+export function useOpenSession(): (slug: string | null | undefined, view?: "term" | "chat") => Promise<void> {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
@@ -82,12 +86,107 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
         return;
       }
       showSwarm(null);
-      if (view) sessionTileViews.set(slug, view);
+      if (view === "term") sessionTileViews.set(slug, "term");
+      else if (view === "chat") sessionTileViews.choose(slug, "chat");
       if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
       else setActiveSlug(slug);
       void navigate({ to: SCREEN_ROUTE.sesje });
     },
     [hiddenProjects, hiddenSessions, navigate, qc, restoreSessionTiles, setActiveSlug, slept, toast, tr],
+  );
+}
+
+/**
+ * Returns to the chat/session that drafted the workflow (keeping its model),
+ * or opens a new visible chat with the edit prompt when that chat no longer exists (N-16).
+ */
+export function useEditFlow(): (project: string, id: string, name: string, isSwarm: boolean, legacyAuthor?: string | null) => Promise<void> {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const tr = useTr();
+  const openSession = useOpenSession();
+  const chats = useContext(ChatsCoreContext);
+  const { accounts = [], agents = [], hiddenSessions, restoreSessionTiles, setActiveSlug, layout, openProjectSession } = useDesk();
+  const slept = layout?.slept;
+  const hiddenProjects = layout?.hiddenProjects;
+  return useCallback(
+    async (project, id, name, isSwarm, legacyAuthor) => {
+      const target = await api.flowEdit(project, id);
+      const hasTile = async (slug: string) => {
+        const all = await qc.fetchQuery({ queryKey: ["sessions"], queryFn: () => api.listSessions(), staleTime: 0 });
+        const hidden = hiddenProjects ?? [];
+        const visibleSlept = slept?.some((s) => s.slug === slug && !hidden.some((root) => belongsToProject(s.path, root)));
+        return all.some((s) => s.slug === slug) || Boolean(visibleSlept);
+      };
+      if (target.startsWith(TILE_CHAT)) {
+        const slug = target.slice(TILE_CHAT.length);
+        if (await hasTile(slug)) {
+          showSwarm(null);
+          sessionTileViews.choose(slug, "chat");
+          if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
+          else setActiveSlug(slug);
+          void navigate({ to: SCREEN_ROUTE.sesje });
+          return;
+        }
+      } else if (target.startsWith("chat:")) {
+        const chatId = target.slice("chat:".length);
+        if (chats && (chats.store.get(chatId) || chats.kept.open(chatId))) {
+          showSwarm(null);
+          showLoose(chatId);
+          void navigate({ to: SCREEN_ROUTE.rozmowa });
+          return;
+        }
+      } else if (target) {
+        await openSession(target, legacyAuthor !== undefined && target !== legacyAuthor ? "term" : undefined);
+        return;
+      }
+      // Author chat/session no longer exists: open a new visible chat (never a hidden terminal).
+      const kind = isSwarm ? tr("rój") : "workflow";
+      const prompt = tr(
+        "W pliku .desk/workflows/{id}.json jest {kind} „{name}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.",
+      )
+        .replace("{id}", id)
+        .replace("{kind}", kind)
+        .replace("{name}", name);
+      const agent =
+        agents.find((a) => a.id === "claude" && a.installed)?.id
+        ?? agents.find((a) => a.id === "codex" && a.installed)?.id
+        ?? agents.find((a) => (a.id === "gemini" || a.id === "antigravity") && a.installed)?.id
+        ?? "claude";
+      const start = startChoice(readLastChoice(), agent, project, layout ?? {}, accounts, agents);
+      if (openProjectSession && chats?.store) {
+        try {
+          const slug = await openProjectSession(project, agent, { view: "chat", account: start.account });
+          if (slug) {
+            const chatId = tileChatId(slug);
+            if (!chats.store.get(chatId)?.chat.turns.length) {
+              chats.store.create({ ...tileChatOptions({ slug, path: project, agent, account: start.account }, layout ?? null, agents), ...start.chat });
+            }
+            showSwarm(null);
+            setActiveSlug(slug);
+            void navigate({ to: SCREEN_ROUTE.sesje });
+            void chats.store.send(chatId, prompt, [], false, undefined, undefined, true);
+            return;
+          }
+        } catch {
+          // Fall back to a project chat in Rozmowy (e.g. when tmux is missing).
+        }
+      }
+      if (chats?.store) {
+        const chatId = chats.store.create({
+          cwd: project,
+          projectPath: project,
+          projectName: project.split(/[\\/]/).filter(Boolean).pop() ?? project,
+          perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+          ...start.chat,
+        });
+        showSwarm(null);
+        showLoose(chatId);
+        void navigate({ to: SCREEN_ROUTE.rozmowa });
+        void chats.store.send(chatId, prompt, [], false, undefined, undefined, true);
+      }
+    },
+    [accounts, agents, chats, hiddenProjects, hiddenSessions, layout, navigate, openProjectSession, openSession, qc, restoreSessionTiles, setActiveSlug, slept, tr],
   );
 }
 

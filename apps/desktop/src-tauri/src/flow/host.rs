@@ -1122,33 +1122,29 @@ pub fn flow_approve(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlo
     Err(expired())
 }
 
-/// The session to change a workflow in: the one that wrote it, or a new one that is told about it.
+/// Legacy process-scoped MCP chat slug (`chat-<32hex>`) that cannot be reopened as a chat.
+fn is_ephemeral_chat_slug(s: &str) -> bool {
+    s.strip_prefix("chat-").is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The chat or session to change a workflow in: the one that wrote it, or empty so the UI opens a new chat.
 #[tauri::command(async)]
 pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String) -> Result<String, String> {
     unlocked(&lock)?;
     let folder = Path::new(&project);
-    let def = flows.0.store.load(folder, &id)?;
-    if let Some(author) = flows.0.store.author(folder, &id).filter(|slug| app.state::<App>().sessions.has(slug)) {
-        return Ok(author);
-    }
-    let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
-    let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
-    let slug = open_new(&app, &project, agent, None, None, None, &[], None, false, lock::Permit::Unlocked)?;
-    let kind = if def.is_swarm() { tr!("rój", "swarm") } else { "workflow" };
-    let text = tr!(
-        format!("W pliku .desk/workflows/{id}.json jest {kind} „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
-        format!("The file .desk/workflows/{id}.json holds the {kind} \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
-    );
-    let (app, to) = (app.clone(), slug.clone());
-    std::thread::spawn(move || {
-        // It may ask about trust first: the owner is right there and answers.
-        let until = Instant::now() + Duration::from_secs(120);
-        let locked = || app.state::<lock::Lock>().is_locked();
-        while Instant::now() < until && (locked() || send(&app, None, &to, &text).is_err()) {
-            std::thread::sleep(Duration::from_millis(500));
+    let _def = flows.0.store.load(folder, &id)?;
+    if let Some(author) = flows.0.store.author(folder, &id) {
+        if author.starts_with("seschat:") {
+            return Ok(author);
         }
-    });
-    Ok(slug)
+        if !author.is_empty() && !is_ephemeral_chat_slug(&author) {
+            if app.state::<App>().sessions.has(&author) {
+                return Ok(author);
+            }
+            return Ok(format!("chat:{author}"));
+        }
+    }
+    Ok(String::new())
 }
 
 #[cfg(test)]

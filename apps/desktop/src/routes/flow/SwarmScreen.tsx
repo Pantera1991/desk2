@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { agentName } from "@/lib/projectView";
 import { swarmReady } from "@/lib/swarmReady";
 import { useDesk } from "@/state/deskContext";
-import { useCommand, useNow, useOpenSession } from "./flowData";
+import { useCommand, useEditFlow, useNow, useOpenSession } from "./flowData";
 import { SwarmBus, type SwarmTarget } from "./SwarmBus";
 import { SwarmChange } from "./SwarmChange";
 import { SwarmMark } from "./SwarmMark";
@@ -187,6 +187,7 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
   const qc = useQueryClient();
   const now = useNow();
   const openSession = useOpenSession();
+  const editFlow = useEditFlow();
   const { busy, run: perform } = useCommand();
   const replay = useReplay(run, now);
   const { at } = replay;
@@ -241,7 +242,7 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
   };
   const open = (slug: string) => void perform(() => openSession(slug));
   const edit = async () => {
-    await openSession(await api.flowEdit(run.project, run.flowId));
+    await editFlow(run.project, run.flowId, run.name, true);
   };
   const asks = troubles.filter((t) => t.question).length;
   const tone = moment != null ? "idle" : row.tone;

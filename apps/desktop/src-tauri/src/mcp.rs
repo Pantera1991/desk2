@@ -872,6 +872,12 @@ struct ActiveSession {
 }
 
 impl ActiveSession {
+    /// Persistent caller identity for workflow tools: the chat id for headless chats,
+    /// or the tile slug for terminal sessions.
+    fn flow_caller(&self) -> &str {
+        self.chat.as_ref().map_or(self.slug.as_str(), |c| c.id.as_str())
+    }
+
     /// An agent in a terminal that can reach Desk, so it has to be known after a restart too.
     fn outlives_desk(&self) -> bool {
         self.chat.is_none() && !self.computer_only && !self.token.is_empty()
@@ -3240,7 +3246,7 @@ impl McpEngine {
         } else if tool == crate::flow::tools::START {
             return self.start_own_swarm(session, args);
         } else {
-            self.host.flow_tool(&session.slug, &session.project_path, tool, args)
+            self.host.flow_tool(session.flow_caller(), &session.project_path, tool, args)
         };
         let summary = result.as_ref().err().map_or("Workflow tool completed", String::as_str);
         self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);

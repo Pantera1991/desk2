@@ -1,6 +1,8 @@
 /** English for the Polish texts written right in the screens: the text itself is the key. `tpl.*` has the older ones. */
 export const screensEn: Record<string, string> = {
   "Rozwiń ⌘J": "Expand ⌘J",
+  "rój": "swarm",
+  "W pliku .desk/workflows/{id}.json jest {kind} „{name}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.": "The file .desk/workflows/{id}.json holds the {kind} \"{name}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.",
   "Zwiń ⌘J": "Collapse ⌘J",
   "Wróć do siatki ⌘Esc": "Back to grid ⌘Esc",
   "Pełny ekran ⌘E": "Full screen ⌘E",

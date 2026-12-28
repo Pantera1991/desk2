@@ -12,7 +12,7 @@ import { FlowDiagram, StatusText } from "./FlowDiagram";
 import { FlowPanel } from "./FlowPanel";
 import { FlowRules, FlowWarnings } from "./FlowRules";
 import { FlowStart } from "./FlowStart";
-import { useCommand, useFlows, useNow, useOpenSession } from "./flowData";
+import { useCommand, useEditFlow, useFlows, useNow, useOpenSession } from "./flowData";
 import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, runLook, rules, runOf, runTitle, type Tone } from "./flowModel";
 import { SwarmMark } from "./SwarmMark";
 import { SwarmPlan } from "./SwarmPlan";
@@ -220,7 +220,7 @@ interface FlowProps {
 /** A swarm: its own screen once it has run, before that (and before another start) the card with what will happen. */
 function SwarmFlow({ view, run, flows, runs, onPick }: FlowProps) {
   const tr = useTr();
-  const openSession = useOpenSession();
+  const editFlow = useEditFlow();
   const { busy, run: perform } = useCommand();
   // The run that was over when the owner asked for another start: a new one takes its place on the screen by itself.
   const [again, setAgain] = useState("");
@@ -256,7 +256,7 @@ function SwarmFlow({ view, run, flows, runs, onPick }: FlowProps) {
                 {tr("Wróć do przebiegu")}
               </button>
             )}
-            <button type="button" className="btn-ghost" disabled={busy} onClick={() => void perform(async () => openSession(await api.flowEdit(view.project, view.id)))}>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => void perform(() => editFlow(view.project, view.id, view.def!.name, true))}>
               <MessageSquare size={14} aria-hidden="true" />
               {tr("Zmień słowami")}
             </button>
@@ -276,6 +276,7 @@ function Flow({ view, run, flows, runs, onPick }: FlowProps) {
   const tr = useTr();
   const now = useNow();
   const openSession = useOpenSession();
+  const editFlow = useEditFlow();
   const { busy, run: perform } = useCommand();
   const [picked, setPicked] = useState("");
   const [target, setTarget] = useState<BusTarget>({ kind: "all" });
@@ -293,9 +294,7 @@ function Flow({ view, run, flows, runs, onPick }: FlowProps) {
   const outdated = active && view.def && view.hash !== run!.hash;
   const [badge, dot] = run ? runLook(run) : ["", ""];
   const edit = async () => {
-    const slug = await api.flowEdit(view.project, view.id);
-    // A new session was told about the workflow in its terminal.
-    await openSession(slug, slug === view.author ? undefined : "term");
+    await editFlow(view.project, view.id, def?.name ?? view.id, false, view.author);
   };
 
   return (
