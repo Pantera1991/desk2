@@ -1,6 +1,6 @@
 # Własne odpowiedniki elementów „premium”
 
-> Właściciel, 28.12.2026: „zerknij jak one wyglądają i zrób takie same / podobne”. Chodzi o płatne elementy AffectUI („Pro”), których nie było w zaakceptowanej makiecie. **Czat używa już wszystkich poza `WaitingList`** (etap 3), a ta przyjdzie z Sesjami (etap 4).
+> Właściciel, 28.12.2026: „zerknij jak one wyglądają i zrób takie same / podobne”. Chodzi o płatne elementy AffectUI („Pro”), których nie było w zaakceptowanej makiecie. **Wszystkie są już w użyciu**: `WaitingList` w Sesjach (etap 4), pozostałe w czacie (etap 3).
 
 Wzorem jest tylko to, co widać w publicznym podglądzie na www.affectui.com (oglądane 28.12.2026, styl „Clean”). Kod, nazwy, ikony i teksty są nasze. Płatnego kodu nie pobieraliśmy ani nie czytaliśmy, więc nie ma też wpisu w `THIRD_PARTY_NOTICES.md`.
 
@@ -23,6 +23,7 @@ Kod: `apps/desktop/src/components/kit/work`, wygląd: `kit-work.css` w tym samym
 - `WorkTrail` przyjmuje w tytule linki do sesji, znak stanu i zwykłą treść zamiast kroków (widok „Pełny”). Zwija się tak jak karty.
 - `HelperGroup` jest też dla jednego pomocnika, żeby nie było dwóch wyglądów. Do czterech wierszy jest otwarta od razu, a w widoku „Pełny” praca stoi pod wierszem (`detail`).
 - `ConsentCard` ma „Pokaż pełne żądanie” (otwarte, gdy krótki tekst coś pomija), „Pokaż diff” w kafelku i zdanie o „Zawsze” z `alwaysText`. Linia po odpowiedzi to osobny `ConsentAnswer`.
+- `WaitingList` (etap 4): czas stoi w pierwszym wierszu obok nazwy i projektu, żeby pytanie miało całą szerokość. Nazwa jest ucinana ostatnia. Buźka kiwa jak w drzewie.
 - Sceny „element: …” zostają, bo pokazują stany, których czat na danych pokazowych nie ma.
 
 ### Dla sesji, która będzie wpinać

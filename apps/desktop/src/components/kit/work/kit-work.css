@@ -128,7 +128,11 @@
 .kw-waiting > header .kw-num { color: inherit; }
 .kw-waiting .kw-row { align-items: flex-start; }
 .kw-waiting :is(.kw-row, .kw-rest):hover { background: color-mix(in oklab, var(--fg) 7%, transparent); }
-.kw-since { line-height: 18px; }
+/* The name is cut last: only when the time and a piece of the project would not fit. The question has the whole line under them. */
+.kw-who { display: flex; gap: var(--space-1\.5); min-width: 0; }
+.kw-who > b { flex: none; max-width: calc(100% - 88px); }
+.kw-who > .kw-soft { flex: 0 1 auto; min-width: 0; }
+.kw-since { margin-left: auto; line-height: 18px; }
 .kw-rest { width: 100%; min-height: 28px; border-radius: var(--radius-lg); color: var(--fg-muted); font-size: 12px; --press: 1; }
 
 @container (max-width: 380px) {

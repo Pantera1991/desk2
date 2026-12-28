@@ -58,10 +58,7 @@ import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { resolveHandoffSource } from "@/lib/handoffSource";
 import { isLoose, showLoose } from "@/lib/keptChats";
-import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
-import { isQuestionTool } from "@/lib/attention";
-import { approvalLine } from "@/lib/chatModel";
 import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
@@ -73,7 +70,9 @@ import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { SwarmRow } from "./flow/SwarmRows";
 import { SwarmScreen } from "./flow/SwarmScreen";
-import { buildSesModel, rootPathOf, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
+import { useSwarmWords } from "./flow/swarmOpen";
+import { buildSesModel, rootPathOf, type WorkflowLoadStatus } from "./sessionsModel";
+import { waitingRows } from "./sessionsWaiting";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import { useSessionBackground } from "@/components/BackgroundPanel";
@@ -263,6 +262,15 @@ export function SessionsView() {
     [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, chatNames, flows, swarms, theirs, looked, chatDir, disk, cloudRuns, tr],
   );
   const swarm = shown && flowRuns?.find((run) => run.id === shown.run);
+  const words = useSwarmWords();
+  // Drawn again with the tree, never with the words of an agent: `threads` stays the same while they only write.
+  const waiting = useMemo(
+    () => (model ? waitingRows({
+      sessions: model.sessions.filter((s) => !theirs.has(s.slug)), projects: model.projects, pending: (slug) => tileQuestion(threads, slug),
+      states, notices: notices.view.rows, swarms: swarms.map((run) => ({ run, projId: rootPathOf(run.project, projects) })), words, now,
+    }) : []),
+    [model, theirs, threads, states, notices.view.rows, swarms, projects, words, now],
+  );
 
   useEffect(() => {
     const applyOpenFront = (req: OpenFrontRequest) => {
@@ -418,22 +426,6 @@ export function SessionsView() {
 
   if (!layout || !model) return null;
 
-  const chatPending: Record<string, ChatPendingEntry> = {};
-  for (const slug of Object.keys(chatHosts)) {
-    const p = tileQuestion(threads, slug);
-    // A question has its own form: a yes here would close it without an answer.
-    if (p && !isQuestionTool(p.tool)) {
-      chatPending[slug] = {
-        id: p.id,
-        text: approvalLine(p.tool, p.summary, tr, p.brake),
-        cwd: p.cwd,
-        raw: p.summary,
-        // A step of the browser is told whole in words.
-        rawClosed: p.tool === BROWSER_TOOL,
-        alwaysRule: p.alwaysRule,
-      };
-    }
-  }
   const pathOf = (slug: string) => sessions.find((s) => s.slug === slug)?.path;
   const pickUnifiedStartAgent = (preferred?: string) => {
     if (preferred && installedChatAgents.some((a) => a.id === preferred)) return preferred;
@@ -552,8 +544,6 @@ export function SessionsView() {
       setActiveSlug(slug);
       setAccountSwitchSlug(slug);
     },
-    // Answers exactly the request the bar displayed, and only while it is still pending.
-    chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void store.answerPending(tileChatId(slug), requestId, allow, always),
     rename: (path: string, name: string) => updateLayout({ titles: renamedProject(layout.titles, path, name) }),
     renameSession: async (slug: string, name: string) => {
       const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
@@ -827,7 +817,7 @@ export function SessionsView() {
           keys: layout.keys,
           isTauri: tauri,
           overlayOpen: overlayOpen || !!launcher,
-          closed, chatPending, unavailable, persistent: qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent,
+          closed, waiting, unavailable, persistent: qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent,
           workflows,
           workflowStatus,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcutHandlerRef.current = fn; },

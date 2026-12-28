@@ -37,7 +37,6 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
     showSessions: vi.fn(async () => {}),
     restoreClosed: vi.fn(),
     focus: vi.fn(),
-    chatAnswer: vi.fn(),
     rename: vi.fn(),
     setAutostart: vi.fn(async () => {}),
     loadBranches: vi.fn(async () => ["main"]),
@@ -105,7 +104,6 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
     keys: {},
     isTauri: true,
     overlayOpen: false,
-    chatPending: {},
     ...extraProps,
   };
   const c = new Component(props) as any;
@@ -321,11 +319,11 @@ describe("sessions.logic controller regressions", () => {
       c.state.sessions[0].manager = true;
       expect(html()).toContain(`class="se-crown" role="img" aria-label="${manager}" title="${manager}"`);
       c.state.sessions[0].helpers = helpers;
-      expect(html()).not.toContain(`<span class="badge">${lead}</span>`);
+      expect(html()).not.toContain(`<span class="se-lead">${lead}</span>`);
       expect(html()).toContain('<button type="button" class="se-helper row"');
       c.state.sessions[0].manager = false;
       expect(html()).not.toContain("se-crown");
-      expect(html()).toContain(`<span class="badge">${lead}</span>`);
+      expect(html()).toContain(`<span class="se-lead">${lead}</span>`);
     }
   });
 

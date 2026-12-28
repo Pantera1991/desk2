@@ -10,10 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - The new look, part three: the chat, in Conversations and in the tiles of Sessions. The message field says what its buttons do (rights, Persistent, Swarm, how full the context is) and has a clip for files. Copy, reply with a quote and "New conversation from here" are always under a message, not only under the pointer. Messages that wait stand on one card.
+- The new look, part four: Sessions. Whoever waits for you stands over the work tree, from all projects, also folded ones, and swarms too: what it asks, in which project and for how long. A click opens it; answers are given only there, where the whole request is seen. When nobody waits, nothing is there, and when the tree is hidden its button says how many wait. Green now means only "works" and amber only "waits for you". "Lead" moved under the name of a session, so it no longer cuts it, the tabs are as wide as their names, and the button for changes has its word.
 - An agent's request for a consent stands over the message field everywhere, also in Sessions, where it was under it. It asks a plain question ("Run this command?"), says what the safety brake stopped, and shows the whole request whenever the short text leaves something out. The answers are always Allow, Always, Reject, and stay in sight in a low tile, together with the command. With several chats in one tile each has its own request.
 - What an agent did on the way is a trail of steps with the files and phrases it looked at. Its plan is a numbered line that fills up. The helpers it called are one group, and a click on one opens its work. The context panel shows its parts as a field of cells, and a condensed conversation shows how much was freed.
 
 ### Fixed
+- On Windows and Linux the tabs of sessions show their names again. The shortcut (Ctrl+Shift+1) had taken all the room. Now it gives way to the name on tabs, in the work tree and on tiles, and stays in the tooltip. The view menu no longer cuts its longest shortcuts.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
 
 ## [2.0.20] - 2026-12-28
