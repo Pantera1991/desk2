@@ -477,5 +477,18 @@ describe("the screen of a swarm", () => {
       expect(footer.querySelector('[role="note"]')!.textContent).toContain("tmux");
       expect(button("Uruchom").disabled).toBe(true);
     });
+
+    it("asks once before Start for one-run auto-approval and folder trust without pre-enabling them", async () => {
+      const view = { ...swarmDemoView("small", NOW), needsAutoApprove: true, needsTrust: true };
+      await render(<SwarmPlan view={view} def={view.def!} />);
+      const boxes = [...host.querySelectorAll<HTMLInputElement>('.rj-zgody input[type="checkbox"]')];
+      expect(boxes).toHaveLength(2);
+      expect(boxes.every((b) => !b.checked)).toBe(true);
+      await click("Uruchom");
+      expect(api.flowRun).toHaveBeenLastCalledWith(view.project, view.id, view.hash, expect.not.objectContaining({ autoApprove: true, trustFolder: true }));
+      for (const box of boxes) await step(() => box.click());
+      await click("Uruchom");
+      expect(api.flowRun).toHaveBeenLastCalledWith(view.project, view.id, view.hash, expect.objectContaining({ autoApprove: true, trustFolder: true }));
+    });
   });
 });

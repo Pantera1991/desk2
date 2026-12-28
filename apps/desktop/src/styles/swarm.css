@@ -176,6 +176,10 @@
 .rj-plan .btn-primary{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:8px 16px}
 .rj-plan .rj-start{position:sticky;bottom:-16px;z-index:2;gap:8px 10px;padding:12px 16px;border-top:1px solid var(--hairline);background:var(--elevated)}
 .rj-start .fl-warn,.rj-start .fl-error{flex:1 0 100%;margin:0}
+.rj-zgody{display:flex;flex:1 0 100%;flex-direction:column;gap:8px;padding:8px 12px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--surface)}
+.rj-zgoda{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:18px;cursor:pointer}
+.rj-zgoda input{margin-top:2px;flex:none}
+.rj-zgoda>span{display:flex;flex-direction:column;gap:2px}
 .rj-start .caption{flex:1 1 240px}
 .rj-plan .icon-btn{width:28px;height:28px;color:var(--fg)}
 .rj-podzial{padding:16px;border-bottom:1px solid var(--hairline)}

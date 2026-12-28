@@ -136,7 +136,8 @@ impl DeskHost {
         let agent = installed(&role.agent, &agents::list(&layout.agents))?;
         let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
         let (account, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
-        Ok(OpensOn { agent, trusted: run.git && trusts(agent, &home, &env, Path::new(&run.project)), account })
+        let trusted = run.git && (run.trust_folder || trusts(agent, &home, &env, Path::new(&run.project)));
+        Ok(OpensOn { agent, trusted, account })
     }
 
     /// The saved run identifies its copy after restart; the pane identifies the
@@ -145,12 +146,13 @@ impl DeskHost {
         let Some(flows) = self.app.try_state::<AppFlows>() else { return false };
         let account = match pane.agent.as_str() {
             "antigravity" => None,
-            "claude" if !pane.account.is_empty() => Some(pane.account.as_str()),
+            "claude" | "codex" => (!pane.account.is_empty()).then_some(pane.account.as_str()),
             _ => return false,
         };
         let Ok((_, env)) = accounts::resolve_env(&crate::env::support_dir(), home, &pane.agent, account) else { return false };
         flows.0.runs().iter().any(|run| {
-            opened_project(run, slug, &pane.cwd).is_some_and(|project| trusts(&pane.agent, home, &env, project))
+            opened_project(run, slug, &pane.cwd)
+                .is_some_and(|project| run.trust_folder || trusts(&pane.agent, home, &env, project))
         })
     }
 }
@@ -227,21 +229,34 @@ impl Host for DeskHost {
         installed(agent, &agents::list(&layout.agents)).is_ok_and(|id| !matches!(layout.perm_for(id), "auto" | "yolo"))
     }
 
-    fn startup_warning(&self, project: &Path, def: &Definition) -> Option<String> {
+    fn needs_trust(&self, project: &Path, def: &Definition) -> bool {
         if !def.is_swarm() {
-            return None;
+            return false;
         }
         let home = crate::env::home();
         let layout = self.layout();
+        let all_agents = agents::list(&layout.agents);
         let project_name = project.to_string_lossy();
+        def.roles.iter().filter(|r| r.session.is_none()).flat_map(Role::seats).any(|s| {
+            let Ok(id) = installed(&s.agent, &all_agents) else { return false };
+            if !matches!(id, "claude" | "codex" | "antigravity") {
+                return false;
+            }
+            let account = account_of(id, s.account.as_ref(), &project_name, &layout.project_accounts);
+            accounts::resolve_env(&crate::env::support_dir(), &home, id, account.as_deref())
+                .is_ok_and(|(_, env)| !trusts(id, &home, &env, project))
+        })
+    }
+
+    fn startup_warning(&self, _project: &Path, def: &Definition) -> Option<String> {
+        if !def.is_swarm() {
+            return None;
+        }
+        let layout = self.layout();
         let seats = || def.roles.iter().filter(|r| r.session.is_none()).flat_map(Role::seats);
         let bypass = seats().any(|s| s.agent == "claude" && layout.perm_for("claude") == "yolo");
-        let trust = seats().filter(|s| matches!(s.agent.as_str(), "claude" | "codex")).any(|s| {
-            let account = account_of(&s.agent, s.account.as_ref(), &project_name, &layout.project_accounts);
-            accounts::resolve_env(&crate::env::support_dir(), &home, &s.agent, account.as_deref())
-                .is_ok_and(|(_, env)| !trusts(&s.agent, &home, &env, project))
-        });
-        startup_question_warning(trust, bypass)
+        // Folder trust is asked directly on the swarm card before Start (`needs_trust`).
+        startup_question_warning(false, bypass)
     }
 
     fn heard(&self, slug: &str, text: &str) -> Option<bool> {
@@ -367,6 +382,7 @@ impl Host for DeskHost {
             return Ok(Opened { slug, dir: path, branch });
         };
         let swarm_member = run.def.is_swarm();
+        let permission = (swarm_member && run.auto_approve && !matches!(self.layout().perm_for(agent), "auto" | "yolo")).then_some("auto");
         let slug = open_new(
             &self.app,
             &path,
@@ -375,6 +391,7 @@ impl Host for DeskHost {
             role.model.clone(),
             role.effort.clone(),
             &arguments(agent, trusted, &path, swarm_member),
+            permission,
             swarm_member,
             lock::Permit::OwnersRun,
         )?;
@@ -676,6 +693,7 @@ fn open_new(
     model: Option<String>,
     effort: Option<String>,
     extra: &[String],
+    permission: Option<&str>,
     approve_workflow_report: bool,
     permit: lock::Permit,
 ) -> Result<String, String> {
@@ -695,7 +713,7 @@ fn open_new(
         model,
         effort,
         extra,
-        None,
+        permission,
         approve_workflow_report,
         permit,
     )?;

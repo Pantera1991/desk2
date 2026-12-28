@@ -952,6 +952,10 @@ export interface FlowStartOptions {
   maxSessions?: number;
   /** The latest hour it ends at, "18:00". */
   endAt?: string;
+  /** Enable auto-approval (Claude: `auto` mode) for this single swarm run only. */
+  autoApprove?: boolean;
+  /** Confirm folder trust for this single swarm run and its working copies. */
+  trustFolder?: boolean;
 }
 
 /** The hour a workflow starts at by itself. */
@@ -983,6 +987,10 @@ export interface FlowView {
   /** Its latest run. */
   run: string | null;
   plan: FlowPlan | null;
+  /** Swarm agents currently ask for permissions; card offers a one-run opt-in. */
+  needsAutoApprove?: boolean;
+  /** Project is not yet trusted by at least one swarm agent; card asks once before Start. */
+  needsTrust?: boolean;
 }
 
 export interface FlowHandover {

@@ -39,6 +39,10 @@ pub struct StartOptions {
     pub max_sessions: Option<u8>,
     /// The latest hour it ends at, instead of the one in the workflow.
     pub end_at: Option<String>,
+    /// Enable auto-approval (Claude: `auto` mode) for this single run only.
+    pub auto_approve: bool,
+    /// Confirm folder trust for this single run and its working copies.
+    pub trust_folder: bool,
 }
 
 impl StartOptions {
@@ -147,6 +151,8 @@ pub trait Host: Send + Sync + 'static {
     fn battery(&self) -> Option<u8>;
     /// Will this agent stop to ask for permission before it runs a command?
     fn asks(&self, agent: &str) -> bool;
+    /// Whether at least one swarm agent has not yet trusted `project`.
+    fn needs_trust(&self, _project: &Path, _def: &Definition) -> bool { false }
     fn startup_warning(&self, _project: &Path, _def: &Definition) -> Option<String> { None }
     /// Which start of the computer this is; empty when that is not known.
     fn boot(&self) -> String;
@@ -393,6 +399,7 @@ impl Flows {
 
     /// `manager`: the tile of the Manager that starts it by itself. Everything else is the same as for a click.
     pub fn start_by(&self, project: &Path, id: &str, hash: &str, options: StartOptions, manager: Option<&str>) -> Result<String, String> {
+        let (auto_approve, trust_folder) = (options.auto_approve, options.trust_folder);
         let def = options.set(self.shown(project, id, hash)?)?;
         self.host.can_run(&def)?;
         let (now, git) = (self.host.now_ms(), has_commits(project));
@@ -426,6 +433,8 @@ impl Flows {
             let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
             run.boot = self.host.boot();
             run.manager = manager.map(Into::into);
+            run.auto_approve = auto_approve;
+            run.trust_folder = trust_folder;
             slots.push(Slot { run, saved: String::new() });
             let runs: Vec<Run> = slots.iter().map(|s| s.run.clone()).collect();
             for old in too_old(&runs) {
@@ -1032,7 +1041,14 @@ impl Flows {
         let runs = self.runs();
         for v in &mut all {
             v.warnings.extend(battery.clone());
-            v.warnings.extend(v.def.as_ref().and_then(|d| self.will_ask(d)));
+            if let Some(d) = &v.def {
+                if d.is_swarm() {
+                    v.needs_auto_approve = self.will_ask(d).is_some();
+                    v.needs_trust = self.host.needs_trust(Path::new(&v.project), d);
+                } else {
+                    v.warnings.extend(self.will_ask(d));
+                }
+            }
             v.plan = plans.iter().find(|p| p.of(Path::new(&v.project), &v.id)).map(|p| p.view(&v.hash));
             v.warnings.extend(v.def.as_ref().and_then(|d| self.host.startup_warning(Path::new(&v.project), d)));
             v.run = runs.iter().rev().find(|r| r.flow_id == v.id && r.project == v.project).map(|r| r.id.clone());

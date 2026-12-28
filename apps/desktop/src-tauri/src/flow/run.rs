@@ -695,6 +695,12 @@ pub struct Run {
     /// The tile of the Manager that started it by itself; `None`: the owner did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manager: Option<String>,
+    /// Owner opted into auto-approvals for this run only (global Start setting stays untouched).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_approve: bool,
+    /// Owner confirmed folder trust for this run and its working copies (agent config files stay untouched).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust_folder: bool,
 }
 
 pub enum Event {
@@ -889,6 +895,8 @@ impl Run {
             left: BTreeMap::new(),
             borrowed: BTreeSet::new(),
             manager: None,
+            auto_approve: false,
+            trust_folder: false,
         }
     }
 
