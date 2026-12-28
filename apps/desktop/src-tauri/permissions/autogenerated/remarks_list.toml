@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remarks-list"
+description = "Enables the remarks_list command without any pre-configured scope."
+commands.allow = ["remarks_list"]
+
+[[permission]]
+identifier = "deny-remarks-list"
+description = "Denies the remarks_list command without any pre-configured scope."
+commands.deny = ["remarks_list"]

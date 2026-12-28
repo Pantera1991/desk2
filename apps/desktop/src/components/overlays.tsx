@@ -13,6 +13,7 @@ import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
 import { Dialog } from "@/components/ui/dialog";
 import { LiveStage } from "@/components/LiveStage";
+import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import { useTr } from "@/dc/useTr";
 import { nextCaption, type LiveCaption, type LiveMode } from "@/lib/liveStage";
 import "@/styles/live-voice.css";
@@ -244,6 +245,7 @@ export function QuitDialog({
 
 import { describeCallFolder, formatCallDuration } from "@/lib/callModel";
 import { useCall } from "@/state/call";
+import { useOptionalRemarks } from "@/state/remarks";
 import { useDesk } from "@/state/deskContext";
 
 /** Incoming and active agent call overlay (`.call`), backed by `CallEngine` + Reverb-TTS / system voice. */
@@ -266,7 +268,9 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
     muted: boolean;
   } | null>(null);
   const [nativeElapsed, setNativeElapsed] = useState(0);
+  const [blind, setBlind] = useState<string | null>(null);
   const [inlineNativeLive, setInlineNativeLive] = useState(false);
+  const remarks = useOptionalRemarks();
   const logRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -293,6 +297,9 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
             muted: false,
           });
           setNativeElapsed(0);
+          setBlind(null);
+        } else if (raw.kind === "blind") {
+          setBlind(raw.text ?? null);
         } else if (raw.kind === "status" && isNativeEngine) {
           setNativeLive((prev) => ({
             engine: raw.engine || prev?.engine || "gemini",
@@ -374,7 +381,8 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
     const endNative = () => {
       setNativeLive(null);
       setTyping(false);
-      void api.voiceLiveStop().catch(() => {});
+      const chat = remarks ? api.voiceLiveChat() : null;
+      void api.voiceLiveStop().catch(() => {}).then(() => (chat ? remarks?.send(chat) : undefined));
       toast(t("call.ended"));
     };
     return (
@@ -385,31 +393,36 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
         caption={nativeLive.caption}
         time={formatCallDuration(nativeElapsed)}
         onEnd={endNative}
-        above={typing && (
-          <div className="live-voice-drawer">
-            <form
-              className="row"
-              style={{ width: "100%", gap: 8 }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void sendNative();
-              }}
-            >
-              <input
-                autoFocus
-                className="field grow"
-                placeholder={tr("Wpisz wiadomość do asystenta…")}
-                aria-label={tr("Wpisz wiadomość do asystenta…")}
-                value={draft}
-                disabled={submitting}
-                onChange={(event) => setDraft(event.target.value)}
-              />
-              <button type="submit" className="btn-primary btn-sm" disabled={submitting || !draft.trim()} aria-label={t("agentCalls.sendReply")}>
-                <Send size={14} />
-              </button>
-            </form>
-          </div>
-        )}
+        above={
+          <>
+            {typing && (
+              <div className="live-voice-drawer">
+                <form
+                  className="row"
+                  style={{ width: "100%", gap: 8 }}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void sendNative();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    className="field grow"
+                    placeholder={tr("Wpisz wiadomość do asystenta…")}
+                    aria-label={tr("Wpisz wiadomość do asystenta…")}
+                    value={draft}
+                    disabled={submitting}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                  <button type="submit" className="btn-primary btn-sm" disabled={submitting || !draft.trim()} aria-label={t("agentCalls.sendReply")}>
+                    <Send size={14} />
+                  </button>
+                </form>
+              </div>
+            )}
+            <ScreenBlindNotice text={blind} />
+          </>
+        }
         actions={
           <>
             <button
@@ -574,6 +587,8 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
                 </form>
               </div>
             )}
+
+            <ScreenBlindNotice text={state.screenProblem} wanted={state.screenVision} />
 
             {state.error && (
               <div className="live-voice-error" role="alert">

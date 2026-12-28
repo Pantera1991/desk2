@@ -7,6 +7,7 @@ import type { CallState } from "@/lib/callModel";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 import { useEveningWords } from "./eveningWords";
+import { useOptionalRemarks } from "./remarks";
 
 interface CallContextValue {
   engine: CallEngine;
@@ -22,6 +23,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const homeRef = useRef(home);
   homeRef.current = home;
   const evening = useEveningWords();
+  const remarks = useOptionalRemarks();
   const engine = useMemo(
     () =>
       new CallEngine(
@@ -52,9 +54,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           captureScreen: api.screenCapture,
           localChat: api.localLlmChat,
           evening,
+          remarks: remarks ? { live: api.remarksLive, heard: api.remarksHeard, send: (chat) => remarks.send(chat) } : undefined,
         },
       ),
-    [store, phone, evening],
+    [store, phone, evening, remarks],
   );
 
   const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
@@ -109,6 +112,23 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (activeRef.current) engine.end();
     };
   }, [engine, store]);
+
+  // "wyślij" and "koniec" said in a live conversation that was started from a session.
+  useEffect(() => {
+    if (!remarks) return;
+    let off: (() => void) | undefined;
+    let dead = false;
+    void api.onRemarksCommand(({ chat, command }) => {
+      if (command === "send") return void remarks.send(chat);
+      // The engine sends them itself when its own conversation ends.
+      if (engine.takesRemarksFor(chat)) return engine.end();
+      void api.voiceLiveStop().catch(() => {}).then(() => remarks.send(chat));
+    }).then((fn) => (dead ? fn() : (off = fn)));
+    return () => {
+      dead = true;
+      off?.();
+    };
+  }, [engine, remarks]);
 
   useEffect(() => {
     if (state.phase !== "active") return;

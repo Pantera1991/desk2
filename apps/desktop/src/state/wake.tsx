@@ -12,7 +12,7 @@ import { guideTo } from "@/lib/liveStage";
 import { SCREEN_ROUTE, SCREENS } from "@/lib/nav";
 import { loadWakeSettings, parseWakeSettingsEvent, WAKE_SETTINGS_KEY, WakeController, type WakeSettings, type WakeSnapshot } from "@/lib/wakeController";
 import { WAKE_TEXT, wakeText } from "@/lib/wakeText";
-import { getDefaultVoiceAgent, getMicTriggerMode } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, getLiveScreen, getMicTriggerMode } from "@/lib/voiceDefaults";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { useToast } from "@/components/ui/toast";
 import { useDesk } from "./deskContext";
@@ -66,7 +66,7 @@ async function summonAssistant(engine: CallEngine, question?: string): Promise<v
     await engine.startLive(
       { id: `live-${Date.now().toString(36)}`, agent: "local", title: "Desk", subtitle: "", reason: "" },
       undefined,
-      { model: null, account: null, greeting: question ? undefined : "Słucham." },
+      { model: null, account: null, screenVision: getLiveScreen(), greeting: question ? undefined : "Słucham." },
     );
     if (question) await engine.sendUserMessage(question);
     return;

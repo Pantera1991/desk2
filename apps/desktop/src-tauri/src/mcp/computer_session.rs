@@ -3,7 +3,9 @@ use super::*;
 use std::{process::Command, sync::Weak};
 
 /// Where Antigravity looks for tool servers in a folder of its work.
-const AGY_CONFIG: &str = ".agents/mcp_config.json";
+pub(super) const AGY_CONFIG: &str = ".agents/mcp_config.json";
+/// What Desk tells Antigravity in a live conversation: it reads this file in the same folder (`live_voice.rs`).
+pub(super) const AGY_WORDS: &str = "AGENTS.md";
 /// One name for all runs, because Antigravity keeps a folder for every name it has seen. Not the name that its chats
 /// have: those get other tools of Desk.
 const AGY_SERVER: &str = "desk-run";
@@ -13,6 +15,9 @@ const AGY_SERVER: &str = "desk-run";
 pub(super) fn forget_config(path: &Path) {
     let _ = std::fs::remove_file(path);
     if path.ends_with(AGY_CONFIG) {
+        if let Some(folder) = path.ancestors().nth(2) {
+            let _ = std::fs::remove_file(folder.join(AGY_WORDS));
+        }
         for dir in path.ancestors().skip(1).take(2) {
             let _ = std::fs::remove_dir(dir);
         }
@@ -170,7 +175,7 @@ impl McpEngine {
         let claude_config = (agent == "claude").then(|| config_path.clone()).flatten();
         self.activate_session(ActiveSession {
             // Whether a step is allowed was already decided by the CLI and its permission mode.
-            chat: bot.map(|id| ChatIdentity { id: format!("bot:{id}"), permission: crate::chat::Permission::Yolo }),
+            chat: bot.map(|id| ChatIdentity { id: format!("bot:{id}"), permission: crate::chat::Permission::Yolo, sees_screen: false, notes_for: None }),
             slug: slug.clone(),
             agent: agent.into(),
             project_path: project.into(),

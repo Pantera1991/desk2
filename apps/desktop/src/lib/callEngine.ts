@@ -85,6 +85,13 @@ export interface CallBackend {
     imagePath?: string | null,
   ): Promise<string>;
   onError?: (message: string) => void;
+  /** Remarks for the session that a conversation was started from (`remarks.ts`). */
+  remarks?: {
+    live(chat: string | null, screen: boolean): Promise<void>;
+    /** True: the sentence was a command about the remarks, already carried out. */
+    heard(text: string): Promise<boolean>;
+    send(chat: string): Promise<void>;
+  };
 }
 
 /** What happens in the conversation that Claude leads itself in the session that called. */
@@ -101,6 +108,10 @@ const IDLE_POLLS = 200;
 const ECHO_GUARD_WINDOW_MS = 5500;
 const VOICE_DEDUPE_WINDOW_MS = 8000;
 const WORKING = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
+
+/** For the assistant, before the words of the person: without a picture it must not guess. */
+const blindNote = (why: string) =>
+  `[Desk: nie widzisz teraz ekranu użytkownika. Powód: ${why} Nie zgaduj, co na nim jest, a gdy o to pyta, powiedz to wprost.]`;
 
 const WHISPER_NOISE_PATTERNS = [
   "napisy stworzone przez",
@@ -214,6 +225,8 @@ export class CallEngine {
   private agentCalled = false;
   /** The call in which Claude listens and speaks itself, so Desk does neither. */
   private talk: string | null = null;
+  /** The chat of the session that this conversation was started from. */
+  private notesFor: string | null = null;
   /** That conversation is connected, so it can be muted. */
   private talkReady = false;
   private lastSpokenText = "";
@@ -535,6 +548,8 @@ export class CallEngine {
       model?: string | null;
       account?: string | null;
       greeting?: string;
+      /** The chat of a session: it gets the remarks said in this conversation. */
+      notesFor?: string;
     },
   ): Promise<void> {
     if (this.locked || this.isPhase("active")) return;
@@ -572,6 +587,8 @@ export class CallEngine {
       });
     }
     this.agentCalled = false;
+    this.notesFor = opts?.notesFor ?? null;
+    if (this.notesFor) void this.backend.remarks?.live(this.notesFor, Boolean(opts?.screenVision)).catch((e) => this.reportError(e));
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
     this.pendingVoiceLines = [];
@@ -619,11 +636,13 @@ export class CallEngine {
   }
 
   toggleScreenVision(): void {
-    this.dispatch({ type: "toggle_screen_vision" });
+    this.setScreenVision(!this.state.screenVision);
   }
 
   setScreenVision(enabled: boolean): void {
     this.dispatch({ type: "set_screen_vision", enabled });
+    // The core takes the pictures of remarks by itself, so it has to know too.
+    if (this.notesFor) void this.backend.remarks?.live(this.notesFor, enabled).catch((e) => this.reportError(e));
   }
 
   setInline(inline: boolean): void {
@@ -648,7 +667,19 @@ export class CallEngine {
     this.dispatch({type:"decline",at:this.now()});
   }
 
+  /** Whether the conversation that runs in this window gives its remarks to this chat. */
+  takesRemarksFor(chat: string): boolean {
+    return this.isPhase("active") && this.notesFor === chat;
+  }
+
   end(): void {
+    const notesFor = this.notesFor;
+    this.notesFor = null;
+    if (notesFor) {
+      void this.backend.remarks?.live(null, false).catch(() => {});
+      // A locked Desk hands nothing out, so then they stay on the list.
+      if (!this.locked) void this.backend.remarks?.send(notesFor);
+    }
     if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
     this.talk = null;
     this.stopTurn();
@@ -716,6 +747,7 @@ export class CallEngine {
       return;
     }
     if (this.state.call?.agent === "local") {
+      if (fromVoice && this.notesFor && (await this.backend.remarks?.heard(text).catch(() => false))) return;
       if (this.localInFlight) {
         if (fromVoice) {
           this.pendingVoiceLines.push(text);
@@ -734,16 +766,10 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: true });
       try {
         if (!this.backend.localChat) throw new Error("Wbudowany serwer lokalny Desk nie jest dostępny.");
-        let imagePath: string | null = null;
-        if (this.state.screenVision && this.backend.captureScreen) {
-          try {
-            const cap = await this.backend.captureScreen();
-            if (cap?.path) imagePath = cap.path;
-          } catch {
-            // Continue with voice-only turn if screen capture isn't permitted.
-          }
-        }
-        const reply = await this.backend.localChat(history, text, imagePath);
+        const { shot, refused, news } = await this.lookAtScreen();
+        const answered = await this.backend.localChat(history, refused ? `${blindNote(refused)}\n${text}` : text, shot?.path || null);
+        // The small model may forget to say it, so Desk says it once itself.
+        const reply = answered && news ? `Nie widzę ekranu. ${refused} ${answered}` : answered;
         this.dispatch({ type: "set_thinking", thinking: false });
         if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
           this.dispatch({ type: "append_line", role: "a", text: reply, at: this.now() });
@@ -794,17 +820,13 @@ export class CallEngine {
     this.dropReply = false;
     let wireText = text;
     const attachments: ChatAttachment[] = [];
-    if (this.state.screenVision && this.backend.captureScreen) {
-      try {
-        const cap = await this.backend.captureScreen();
-        if (cap?.path) {
-          attachments.push({ path: cap.path, external: true, image: cap.pngBase64 || null });
-        }
-        const ctx = [cap.targetApp, cap.targetWindow].filter(Boolean).join(" — ");
-        wireText = `[Freefall · aktywny podgląd ekranu${ctx ? `: ${ctx}` : ""}]\n${wireText}`;
-      } catch {
-        // Screen Recording not granted yet — continue this turn voice-only without nagging.
-      }
+    const { shot, refused } = await this.lookAtScreen();
+    if (shot) {
+      if (shot.path) attachments.push({ path: shot.path, external: true, image: shot.pngBase64 || null });
+      const ctx = [shot.targetApp, shot.targetWindow].filter(Boolean).join(" — ");
+      wireText = `[Freefall · aktywny podgląd ekranu${ctx ? `: ${ctx}` : ""}]\n${wireText}`;
+    } else if (refused) {
+      wireText = `${blindNote(refused)}\n${wireText}`;
     }
     if (this.state.phase !== "active" || this.state.chatId !== chatId || this.state.call !== call) return;
     const sendPromise = attachments.length || !speakReply || botCall
@@ -814,6 +836,21 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: false });
       this.reportError(e);
     });
+  }
+
+  /** The picture for this turn, or why there is none. `news`: the person has not been told about it in this call yet. */
+  private async lookAtScreen(): Promise<{ shot?: ScreenCapture; refused?: string; news?: boolean }> {
+    if (!this.state.screenVision || !this.backend.captureScreen) return {};
+    const known = this.state.screenProblem;
+    try {
+      const shot = await this.backend.captureScreen();
+      this.dispatch({ type: "set_screen_problem", reason: null });
+      return { shot };
+    } catch (e) {
+      const refused = e instanceof Error ? e.message : String(e);
+      this.dispatch({ type: "set_screen_problem", reason: refused });
+      return { refused, news: refused !== known };
+    }
   }
 
   /** Gives the words to the session that called and waits as long as it works. After hanging up it calls back itself. */

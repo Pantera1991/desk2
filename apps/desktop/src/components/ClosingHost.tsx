@@ -148,6 +148,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
         await store.close(tileChatId(slug));
         forgetTileChat(slug);
         queue.forget(tileChatId(slug));
+        void api.remarksDetach(tileChatId(slug)).catch(() => {});
       }
     });
     // Managers first, so that none of them is woken by the end of its sessions.
@@ -158,6 +159,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
         await desk.killSession(slug);
         await store.close(id);
         queue.forget(id);
+        void api.remarksDetach(id).catch(() => {});
       } catch (e) {
         failed.push({ session, error: String(e) });
       }

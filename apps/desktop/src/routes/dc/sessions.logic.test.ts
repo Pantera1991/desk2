@@ -1083,3 +1083,9 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.focusedProj).toBe(sklepProj.path);
   });
 });
+
+// 2.0.19 went out with circles that stood still, so nobody saw who was working.
+it("the circle of a working session turns, and the one of work in the background turns too", () => {
+  for (const status of ["working", "background"]) expect(styles).toMatch(new RegExp(`\\.se-state\\[data-status=${status}\\] svg\\{[^}]*animation:se-spin [^}]*infinite`));
+  expect(styles).toContain("@keyframes se-spin{to{transform:rotate(360deg)}}");
+});

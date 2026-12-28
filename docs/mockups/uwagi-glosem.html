@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rozmowa na żywo z uwagami</title>
+<style>
+/* Role i wartości z apps/desktop/src/styles/desk-proto.css (motywy obsidian i light). */
+:root, .pk, .ovl { --stage:#0A0A0B; --canvas:#0E0E10; --rail:#121215; --elevated:#17171B; --elevated-2:#1F1F24; --hairline:rgba(255,255,255,.08); --hairline-strong:rgba(255,255,255,.15); --fg:#F2F2F5; --fg-muted:#B8B8C2; --fg-subtle:#9A9AA6; --accent:#8EA8CF; --emerald:#5CC292; --amber:#DEB055; --rose:#E5827E; --cta-bg:#F2F2F5; --cta-fg:#0A0A0B; --claude:#E28B6B; }
+:root { --control:color-mix(in oklab,var(--hairline-strong) 32%,transparent); --control-hover:color-mix(in oklab,var(--hairline-strong) 64%,transparent); --control-on:var(--hairline-strong); --control-field:color-mix(in oklab,var(--hairline-strong) 32%,var(--canvas)); --scrim:rgb(0 0 0/48%); --shadow-control:0 1px 2px rgb(0 0 0/16%); --shadow-menu:0 12px 32px -12px rgb(0 0 0/56%); --shadow-dialog:0 24px 48px -12px rgb(0 0 0/48%); --out:cubic-bezier(.23,1,.32,1); --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace; color-scheme:dark; }
+:root[data-theme="light"] { --stage:#ECECEF; --canvas:#F7F7F8; --rail:#F1F1F4; --elevated:#FFF; --elevated-2:#EFEFF3; --hairline:rgba(15,23,42,.09); --hairline-strong:rgba(15,23,42,.17); --fg:#111114; --fg-muted:#44444D; --fg-subtle:#5E5E68; --accent:#365694; --emerald:#226845; --amber:#7B4A04; --rose:#AC2828; --cta-bg:#111114; --cta-fg:#FFF; --claude:#B94718; --control:var(--elevated); --control-hover:color-mix(in oklab,var(--elevated-2) 60%,var(--elevated)); --control-on:color-mix(in oklab,var(--fg) 10%,var(--elevated)); --control-field:var(--elevated); --scrim:rgb(0 0 0/32%); --shadow-control:0 1px 2px rgb(0 0 0/6%); --shadow-menu:0 12px 32px -12px rgb(15 23 42/28%); --shadow-dialog:0 24px 48px -12px rgb(15 23 42/28%); color-scheme:light; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--stage); color:var(--fg); font:13px/20px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:left; transition:scale 140ms var(--out),background-color 140ms,color 140ms; }
+button:active { scale:.97; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+h1,h2,h3,p,ol,ul { margin:0; padding:0; } ol,ul { list-style:none; }
+svg { flex:none; display:block; }
+.row { display:flex; align-items:center; gap:8px; } .grow { flex:1; min-width:0; } .cut { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.muted { color:var(--fg-muted); } .subtle { color:var(--fg-subtle); } .num { font-variant-numeric:tabular-nums; } .mono { font-family:var(--mono); font-size:11px; }
+
+/* ---- Rama makiety ---- */
+.top { position:sticky; top:0; z-index:9; padding:12px 20px; display:flex; flex-direction:column; gap:8px; background:var(--rail); border-bottom:1px solid var(--hairline); }
+.top > div { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.top h1 { font-size:16px; line-height:24px; font-weight:600; margin-right:8px; }
+.seg { display:inline-flex; flex-wrap:wrap; gap:2px; padding:2px; border-radius:8px; background:var(--elevated-2); }
+.seg button { min-height:24px; padding:4px 12px; border-radius:6px; font-size:12px; line-height:16px; font-weight:500; color:var(--fg-muted); }
+.seg button:hover { color:var(--fg); } .seg button[aria-pressed="true"] { background:var(--control-on); color:var(--fg); box-shadow:var(--shadow-control); }
+.top .label { font-size:12px; color:var(--fg-subtle); }
+.chip { min-height:24px; padding:3px 10px; border:1px solid var(--hairline-strong); border-radius:8px; background:var(--control); font-size:12px; line-height:16px; }
+.chip:hover { background:var(--control-hover); } .chip[aria-pressed="true"] { background:var(--control-on); border-color:var(--accent); }
+.page { padding:16px 20px 48px; max-width:1320px; margin:0 auto; }
+.under { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px 32px; padding-top:16px; }
+.under h2 { font-size:14px; line-height:20px; font-weight:600; margin-bottom:8px; }
+.under p { color:var(--fg-muted); margin-bottom:8px; } .chips { display:flex; flex-wrap:wrap; gap:8px; }
+.under li { position:relative; padding:0 0 6px 16px; color:var(--fg-muted); } .under li::before { content:""; position:absolute; left:2px; top:8px; width:4px; height:4px; border-radius:9px; background:var(--fg-subtle); } .under b { color:var(--fg); font-weight:600; }
+@media (max-width:760px) { .under { grid-template-columns:minmax(0,1fr); } }
+
+/* ---- Ekran Maca ---- */
+.fit { position:relative; overflow:hidden; border-radius:12px; border:1px solid var(--hairline-strong); }
+.mac { position:relative; width:1280px; height:800px; transform-origin:0 0; overflow:hidden; }
+.d1, .d2 { position:absolute; top:0; bottom:0; left:0; right:0; overflow:hidden; background:#39424E; }
+[data-size="maly"] .mac { width:900px; height:600px; }
+[data-theme="light"] :is(.d1,.d2) { background:#A9B4C0; }
+[data-size="dwa"] .mac { width:2180px; } [data-size="dwa"] .d1 { right:auto; width:1280px; border-radius:12px; } .d2 { left:1304px; border-radius:12px; } .d2 .win { left:20px; right:20px; bottom:20px; }
+[data-size="dwa"] .fit { border-color:transparent; }
+.menubar { position:absolute; inset:0 0 auto; height:32px; padding:0 16px; display:flex; align-items:center; justify-content:space-between; background:rgb(0 0 0/34%); color:#fff; font-size:13px; }
+.menubar b { font-weight:600; } .menubar .row { gap:16px; }
+.sysdot { width:8px; height:8px; border-radius:9px; background:#FF9F0A; } .sysdot.scr { background:#BF5AF2; }
+.notch { position:absolute; top:0; left:50%; width:186px; height:32px; margin-left:-93px; background:#000; border-radius:0 0 11px 11px; z-index:20; }
+button.notch { cursor:pointer; }
+.win { position:absolute; left:40px; right:40px; top:44px; bottom:72px; border-radius:12px; overflow:hidden; box-shadow:0 24px 60px -16px rgb(0 0 0/60%),0 0 0 1px rgb(0 0 0/30%); container-type:inline-size; }
+[data-size="maly"] .win { left:8px; right:8px; top:40px; bottom:64px; }
+.dock { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); display:flex; gap:8px; padding:6px 8px; border-radius:16px; background:rgb(255 255 255/22%); }
+.dock button { min-width:72px; height:40px; padding:4px 10px; border-radius:10px; font-size:12px; line-height:16px; font-weight:600; text-align:center; color:#111114; background:#F2F2F5; }
+.dock button[aria-pressed="true"] { box-shadow:0 0 0 2px #fff,0 0 0 4px #365694; }
+
+/* ---- Programy na ekranie: zmyślone, zawsze jasne ---- */
+.app { position:absolute; inset:0; display:flex; flex-direction:column; background:#fff; color:#1B1D21; font-size:14px; line-height:20px; color-scheme:light; }
+.app [data-el] { cursor:pointer; }
+.praca .app [data-el]:hover { outline:2px dashed #7C8CA6; outline-offset:3px; border-radius:6px; }
+.tl { display:inline-flex; gap:8px; } .tl i { width:12px; height:12px; border-radius:9px; background:#FF5F57; } .tl i:nth-child(2) { background:#FEBC2E; } .tl i:nth-child(3) { background:#28C840; }
+.chrome { flex:none; height:44px; padding:0 16px; display:flex; align-items:center; gap:16px; background:#E9EBEF; border-bottom:1px solid #D5D8DE; }
+.url { flex:1; max-width:560px; height:28px; padding:4px 14px; border-radius:14px; background:#fff; color:#555B66; font-size:13px; }
+.shop-h { flex:none; display:flex; align-items:center; gap:24px; padding:16px 32px; border-bottom:1px solid #E6E8EC; } .shop-h strong { font-size:20px; }
+.shop-h nav { display:flex; gap:20px; color:#555B66; } .shop-h .cart { margin-left:auto; padding:6px 14px; border:1px solid #CDD2DA; border-radius:8px; }
+.shop-b { flex:1; padding:20px 32px; min-height:0; overflow:hidden; } .shop-b h2 { font-size:26px; line-height:32px; margin-bottom:12px; }
+.filters { display:flex; gap:8px; margin-bottom:20px; } .filters span { padding:4px 12px; border-radius:16px; background:#F0F2F5; font-size:13px; }
+.goods { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:20px; }
+.good { display:flex; flex-direction:column; gap:6px; } .pic { height:180px; border-radius:10px; background:#E4DCCF; display:grid; place-items:center; } .good:nth-child(2) .pic { background:#CFDAD5; } .good:nth-child(3) .pic { background:#D6D3E0; } .good:nth-child(4) .pic { background:#E3D3D0; }
+.price { color:#B9BDC4; font-size:15px; align-self:flex-start; } .buy { align-self:flex-start; padding:2px 8px; border-radius:6px; background:#2F5D50; color:#fff; font-size:11px; line-height:16px; }
+.promo { margin-top:20px; padding:12px 16px; border-radius:10px; background:#FFF1C9; }
+.ord-b { flex:1; display:flex; min-height:0; } .ord-n { width:180px; flex:none; padding:16px; background:#F4F5F8; border-right:1px solid #E2E5EA; display:flex; flex-direction:column; gap:10px; color:#555B66; } .ord-m { flex:1; min-width:0; padding:20px 24px; }
+.ord-m header { display:flex; align-items:center; gap:12px; margin-bottom:16px; } .ord-m h2 { font-size:22px; line-height:28px; flex:1; }
+.b1 { padding:7px 14px; border-radius:8px; background:#1F4E8C; color:#fff; } .b2 { padding:6px 14px; border-radius:8px; border:1px solid #C9CFD8; }
+.ord-m table { width:100%; border-collapse:collapse; } .ord-m th, .ord-m td { text-align:left; padding:11px 8px; border-bottom:1px solid #E9EBEF; font-weight:400; } .ord-m th { color:#6A7180; font-size:12px; }
+.st { padding:2px 8px; border-radius:6px; background:#E4F2E8; color:#1D6338; font-size:12px; } .st.w { background:#FBEFD5; color:#7B4A04; }
+.pw { padding:24px 32px; display:flex; flex-direction:column; gap:12px; } .pw div { display:flex; gap:16px; padding:12px 16px; border-radius:10px; background:#F2F3F6; } .pw span { margin-left:auto; }
+
+/* ---- Zdjęcie ekranu z zaznaczonym miejscem ---- */
+.shot { position:relative; display:block; width:120px; aspect-ratio:1200/684; border-radius:8px; overflow:hidden; background:#fff; border:1px solid var(--hairline-strong); flex:none; }
+.shot-in { position:absolute; left:0; top:0; width:1200px; height:684px; transform-origin:0 0; pointer-events:none; }
+.shot.pick .shot-in { pointer-events:auto; }
+.mk { position:absolute; border:2px solid #000; border-radius:6px; box-shadow:0 0 0 2px #fff; pointer-events:none; } .mk.maybe { border-style:dashed; }
+.mk b { position:absolute; left:calc(100% + 6px); top:calc(50% - 10px); min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:#000; color:#ECECEE; font:600 11px/20px Inter,-apple-system,sans-serif; text-align:center; box-shadow:0 0 0 2px #fff; }
+.mk b:empty { display:none; } .mk.wide b { left:10px; top:-12px; }
+.shot:not(.big) .mk b { display:none; } .shot:not(.big) .mk { border-width:1.5px; box-shadow:0 0 0 1px #fff; }
+.shot .ptr { position:absolute; width:18px; height:22px; pointer-events:none; } .shot:not(.big) .ptr { display:none; }
+.noshot { width:120px; aspect-ratio:1200/684; border-radius:8px; border:1px dashed var(--hairline-strong); display:grid; place-items:center; color:var(--fg-subtle); font-size:11px; line-height:16px; text-align:center; flex:none; }
+/* Rysuje Desk na ekranie, gdy ktoś mówi. Klik przechodzi na wylot, na zdjęciu tego nie ma. */
+.ovl { position:absolute; inset:0; pointer-events:none; z-index:10; } .ovl .mk { box-shadow:0 0 0 2px #fff,0 4px 14px rgb(0 0 0/22%); } .ovl .mk b { min-width:24px; height:24px; line-height:24px; border-radius:12px; font-size:13px; }
+
+/* ---- Pasek nad systemem: zaakceptowany kształt z bar.css, zawsze ciemny ---- */
+.pk { position:absolute; top:0; left:50%; z-index:30; width:540px; margin-left:-270px; background:#000; color:var(--fg); color-scheme:dark; border-radius:0 0 24px 24px; font-size:14px; line-height:20px; --fill:rgba(255,255,255,.13); --fill2:rgba(255,255,255,.2); --line:rgba(255,255,255,.11); }
+.pk.large { border-radius:0 0 30px 30px; }
+.pk::before,.pk::after { content:""; position:absolute; top:0; width:14px; height:12px; background:radial-gradient(circle at 0 100%,transparent 11.5px,#000 12px); } .pk::before { right:calc(100% - 2px); } .pk::after { left:calc(100% - 2px); transform:scaleX(-1); }
+.ears { height:32px; padding:0 14px 0 20px; display:flex; align-items:center; justify-content:space-between; font-size:12px; line-height:16px; color:var(--fg-muted); }
+.ears .l, .ears .r { display:flex; align-items:center; gap:8px; max-width:166px; white-space:nowrap; } .ears .r { gap:2px; }
+.wave { width:22px; height:18px; display:inline-flex; align-items:center; justify-content:space-between; color:var(--fg); } .wave i { width:3px; height:30%; border-radius:2px; background:currentColor; } .wave i:nth-child(2n) { height:52%; } .wave i:nth-child(3) { height:88%; }
+.wave.paused i { height:0; } .wave.paused i:nth-child(2n) { height:78%; }
+.wave.talk i { animation:talk .6s ease-in-out infinite alternate; } .wave.talk i:nth-child(2) { animation-duration:.8s; } .wave.talk i:nth-child(3) { animation-duration:.5s; } .wave.talk i:nth-child(4) { animation-duration:.9s; }
+@keyframes talk { from { transform:scaleY(.4); } to { transform:scaleY(1.1); } }
+.line2 { min-height:40px; padding:0 14px 8px 20px; display:flex; align-items:center; gap:8px; } .line2 .last { flex:1; min-width:0; font-size:13px; line-height:18px; }
+.line2 .last .two { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.pb { height:28px; padding:0 10px; border-radius:14px; display:inline-flex; align-items:center; gap:6px; background:var(--fill); color:var(--fg); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; } .pb:hover { background:var(--fill2); }
+.pb.go { background:var(--cta-bg); color:var(--cta-fg); font-weight:600; } .pb.big { height:36px; padding:0 18px; border-radius:18px; font-size:14px; } .pb.txt { background:none; color:var(--fg-muted); } .pb.txt:hover { color:var(--fg); }
+.pi { height:24px; min-width:24px; padding:0 5px; border-radius:12px; display:inline-flex; align-items:center; justify-content:center; gap:4px; color:var(--fg-muted); } .pi:hover,.pi[aria-expanded="true"] { background:var(--fill); color:var(--fg); }
+.pbody { padding:12px 20px 20px; } .pbody h3 { font-size:20px; line-height:26px; font-weight:500; letter-spacing:-.014em; } .pbody .sub { color:var(--fg-muted); font-size:13px; line-height:18px; margin-top:4px; }
+.acts { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; }
+.plist { margin-top:12px; max-height:172px; overflow:auto; } .plist button { width:100%; min-height:40px; padding:4px 10px; border-radius:12px; display:flex; align-items:center; gap:10px; } .plist button:hover { background:var(--fill); } .plist button:active { scale:1; } .plist button[aria-checked="true"] { background:var(--fill2); }
+.plist .who { display:flex; flex-direction:column; min-width:0; flex:1; } .plist small { font-size:12px; line-height:16px; color:var(--fg-muted); }
+.prow { min-height:48px; padding:6px 0; display:flex; align-items:center; gap:16px; border-top:1px solid var(--line); } .prow > span:first-child { flex:1; min-width:0; font-weight:500; } .prow small { display:block; font-size:12px; line-height:16px; font-weight:400; color:var(--fg-muted); }
+.pseg { display:inline-flex; gap:4px; padding:2px; border-radius:14px; background:var(--fill); } .pseg button { height:24px; padding:0 10px; border-radius:12px; font-size:12px; color:var(--fg-muted); } .pseg button[aria-pressed="true"] { background:var(--cta-bg); color:var(--cta-fg); font-weight:600; }
+.priv { display:flex; gap:8px; margin-top:12px; font-size:12px; line-height:16px; color:var(--fg-muted); }
+.blist { max-height:264px; overflow:auto; padding:0 14px 0 20px; border-top:1px solid var(--line); } .blist li { display:flex; align-items:center; gap:10px; min-height:52px; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; line-height:18px; } .blist li:last-child { border-bottom:0; } .blist .n { width:20px; text-align:right; color:var(--fg-muted); } .blist small { display:block; font-size:11px; line-height:16px; color:var(--fg-muted); }
+.blist .shot, .blist .noshot { width:64px; border-radius:6px; font-size:9px; line-height:11px; }
+.blist input { width:100%; height:28px; padding:0 8px; border-radius:8px; border:1px solid var(--hairline-strong); background:var(--elevated); color:var(--fg); font:inherit; }
+.pfield { display:flex; align-items:center; gap:14px; font-size:20px; line-height:26px; color:var(--fg-muted); }
+.ok { color:var(--emerald); } .bad { color:var(--rose); } .wait { color:var(--amber); }
+
+.sw { width:32px; height:18px; padding:1px; border-radius:9px; background:var(--fill2); } .sw::after { content:""; display:block; width:16px; height:16px; border-radius:9px; background:#fff; transition:translate 140ms var(--out); } .sw[aria-checked="true"] { background:var(--emerald); } .sw[aria-checked="true"]::after { translate:14px 0; }
+/* ---- Okno Deska ---- */
+.desk { position:absolute; inset:0; display:flex; background:var(--canvas); color:var(--fg); }
+.rail { width:64px; flex:none; padding:16px 0; display:flex; flex-direction:column; align-items:center; gap:8px; border-right:1px solid var(--hairline); background:var(--rail); color:var(--fg-muted); } .rail .tl { margin:0 0 12px; gap:4px; } .rail .tl i { width:10px; height:10px; }
+.rail > span:not(.tl) { width:36px; height:36px; display:grid; place-items:center; border-radius:8px; border:1px solid transparent; } .rail > span.on { background:var(--elevated-2); border-color:var(--hairline); color:var(--fg); } .rail > span.end { margin-top:auto; }
+.side { width:248px; flex:none; padding:12px; border-right:1px solid var(--hairline); background:var(--rail); display:flex; flex-direction:column; gap:4px; } .side h3 { padding:12px 8px 4px; font-size:11px; line-height:16px; font-weight:500; color:var(--fg-subtle); }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:28px; padding:5px 12px; border:1px solid var(--hairline-strong); border-radius:8px; background:var(--control); font-size:12px; line-height:16px; font-weight:500; box-shadow:var(--shadow-control); white-space:nowrap; } .btn:hover { background:var(--control-hover); }
+.btn.main { background:var(--cta-bg); color:var(--cta-fg); border-color:var(--cta-bg); } .btn.text { border-color:transparent; background:none; box-shadow:none; color:var(--fg-muted); } .btn.text:hover { background:var(--elevated-2); color:var(--fg); } .btn.danger { color:var(--rose); }
+.ic { width:28px; height:28px; display:grid; place-items:center; border-radius:8px; color:var(--fg-muted); flex:none; } .ic:hover { background:var(--elevated-2); color:var(--fg); }
+.conv { padding:8px; border-radius:8px; display:flex; align-items:center; gap:8px; } .conv.on { background:var(--elevated-2); box-shadow:inset 0 0 0 1px var(--hairline); } .conv b { display:block; font-weight:600; } .conv time { font:11px/16px var(--mono); color:var(--fg-subtle); }
+.pane { flex:1; min-width:0; display:flex; flex-direction:column; position:relative; }
+.tabs { height:44px; flex:none; padding:0 12px; display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--hairline); background:var(--rail); } .tab { display:flex; align-items:center; gap:8px; height:32px; padding:0 12px 0 6px; border:1px solid var(--hairline-strong); border-radius:8px; background:var(--elevated-2); font-size:14px; }
+.tile { width:20px; height:20px; border-radius:6px; display:grid; place-items:center; color:var(--claude); background:color-mix(in oklab,var(--claude) 14%,transparent); flex:none; } .tile.cx { color:var(--accent); background:color-mix(in oklab,var(--accent) 14%,transparent); }
+.chat { flex:1; min-height:0; overflow:auto; padding:20px 24px; } .col { max-width:720px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+.me { align-self:flex-end; max-width:85%; padding:10px 16px; border-radius:12px; background:var(--elevated-2); font-size:14px; line-height:22px; }
+.ag { font-size:14px; line-height:22px; padding:0 12px; } .step { display:flex; align-items:center; gap:8px; padding:0 12px; font-size:14px; color:var(--fg-muted); }
+.typing { width:12px; height:12px; display:inline-block; border-radius:9px; border:2px dotted var(--emerald); animation:turn 2s linear infinite; } @keyframes turn { to { rotate:360deg; } }
+.card { border:1px solid var(--hairline); border-radius:12px; background:var(--elevated); }
+.remarks { align-self:flex-end; width:92%; } .remarks > header { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--hairline); font-size:14px; } .remarks li { display:flex; gap:12px; padding:10px 12px; border-bottom:1px solid var(--hairline); } .remarks li:last-child { border-bottom:0; }
+.remarks .n, .rev .n { width:20px; height:20px; flex:none; border-radius:10px; background:var(--elevated-2); font-size:11px; line-height:20px; font-weight:600; text-align:center; } .remarks q, .rev q { quotes:"„" "”"; font-size:14px; line-height:20px; overflow-wrap:anywhere; } .meta { font-size:12px; line-height:16px; color:var(--fg-subtle); margin-top:4px; overflow-wrap:anywhere; }
+.plan { padding:12px 16px; font-size:14px; } .plan header { display:flex; justify-content:space-between; font-weight:600; margin-bottom:8px; } .plan li { display:flex; gap:10px; align-items:flex-start; padding:4px 0; } .plan i { width:10px; height:10px; margin-top:5px; flex:none; border-radius:9px; border:1px solid var(--fg-subtle); } .plan .d { color:var(--fg-subtle); text-decoration:line-through; } .plan .d + *, .plan li.now { font-weight:500; } .plan li.now i { background:var(--emerald); border-color:var(--emerald); } .plan li.done i { background:var(--fg-subtle); }
+.foot { flex:none; padding:0 24px 12px; } .foot > div { max-width:744px; margin:0 auto; }
+.queue { padding:8px; margin-bottom:8px; font-size:14px; } .queue h4 { margin:0; padding:4px 12px; font-size:13px; font-weight:500; color:var(--fg-muted); background:var(--elevated-2); border-radius:8px; } .queue .it { display:flex; align-items:center; gap:10px; padding:8px 12px 4px; } .modes { display:flex; flex-wrap:wrap; gap:4px; padding:0 12px 4px 20px; } .modes span { padding:4px 8px; border-radius:8px; font-size:12px; line-height:16px; color:var(--fg-muted); } .modes .on { background:var(--control-on); color:var(--fg); font-weight:600; }
+.comp { border:1px solid var(--hairline-strong); border-radius:16px; background:var(--elevated); padding:12px; font-size:14px; } .comp p { color:var(--fg-subtle); padding:0 0 12px; } .tools { display:flex; align-items:center; gap:4px; font-size:13px; } .tools > * { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 8px; border-radius:8px; white-space:nowrap; } .tools button:hover { background:var(--elevated-2); } .tools .send { width:28px; padding:0; justify-content:center; background:var(--cta-bg); color:var(--cta-fg); }
+.tools .hot { box-shadow:inset 0 0 0 1px var(--accent); }
+.draft { display:flex; align-items:center; gap:12px; padding:10px 12px; margin-bottom:8px; }
+.kbd { min-width:20px; padding:2px 5px; border-radius:4px; background:var(--elevated-2); color:var(--fg-muted); font-size:11px; line-height:16px; font-weight:500; white-space:nowrap; }
+@container (max-width:1000px) { .side { display:none; } .w-hide { display:none !important; } }
+
+.glos h2 { font-size:24px; line-height:32px; font-weight:600; } .glos .card > header { display:flex; align-items:center; gap:16px; padding:16px; font-size:14px; } .glos .card header .muted, .grow1 .muted { font-size:12px; line-height:16px; } .grow1 { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:10px 16px; border-top:1px solid var(--hairline); } .grow1 > .grow { min-width:220px; } .sub1 { padding:0 16px 10px 8px; } .sub1 p { padding-left:28px; font-size:12px; }
+.dsw { background:var(--hairline-strong); flex:none; }
+.rev select { height:28px; padding:0 8px; border:1px solid var(--hairline-strong); border-radius:8px; background:var(--control-field); color:var(--fg); font:inherit; font-size:12px; max-width:200px; }
+.other { margin-top:8px; padding:8px; border-top:1px solid var(--hairline); font-size:12px; } .rev-l .other > button { justify-content:flex-start; } .other p { display:flex; align-items:center; gap:8px; padding:6px 0; }
+/* ---- Przegląd przed wysłaniem ---- */
+.scrim { position:absolute; inset:0; z-index:5; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; padding:16px; background:var(--scrim); }
+.rev { width:1000px; max-width:100%; height:600px; max-height:100%; display:flex; flex-direction:column; border:1px solid var(--hairline-strong); border-radius:16px; background:var(--elevated); box-shadow:var(--shadow-dialog); }
+.rev > header { padding:16px 20px 12px; } .rev h2 { font-size:18px; line-height:24px; font-weight:600; } .rev > header p { color:var(--fg-muted); }
+.rev-b { flex:1; min-height:0; display:flex; border-block:1px solid var(--hairline); } .rev-l { width:400px; flex:none; overflow:auto; padding:8px; border-right:1px solid var(--hairline); }
+.rev-l li { border-radius:8px; } .rev-l li > button { width:100%; padding:8px; display:flex; gap:10px; border-radius:8px; } .rev-l li > button:active { scale:1; } .rev-l li > button:hover { background:color-mix(in oklab,var(--elevated-2) 60%,transparent); } .rev-l li > button[aria-current="true"] { background:var(--elevated-2); } .rev-l .shot,.rev-l .noshot { width:88px; }
+.rev-l q { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:18px; }
+.rev-r { flex:1; min-width:0; overflow:auto; padding:16px 20px; display:flex; flex-direction:column; gap:12px; } .rev-r .shot { width:min(100%,480px); } .rev-r .noshot { width:min(100%,480px); font-size:13px; }
+.rev-r textarea { width:100%; min-height:60px; padding:8px 12px; resize:vertical; border:1px solid var(--hairline-strong); border-radius:8px; background:var(--control-field); color:var(--fg); font:inherit; font-size:14px; line-height:20px; }
+.rev > footer { padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .rev > footer p { flex:1; min-width:200px; font-size:12px; line-height:16px; color:var(--fg-muted); }
+@container (max-width:1000px) { .rev-l { width:300px; } .rev-l .shot,.rev-l .noshot { width:64px; } }
+.badge { padding:2px 6px; border-radius:4px; font-size:11px; line-height:16px; font-weight:500; background:color-mix(in oklab,var(--amber) 12%,transparent); color:var(--amber); white-space:nowrap; }
+.empty { height:100%; display:grid; place-content:center; justify-items:center; gap:8px; text-align:center; color:var(--fg-muted); padding:24px; }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; } button:active { scale:none; } }
+</style>
+</head>
+<body>
+<div id="app" data-size="duzy"><header class="top"><div><h1>Rozmowa na żywo z uwagami</h1><span class="seg" role="group" aria-label="Krok"><button data-go="start" aria-pressed="false">1. Start</button><button data-go="praca" aria-pressed="true">2. Mówisz</button><button data-go="przeglad" aria-pressed="false">3. Przeglądasz</button><button data-go="sesja" aria-pressed="false">4. W sesji</button><button data-go="glos" aria-pressed="false">Ekran Głos</button></span><span class="grow"></span><span class="seg" role="group" aria-label="Motyw"><button data-theme-to="obsidian" aria-pressed="true">Ciemny</button><button data-theme-to="light" aria-pressed="false">Jasny</button></span><span class="seg" role="group" aria-label="Rozmiar ekranu"><button data-size-to="duzy" aria-pressed="true">Duży ekran</button><button data-size-to="maly" aria-pressed="false">Mały</button><button data-size-to="dwa" aria-pressed="false">Dwa monitory</button></span></div><div><span class="label">Inne sytuacje:</span><button class="chip" data-pre="quest" aria-pressed="false">Pytanie i odpowiedź głosem</button><button class="chip" data-pre="click" aria-pressed="false">Każesz kliknąć</button><button class="chip" data-pre="two" aria-pressed="false">Dwa monitory</button><button class="chip" data-pre="ask" aria-pressed="false">Dopytanie</button><button class="chip" data-pre="pwd" aria-pressed="false">Okno z hasłami</button><button class="chip" data-pre="pause" aria-pressed="false">Pauza</button><button class="chip" data-pre="long" aria-pressed="false">27 uwag</button><button class="chip" data-pre="noScreen" aria-pressed="false">Brak zgody na ekran</button><button class="chip" data-pre="noMic" aria-pressed="false">Brak mikrofonu</button><button class="chip" data-pre="noModel" aria-pressed="false">Brak rozpoznawania mowy</button><button class="chip" data-pre="deaf" aria-pressed="false">Nie dosłyszał</button><button class="chip" data-pre="none" aria-pressed="false">Koniec bez uwag</button></div></header>
+  <main class="page"><div class="fit" style="height: 798.75px;"><div class="mac praca" style="transform: scale(0.998437); margin-left: 0px;"><div class="d1"><div class="menubar"><span class="row"><b>Safari</b><span>Plik</span><span>Edycja</span></span><span class="row"><i class="sysdot" title="macOS: mikrofon włączony"></i><span class="num">14:07</span></span></div><div class="win"><div class="app"><div class="chrome"><span class="tl"><i></i><i></i><i></i></span><span class="url">localhost:3000/krzesla</span></div><div class="shop-h"><strong data-el="s-logo">Sklep Przykład</strong><nav data-el="s-nav"><span>Krzesła</span><span>Stoły</span><span>Szafy</span></nav><span class="cart" data-el="s-cart">Koszyk</span></div><div class="shop-b"><h2><span data-el="s-h">Krzesła</span></h2><div class="filters"><span data-el="s-filters">Drewniane</span><span>Tapicerowane</span><span>Do 400 zł</span></div><div class="goods"><div class="good"><div class="pic" data-el="s-pic"><svg width="72" height="92" viewBox="0 0 72 92" fill="none" stroke="#5B5348" stroke-width="5" stroke-linecap="round"><path d="M16 6v80M16 48h40v38M16 10h12v36"></path></svg></div><strong>Krzesło Lira</strong><span class="price" data-el="s-price">349 zł</span><span class="buy" data-el="s-buy">Do koszyka</span></div><div class="good"><div class="pic"><svg width="72" height="92" viewBox="0 0 72 92" fill="none" stroke="#5B5348" stroke-width="5" stroke-linecap="round"><path d="M16 6v80M16 48h40v38M16 10h16v36"></path></svg></div><strong data-el="s-name">Krzesło Nord z podłokietnikami i wysokim oparciem</strong><span class="price">429 zł</span><span class="buy">Do koszyka</span></div><div class="good"><div class="pic"><svg width="72" height="92" viewBox="0 0 72 92" fill="none" stroke="#5B5348" stroke-width="5" stroke-linecap="round"><path d="M16 6v80M16 48h40v38M16 10h20v36"></path></svg></div><strong>Krzesło Mila</strong><span class="price">289 zł</span><span class="buy">Do koszyka</span></div><div class="good"><div class="pic"><svg width="72" height="92" viewBox="0 0 72 92" fill="none" stroke="#5B5348" stroke-width="5" stroke-linecap="round"><path d="M16 6v80M16 48h40v38M16 10h24v36"></path></svg></div><strong>Krzesło Tara</strong><span class="price">512 zł</span><span class="buy">Do koszyka</span></div></div><div class="promo" data-el="s-promo">Do niedzieli darmowa dostawa od 500 zł</div></div></div></div><div id="bar"><div class="pk"><div class="ears"><span class="l"><span class="wave " aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Widzę ekran</span></span><span class="r"><button class="pi num" data-do="list" aria-expanded="false" title="Pokaż zapisane uwagi">2 uwagi<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><button class="pi" data-do="speaker" aria-label="Głos Deska: gdy trzeba" title="Głos Deska: gdy trzeba"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"></path></svg></button></span></div><div class="line2"><span class="last"><span class="cut" style="display:block"><span class="ok">2.</span> Cena jest za jasna, nie da się jej przeczytać.</span></span><button class="pb" data-do="undo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10a6 6 0 0 1 0 12h-3"></path></svg>Cofnij</button><button class="pb" data-do="pause"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"></path></svg>Pauza</button><button class="pb go" data-do="end"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>Koniec</button></div></div></div><div class="dock"><button data-do="app" data-v="sklep" aria-pressed="true">Safari</button><button data-do="app" data-v="zam" aria-pressed="false">Zamówienia</button><button data-do="app" data-v="hasla" aria-pressed="false">Hasła</button><button data-do="app" data-v="desk" aria-pressed="false">Desk</button><button data-do="app" data-v="ark" aria-pressed="false">Arkusz</button></div></div><div class="ovl" id="ovl"></div></div></div><section class="under"><div><h2>Mów, klikając</h2><p>Makieta nie słyszy. Kliknij element w dowolnym programie, a Desk „usłyszy” uwagę o nim. Programy zmienisz na dole ekranu. Możesz też powiedzieć:</p><div class="chips"><button class="chip" data-do="sayQuest" data-v="">„Czy ta strona jest już na serwerze?”</button><button class="chip" data-do="sayClick" data-v="">„Kliknij nowe zamówienie”</button><button class="chip" data-do="sayUndo" data-v="">„Skreśl to”</button><button class="chip" data-do="sayFix" data-v="">„Popraw: przycisk ma być zielony”</button><button class="chip" data-do="sayAsk" data-v="">„To trzeba przesunąć” (niejasne)</button><button class="chip" data-do="pause" data-v="">„Pauza”</button><button class="chip" data-do="end" data-v="">„Koniec rozmowy”</button></div></div><div><h2>Jedna rozmowa, trzy rzeczy</h2><ul><li><b>Pytasz:</b> Desk odpowiada głosem. <b>Każesz:</b> pyta o zgodę i klika. <b>Mówisz, co jest złe:</b> zapisuje po cichu.</li><li><b>Widzi cały ekran Maca</b>, każdy program i monitor, także samego Deska.</li><li><b>Zdjęcie</b> powstaje, gdy zaczynasz mówić, bo wtedy mysz jest na właściwym miejscu.</li><li><b>„Skreśl to”, „popraw…”, „pauza”, „koniec rozmowy”</b> to polecenia tylko wtedy, gdy są całym zdaniem.</li><li>Paska i ramki nie ma na zdjęciach.</li></ul></div></section></main></div>
+<script>
+"use strict";
+const P = {
+  undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', pause:'<path d="M8 5v14M16 5v14"/>', stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>', play:'<path d="m7 4 13 8-13 8z"/>',
+  eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeoff:'<path d="m3 3 18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a18 18 0 0 1-3.2 3.9M6.6 6.6A18 18 0 0 0 2 12s4 7 10 7a10 10 0 0 0 5.4-1.6"/>',
+  say:'<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M9 10v4M13 8.5v7M17 10.5v3"/>', check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>', x:'<path d="M6 6l12 12M18 6 6 18"/>', pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>', trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>', clip:'<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.4 3.4 0 0 1 5 5l-8.500 8.500a1.700 1.700 0 0 1-2.500-2.500L15 7"/>', shield:'<path d="M12 3c3 2 5 2.500 8 2.500V11q0 7-8 10-8-3-8-10V5.500C7 5.500 9 5 12 3z"/>', swarm:'<circle cx="12" cy="12" r="2.500"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',
+  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', up:'<path d="M12 19V5M6 11l6-6 6 6"/>', home:'<path d="m4 11 8-7 8 7v9H4z"/>', grid:'<rect x="4" y="4" width="7" height="9" rx="1"/><rect x="13" y="4" width="7" height="5" rx="1"/><rect x="4" y="15" width="7" height="5" rx="1"/><rect x="13" y="11" width="7" height="9" rx="1"/>', live:'<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>', vol:'<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>', mute:'<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 10 4 4M21 10l-4 4"/>', down:'<path d="m6 9 6 6 6-6"/>', chat:'<path d="M4 5h16v11H9l-5 4z"/>', gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>', lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', star:'<path d="M12 4v16M4 12h16M6.500 6.500l11 11M17.500 6.500l-11 11"/>', code:'<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>'
+};
+const I = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const many = (n, one, few, lots) => `${n} ${n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : lots}`;
+const uwag = (n) => many(n, "uwaga", "uwagi", "uwag");
+const doUwag = (n) => many(n, "uwagę", "uwagi", "uwag");
+
+/* Element: nazwa dla człowieka i zdanie, które "usłyszy" makieta po kliknięciu. */
+const E = {
+  "s-logo":["Nazwa sklepu","Nazwa sklepu powinna prowadzić na stronę główną."], "s-nav":["Menu główne","W menu brakuje działu z lampami."], "s-cart":["Przycisk „Koszyk”","Koszyk nie pokazuje, ile mam rzeczy."], "s-h":["Nagłówek „Krzesła”","Ten nagłówek jest za duży."], "s-filters":["Filtry","Nie widać, który filtr jest włączony."],
+  "s-pic":["Zdjęcie „Krzesło Lira”","To zdjęcie ładuje się za długo."], "s-price":["Cena „349 zł”","Cena jest za jasna, nie da się jej przeczytać."], "s-buy":["Przycisk „Do koszyka”","Ten przycisk jest za mały, ma być większy i na całą szerokość."], "s-name":["Nazwa „Krzesło Nord z podłokietnikami”","Ta nazwa łamie się na dwie linie, a obok nie."], "s-promo":["Pasek promocji","Ten żółty pasek wyrzuć na samą górę strony."],
+  "o-nav":["Menu boczne","Zwroty powinny być wyżej, zaglądam tam codziennie."], "o-exp":["Przycisk „Eksport”","Eksport ma pytać, czy chcę plik do Excela."], "o-new":["Przycisk „Nowe zamówienie”","Ten przycisk po kliknięciu nic nie robi."], "o-head":["Nagłówki tabeli","Chcę sortować po dacie, klikając nagłówek."], "o-status":["Status „Czeka”","Przy statusie dopisz, na co czeka."], "o-sum":["Kwota „1 240 zł”","Kwoty wyrównaj do prawej."],
+  "d-side":["Lista sesji","Na tej liście nie widzę, która sesja na mnie czeka."], "d-comp":["Pole pisania","To pole jest za niskie, mieści jedną linię."], "d-tab":["Karta sesji","Tytuł karty ma pokazywać też projekt."],
+  "a-head":["Nagłówek „Cena netto”","Tu ma być cena brutto, nie netto."], "a-sum":["Komórka „Razem”","Ta suma się nie zgadza."],
+  "p-1":["","Tego hasła nie zmieniaj."]
+};
+const APPS = { sklep:{ n:"Safari", p:"Safari", at:"localhost:3000/krzesla" }, zam:{ n:"Zamówienia", p:"Panel zamówień", at:"Lista zamówień" }, hasla:{ n:"Hasła", p:"Hasła", at:"" }, desk:{ n:"Desk", p:"Desk", at:"Sesje" }, ark:{ n:"Arkusz", p:"Arkusz", at:"Cennik.xlsx" } };
+const tl = '<span class="tl"><i></i><i></i><i></i></span>';
+const good = (n, name, price, a = {}) => `<div class="good"><div class="pic" ${a.pic ? 'data-el="s-pic"' : ""}><svg width="72" height="92" viewBox="0 0 72 92" fill="none" stroke="#5B5348" stroke-width="5" stroke-linecap="round"><path d="M16 6v80M16 48h40v38M16 10h${n * 4 + 8}v36"/></svg></div><strong ${a.name ? 'data-el="s-name"' : ""}>${name}</strong><span class="price" ${a.price ? 'data-el="s-price"' : ""}>${price}</span><span class="buy" ${a.buy ? 'data-el="s-buy"' : ""}>Do koszyka</span></div>`;
+const VIEW = {
+  desk: () => desk(true).replace(/<(\/?)button/g, "<$1span"), /* miniatura leży w przycisku */
+  ark: () => `<div class="app"><div class="chrome">${tl}<strong>Cennik.xlsx</strong></div><div class="ord-m"><table><tr><th>Produkt</th><th>Sztuk</th><th><span data-el="a-head">Cena netto</span></th><th>Wartość</th></tr>${[["Krzesło Lira","12","284 zł","3 408 zł"],["Krzesło Nord","8","349 zł","2 792 zł"],["Krzesło Mila","20","235 zł","4 700 zł"],["Krzesło Tara","5","416 zł","2 080 zł"]].map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}<tr><td><strong>Razem</strong></td><td>45</td><td></td><td><strong data-el="a-sum">12 890 zł</strong></td></tr></table></div></div>`,
+  sklep: () => `<div class="app"><div class="chrome">${tl}<span class="url">localhost:3000/krzesla</span></div><div class="shop-h"><strong data-el="s-logo">Sklep Przykład</strong><nav data-el="s-nav"><span>Krzesła</span><span>Stoły</span><span>Szafy</span></nav><span class="cart" data-el="s-cart">Koszyk</span></div><div class="shop-b"><h2><span data-el="s-h">Krzesła</span></h2><div class="filters"><span data-el="s-filters">Drewniane</span><span>Tapicerowane</span><span>Do 400 zł</span></div><div class="goods">${good(1, "Krzesło Lira", "349 zł", { pic:1, price:1, buy:1 })}${good(2, "Krzesło Nord z podłokietnikami i wysokim oparciem", "429 zł", { name:1 })}${good(3, "Krzesło Mila", "289 zł")}${good(4, "Krzesło Tara", "512 zł")}</div><div class="promo" data-el="s-promo">Do niedzieli darmowa dostawa od 500 zł</div></div></div>`,
+  zam: () => `<div class="app"><div class="chrome">${tl}<strong>Panel zamówień</strong></div><div class="ord-b"><div class="ord-n" data-el="o-nav"><strong>Zamówienia</strong><span>Klienci</span><span>Magazyn</span><span>Zwroty</span></div><div class="ord-m"><header><h2>Zamówienia</h2><span class="b2" data-el="o-exp">Eksport</span><span class="b1" data-el="o-new">Nowe zamówienie</span></header><table><tr data-el="o-head"><th>Numer</th><th>Data</th><th>Klient</th><th>Status</th><th>Kwota</th></tr>${[["1048","28.12","Klient A","w","1 240 zł"],["1047","28.12","Klient B","","389 zł"],["1046","27.12","Klient C","","2 015 zł"],["1045","27.12","Klient D","w","760 zł"],["1044","26.12","Klient E","","149 zł"]].map((r, i) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td><span class="st ${r[3]}" ${i ? "" : 'data-el="o-status"'}>${r[3] ? "Czeka" : "Wysłane"}</span></td><td><span ${i ? "" : 'data-el="o-sum"'}>${r[4]}</span></td></tr>`).join("")}</table></div></div></div>`,
+  hasla: () => `<div class="app"><div class="chrome">${tl}<strong>Hasła</strong></div><div class="pw"><div data-el="p-1">Poczta<span>••••••••••</span></div><div>Bank<span>••••••••</span></div><div>Hosting<span>•••••••••••</span></div></div></div>`
+};
+const SESSIONS = [
+  { id:"a", t:"Wygląd sklepu", p:"sklep-przyklad · main", s:"wolna", open:true }, { id:"b", t:"Filtry zamówień", p:"panel-zamowien · main", s:"pracuje" }, { id:"c", t:"Desk: lista sesji", p:"desk · main", s:"wolna", cx:true }, { id:"n", t:"Nowa sesja", p:"wybierz projekt przy wysyłaniu", s:"", plus:true }
+];
+const note = (app, el, at, text) => ({ id:++uid, app, el, at, m2:app === "ark" && S.size === "dwa", text: text || E[el][1] });
+let uid = 0;
+const FIVE = () => [note("sklep","s-buy","14:02"), note("sklep","s-price","14:02"), note("zam","o-new","14:04"), { ...note("ark","a-head","14:05"), m2:true }, { ...note("desk","d-side","14:06"), to:"c" }];
+const OTHER = () => [{ ...note("zam","o-status","14:03","Co znaczy ten status?"), kind:"Pytanie" }, { ...note("zam","o-new","14:04","Kliknij nowe zamówienie."), kind:"Polecenie" }];
+const mine = () => S.notes.filter((n) => (n.to || S.target) === S.target);
+const ASKS = { sklep:["Czy ta strona jest już na serwerze?","s-h","Nie, to adres localhost, czyli wersja na tym Macu."], zam:["Co znaczy ten status?","o-status","„Czeka” ma zamówienie 1048 i 1045. Na tym ekranie nie widać, na co czekają."], ark:["Zgadza się ta suma?","a-sum","Nie. Wartości dają razem 12 980 zł, a w komórce jest 12 890 zł."], desk:["Co teraz robi ta sesja?","d-tab","Skończyła stronę z krzesłami i czeka na Twoje uwagi."] };
+const LONG = () => { const k = Object.keys(E).filter((e) => /^[so]-/.test(e)); return Array.from({ length:27 }, (_, i) => note(k[i % k.length][0] === "s" ? "sklep" : "zam", k[i % k.length], `14:${String(2 + i).padStart(2, "0")}`)); };
+
+const S = { scene:"start", preset:"", theme:"obsidian", size:"duzy", app:"desk", bar:"closed", target:"a", when:"koniec", notes:[], other:[], otherOpen:false, speaker:"trzeba", who:"Claude", can:{ see:true, note:true, click:true }, more:false, heard:"", el:"", msg:"", list:false, edit:0, pick:0, sess:"wolny", all:false, gone:null, miss:"", ex:["Poczta"] };
+let turn = 0;
+const root = document.getElementById("app");
+const target = () => SESSIONS.find((s) => s.id === S.target);
+
+/* ---- Zdjęcie ---- */
+const shot = (n, i, cls = "") => n.noshot || n.app === "hasla" ? `<span class="noshot">${n.app === "hasla" ? "Hasła: bez zdjęcia" : "Bez zdjęcia"}</span>`
+  : `<span class="shot ${cls}" data-shot="${n.el}" data-n="${i + 1}" ${n.el2 ? `data-el2="${n.el2}"` : ""}><span class="shot-in" ${/pick/.test(cls) ? "" : "inert"}>${VIEW[n.app]()}</span></span>`;
+const where = (n) => n.app === "hasla" ? "Hasła" : `${APPS[n.app].p} · ${APPS[n.app].at}${n.m2 ? " · monitor 2" : ""}`;
+const what = (n) => n.app === "hasla" ? "" : n.el2 ? `${E[n.el][0]} albo ${E[n.el2][0]}` : E[n.el][0];
+
+/* ---- Pasek ---- */
+const wave = (k = "") => `<span class="wave ${k}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`;
+const ears = (l, r = "") => `<div class="ears"><span class="l">${l}</span><span class="r">${r}</span></div>`;
+const closeB = `<button class="pi" data-do="barClose" aria-label="Zamknij" title="Zamknij">${I("x", 14)}</button>`;
+function whenSeg() { return `<span class="pseg" role="group" aria-label="Kiedy wysłać uwagi">${[["koniec","Na końcu"],["zywo","Na bieżąco"]].map(([v, t]) => `<button data-do="when" data-v="${v}" aria-pressed="${S.when === v}">${t}</button>`).join("")}</span>`; }
+function bar() {
+  const b = S.bar;
+  if (b === "closed") return `<button class="notch" data-do="barOpen" aria-label="Otwórz pasek Deska" title="Otwórz pasek Deska (⌥⇧Spacja)"></button>`;
+  if (b === "idle") return `<div class="pk large">${ears("Desk", closeB)}<div class="pbody"><div class="pfield">${wave()}<span>Co mam zrobić?</span></div><div class="acts"><button class="pb big" data-do="sheet">${I("live")}Rozmowa na żywo</button><span class="muted" style="font-size:12px">⌥⇧U</span></div></div></div>`;
+  if (b === "sheet") return `<div class="pk large">${ears("Rozmowa na żywo", closeB)}<div class="pbody"><h3>Do której sesji zapisywać uwagi?</h3><div class="plist" role="radiogroup" aria-label="Sesja">${SESSIONS.map((s) => `<button role="radio" aria-checked="${S.target === s.id}" data-do="target" data-v="${s.id}">${s.plus ? `<span class="tile cx">${I("plus", 14)}</span>` : `<span class="tile ${s.cx ? "cx" : ""}">${I(s.cx ? "code" : "star", 14)}</span>`}<span class="who"><span class="cut">${s.t}</span><small class="cut">${s.p}</small></span><small>${s.open ? "otwarta teraz" : s.s}</small></button>`).join("")}</div><div class="prow" style="margin-top:8px"><span>Kiedy wysłać uwagi<small>${S.when === "koniec" ? "Najpierw je przejrzysz, potem pójdą jedną wiadomością" : "Każda pójdzie 10 sekund po zapisaniu"}</small></span>${whenSeg()}</div><div class="priv">${I("eye", 14)}<span>Do „Koniec” Desk widzi cały ekran: każdy program i monitor, bez okien z hasłami. Zdjęcia uwag zostają na tym Macu do wysłania. Głos, a przy pytaniu także obraz ekranu, dostaje ${S.who === "Lokalny" ? "tylko program na tym Macu" : S.who}. <button data-do="excl" style="text-decoration:underline;color:var(--fg)">Pomijane programy: ${1 + S.ex.length}</button></span></div><div class="acts"><button class="pb go big" data-do="begin">Zacznij</button><button class="pb txt big" data-do="barClose">Nie teraz</button></div></div></div>`;
+  if (b === "excl") return `<div class="pk large">${ears("Rozmowa na żywo", closeB)}<div class="pbody"><h3>Pomijane programy</h3><p class="sub">Ich okien nie będzie na zdjęciach. Twoje słowa Desk zapisze.</p><div style="margin-top:12px"><div class="prow"><span>Programy z hasłami<small>Zawsze pomijane, tego nie można wyłączyć</small></span>${I("lock")}</div>${["Poczta","Komunikator","Kalendarz"].map((n) => `<div class="prow"><span>${n}</span><button class="sw" role="switch" aria-checked="${S.ex.includes(n)}" aria-label="Pomijaj: ${n}" data-do="skip" data-v="${n}"></button></div>`).join("")}</div><div class="acts"><button class="pb go big" data-do="sheet">Gotowe</button></div></div></div>`;
+  if (b === "noScreen" || b === "noMic" || b === "noModel") {
+    const scr = b === "noScreen", mic = b === "noMic";
+    const rows = [["Mikrofon", "Bez niego Desk Cię nie usłyszy", !mic], ["Nagrywanie ekranu", "Bez tego Desk nie widzi żadnego programu", !scr], ["Dostępność", "Dzięki niej Desk zna nazwę przycisku pod myszą", true], ...(b === "noModel" ? [["Rozpoznawanie mowy", "34 MB, działa na tym Macu", false]] : [])];
+    return `<div class="pk large">${ears("Rozmowa na żywo", closeB)}<div class="pbody"><h3>${mic ? "Desk nie ma mikrofonu" : scr ? "Desk nie widzi ekranu" : "Brakuje rozpoznawania mowy"}</h3><p class="sub">${scr ? "Po włączeniu macOS poprosi o ponowne otwarcie Deska. Uwagi i sesje zostaną." : mic ? "Włącz go w Ustawieniach systemowych. Pasek sam to zauważy." : "Pobierz je raz. Dzięki niemu słowa uwag zapisuje sam Mac."}</p><div style="margin-top:12px">${rows.map(([n, w, ok]) => `<div class="prow"><span>${n}<small>${w}</small></span>${ok ? `<span class="ok row" style="font-size:13px;gap:6px">${I("check", 14)}Włączone</span>` : `<button class="pb" data-do="fixed">${n === "Rozpoznawanie mowy" ? "Pobierz" : "Otwórz ustawienia"}</button>`}</div>`).join("")}</div><div class="acts">${scr ? '<button class="pb go big" data-do="blind">Zacznij sam głos</button>' : ""}<button class="pb txt big" data-do="barClose">Nie teraz</button></div></div></div>`;
+  }
+  if (b === "ask") return `<div class="pk large">${ears(`${wave()}<span>Słucham</span>`, countB())}<div class="pbody"><h3>Chodzi o cenę czy o przycisk?</h3><p class="sub">„${esc(S.heard)}” Powiedz „jeden” albo „dwa”. Bez odpowiedzi zaznaczę oba.</p><div class="acts"><button class="pb big" data-do="which" data-v="s-price">1 · Cena</button><button class="pb big" data-do="which" data-v="s-buy">2 · Przycisk</button><button class="pb txt big" data-do="which" data-v="both">Oba</button></div></div></div>`;
+  if (b === "consent") return `<div class="pk large">${ears(`${wave()}<span>Pytam o zgodę</span>`, countB())}<div class="pbody"><h3>Kliknąć „Nowe zamówienie”?</h3><p class="sub">Panel zamówień, kazałeś: „Kliknij nowe zamówienie”. Możesz odpowiedzieć głosem.</p><div class="acts"><button class="pb go big" data-do="allow">Zezwól</button><button class="pb big" data-do="allow">Zawsze</button><button class="pb txt big" data-do="deny">Odrzuć</button></div></div></div>`;
+  if (b === "answer") return `<div class="pk large">${ears(`${wave(S.speaker === "cisza" ? "" : "talk")}<span>${S.speaker === "cisza" ? "Odpowiadam" : "Mówię"}</span>`, countB())}<div class="pbody"><p class="sub" style="margin:0 0 4px">${esc(S.heard)}</p><h3 role="status">${esc(S.msg)}</h3><div class="acts"><button class="pb" data-do="hush">Dalej</button><button class="pb" data-do="asNote">${I("say", 14)}Zapisz pytanie jako uwagę</button><span class="muted" style="font-size:12px">Możesz mówić dalej, Desk przerwie.</span></div></div></div>`;
+  /* praca */
+  const paused = b === "paused", talk = b === "hearing", blind = S.app === "hasla" || S.miss === "screen";
+  const state = paused ? "Pauza" : blind ? "Słucham, nie patrzę" : "Widzę ekran";
+  const last = S.notes[S.notes.length - 1];
+  let text;
+  if (paused) text = `<span class="muted">Mikrofon wyłączony, Desk nie patrzy.</span>`;
+  else if (talk) text = `<span class="two">${esc(S.heard) || "…"}</span>`;
+  else if (S.msg) text = `<span class="two" role="status">${S.msg}</span>`;
+  else if (last) text = `<span class="cut" style="display:block"><span class="ok">${S.notes.length}.</span> ${S.when === "zywo" ? '<span class="muted">Pójdzie za 10 s: </span>' : ""}${esc(last.text)}</span>`;
+  else text = `<span class="muted">Mów normalnie. Uwagi zapiszę sam.</span>`;
+  const act = paused ? `<button class="pb go" data-do="resume">${I("play", 14)}Wznów</button>` : `<button class="pb" data-do="${S.gone ? "restore" : "undo"}" ${S.notes.length || S.gone || talk ? "" : "disabled"}>${I("undo", 14)}${S.gone ? "Przywróć" : "Cofnij"}</button><button class="pb" data-do="pause">${I("pause", 14)}Pauza</button>`;
+  return `<div class="pk">${ears(`${wave(paused ? "paused" : talk ? "talk" : "")}<span>${state}</span>`, countB())}<div class="line2"><span class="last">${text}</span>${act}<button class="pb ${paused ? "" : "go"}" data-do="end">${I("stop", 14)}Koniec</button></div>${S.list ? barList() : ""}</div>`;
+}
+const SPK = { trzeba:"gdy trzeba", zawsze:"zawsze", cisza:"wyciszony" };
+const countB = () => `<button class="pi num" data-do="list" aria-expanded="${S.list}" title="Pokaż zapisane uwagi">${uwag(S.notes.length)}${S.when === "zywo" ? " · na bieżąco" : ""}${I("down", 12)}</button><button class="pi" data-do="speaker" aria-label="Głos Deska: ${SPK[S.speaker]}" title="Głos Deska: ${SPK[S.speaker]}">${I(S.speaker === "cisza" ? "mute" : "vol", 14)}</button>`;
+const barList = () => S.notes.length ? `<ol class="blist" tabindex="0" aria-label="Zapisane uwagi">${S.notes.map((n, i) => [n, i]).reverse().map(([n, i]) => `<li><span class="n num">${i + 1}</span>${shot(n, i)}<span class="grow">${S.edit === n.id ? `<input data-edit="${n.id}" value="${esc(n.text)}" aria-label="Treść uwagi ${i + 1}">` : `${esc(n.text)}<small>${esc(what(n) || where(n))} · ${n.at}</small>`}</span><button class="pi" data-do="edit" data-v="${n.id}" aria-label="${S.edit === n.id ? "Zapisz" : "Popraw"} uwagę ${i + 1}" title="${S.edit === n.id ? "Zapisz" : "Popraw"}">${I(S.edit === n.id ? "check" : "pen", 14)}</button><button class="pi" data-do="del" data-v="${n.id}" aria-label="Usuń uwagę ${i + 1}" title="Usuń">${I("trash", 14)}</button></li>`).join("")}</ol>` : `<div class="blist" style="padding-block:12px;color:var(--fg-muted);font-size:13px">Nie ma jeszcze uwag.</div>`;
+
+/* ---- Okno Deska ---- */
+const remarks = (list, title, max = 6) => { const cut = !S.all && list.length > max; return `<section class="card remarks"><header>${I("say")}<b class="grow">${title}</b><span class="subtle num" style="font-size:12px">14:07</span></header><ol>${(cut ? list.slice(0, max) : list).map((n, i) => `<li><span class="n num">${n.n || i + 1}</span>${shot(n, (n.n || i + 1) - 1)}<div class="grow"><q>${esc(n.text)}</q><p class="meta">${esc([what(n), where(n), n.at].filter(Boolean).join(" · "))}</p></div></li>`).join("")}</ol>${cut ? `<button class="btn text" style="margin:4px 8px 8px" data-do="all">Pokaż pozostałe ${list.length - max}</button>` : ""}</section>`; };
+const short = (n) => { const e = E[n.el][0]; return n.app === "hasla" ? "Uwaga bez zdjęcia" : `${e}: ${n.text.length > 54 ? n.text.slice(0, 52) + "…" : n.text}`; };
+function plan(list, done) { const max = 6; return `<section class="card plan"><header><span>Plan</span><span class="num muted" style="font-weight:400">${done} z ${list.length}</span></header><ol>${list.slice(0, max).map((n, i) => `<li class="${i < done ? "done" : i === done ? "now" : ""}"><i></i><span class="${i < done ? "d" : ""}">${i + 1}. ${esc(short(n))}</span></li>`).join("")}</ol>${list.length > max ? `<p class="subtle">i jeszcze ${list.length - max}</p>` : ""}</section>`; }
+function chat(plain) {
+  const list = mine();
+  if (plain || S.scene !== "sesja") return `<p class="subtle">Start w ${target().p}</p><div class="me">Przygotuj stronę z krzesłami, żebym mógł ją obejrzeć.</div><p class="ag">Gotowe. Strona działa pod adresem localhost:3000/krzesla. Obejrzyj ją i powiedz, co zmienić.</p>`;
+  if (S.sess === "pracuje") return `<div class="me">Dodaj filtr po cenie i sprawdź go w testach.</div><p class="ag">Dodaję filtr. Potem uruchomię testy.</p><p class="step"><span class="typing"></span>Pracuje · 1 min 12 s</p>`;
+  if (S.sess === "zywo") { const l = list.slice(0, 3).map((n, i) => ({ ...n, n:i + 1 })); return `${remarks([l[0]], "Uwaga głosem 1")}<p class="ag">Uwaga 1: powiększyłem przycisk i rozciągnąłem go na całą szerokość karty.</p>${l[1] ? remarks([l[1]], "Uwaga głosem 2") : ""}<p class="ag">Uwaga 2: przyciemniam cenę.</p><p class="step"><span class="typing"></span>Pracuje · 8 s</p>`; }
+  return `${remarks(list, `Uwagi głosem · ${list.length}`)}<p class="ag">Mam ${doUwag(list.length)}. Robię je po kolei i przy każdej napiszę, co zmieniłem.</p>${plan(list, Math.min(1, list.length - 1))}<p class="step"><span class="typing"></span>Pracuje · 24 s</p>`;
+}
+function above() {
+  const list = mine();
+  if (S.scene === "sesja" && S.sess === "pracuje") return `<section class="card queue"><h4>Kolejka wiadomości 1</h4><div class="it">${I("say")}<span class="grow cut">Uwagi głosem · ${uwag(list.length)} ze zdjęciami</span><button class="btn text" data-go="przeglad">Pokaż</button><button class="ic" aria-label="Usuń z kolejki" title="Usuń z kolejki" data-do="none">${I("x")}</button></div><div class="modes"><span class="on">W trakcie</span><span>Po skończeniu</span><span>Na później</span></div></section>`;
+  if (S.scene === "sesja" && S.sess === "zywo") { const n = list[2] || list[0]; return `<section class="card draft">${shot(n, 2)}<span class="grow"><b>Uwaga 3 pójdzie za 8 s</b><br><span class="muted cut" style="display:block">${esc(n.text)}</span></span><button class="btn text danger" data-do="none">Usuń</button><button class="btn" data-do="none">Wyślij teraz</button></section>`; }
+  if (S.scene === "praca" && S.notes.length) return `<section class="card draft">${I("say")}<span class="grow"><b>Uwagi głosem: ${S.notes.length}, jeszcze nie wysłane</b><br><span class="muted cut" style="display:block">${esc(S.notes[S.notes.length - 1].text)}</span></span><button class="btn" data-do="end">Przejrzyj</button></section>`;
+  return "";
+}
+function desk(plain) {
+  const sc = plain ? "" : S.scene, t = target(), title = sc === "sesja" || sc === "przeglad" ? t : SESSIONS[0], busy = sc === "sesja";
+  return `<div class="desk"><div class="rail">${tl}<span>${I("home")}</span><span class="${sc === "glos" ? "" : "on"}">${I("grid")}</span><span>${I("chat")}</span><span class="end ${sc === "glos" ? "on" : ""}">${I("live")}</span><span>${I("gear")}</span></div>${sc === "glos" ? "" : `<aside class="side"><span class="btn main">${I("plus", 14)}Nowa sesja</span><h3>Sesje</h3><div data-el="d-side">${SESSIONS.slice(0, 3).map((s) => `<div class="conv ${s.id === title.id ? "on" : ""}"><span class="tile ${s.cx ? "cx" : ""}">${I(s.cx ? "code" : "star", 14)}</span><span class="grow"><b class="cut">${s.t}</b><span class="mono subtle cut" style="display:block">${s.p}</span></span></div>`).join("")}</div></aside>`}<div class="pane">${sc === "glos" ? glos() : `<div class="tabs"><span class="tab" data-el="d-tab"><span class="tile">${I("star", 14)}</span>${title.t}</span></div><div class="chat" tabindex="0" aria-label="Rozmowa"><div class="col">${chat(plain)}</div></div><div class="foot"><div>${plain ? "" : above()}<div class="comp" data-el="d-comp"><p>Napisz, co dalej</p><div class="tools"><span>${I("plus")}</span><span>${I("clip")}</span><span class="wait w-hide">${I("shield")}Pyta o zgodę</span><span>${I("swarm")}Rój</span><span class="grow"></span><span class="w-hide">Opus 5.6</span><span title="Dyktuj">${I("mic")}</span><button data-do="sheet" class="${sc === "start" ? "hot" : ""}" title="Rozmowa na żywo: widzi cały ekran i zapisuje uwagi (⌥⇧U)">${I("live")}Na żywo</button><span class="send">${I(busy ? "stop" : "up")}</span></div></div></div></div>`}</div>${sc === "przeglad" ? review() : ""}</div>`;
+}
+function glos() {
+  const sw = (k, on, n) => `<button class="sw dsw" role="switch" aria-checked="${on}" aria-label="${n}" data-do="can" data-v="${k}"></button>`;
+  const sg = (d, items, cur, n) => `<span class="seg" role="group" aria-label="${n}">${items.map(([v, t]) => `<button data-do="${d}" data-v="${v}" aria-pressed="${cur === v}">${t}</button>`).join("")}</span>`;
+  const row = (t, d, c) => `<div class="grow1"><span class="grow"><b>${t}</b><br><span class="muted">${d}</span></span>${c}</div>`;
+  return `<div class="chat" tabindex="0" aria-label="Głos"><div class="col glos"><h2>Głos, gesty i połączenia</h2><section class="card"><header><span class="grow"><b>Rozmowa na żywo</b><br><span class="muted">Mówisz normalnie. Desk sam rozpoznaje, czy pytasz, każesz coś zrobić, czy zgłaszasz uwagę.</span></span><button class="btn main" data-do="sheet">Rozpocznij rozmowę</button></header>
+  ${row("Widzi cały ekran", "Każdy program na każdym monitorze. Bez paska Deska i okien z hasłami.", sw("see", S.can.see, "Widzi cały ekran"))}
+  ${row("Zapisuje uwagi do sesji", S.can.note ? `Do sesji „${target().t}”. ${S.when === "koniec" ? "Wysyła na końcu, po Twoim przejrzeniu." : "Wysyła na bieżąco."}` : "Uwagi zostają tylko w rozmowie.", sw("note", S.can.note, "Zapisuje uwagi do sesji"))}
+  ${row("Klika i pisze, gdy każesz", S.can.click ? "Pyta o zgodę przed każdym kliknięciem." : "Tylko patrzy i mówi.", sw("click", S.can.click, "Klika i pisze, gdy każesz"))}
+  ${S.can.click ? `<div class="sub1"><button class="btn text" data-do="more" data-v="glos" aria-expanded="${S.more}">${I("down", 14)}Ustawienia klikania</button>${S.more ? `<p class="muted">Miejsce wskazuje Claude (dawniej „Kto klika”). Pauza, gdy przejmiesz mysz. Strzałki i podpisy na ekranie.</p>` : ""}</div>` : ""}
+  ${row("Kto rozmawia", S.who === "Lokalny" ? "Wszystko zostaje na tym Macu." : "Głos i obraz przy pytaniu dostaje wybrany asystent.", sg("who", [["Claude","Claude"],["Codex","Codex"],["Antigravity","Antigravity"],["Lokalny","Lokalny"]], S.who, "Kto rozmawia"))}
+  ${row("Kiedy mówi na głos", "Przy uwadze milczy. Odpowiada na pytania.", sg("spk", [["trzeba","Gdy trzeba"],["zawsze","Zawsze"],["cisza","Wyciszony"]], S.speaker, "Kiedy mówi na głos"))}</section>
+  <p class="subtle">Przytrzymaj Fn: ta sama rozmowa, ale na jedno zdanie.</p></div></div>`;
+}
+function review() {
+  const l = S.notes, to = [...new Set(l.map((x) => x.to || S.target))], i = Math.max(0, l.findIndex((n) => n.id === S.pick)), n = l[i], pics = l.filter((x) => !x.noshot && x.app !== "hasla").length;
+  if (!l.length) return `<div class="scrim"><section class="rev" role="dialog" aria-label="Przejrzyj uwagi" style="height:280px;width:480px"><div class="empty"><h2>Nie ma uwag do wysłania</h2><p>Zdjęcia skasowane. Do sesji nic nie poszło.</p><div class="row"><button class="btn" data-do="more">Mów dalej</button><button class="btn main" data-go="start">Zamknij</button></div></div></section></div>`;
+  return `<div class="scrim"><section class="rev" role="dialog" aria-label="Przejrzyj uwagi"><header><h2>Przejrzyj uwagi</h2><p>${uwag(l.length)} do ${to.length > 1 ? `${to.length} sesji` : `sesji „${SESSIONS.find((x) => x.id === to[0]).t}”`}. Zdjęcia uwag są jeszcze tylko na tym Macu.</p></header><div class="rev-b"><ol class="rev-l" tabindex="0" aria-label="Uwagi">${l.map((x, k) => `<li><button data-do="pick" data-v="${x.id}" aria-current="${k === i}"><span class="n num">${k + 1}</span>${shot(x, k)}<span class="grow"><q>${esc(x.text)}</q><span class="meta cut" style="display:block">${esc(APPS[x.app].p)} · ${x.at}</span>${x.el2 ? '<span class="badge">Miejsce niepewne</span>' : ""}</span></button></li>`).join("")}${S.other.length ? `<li class="other"><button class="btn text" data-do="otherOpen" aria-expanded="${S.otherOpen}">${I("down", 14)}Poza uwagami: ${many(S.other.length, "zdanie", "zdania", "zdań")}</button>${S.otherOpen ? S.other.map((x) => `<p><span class="grow">„${esc(x.text)}”<br><span class="subtle">${x.kind} · ${x.at}</span></span><button class="btn" data-do="addOther" data-v="${x.id}">Dodaj jako uwagę</button></p>`).join("") : ""}</li>` : ""}</ol><div class="rev-r">${shot(n, i, "big pick")}<p class="meta" style="margin:0">${esc([what(n), where(n), n.at].filter(Boolean).join(" · "))}${n.noshot || n.app === "hasla" ? "" : ". Kliknij na zdjęciu, żeby zaznaczyć inne miejsce."}</p><textarea data-edit="${n.id}" aria-label="Treść uwagi ${i + 1}">${esc(n.text)}</textarea><div class="row" style="flex-wrap:wrap"><label class="row muted" style="font-size:12px">Do sesji<select data-to="${n.id}">${SESSIONS.map((x) => `<option value="${x.id}" ${x.id === (n.to || S.target) ? "selected" : ""}>${x.t}</option>`).join("")}</select></label><button class="btn" data-do="noshot" data-v="${n.id}" ${n.noshot || n.app === "hasla" ? "disabled" : ""}>${I("eyeoff", 14)}Usuń zdjęcie</button><button class="btn danger" data-do="del" data-v="${n.id}">${I("trash", 14)}Usuń uwagę</button></div></div></div><footer><p>Po wysłaniu ${pics ? many(pics, "zdjęcie", "zdjęcia", "zdjęć") + " i słowa" : "słowa"} dostanie agent sesji, czyli także firma, która go prowadzi (tu Anthropic).</p><button class="btn text danger" data-do="drop">Odrzuć wszystkie</button><button class="btn" data-do="more">Mów dalej</button><button class="btn main" data-do="send">Wyślij ${doUwag(l.length)}</button></footer></section></div>`;
+}
+
+/* ---- Strona ---- */
+const PRE = [["quest","Pytanie i odpowiedź głosem"],["click","Każesz kliknąć"],["two","Dwa monitory"],["ask","Dopytanie"],["pwd","Okno z hasłami"],["pause","Pauza"],["long","27 uwag"],["noScreen","Brak zgody na ekran"],["noMic","Brak mikrofonu"],["noModel","Brak rozpoznawania mowy"],["deaf","Nie dosłyszał"],["none","Koniec bez uwag"]];
+const NOTES = {
+  start:["Zacznij na jeden z trzech sposobów", ["<b>Z sesji:</b> przycisk „Na żywo”. To dzisiejszy przycisk rozmowy, a nie nowy tryb.", "<b>Z paska:</b> kliknij wcięcie u góry ekranu, potem „Rozmowa na żywo”.", "<b>Skrótem ⌥⇧U</b> z każdego programu. Enter zaczyna od razu.", "Wybrana jest sesja, którą masz otwartą."]],
+  praca:["Jedna rozmowa, trzy rzeczy", ["<b>Pytasz:</b> Desk odpowiada głosem. <b>Każesz:</b> pyta o zgodę i klika. <b>Mówisz, co jest złe:</b> zapisuje po cichu.", "<b>Widzi cały ekran Maca</b>, każdy program i monitor, także samego Deska.", "<b>Zdjęcie</b> powstaje, gdy zaczynasz mówić, bo wtedy mysz jest na właściwym miejscu.", "<b>„Skreśl to”, „popraw…”, „pauza”, „koniec rozmowy”</b> to polecenia tylko wtedy, gdy są całym zdaniem.", "Paska i ramki nie ma na zdjęciach."]],
+  przeglad:["Ostatni moment przed wysłaniem", ["Popraw słowa, usuń całą uwagę albo samo zdjęcie.", "Źle zaznaczone miejsce poprawisz kliknięciem na dużym zdjęciu.", "Każdą uwagę możesz przenieść do innej sesji.", "Pytania i polecenia są na dole listy. Gdy Desk źle rozpoznał uwagę, dodasz ją stamtąd."]],
+  sesja:["Co widzi sesja", ["<b>Agent wolny:</b> jedna wiadomość, a z niej plan z tymi samymi numerami.", "<b>Agent pracuje:</b> wiadomość wchodzi do zwykłej kolejki jako „W trakcie”.", "<b>Na bieżąco:</b> każda uwaga osobno, po 10 sekundach na cofnięcie."]],
+  glos:["Co się zmienia na ekranie Głos", ["<b>„Na żywo (głos + ekran)”</b> zostaje i jest jedynym wejściem.", "<b>„Kto klika”</b> traci osobny przycisk „Uruchom klikanie”. Staje się zgodą „Klika i pisze” w rozmowie.", "<b>„Uwagi głosem”</b> to zgoda „Zapisuje uwagi”, bez własnego trybu.", "<b>Fn</b> to ta sama rozmowa na jedno zdanie."]]
+};
+function sim() {
+  const c = (d, t, v = "") => `<button class="chip" data-do="${d}" data-v="${v}">${t}</button>`;
+  if (S.scene === "start") return `<h2>Spróbuj</h2><p>Kliknij w oknie albo tutaj:</p><div class="chips">${c("sheet","Z sesji: „Na żywo”")}${c("barOpen","Z paska")}${c("sheet","Skrót ⌥⇧U")}</div>`;
+  if (S.scene === "praca") return `<h2>Mów, klikając</h2><p>Makieta nie słyszy. Kliknij element w dowolnym programie, a Desk „usłyszy” uwagę o nim. Programy zmienisz na dole ekranu. Możesz też powiedzieć:</p><div class="chips">${c("sayQuest", `„${ASKS[S.app === "hasla" ? "sklep" : S.app][0]}”`)}${c("sayClick","„Kliknij nowe zamówienie”")}${c("sayUndo","„Skreśl to”")}${c("sayFix","„Popraw: przycisk ma być zielony”")}${c("sayAsk","„To trzeba przesunąć” (niejasne)")}${c(S.bar === "paused" ? "resume" : "pause", S.bar === "paused" ? "Wznów" : "„Pauza”")}${c("end","„Koniec rozmowy”")}</div>`;
+  if (S.scene === "glos") return `<h2>Spróbuj</h2><p>Włączaj i wyłączaj zgody. „Rozpocznij rozmowę” otwiera pasek. Zamiast trzech podobnych trybów jest jeden, a zgody mówią, co w nim wolno.</p>`;
+  if (S.scene === "przeglad") return `<h2>Spróbuj</h2><p>Zmień tekst, usuń zdjęcie, kliknij inne miejsce na zdjęciu. Potem wyślij.</p>`;
+  return `<h2>Zobacz w sesji</h2><p>Trzy sytuacje:</p><div class="chips">${[["wolny","Agent wolny (domyślnie)"],["pracuje","Agent pracuje"],["zywo","Na bieżąco"]].map(([v, t]) => `<button class="chip" data-do="sess" data-v="${v}" aria-pressed="${S.sess === v}">${t}</button>`).join("")}</div>`;
+}
+function page() {
+  const seg = (name, items, cur, attr) => `<span class="seg" role="group" aria-label="${name}">${items.map(([v, t]) => `<button ${attr}="${v}" aria-pressed="${cur === v}">${t}</button>`).join("")}</span>`;
+  return `<header class="top"><div><h1>Rozmowa na żywo z uwagami</h1>${seg("Krok", [["start","1. Start"],["praca","2. Mówisz"],["przeglad","3. Przeglądasz"],["sesja","4. W sesji"],["glos","Ekran Głos"]], S.scene, "data-go")}<span class="grow"></span>${seg("Motyw", [["obsidian","Ciemny"],["light","Jasny"]], S.theme, "data-theme-to")}${seg("Rozmiar ekranu", [["duzy","Duży ekran"],["maly","Mały"],["dwa","Dwa monitory"]], S.size, "data-size-to")}</div><div><span class="label">Inne sytuacje:</span>${PRE.map(([v, t]) => `<button class="chip" data-pre="${v}" aria-pressed="${S.preset === v}">${t}</button>`).join("")}</div></header>
+  <main class="page"><div class="fit"><div class="mac ${S.scene}"><div class="d1"><div class="menubar"><span class="row"><b>${APPS[S.app].p}</b><span>Plik</span><span>Edycja</span></span><span class="row">${S.scene === "praca" && !["paused","noMic","noScreen","noModel","sheet"].includes(S.bar) ? '<i class="sysdot" title="macOS: mikrofon włączony"></i>' : ""}<span class="num">14:07</span></span></div><div class="win">${S.app === "desk" ? desk() : VIEW[S.app]()}</div><div id="bar">${bar()}</div>${S.scene === "praca" ? `<div class="dock">${Object.entries(APPS).filter(([k]) => k !== "ark" || S.size !== "dwa").map(([k, a]) => `<button data-do="app" data-v="${k}" aria-pressed="${S.app === k}">${a.n}</button>`).join("")}</div>` : ""}</div>${S.size === "dwa" ? `<div class="d2"><div class="menubar"><span class="row"><b>Arkusz</b><span>Plik</span></span><span>Monitor 2</span></div><div class="win">${VIEW.ark()}</div></div>` : ""}<div class="ovl" id="ovl"></div></div></div><section class="under"><div>${sim()}</div><div><h2>${NOTES[S.scene][0]}</h2><ul>${NOTES[S.scene][1].map((t) => `<li>${t}</li>`).join("")}</ul></div></section></main>`;
+}
+/* Położenie w układzie nieprzeskalowanym. */
+function box(el, top) { let x = 0, y = 0, e = el; while (e && e !== top) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; } return { x, y, w:el.offsetWidth, h:el.offsetHeight }; }
+const frame = (b, k, n, maybe, pad = 5) => `<span class="mk ${maybe ? "maybe" : ""} ${(b.x + b.w) * k > (k < 1 ? 1130 * k : 1080) ? "wide" : ""}" style="left:${b.x * k - pad}px;top:${b.y * k - pad}px;width:${b.w * k + pad * 2}px;height:${b.h * k + pad * 2}px"><b>${n}</b></span>`;
+function place() {
+  const fit = root.querySelector(".fit"), mac = root.querySelector(".mac"), k = Math.min(1, fit.clientWidth / mac.offsetWidth);
+  mac.style.transform = `scale(${k})`; mac.style.marginLeft = `${Math.max(0, (fit.clientWidth - mac.offsetWidth * k) / 2)}px`; fit.style.height = `${mac.offsetHeight * k}px`;
+  for (const s of root.querySelectorAll(".shot")) {
+    const inner = s.firstElementChild; let z = s.clientWidth / 1200, dx = 0, dy = 0;
+    s.querySelectorAll(":scope > .mk, :scope > .ptr").forEach((e) => e.remove());
+    const big = s.classList.contains("big"), two = s.dataset.el2;
+    if (!big) { /* miniatura: zbliżenie na zaznaczone miejsce */
+      const e = inner.querySelector(`[data-el="${s.dataset.shot}"]`), c = box(e, inner), wide = Math.min(1200, Math.max(340, c.w * 1.25)), high = wide * 684 / 1200;
+      z = s.clientWidth / wide; dx = Math.min(Math.max(0, c.x + c.w / 2 - wide / 2), 1200 - wide); dy = Math.min(Math.max(0, c.y + c.h / 2 - high / 2), 684 - high);
+    }
+    inner.style.transform = `scale(${z}) translate(${-dx}px,${-dy}px)`;
+    for (const id of [s.dataset.shot, two]) { const el = id && inner.querySelector(`[data-el="${id}"]`); if (!el) continue; const b = box(el, inner); b.x -= dx; b.y -= dy; s.insertAdjacentHTML("beforeend", frame(b, z, s.dataset.n, !!two, big ? 5 : 4)); if (id === s.dataset.shot && !two) s.insertAdjacentHTML("beforeend", `<svg class="ptr" style="left:${(b.x + Math.min(b.w * .7, 160)) * z}px;top:${(b.y + b.h * .6) * z}px" viewBox="0 0 18 22"><path d="M2 1v16l4-4 3 7 3-1-3-7h6z" fill="#111" stroke="#fff" stroke-width="1.500"/></svg>`); }
+  }
+  over();
+}
+function over() {
+  const o = root.querySelector("#ovl"), mac = root.querySelector(".mac"); if (!o) return; o.innerHTML = "";
+  const put = (id, n) => { const el = root.querySelector(`.win [data-el="${id}"]:not(.shot *)`); if (el) o.insertAdjacentHTML("beforeend", frame(box(el, mac), 1, n)); };
+  if (!["ask","consent","hearing"].includes(S.bar)) return;
+  if (S.bar === "ask") { put("s-price", 1); put("s-buy", 2); } else if (S.bar === "consent") put("o-new", ""); else if (S.bar === "hearing" && S.el && S.app !== "hasla" && !S.miss) put(S.el, S.note ? S.notes.length + 1 : "");
+}
+function draw() { document.documentElement.dataset.theme = S.theme; root.dataset.size = S.size; const keep = [...root.querySelectorAll(".blist,.rev-l,.plist")].map((e) => e.scrollTop); root.innerHTML = page(); [...root.querySelectorAll(".blist,.rev-l,.plist")].forEach((e, i) => { e.scrollTop = keep[i] || 0; }); place(); }
+function drawBar() { root.querySelector("#bar").innerHTML = bar(); place(); }
+
+/* ---- Zachowanie ---- */
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+async function hear(text, el, done, isNote) {
+  const t = ++turn; Object.assign(S, { bar:"hearing", heard:"", el, note:!!isNote, msg:"", gone:null, list:false }); drawBar();
+  if (calm) S.heard = text; else for (const w of text.split(" ")) { S.heard += (S.heard ? " " : "") + w; root.querySelector("#bar").innerHTML = bar(); await wait(90); if (t !== turn) return; }
+  await wait(350); if (t !== turn) return; S.el = ""; done();
+}
+const now = () => `14:${String(Math.min(59, 7 + S.notes.length)).padStart(2, "0")}`;
+function saved(n) { S.notes.push(n); Object.assign(S, { bar:"on", msg:"" }); draw(); }
+function remove(id) { const i = S.notes.findIndex((n) => n.id === id); if (i < 0) return; const [n] = S.notes.splice(i, 1); S.gone = { n, i }; S.edit = 0; if (S.pick === id) S.pick = (S.notes[i] || S.notes[i - 1] || {}).id || 0; S.msg = `Skreślone: <span class="muted">${esc(n.text)}</span>`; }
+const work = (o) => { turn++; Object.assign(S, { scene:"praca", app:"sklep", bar:"on", msg:"", el:"", list:false, gone:null, edit:0, miss:"" }, o); };
+function go(scene) {
+  turn++; S.preset = ""; S.gone = null; S.msg = "";
+  if (scene === "start") Object.assign(S, { scene, app:"desk", bar:"closed", notes:[], other:[], list:false, miss:"" });
+  if (scene === "glos") Object.assign(S, { scene, app:"desk", bar:"closed", list:false, el:"" });
+  if (scene === "praca") work({ notes:S.notes.length ? S.notes : FIVE().slice(0, 2) });
+  if (scene === "przeglad" || scene === "sesja") { if (!S.notes.length) { S.notes = FIVE(); S.other = OTHER(); } if (scene === "sesja" && !mine().length) S.notes.forEach((n) => delete n.to); Object.assign(S, { scene, app:"desk", bar:"closed", list:false, pick:S.notes[0].id, all:false }); if (scene === "sesja" && S.sess === "wolny" && S.when === "zywo") S.sess = "zywo"; }
+  draw();
+}
+function preset(p) {
+  const two = () => FIVE().slice(0, 2);
+  if (p === "quest") { work({ notes:two(), app:"zam", bar:"answer", heard:ASKS.zam[0], msg:ASKS.zam[2] }); }
+  if (p === "click") work({ notes:two(), app:"zam", bar:"consent" });
+  if (p === "two") { S.size = "dwa"; work({ notes:[...two(), note("ark","a-head","14:05")] }); } else if (S.size === "dwa") S.size = "duzy";
+  if (p === "ask") work({ notes:two(), bar:"ask", heard:"To trzeba przesunąć niżej." });
+  if (p === "pwd") work({ notes:two(), app:"hasla", msg:"Okna z hasłami Desk nie widzi. Zapisze same słowa." });
+  if (p === "pause") work({ notes:two(), bar:"paused" });
+  if (p === "long") work({ notes:LONG(), list:true });
+  if (p === "deaf") work({ notes:two(), msg:"Nie dosłyszałem. Powiedz jeszcze raz. <span class=\"muted\">Zdjęcie czeka.</span>" });
+  if (p === "none") { work({ notes:[] }); Object.assign(S, { scene:"przeglad", app:"desk", bar:"closed" }); }
+  if (/^no[SM]/.test(p)) { turn++; Object.assign(S, { scene:"start", app:"desk", bar:p, notes:[], list:false }); }
+  S.preset = p; draw();
+}
+const DO = {
+  barOpen() { S.bar = "idle"; drawBar(); }, otherOpen() { S.otherOpen = !S.otherOpen; draw(); }, addOther(v) { const i = S.other.findIndex((x) => x.id === +v), [n] = S.other.splice(i, 1); S.notes.push(n); S.pick = n.id; draw(); }, speaker() { S.speaker = { trzeba:"zawsze", zawsze:"cisza", cisza:"trzeba" }[S.speaker]; drawBar(); }, spk(v) { S.speaker = v; draw(); }, who(v) { S.who = v; draw(); }, can(v) { S.can[v] = !S.can[v]; draw(); }, allow() { S.bar = "on"; S.preset = ""; S.msg = `<span class="ok">Kliknięte.</span> <span class="muted">Mów dalej.</span>`; draw(); }, deny() { S.bar = "on"; S.preset = ""; S.msg = "Nie kliknąłem."; draw(); }, hush() { S.bar = "on"; S.preset = ""; S.msg = ""; draw(); }, asNote() { const n = S.other.pop() || note(S.app, ASKS[S.app][1], now(), S.heard); S.preset = ""; saved(n); }, barClose() { S.bar = "closed"; S.preset = ""; draw(); }, sheet() { S.bar = "sheet"; if (S.scene === "praca") go("start"); S.bar = "sheet"; drawBar(); root.querySelector('[data-do="begin"]').focus({ preventScroll:true }); },
+  excl() { S.bar = "excl"; drawBar(); }, skip(v) { S.ex = S.ex.includes(v) ? S.ex.filter((x) => x !== v) : [...S.ex, v]; drawBar(); }, target(v) { S.target = v; drawBar(); }, when(v) { S.when = v; drawBar(); }, begin() { S.preset = ""; work({ notes:[] }); draw(); }, fixed() { S.preset = ""; S.bar = "sheet"; draw(); }, blind() { S.preset = ""; work({ notes:[], miss:"screen" }); draw(); },
+  app(v) { turn++; S.app = v; S.el = ""; if (S.bar !== "paused") S.bar = "on"; S.msg = v === "hasla" && S.bar !== "paused" ? "Okna z hasłami Desk nie widzi. Zapisze same słowa." : ""; S.gone = null; draw(); },
+  list() { if (S.bar === "ask") S.bar = "on"; S.list = !S.list; S.edit = 0; drawBar(); }, edit(v) { S.edit = S.edit === +v ? 0 : +v; drawBar(); root.querySelector(".blist input")?.focus(); },
+  undo() { if (S.bar === "hearing") { turn++; Object.assign(S, { bar:"on", el:"", msg:"Ta uwaga nie została zapisana." }); } else if (S.notes.length) { turn++; S.bar = "on"; S.el = ""; remove(S.notes[S.notes.length - 1].id); } drawBar(); }, restore() { S.notes.splice(S.gone.i, 0, S.gone.n); S.gone = null; S.msg = ""; drawBar(); },
+  del(v) { remove(+v); S.scene === "praca" ? drawBar() : draw(); }, pause() { turn++; Object.assign(S, { bar:"paused", el:"", msg:"", gone:null }); draw(); }, resume() { S.bar = "on"; S.preset = ""; draw(); },
+  end() { turn++; Object.assign(S, { scene:"przeglad", app:"desk", bar:"closed", list:false, gone:null, preset:"", pick:(S.notes[0] || {}).id || 0 }); if (S.when === "zywo" && S.notes.length) { S.scene = "sesja"; S.sess = "zywo"; } draw(); },
+  which(v) { const n = note("sklep", v === "both" ? "s-price" : v, now(), S.heard); if (v === "both") n.el2 = "s-buy"; S.preset = ""; saved(n); },
+  sayQuest() { if (S.bar === "paused") return; if (S.app === "hasla") S.app = "sklep"; draw(); const [q, el, a] = ASKS[S.app]; hear(q, el, () => { S.other.push({ ...note(S.app, el, now(), q), kind:"Pytanie" }); S.bar = "answer"; S.msg = a; draw(); }); },
+  sayClick() { if (S.bar === "paused") return; S.app = "zam"; draw(); hear("Kliknij nowe zamówienie.", "o-new", () => { S.other.push({ ...note("zam", "o-new", now(), "Kliknij nowe zamówienie."), kind:"Polecenie" }); S.bar = "consent"; draw(); }); },
+  sayUndo() { if (S.bar === "paused") return; hear("Skreśl to.", "", () => { S.bar = "on"; if (S.notes.length) remove(S.notes[S.notes.length - 1].id); else S.msg = "Nie ma czego skreślić."; draw(); }); },
+  sayFix() { if (S.bar === "paused") return; hear("Popraw: przycisk ma być zielony.", "", () => { S.bar = "on"; const n = S.notes[S.notes.length - 1]; if (n) { n.text = "Przycisk ma być zielony."; S.msg = `<span class="ok">Poprawione:</span> ${n.text}`; } else S.msg = "Nie ma czego poprawić."; draw(); }); },
+  sayAsk() { if (S.bar === "paused") return; if (S.app !== "sklep") { S.app = "sklep"; draw(); } hear("To trzeba przesunąć niżej.", "", () => { S.bar = "ask"; draw(); }); },
+  pick(v) { S.pick = +v; draw(); }, noshot(v) { S.notes.find((n) => n.id === +v).noshot = true; draw(); }, drop() { S.notes = []; draw(); }, more(v) { if (v === "glos") { S.more = !S.more; draw(); return; } work({}); draw(); }, send() { S.sess = target().s === "pracuje" ? "pracuje" : "wolny"; S.all = false; S.scene = "sesja"; if (!mine().length) S.target = S.notes[0].to; draw(); }, sess(v) { S.sess = v; draw(); }, all() { S.all = true; draw(); }, none() {}
+};
+root.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (e.target.closest(".shot.pick")) { const x = e.target.closest("[data-el]"), n = S.notes.find((q) => q.id === S.pick) || S.notes[0]; if (x) { n.el = x.dataset.el; delete n.el2; draw(); } return; }
+  if (b) { const d = b.dataset; if (d.themeTo) { S.theme = d.themeTo; draw(); } else if (d.sizeTo) { S.size = d.sizeTo; if (S.size === "dwa" && S.app === "ark") S.app = "sklep"; draw(); } else if (d.go) go(d.go); else if (d.pre) preset(d.pre); else if (d.do) DO[d.do](d.v); if (!b.isConnected && !root.contains(document.activeElement)) { const q = d.do ? `[data-do="${d.do}"]${d.v ? `[data-v="${d.v}"]` : ""}` : d.go ? `[data-go="${d.go}"]` : d.pre ? `[data-pre="${d.pre}"]` : ""; if (q) root.querySelector(q)?.focus({ preventScroll:true }); } return; }
+  const el = e.target.closest("[data-el]"); if (!el) return;
+  if (S.scene !== "praca" || el.closest(".shot")) return;
+  if (S.bar === "paused") { S.msg = ""; return; }
+  const id = el.dataset.el, n = note(id[0] === "a" ? "ark" : S.app, id, now()); if (S.miss) n.noshot = true; S.preset = ""; hear(E[id][1], id, () => saved(n), true);
+});
+root.addEventListener("change", (e) => { const id = +e.target.dataset.to; if (id) { S.notes.find((n) => n.id === id).to = e.target.value; draw(); } });
+root.addEventListener("input", (e) => { const id = +e.target.dataset.edit; if (id) S.notes.find((n) => n.id === id).text = e.target.value; });
+root.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches(".blist input")) DO.edit(e.target.dataset.edit); });
+addEventListener("keydown", (e) => { if (e.altKey && e.shiftKey && e.code === "KeyU") { e.preventDefault(); if (S.scene === "praca") S.bar === "paused" ? DO.resume() : DO.pause(); else DO.sheet(); } });
+addEventListener("resize", place);
+draw();
+</script>
+</body>
+</html>

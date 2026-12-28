@@ -84,11 +84,14 @@
 .se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:var(--space-1);margin-top:1px;color:var(--fg-muted)}
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:11px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
-/* Also the state of a conversation in the list of Rozmowy (.dc-talk). Its motion: "The state" in motion.css. */
+/* Also the state of a conversation in the list of Rozmowy (.dc-talk). */
 :is(.se,.dc-talk) .se-state{width:14px;height:14px;display:grid;place-items:center;flex:none}
-:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber)}
+:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber);animation:se-spin var(--m-state-work) linear infinite}
 :is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
-:is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald)}
+:is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin var(--m-state-background) linear infinite}
+/* The state itself, not a decoration: without it nobody sees who works. */
+@keyframes se-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){:is(.se,.dc-talk) .se-state svg{animation:none!important}}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}

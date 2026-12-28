@@ -54,3 +54,19 @@ Wszystko leży w folderze Deska `front/`, dostępnym tylko dla Twojego konta. W 
 | `mocks/<skrót>.json` | zmyślone odpowiedzi serwera, przygotowane po kliknięciu | razem z projektem |
 | `pids.json` | programy uruchomione na czas sprawdzania | do ich zakończenia |
 | `copies/` (albo `.desk-front-copies/` na dysku z worktree) | kopia projektu na czas sprawdzania, bez plików `.env*` | do końca sprawdzania |
+
+## Uwagi z rozmowy na żywo
+
+Rozmowa uruchomiona falą w czacie sesji zbiera uwagi do tej sesji.
+
+**Co wychodzi z komputera**
+
+- głos: do wybranego rozmówcy, jak w każdej rozmowie na żywo,
+- uwagi i ich zdjęcia: do agenta tej sesji, dopiero po „wyślij”, przycisku „Wyślij” albo zakończeniu rozmowy przez Ciebie. Gdy rozmowa się zerwie albo Desk się zablokuje, nic nie wychodzi.
+
+**Co zostaje na dysku**
+
+- niewysłane uwagi i zdjęcia w folderze `remarks` w danych Deska. Usunięta uwaga traci zdjęcie od razu. Uwagi zamkniętej sesji znikają po 30 dniach, pozostałe po 90,
+- kopie wysłanych zdjęć w folderze `pasted`, przez 30 dni, żeby agent mógł je otworzyć.
+
+Zdjęcie powstaje, gdy zaczynasz mówić, bo dopiero koniec zdania mówi, czy to uwaga. Do tego czasu jest tylko w pamięci, a gdy to nie uwaga, znika. Desk trzyma tak najwyżej trzy ostatnie. Okien menedżerów haseł na nim nie ma, a zablokowany Desk zdjęć nie robi.

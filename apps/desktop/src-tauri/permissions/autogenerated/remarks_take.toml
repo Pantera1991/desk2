@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remarks-take"
+description = "Enables the remarks_take command without any pre-configured scope."
+commands.allow = ["remarks_take"]
+
+[[permission]]
+identifier = "deny-remarks-take"
+description = "Denies the remarks_take command without any pre-configured scope."
+commands.deny = ["remarks_take"]

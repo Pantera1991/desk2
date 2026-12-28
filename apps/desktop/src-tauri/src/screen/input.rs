@@ -158,7 +158,7 @@ fn source() -> Result<CGEventSource, String> {
     CGEventSource::new(CGEventSourceStateID::CombinedSessionState).map_err(|_| EVENT_ERROR.into())
 }
 
-fn pointer() -> Result<Point, String> {
+pub(super) fn pointer() -> Result<Point, String> {
     let at = CGEvent::new(source()?).map_err(|_| EVENT_ERROR)?.location();
     Ok((at.x, at.y))
 }

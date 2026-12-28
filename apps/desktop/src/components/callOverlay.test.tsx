@@ -11,8 +11,13 @@ const runtime = vi.hoisted(() => ({
   live: null as ((ev: Record<string, unknown>) => void) | null,
   call: { phase: "idle", call: null, lines: [], elapsedSec: 0 } as Record<string, unknown>,
   engine: { end: vi.fn(), decline: vi.fn(), toggleMute: vi.fn(), toggleScreenVision: vi.fn(), clearError: vi.fn() },
-  api: { voiceLiveStop: vi.fn(async () => {}), voiceLiveText: vi.fn(async (_text: string) => "") },
+  api: {
+    voiceLiveStop: vi.fn(async () => {}), voiceLiveText: vi.fn(async (_text: string) => ""),
+    screenPermissions: vi.fn(async () => ({ supported: true, screenRecording: false })),
+  },
+  openPermission: vi.fn(async (_name: string) => {}),
 }));
+vi.mock("@/lib/onboardingApi", () => ({ onboardingApi: { openPermission: runtime.openPermission } }));
 vi.mock("@/lib/api", () => ({
   api: {
     ...runtime.api,
@@ -66,6 +71,27 @@ it("shows the local conversation in the same way", async () => {
   expect(box.querySelector(".live-stage-caption")?.textContent).toBe("Słucham.");
   await act(async () => box.querySelector<HTMLButtonElement>(".live-stage-end")!.click());
   expect(runtime.engine.end).toHaveBeenCalled();
+});
+
+it("says that the assistant does not see the screen, and opens the right place in System Settings", async () => {
+  const alert = () => box.querySelector<HTMLElement>('[role="alert"]');
+  await live({ kind: "start", engine: "openai" });
+  expect(alert()).toBeNull();
+  await live({ kind: "blind", engine: "openai", text: "Rozmówca nie widzi ekranu." });
+  await live({ kind: "status", engine: "openai", mode: "listening", text: "Słucham" });
+  expect(alert()?.textContent).toContain("Rozmówca nie widzi ekranu.");
+  await act(async () => alert()!.querySelector("button")!.click());
+  expect(runtime.openPermission).toHaveBeenCalledWith("screen");
+  await live({ kind: "stop", engine: "openai" });
+
+  // The local one says it before the first question.
+  runtime.call = {
+    phase: "active", call: { id: "live-1", agent: "local", title: "Desk", subtitle: "", reason: "" }, elapsedSec: 0, inline: false, muted: false,
+    speaking: false, thinking: false, streamingReply: false, micLevel: 0, error: null, screenVision: true, screenProblem: null, lines: [],
+  };
+  await act(async () => root.render(<CallOverlay onReply={() => {}} onBus={() => {}} toast={toast} />));
+  expect(alert()?.textContent).toContain("Screen Recording");
+  expect(alert()?.querySelector("button")).toBeTruthy();
 });
 
 it("Escape ends the conversation, but not while writing or in a terminal", async () => {
