@@ -85,6 +85,7 @@ export class BarTalk {
       this.deps.shown(false);
       return this.set(null);
     }
+    if (ev.kind === "blind") return this.set({ ...this.state, claude: ev.text ?? "" });
     const mode = ev.mode === "listening" || ev.mode === "speaking" || ev.mode === "muted" ? ev.mode : "thinking";
     if (mode !== "thinking") this.starting = false;
     const said = nextCaption(null, ev);

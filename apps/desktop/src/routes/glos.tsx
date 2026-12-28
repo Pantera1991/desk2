@@ -30,7 +30,7 @@ import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { ReverbNonCommercialBanner } from "@/components/ReverbNonCommercialBanner";
 import { useWake, WakeControls } from "@/state/wake";
-import { getDefaultVoiceAgent, getTtsOutputMode, setTtsOutputMode, setZonos3Voice } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, getLiveScreen, getTtsOutputMode, setLiveScreen, setTtsOutputMode, setZonos3Voice } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
 import {
@@ -366,7 +366,13 @@ export function GlosView() {
           toast(t("toast.failed", { e: String(e) }));
         }
       },
-      startLiveCall: (wakeWord?: string, withScreen?: boolean) => {
+      setLiveScreen: (on: boolean) => {
+        setLiveScreen(on);
+        callEngine.setScreenVision(on);
+        // The tools of the other assistants are given at the start.
+        if (cloudEngineRef.current !== "local") toast(tr("Zmiana zadziała od następnej rozmowy. Ta trwa jeszcze po staremu."));
+      },
+      startLiveCall: (wakeWord?: string) => {
         void (async () => {
           try {
             const chosenProvider = getDefaultVoiceAgent();
@@ -417,7 +423,7 @@ export function GlosView() {
               {
                 model: null,
                 account: null,
-                screenVision: Boolean(withScreen),
+                screenVision: getLiveScreen(),
                 greeting: wakeWord ? undefined : "Słucham.",
               },
             );

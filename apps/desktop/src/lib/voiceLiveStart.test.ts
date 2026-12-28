@@ -5,19 +5,27 @@ vi.mock("@tauri-apps/api/core", async (original) => ({ ...(await original<object
 vi.mock("./runtime", () => ({ isTauriRuntime: () => true }));
 
 import { api } from "./api";
-import { setLiveModel } from "./voiceDefaults";
+import { setLiveModel, setLiveScreen } from "./voiceDefaults";
 
 beforeEach(() => { localStorage.clear(); invoke.mockClear(); });
 
 it("every live conversation with Claude starts on the chosen model", async () => {
   await api.voiceLiveStart("claude", "/rozmowy");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", cwd: "/rozmowy", model: "sonnet" });
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", cwd: "/rozmowy", model: "sonnet", screen: true });
   setLiveModel("opus");
   await api.voiceLiveStart("claude");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "opus" });
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "opus", screen: true });
 });
 
 it("other assistants do not get a Claude model", async () => {
   await api.voiceLiveStart("codex", "/rozmowy");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "codex", cwd: "/rozmowy" });
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "codex", cwd: "/rozmowy", screen: true });
+});
+
+it("the switch of the screen reaches every assistant", async () => {
+  setLiveScreen(false);
+  for (const provider of ["claude", "codex", "gemini"]) {
+    await api.voiceLiveStart(provider);
+    expect(invoke.mock.lastCall?.[1], provider).toMatchObject({ provider, screen: false });
+  }
 });

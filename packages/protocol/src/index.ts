@@ -2713,7 +2713,8 @@ export interface VoiceLiveEngineStatus {
 }
 
 export interface VoiceLiveEvent {
-  kind: "start" | "stop" | "reply" | "user" | "fallback";
+  /** "blind": the screen was wanted, but the assistant does not see it; `text` says why. The conversation goes on. */
+  kind: "start" | "stop" | "reply" | "user" | "fallback" | "blind";
   engine?: VoiceEngineId | string;
   choice?: VoiceEngineChoice | string;
   text?: string;

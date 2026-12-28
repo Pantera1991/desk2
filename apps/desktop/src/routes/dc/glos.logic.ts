@@ -20,6 +20,7 @@ import {
   getClickSpeechMode,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
+  getLiveScreen,
   setClickSpeechMode,
   setDefaultClickModelIdx,
   setDefaultVoiceAgent,
@@ -93,7 +94,7 @@ export class Component extends DCLogic {
       liveMuted: false,
       clickModel: getDefaultClickModelIdx(),
       clickSpeech: getClickSpeechMode(),
-      liveWithScreen: true,
+      liveWithScreen: getLiveScreen(),
       liveAsk: true,
       liveTakeover: true,
       liveDraw: true,
@@ -790,7 +791,11 @@ export class Component extends DCLogic {
       showScreen: false,
       showTranscription: s.tab === 4,
       liveWithScreen: s.liveWithScreen,
-      toggleLiveWithScreen: () => this.setState({ liveWithScreen: !s.liveWithScreen }),
+      toggleLiveWithScreen: () => {
+        const next = !s.liveWithScreen;
+        this.setState({ liveWithScreen: next });
+        if (actions.setLiveScreen) actions.setLiveScreen(next);
+      },
       groups: choose(GROUPS, "group").filter((_, i) => library[i].length > 0),
       gestures,
       total: library.flat().length,
@@ -1032,7 +1037,7 @@ export class Component extends DCLogic {
           return;
         }
         if (actions.startLiveCall) {
-          actions.startLiveCall(preview ? wake : undefined, s.liveWithScreen);
+          actions.startLiveCall(preview ? wake : undefined);
         } else if (typeof this.props.call === "function") {
           this.props.call();
         }
