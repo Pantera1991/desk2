@@ -9,7 +9,7 @@ vi.mock("./vision", () => ({ Vision: class {
   loadModels() { return fake.models ?? Promise.resolve(true); }
   stop() { this.stopped = true; }
 } }));
-vi.mock("./sfx", () => ({ initSfx: vi.fn(), resumeSfx: vi.fn(), sfx: vi.fn() }));
+vi.mock("./sfx", () => ({ initSfx: vi.fn(), sfx: vi.fn() }));
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 let live: LiveGestures;
 let status: ReturnType<typeof vi.fn>;

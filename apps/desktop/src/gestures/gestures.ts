@@ -10,7 +10,6 @@ import { NativePointer, route } from './routing';
 import type { Point, Size } from './shared';
 import {
   noopPointerSink,
-  noopResumeSfx,
   noopSfx,
   type CardLike,
   type CardsAdapter,
@@ -37,7 +36,6 @@ type Callbacks = {
   lock?: () => void;
   sink?: PointerSink;
   sfx?: SfxFn;
-  resumeSfx?: () => void;
 };
 type Capture = {kind:'mac'|'local'|'pen'} | {kind:'card'; card:CardLike; offset:Point};
 
@@ -56,7 +54,6 @@ export class Gestures {
   private readonly mac:NativePointer;
   private readonly sink:PointerSink;
   private readonly playSfx:SfxFn;
-  private readonly resumeAudio:() => void;
   private hovered?: HTMLElement;
   private owner?:Hand;
   private capture?:Capture;
@@ -69,7 +66,6 @@ export class Gestures {
   constructor(private cards:CardsAdapter,private writing:WritingAdapter,private callbacks:Callbacks) {
     this.sink=callbacks.sink ?? noopPointerSink;
     this.playSfx=callbacks.sfx ?? noopSfx;
-    this.resumeAudio=callbacks.resumeSfx ?? noopResumeSfx;
     this.mac=new NativePointer(()=>this.callbacks.mode()!=='asleep',callbacks.error,this.sink);
   }
 
@@ -181,7 +177,6 @@ export class Gestures {
     const target=this.target(at);
     const dest=route(this.callbacks.mode(),!!target || this.writing.active);
     if(dest==='off') return;
-    this.resumeAudio();
     if(action==='up'){
       if(this.capture?.kind==='pen') this.writing.up();
       if(this.capture?.kind==='mac') this.mac.send({at:target ? this.mac.position ?? at : at,button});

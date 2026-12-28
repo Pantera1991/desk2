@@ -1,7 +1,7 @@
 // App-owned hands-only camera + recognizer. Route changes and hidden windows do not stop it.
 import { Gestures } from "./gestures";
 import { cameraWanted, engineMode, handSegments, uiModeAfter, type CameraStatus } from "./liveModel";
-import { initSfx, resumeSfx, sfx } from "./sfx";
+import { initSfx, sfx } from "./sfx";
 import { errorText, viewport } from "./shared";
 import { Tuning } from "./tuning";
 import { Vision } from "./vision";
@@ -121,7 +121,6 @@ export class LiveGestures {
   startTuning(): boolean {
     if (!this.vision || this.status !== "running") return false;
     this.tuning.start(performance.now());
-    resumeSfx();
     sfx("listenOn");
     return true;
   }
@@ -153,7 +152,6 @@ export class LiveGestures {
   private async start() {
     if (this.vision) return;
     this.setStatus("starting");
-    resumeSfx();
     const vision = new Vision(this.video, {
       hands: (hands, video, now, dt) => this.onHands(hands, video, now, dt),
       face: () => undefined,
@@ -177,7 +175,6 @@ export class LiveGestures {
         coffee: () => this.hooks.coffee(),
         lock: () => this.hooks.lock(),
         sfx,
-        resumeSfx,
       },
     );
     const cameraP = vision.startCamera().then(camera => {

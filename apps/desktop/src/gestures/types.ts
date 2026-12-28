@@ -52,6 +52,5 @@ export const noopDockAppsSink: DockAppsSink = {
 export type SfxFn = (name: "whoosh" | "tick" | "release", opt?: { pan?: number }) => void;
 
 export const noopSfx: SfxFn = () => {};
-export const noopResumeSfx = () => {};
 
 export type { Rect };

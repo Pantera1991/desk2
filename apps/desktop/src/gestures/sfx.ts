@@ -1,11 +1,23 @@
 // Efekty dzwiekowe syntezowane w Web Audio (oscylatory, szum, filtry, obwiednie). Bez plikow audio.
 export const VOLUME = 0.35; // jedna stala glosnosci
+/** Kept running after the end of a sound, so that the speaker plays it out. */
+const TAIL_MS = 1000;
+/** A sound that could not start in this time is late: it would no longer belong to its gesture. */
+const LATE_MS = 1000;
 let ctx: AudioContext;
 let master: GainNode;
 let onPlay: ((ms: number) => void) | undefined;
+let quietAt = 0;
+let quietTimer: ReturnType<typeof setTimeout> | undefined;
+/** Told to rest: `state` still says "running" for a moment, and a sound played then would be cut. */
+let resting = true;
 
+/** Opens nothing: a running AudioContext holds the speaker, and with it the computer awake. */
 export function initSfx(muteMic: (ms: number) => void) {
   onPlay = muteMic;
+}
+
+function open() {
   if (ctx) return;
   const Audio = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Audio) return;
@@ -15,8 +27,14 @@ export function initSfx(muteMic: (ms: number) => void) {
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000; master.connect(lp); lp.connect(ctx.destination);
 }
 
-export function resumeSfx() {
-  if (ctx?.state === 'suspended') void ctx.resume().catch(() => undefined);
+/** Lets the speaker go once everything asked for so far has played. */
+function restAfter(ms: number) {
+  quietAt = Math.max(quietAt, performance.now() + ms);
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(() => {
+    resting = true;
+    void ctx.suspend().catch(() => undefined);
+  }, quietAt - performance.now());
 }
 
 type ToneOptions = { type?: OscillatorType; g?: number; a?: number; to?: number | null; pan?: number; detune?: number };
@@ -53,11 +71,25 @@ const SOUNDS = {
   close(t: number) { tone(520, t, 0.18, { g: 0.08, to: 300 }); return 0.25; },
 };
 export function sfx(name: keyof typeof SOUNDS, opt?: { pan?: number }) {
-  if (!ctx || ctx.state !== 'running') return;
+  const failed = (error: unknown) => console.warn('sfx', name, error);
+  const play = () => {
+    const duration = SOUNDS[name](ctx.currentTime + 0.01, opt) * 1000;
+    restAfter(duration + TAIL_MS);
+    onPlay?.(duration + 250);
+  };
   try {
-    const duration = SOUNDS[name](ctx.currentTime + 0.01, opt);
-    onPlay?.(duration * 1000 + 250);
+    open();
+    if (!ctx) return;
+    if (ctx.state === 'running' && !resting) return play();
+    // The clock of a sleeping context stands, so the sound is laid out only when it runs: nothing of it is lost.
+    const asked = performance.now();
+    restAfter(LATE_MS + TAIL_MS);
+    void ctx.resume().then(() => {
+      if (performance.now() - asked > LATE_MS) return restAfter(0);
+      resting = false;
+      play();
+    }).catch(failed);
   } catch (error) {
-    console.warn('sfx', name, error);
+    failed(error);
   }
 }
