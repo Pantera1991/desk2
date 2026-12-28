@@ -5390,7 +5390,8 @@ stop_evt.set()
 
         let mut lb = [0u8; 4];
         let mut saw_offer = false;
-        for _ in 0..2 {
+        // `listening`, `voice` (which voice the call uses) and the offer, in any order.
+        while !saw_offer {
             tokio::time::timeout(Duration::from_secs(3), cr.read_exact(&mut lb)).await.unwrap().unwrap();
             let mut f = vec![0u8; u32::from_be_bytes(lb) as usize];
             cr.read_exact(&mut f).await.unwrap();
@@ -5398,7 +5399,6 @@ stop_evt.set()
                 saw_offer = true;
             }
         }
-        assert!(saw_offer);
         write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
 
         let mut step = 0u8;
