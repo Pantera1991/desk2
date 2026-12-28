@@ -1,4 +1,4 @@
-import type { Artifact, ArtifactVersion } from "@desk2/protocol";
+import type { Artifact, ArtifactVerdict, ArtifactVersion } from "@desk2/protocol";
 import { AppWindow, Check, Maximize2, Minimize2, PanelRight, RotateCcw, Smartphone, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -198,6 +198,7 @@ function whoKnows({ telling }: Artifact, decision: ArtifactVersion["decision"]):
   if (telling === "closed") return "Decyzja czeka zapisana: sesja, która zrobiła makietę, i jej Kierownik są zamknięci.";
   if (telling === "busy") return "Decyzja czeka zapisana: sesja nie może jej teraz przyjąć. Desk spróbuje znowu.";
   if (decision?.told) return decision.told.lead ? "Sesja, która zrobiła makietę, jest zamknięta. Decyzję dostał jej Kierownik." : "Agent dostał Twoją decyzję.";
+  if (decision?.verdict === "cancelled") return "Agent nie będzie budować według tej makiety.";
   if (decision) return decision.verdict === "accepted" ? "Agent może budować według tej wersji." : "Agent przeczyta uwagę, gdy zajrzy do makiety.";
   return "Agent czeka z budową na Twoją decyzję.";
 }
@@ -224,8 +225,9 @@ export function Verdicts({ artifact, version, newest, put, pick }: { artifact: A
       then?.(next);
     });
   };
-  const decide = (verdict: "accepted" | "changes" | null, text = "") => act(() => api.artifactDecide(artifact.id, version.n, verdict, text));
+  const decide = (verdict: ArtifactVerdict | null, text = "") => act(() => api.artifactDecide(artifact.id, version.n, verdict, text));
   const { decision } = version;
+  const cancelled = decision?.verdict === "cancelled";
   const mockup = artifact.kind === "mockup";
   const error = refused && (
     <p className="art-error" role="alert">
@@ -257,11 +259,11 @@ export function Verdicts({ artifact, version, newest, put, pick }: { artifact: A
         className="art-verdict"
         onSubmit={(e) => {
           e.preventDefault();
-          if (note.trim()) decide("changes", note.trim());
+          if (note.trim()) decide(cancelled ? "cancelled" : "changes", note.trim());
         }}
       >
         <label className="caption muted" htmlFor="art-note">
-          {tr("Co poprawić?")}
+          {tr(cancelled ? "Dlaczego rezygnujesz?" : "Co poprawić?")}
         </label>
         <textarea
           id="art-note"
@@ -299,20 +301,33 @@ export function Verdicts({ artifact, version, newest, put, pick }: { artifact: A
       {decision?.note && <p className="art-said">{decision.note}</p>}
       {error}
       <div className="row wrap">
-        {decision?.verdict !== "accepted" && (
+        {decision?.verdict !== "accepted" && !cancelled && (
           <button type="button" className="btn-primary" disabled={busy} onClick={() => decide("accepted")}>
             <Check size={14} aria-hidden="true" />
             {tr("Akceptuję")}
           </button>
         )}
-        {decision?.verdict !== "changes" && (
+        {decision?.verdict !== "changes" && !cancelled && (
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => setWriting(true)}>
             {tr("Do poprawy")}
           </button>
         )}
         {decision && (
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => decide(null)}>
-            {tr("Cofnij decyzję")}
+            {cancelled && <RotateCcw size={14} aria-hidden="true" />}
+            {tr(cancelled ? "Przywróć makietę" : "Cofnij decyzję")}
+          </button>
+        )}
+        {/* One click is enough; the reason may follow. */}
+        {cancelled && !decision.note && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => setWriting(true)}>
+            {tr("Dodaj uwagę")}
+          </button>
+        )}
+        {!cancelled && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => decide("cancelled")}>
+            <X size={14} aria-hidden="true" />
+            {tr("Anuluj makietę")}
           </button>
         )}
         <span className="caption muted" role="status">

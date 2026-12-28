@@ -96,6 +96,8 @@ impl Format {
 pub enum Verdict {
     Accepted,
     Changes,
+    /// The owner gave it up: nothing is built from it and nothing waits for them.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,12 +217,13 @@ impl Artifact {
         self.versions.iter().find(|v| v.n == n)
     }
 
-    /// `review`, `accepted` or `changes`; only a mockup has a state.
+    /// `review`, `accepted`, `changes` or `cancelled`; only a mockup has a state.
     pub fn state(&self) -> Option<&'static str> {
         (self.kind == Kind::Mockup).then(|| match self.latest().decision.as_ref().map(|d| d.verdict) {
             None => "review",
             Some(Verdict::Accepted) => "accepted",
             Some(Verdict::Changes) => "changes",
+            Some(Verdict::Cancelled) => "cancelled",
         })
     }
 }

@@ -502,6 +502,14 @@ pub(crate) mod tests {
         assert_eq!(store.decide(&a.id, 3, Some(Verdict::Accepted), "").unwrap().state(), Some("accepted"));
         assert_eq!(store.decide(&a.id, 3, None, "").unwrap().state(), Some("review"));
 
+        // Cancelled needs no word, outlives a restart, keeps everything, and a new version waits again.
+        assert_eq!(store.decide(&a.id, 3, Some(Verdict::Cancelled), "").unwrap().state(), Some("cancelled"));
+        let now = Store::new(tmp.path().join("artifacts")).get(&a.id).unwrap();
+        assert_eq!((now.state(), now.versions.len()), (Some("cancelled"), 3));
+        store.update(&a.id, None, None, html("<p>4</p>")).unwrap();
+        let now = store.get(&a.id).unwrap();
+        assert_eq!((now.state(), now.versions[2].decision.as_ref().unwrap().verdict), (Some("review"), Verdict::Cancelled));
+
         let doc = store.create("/p", "D", Kind::Document, html("<p>1</p>")).unwrap();
         assert_eq!(doc.state(), None);
         assert!(store.decide(&doc.id, 1, Some(Verdict::Accepted), "").is_err());

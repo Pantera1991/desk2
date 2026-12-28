@@ -9,8 +9,8 @@ import { Badge, Button, C, Choice, Empty, FIELD, Icon, IconButton, ICON, Keyboar
 import type { Words } from './words';
 
 type Verdict = PhoneMockup['verdict'];
-const badge = (verdict: Verdict, w: Words): [string, Tone] =>
-  (verdict === 'accepted' ? [w.mockups.acceptedOne, 'done'] : verdict === 'changes' ? [w.mockups.changes, 'bad'] : [w.mockups.open, 'waiting']);
+const badge = (verdict: Verdict, w: Words): [string, Tone | undefined] =>
+  (verdict === 'cancelled' ? [w.mockups.cancelledOne, undefined] : verdict === 'accepted' ? [w.mockups.acceptedOne, 'done'] : verdict === 'changes' ? [w.mockups.changes, 'bad'] : [w.mockups.open, 'waiting']);
 const newest = (m: PhoneMockup) => m.versions.reduce((n, v) => Math.max(n, v.n), 0);
 const lineOf = (m: PhoneMockup, version: number, at: number, now: number, w: Words, locale: string) =>
   [m.project, w.mockups.version(version), ago(at, now, w, locale)].filter(Boolean).join(' · ');
@@ -59,8 +59,9 @@ function usePage(read: ReadPart, id: string, version: number, most: number) {
 function Card({ w, locale, now, mockup: m, read, onOpen }: { w: Words; locale: string; now: number; mockup: PhoneMockup; read: ReadPart; onOpen: () => void }) {
   const page = usePage(read, m.id, newest(m), CARD_BYTES);
   const [text, tone] = badge(m.verdict, w);
+  const said = m.verdict === 'changes' || m.verdict === 'cancelled' ? m.note : '';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[m.title, text, lineOf(m, newest(m), m.at, now, w, locale), m.verdict === 'changes' ? m.note : ''].filter(Boolean).join(', ')} onPress={onOpen} style={({ pressed }) => [s.card, pressed && { backgroundColor: C.raised }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[m.title, text, lineOf(m, newest(m), m.at, now, w, locale), said].filter(Boolean).join(', ')} onPress={onOpen} style={({ pressed }) => [s.card, pressed && { backgroundColor: C.raised }]}>
       <View style={s.picture}>{page?.html ? <Drawing still html={page.html} /> : <View style={s.middle}>{page ? <Icon d={ICON.mockups} size={28} color={C.subtle} /> : <Spinner />}</View>}</View>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingTop: 2, paddingHorizontal: 6 }}>
         <T numberOfLines={2} style={{ flex: 1, fontSize: 16, lineHeight: 23, letterSpacing: -0.24, ...STRONG }}>{m.title}</T>
@@ -70,7 +71,7 @@ function Card({ w, locale, now, mockup: m, read, onOpen }: { w: Words; locale: s
         <Mark agent={m.agent} />
         <T look="sm" muted one style={{ flex: 1 }}>{lineOf(m, newest(m), m.at, now, w, locale)}</T>
       </View>
-      {m.verdict === 'changes' && m.note ? <T numberOfLines={3} style={{ paddingHorizontal: 6, fontSize: 14, lineHeight: 19 }}>{m.note}</T> : null}
+      {said ? <T numberOfLines={3} style={{ paddingHorizontal: 6, fontSize: 14, lineHeight: 19 }}>{said}</T> : null}
     </Pressable>
   );
 }
@@ -91,7 +92,7 @@ export function MockupRow({ w, mockup: m, read, onOpen }: { w: Words; mockup: Ph
   );
 }
 
-const FILTERS = ['all', 'open', 'changes', 'accepted'] as const;
+const FILTERS = ['all', 'open', 'changes', 'accepted', 'cancelled'] as const;
 type Filter = (typeof FILTERS)[number];
 const fits = (m: PhoneMockup, filter: Filter) => filter === 'all' || (m.verdict ?? 'open') === filter;
 
@@ -160,6 +161,8 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
         </>
       );
     }
+    const cancelled = m.verdict === 'cancelled';
+    const giveUp = <Button kind="quiet" label={w.mockups.cancel} disabled={busy} onPress={() => { void onDecide(version, 'cancelled'); }} />;
     if (!m.verdict) {
       return (
         <>
@@ -169,6 +172,7 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
             {/* What was not shown cannot be accepted. */}
             <Button kind="main" d={ICON.check} label={w.mockups.accept} disabled={busy || !page?.html} onPress={() => { void onDecide(version, 'accepted'); }} style={s.half} />
           </View>
+          {giveUp}
         </>
       );
     }
@@ -176,9 +180,10 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
       <>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <Badge text={text} tone={tone} />
-          <Button kind="quiet" label={w.mockups.undo} disabled={busy} onPress={() => { void onDecide(version, null); }} />
+          <Button kind="quiet" label={cancelled ? w.mockups.bringBack : w.mockups.undo} disabled={busy} onPress={() => { void onDecide(version, null); }} />
         </View>
-        <T numberOfLines={6} style={{ fontSize: 14, lineHeight: 19 }}>{m.verdict === 'accepted' ? w.mockups.mayBuild : m.note}</T>
+        <T numberOfLines={6} style={{ fontSize: 14, lineHeight: 19 }}>{m.verdict === 'accepted' ? w.mockups.mayBuild : m.note || w.mockups.noBuild}</T>
+        {cancelled ? null : giveUp}
       </>
     );
   };

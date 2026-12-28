@@ -188,8 +188,8 @@ export function Button({ label, d, onPress, kind, color: own, disabled, wrap, st
 }
 
 export type Tone = 'waiting' | 'busy' | 'done' | 'bad';
-/** A state in words. */
-export function Badge({ text, tone }: { text: string; tone: Tone }) {
+/** A state in words; grey without a tone. */
+export function Badge({ text, tone }: { text: string; tone?: Tone }) {
   const [color, back, edge] = tone === 'waiting' ? [C.waiting, C.waitingTint, C.waitingEdge]
     : tone === 'done' ? [C.done, C.doneTint, C.doneEdge] : tone === 'bad' ? [C.minus, C.minusTint, C.minusEdge] : [C.muted, 'transparent', C.edge];
   return (

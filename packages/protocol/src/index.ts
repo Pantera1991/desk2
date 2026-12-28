@@ -1262,7 +1262,8 @@ export const FLOW_PLAN_EVENT = "flow://plan";
 
 export type ArtifactKind = "mockup" | "document" | "other";
 export type ArtifactFormat = "html" | "markdown" | "svg" | "png" | "jpeg" | "gif" | "webp";
-export type ArtifactVerdict = "accepted" | "changes";
+/** `cancelled`: the owner gave it up; nothing waits for them any more. */
+export type ArtifactVerdict = "accepted" | "changes" | "cancelled";
 /** Mockups only; `review`: waits for the owner. */
 export type ArtifactState = "review" | ArtifactVerdict;
 
@@ -1836,7 +1837,7 @@ export type PhoneAction =
   /** One piece of what a version shows: an HTML page ready to be drawn. `offset` is the `next` of the piece before. */
   | { kind: "mockup"; id: string; version: number; offset: number }
   /** Null takes the decision back. `changes` needs a note. */
-  | { kind: "decideMockup"; id: string; version: number; verdict: "accepted" | "changes" | null; note?: string }
+  | { kind: "decideMockup"; id: string; version: number; verdict: ArtifactVerdict | null; note?: string }
   | { kind: "power"; act: "screenOn" | "lock" | "sleep" }
   /** Only on the lock screen of macOS; the password is not kept anywhere. */
   | { kind: "unlock"; password: string }
@@ -1995,7 +1996,7 @@ export interface PhoneMockup {
   at: number;
   versions: { n: number; at: number }[];
   /** Of the newest version; null: waits for the owner. */
-  verdict: "accepted" | "changes" | null;
+  verdict: ArtifactVerdict | null;
   note: string;
 }
 /** `next`: where the following piece begins; null: this was the last one. `size`: bytes of the whole page. */

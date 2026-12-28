@@ -35,7 +35,7 @@ export const SCREENS = [
   ] },
   empty("rozmowa: bez rozmów", "rozmowa", "/rozmowa", { recentConversations: [], ...NO_SESSIONS }, { tall: false, chats: false }),
 
-  tabs("makiety", "makiety", "/makiety", [["do oceny", "Do oceny"], ["do poprawy", "Do poprawy"], ["zaakceptowane", "Zaakceptowane"]]),
+  tabs("makiety", "makiety", "/makiety", [["do oceny", "Do oceny"], ["do poprawy", "Do poprawy"], ["zaakceptowane", "Zaakceptowane"], ["anulowane", "Anulowane"]]),
   { id: "makiety: jedna makieta", screen: "makiety", at: `/makiety${QUIET}`, states: [{ name: "podgląd", steps: [click("css:.mk-card")] }] },
   empty("makiety: bez makiet", "makiety", "/makiety", { artifactList: [] }),
 

@@ -156,6 +156,13 @@ export const PATHS = [
     ["otwarta", click("css:.mk-card")],
     ["zamknięta", key("Escape")],
   ]),
+  path("makieta: anulowanie", "makiety", `/makiety${N}`, [
+    ["otwarta", click("css:.mk-card")],
+    ["anulowana", click("Anuluj makietę")],
+    ["uwaga", click("Dodaj uwagę")],
+    ["bez uwagi", click("css:.art-verdict .btn-ghost")],
+    ["lista anulowanych", click("Wróć do wszystkich makiet"), click("Anulowane")],
+  ]),
   path("pierwsze kroki", "onboarding", `/onboarding${N}`, [
     ["wygląd", click("css:.onboard-steps button:nth-last-of-type(3)")],
     ["telefon", click("css:.onboard-steps button:nth-last-of-type(2)")],

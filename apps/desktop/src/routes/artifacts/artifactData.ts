@@ -166,4 +166,6 @@ export const STATE_LOOK: Record<ArtifactState, [badge: string, dot: string, name
   review: ["badge--amber", "dot--amber", "Do oceny"],
   accepted: ["badge--emerald", "dot--emerald", "Zaakceptowana"],
   changes: ["badge--rose", "dot--rose", "Do poprawy"],
+  // Nobody waits for anything here: the plain grey ones.
+  cancelled: ["", "", "Anulowana"],
 };

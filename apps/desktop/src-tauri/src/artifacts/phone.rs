@@ -57,9 +57,7 @@ fn cut(page: &str, offset: usize) -> Result<Value, String> {
 
 /// As the click in Desk's window does it (`artifact_decide`).
 pub fn decide(app: &AppHandle, id: &str, version: u32, verdict: Option<Verdict>, note: &str) -> Result<(), String> {
-    let artifact = host::of(app)?.store.decide(id, version, verdict, note)?;
-    host::tell(app, artifact, false);
-    Ok(())
+    host::decide(app, &host::of(app)?.store, id, version, verdict, note).map(drop)
 }
 
 #[cfg(test)]

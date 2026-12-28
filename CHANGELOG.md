@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Mockups can be cancelled. "Cancel the mockup" in the preview, on the computer and on the phone, takes one click; a note is optional, and "Bring the mockup back" undoes it. A cancelled mockup no longer waits for you anywhere (review list, counters, Start, notices, phone), and the new filter "Cancelled" keeps it with all its versions and notes. The agent is told not to build from it. A new version saved later waits for review again, as after any other decision.
+
+### Fixed
+- A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
+
 ## [2.0.20] - 2026-12-28
 
 ### Added
