@@ -2211,6 +2211,7 @@ export const screensEn: Record<string, string> = {
   "Na dół": "To bottom",
 
   // Desktop views and controls
+  "Nie ma tu jeszcze żadnej sesji": "No sessions here yet",
   "Otwórz projekt lub wybierz sesję z listy.": "Open a project or choose a session from the list.",
   "Nowy projekt": "New project",
   "Brak skilli": "No skills",

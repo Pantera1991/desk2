@@ -1,6 +1,8 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement, Fragment } from "react";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
+import { WaitingList } from "@/components/kit/work/WaitingList";
+import { SWARM } from "../sessionsWaiting";
 import { EverySecond } from "@/components/EverySecond";
 import { PriceMark } from "@/components/PriceMark";
 import { helperModel, wakesText } from "@/lib/background";
@@ -411,6 +413,19 @@ export class Component extends DCLogic {
       activeTabByProj: { ...prev.activeTabByProj, [sess.projId]: sess.id },
       projects: prev.projects.map((p) => (p.id === sess.projId ? { ...p, inGrid: true, empty: false, collapsed: false } : p))
     }));
+  }
+
+  /** A row of "Czeka na Ciebie": opens the session or the swarm, and never answers for the owner. */
+  openWaiting(id) {
+    if (id.startsWith(SWARM)) {
+      this.props.swarms.show(id.slice(SWARM.length));
+      this.setState({ drawer: false });
+      return;
+    }
+    const sess = this.state.sessions.find((x) => x.id === id);
+    const proj = sess && this.state.projects.find((p) => p.id === sess.projId);
+    if (proj) this.props.setProjectFrontOpen?.(proj.path, false);
+    this.focusSession(id);
   }
 
   /** What an empty project offers: its hidden sessions, its closed ones, or a new one. */
@@ -1631,6 +1646,9 @@ export class Component extends DCLogic {
     const prevProj = this.neighbourProject(-1);
     const nextProj = this.neighbourProject(1);
 
+    const waits = this.props.waiting ?? [];
+    // The list may be hidden: its button then says that somebody waits.
+    const openTree = waits.length ? this.tr('Pokaż drzewo pracy') + ' · ' + this.tr('czeka na Ciebie: {n}', { n: waits.length }) : this.tr('Pokaż drzewo pracy');
     const hosts = HOSTS.filter((h) => h.id === 'local' || s.projects.some((p) => p.hostId === h.id)).map((h) => {
       const hProjs = s.projects.filter((p) => p.hostId === h.id);
       const hCount = [...s.sessions, ...(this.props.swarms?.list ?? [])].filter((x) => hProjs.some((p) => p.id === x.projId)).length;
@@ -1659,7 +1677,7 @@ export class Component extends DCLogic {
             const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
-            const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
+            const wtColor = wtStatus === 'waiting' ? 'var(--amber)' : wtStatus === 'working' ? 'var(--emerald)' : 'var(--fg-subtle)';
             // Folders on one branch share the row, and which of them is the first can change.
             const keys = [...ids].map((id) => 'branch:' + id);
             const shut = keys.some((key) => s.folds.has(key));
@@ -1670,7 +1688,7 @@ export class Component extends DCLogic {
               close: () => this.props.actions.closeWorktree(wt.path, wt.label),
               path: wt.path,
               projPath: p.path,
-              color: wSess.length ? wtColor : 'var(--fg-subtle)',
+              color: wtColor,
               main: !!wt.main,
               on: wSess.some((x) => x.id === at) || (here && ids.has(p.id)),
               open: !shut,
@@ -2066,7 +2084,7 @@ export class Component extends DCLogic {
       count: s.sessions.length + (this.props.swarms?.list.length ?? 0),
       noSwarm: !swarm,
       swarm: swarm ? this.props.swarms.screen(createElement('button', {
-        type: 'button', className: 'icon-btn se-open-tree', 'data-hidden': s.showTree, title: this.tr('Pokaż drzewo pracy'), 'aria-label': this.tr('Pokaż drzewo pracy'),
+        type: 'button', className: 'icon-btn se-open-tree', 'data-hidden': s.showTree, 'data-waits': waits.length || undefined, title: openTree, 'aria-label': openTree,
         onClick: () => this.setState({ showTree: true, drawer: true }),
       }, createElement('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         createElement('path', { d: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18' })))) : null,
@@ -2074,6 +2092,9 @@ export class Component extends DCLogic {
       // In a narrow window the tree is a drawer over the board; a wide one ignores `drawer`.
       unhideTree: () => this.setState({ showTree: true, drawer: true }),
       hosts,
+      openTree,
+      waitCount: waits.length || undefined,
+      waiting: waits.length ? createElement(WaitingList, { rows: waits, onOpen: (id) => this.openWaiting(id) }) : null,
       newWorktree: () => {
         const projId = curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : '');
         const host = this.cloudEnabled() ? 'auto' : 'local';

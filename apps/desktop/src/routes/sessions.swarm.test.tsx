@@ -156,3 +156,13 @@ it("goes away when its run does", async () => {
   expect(board()).toBeNull();
   expect(host.querySelector('[data-composer$="kino-1"]')).toBeTruthy();
 });
+
+it("a swarm that asks stands over the tree once, and a click opens its screen", async () => {
+  flows.runs = [swarmDemoRun("large", "trouble", Date.now())];
+  await render();
+  const rows = [...host.querySelectorAll(".kw-waiting .kw-row")];
+  expect(rows).toHaveLength(1);
+  expect(rows[0].textContent).toContain("Rój");
+  await click(rows[0]);
+  expect(board()!.getAttribute("data-swarm")).toBe((flows.runs[0] as FlowRun).id);
+});

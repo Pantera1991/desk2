@@ -515,3 +515,23 @@ describe("waking up", () => {
     expect(left()).toEqual([]);
   });
 });
+
+it("whoever waits stands over the tree, also from a folded project; a click opens the session and answers nothing", async () => {
+  const waiting = () => [...host.querySelectorAll<HTMLElement>(".kw-waiting .kw-row")];
+  expect(host.querySelector(".kw-waiting")).toBeNull();
+  await click($('.se-proj[data-ctx-id="/p/two"] .se-project'));
+  expect(shown()).not.toContain("two");
+  const pending = { id: "r1", tool: "Bash", summary: JSON.stringify({ command: "pnpm migrate" }) };
+  chats.threads = [{ slug: "two", waiting: true, meta: { id: "seschat:two", tile: "two" }, chat: { pending } }];
+  desk.states = [{ slug: "lead", state: "waiting", event: "", ts: Date.now() / 1000 - 300, message: "Który cennik?", sessionId: null }];
+  await render();
+  expect(waiting().map((row) => row.textContent)).toEqual([expect.stringMatching(/one5 minKtóry cennik\?$/), expect.stringMatching(/twoUruchomić to polecenie\? pnpm migrate$/)]);
+  expect(shown()).toContain("lead");
+  await click(waiting()[1]);
+  expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+  expect(waiting()).toHaveLength(2);
+  chats.threads = [];
+  desk.states = [];
+  await render();
+  expect(host.querySelector(".kw-waiting")).toBeNull();
+});

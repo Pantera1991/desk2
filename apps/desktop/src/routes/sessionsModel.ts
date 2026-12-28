@@ -462,7 +462,6 @@ export function buildSesModel(input: SesInput): SesModel {
   return { projects, sessions };
 }
 
-export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; rawClosed?: boolean; alwaysRule?: string }
 export type PreviewKind = "page" | "md" | "img" | "csv" | "code";
 
 const CODE_EXTS = new Set([

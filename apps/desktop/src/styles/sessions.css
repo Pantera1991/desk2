@@ -17,16 +17,17 @@
 .se .se-key{font:11px var(--font-mono)}
 .se .se-key:empty{display:none}
 .se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-subtle)}
-.se .se-key[data-on=false]{opacity:.35}
+.se .se-key[data-on=false]{visibility:hidden}
 /* Under the state, so the key takes no width from the title. */
 .se .se-end{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);flex:none}
 .se .se-end .se-key{margin:0;font-size:11px;line-height:11px}
 .se .se-small{font-size:11px;line-height:16px}
 .se .chev{width:12px;height:12px;color:var(--fg-muted);transition:transform .16s}
 .se .chev[data-open=false]{transform:rotate(-90deg)}
-.se .se-side{flex:0 0 clamp(248px,23%,292px);border-right:1px solid var(--hairline);background:color-mix(in srgb,var(--rail) 60%,transparent)}
+.se .se-side{flex:0 0 clamp(248px,23%,292px);border-right:1px solid var(--hairline);background:var(--rail)}
 /* Edges of every side list (docs/LAYOUT.md): boxes at 12 px, what is in them and the headings at 20 px. */
 .se .se-heading{flex:none;height:58px;padding:0 var(--space-3) 0 var(--space-5)}
+.se .se-side>.kw-waiting{flex:none;max-height:50%;margin:0 var(--space-3) var(--space-3);overflow:auto}
 .se .se-tree{overflow:auto;flex:1;padding:0 var(--space-3) var(--space-3)}
 .se .se-host,.se .se-project,.se .se-work,.se .se-item{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:var(--space-1\.5)}
 .se .se-host{height:34px;padding:0 8px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--elevated-2) 64%,transparent);border:1px solid var(--hairline)}
@@ -47,7 +48,7 @@
 /* The open branch has a brighter line; only the open session has a background. */
 .se .se-node[data-on=true]::before{border-color:var(--se-line)}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
-.se .se-item{padding:var(--space-1\.5) var(--space-2);gap:var(--space-2)}
+.se .se-item{min-height:44px;padding:var(--space-1) var(--space-2);gap:var(--space-2)}
 /* A right click would select the word under it. */
 .se .se-host,.se .se-project,.se .se-work,.se .se-item{user-select:none;-webkit-user-select:none}
 /* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
@@ -70,10 +71,10 @@
 .se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
 .se-helper-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
 .se-helper-work{min-height:0;overflow:hidden auto}
-.se .se-helper[data-status=working] .se-meta{color:var(--amber)}
+.se .se-helper[data-status=working] .se-meta{color:var(--emerald)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
-.se .se-item[aria-current=true]{background:var(--se-tint);box-shadow:inset 0 0 0 1px var(--hairline)}
-.se .se-item[aria-current=true]:hover{background:color-mix(in srgb,var(--fg) 4%,var(--se-tint))}
+.se .se-item[aria-current=true]{background:color-mix(in oklab,var(--fg) 5%,var(--elevated-2))}
+.se .se-item[aria-current=true]:hover{background:color-mix(in oklab,var(--fg) 9%,var(--elevated-2))}
 .se .se-item .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
 /* A folded row with the open session inside. */
 .se :is(.se-project,.se-work)[aria-current=true],.se .se-under[data-holds=true]{background:var(--se-tint);color:var(--fg)}
@@ -81,20 +82,19 @@
 .se .se-under .se-state svg{width:11px;height:11px}
 .se .se-under .se-state + .se-meta{margin:0 0 0 -4px}
 :where(html:not([data-arranging])) .se :is(.se-host,.se-project,.se-work,.se-item):hover{background:var(--hairline)}
-.se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
+.se .se-task{font-size:13px;line-height:18px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:var(--space-1);margin-top:1px;color:var(--fg-muted)}
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:11px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
 /* Also the state of a conversation in the list of Rozmowy (.dc-talk). */
 :is(.se,.dc-talk) .se-state{width:14px;height:14px;display:grid;place-items:center;flex:none}
-:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber);animation:se-spin var(--m-state-work) linear infinite}
-:is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
+:is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--emerald);animation:se-spin var(--m-state-work) linear infinite}
+:is(.se,.dc-talk) .se-state:is([data-status=idle],[data-status=finished]) svg{color:var(--fg-subtle)}
 :is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin var(--m-state-background) linear infinite}
 /* The state itself, not a decoration: without it nobody sees who works. */
 @keyframes se-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){:is(.se,.dc-talk) .se-state svg{animation:none!important}}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
-:is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose)}
 .se .se-side-foot{flex:none;padding:var(--space-3);border-top:1px solid var(--hairline)}
 .se .se-side-foot button{width:100%;font-size:13px;font-weight:500;color:var(--fg);gap:8px}
@@ -113,9 +113,9 @@
 .se .lanes:not(.se-lone) .lane{min-width:min(240px,100%)}
 .se .se-cols{align-items:center}
 .se .se-cols span{padding:0 4px;font-size:11px;white-space:nowrap;color:var(--fg-muted);font-variant-numeric:tabular-nums}
-.se .frame{container:deskTile / inline-size;position:relative;border-radius:12px;flex:var(--se-weight,1) 0 238px;min-width:0;box-shadow:var(--specular)}
+.se .frame{container:deskTile / inline-size;position:relative;border-radius:12px;flex:var(--se-weight,1) 0 238px;min-width:0}
 .se .frame[data-focus=true]{border-color:var(--se-line)}
-.se .frame[data-state=waiting]{border-color:color-mix(in srgb,var(--amber) 55%,transparent);min-height:350px;box-shadow:var(--glow-amber)}
+.se .frame[data-state=waiting]{border-color:color-mix(in oklab,var(--amber) 40%,transparent);min-height:350px;box-shadow:none}
 .se .frame.live-border::before{inset:0}
 .se .lanes .frame.frame--collapsed{flex:0 0 auto;min-height:0}
 .se .frame--collapsed .frame-head{border:0}
@@ -127,7 +127,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .arrange-line{position:fixed;display:none;z-index:90;border-radius:4px;background:var(--accent,var(--amber));pointer-events:none}
 .arrange-label{position:fixed;left:0;top:0;z-index:91;max-width:240px;padding:var(--space-1) var(--space-2);border-radius:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--fg);background:var(--elevated-2);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-2xl);pointer-events:none}
 .se .frame[data-stack=true]{min-height:var(--se-stack)}
-.se .frame-head{flex:none;padding:var(--space-1\.5) var(--space-2) var(--space-1\.5) var(--space-3);gap:var(--space-1);min-height:42px}
+.se .frame-head{flex:none;background:transparent;padding:var(--space-1\.5) var(--space-2) var(--space-1\.5) var(--space-3);gap:var(--space-1);min-height:42px}
 .se .se-name{gap:var(--space-1\.5);min-width:0;min-height:20px;max-width:42%;font-size:13px;font-weight:600;letter-spacing:-.02em}
 .se .se-name:hover{color:var(--accent)}
 .se .se-rename{min-width:60px;width:33%;padding:4px 6px}
@@ -148,7 +148,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .frame-body{overflow:auto;min-width:0}
 .se .sess{background:var(--rail);container:deskPane / inline-size;overflow:hidden}
 .se .se-row .sess{min-width:200px}
-.se .sess-head{background:color-mix(in srgb,var(--elevated) 65%,var(--rail));border-bottom:1px solid var(--hairline);gap:6px;min-height:39px;padding:var(--space-1) var(--space-3);flex:none}
+.se .sess-head{border-bottom:1px solid var(--hairline);gap:6px;min-height:39px;padding:var(--space-1) var(--space-3);flex:none}
 .se .se-multi .sess[data-focus=true] .sess-head{background:var(--se-tint)}
 .se .se-agents{overflow-x:auto;gap:4px;scrollbar-width:none}
 .se .se-agent{flex:none;gap:var(--space-1\.5);padding:var(--space-1) var(--space-1\.5);border-radius:8px;font-size:12px;font-weight:500;color:var(--fg-muted)}
@@ -332,7 +332,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .lens-raw-text{white-space:pre-wrap;font:12px/18px var(--font-mono)}
 /* Below full desktop width the arrow and sub-rows already show a lead session; the name and model need the room. */
 @container deskSessions (max-width:1280px){
-  .se .se-item > .badge{display:none}
+  .se .se-item .se-lead,.se .se-item .se-lead+span{display:none}
 }
 @container deskSessions (max-width:1110px){
   .se .se-tools{gap:4px}
@@ -341,6 +341,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-views button{padding:0 var(--space-1\.5)}
 }
 @container deskSessions (max-width:980px){
+  .se .se-side>.kw-waiting{margin:0 var(--space-2) var(--space-2)}
   .se .se-side{flex-basis:233px}
   .se .se-side[data-compact=true]{display:none}
   .se .se-heading{padding:0 var(--space-2) 0 var(--space-4)}
@@ -350,6 +351,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-tools .vsep{display:none}
 }
 @container deskSessions (max-width:810px){
+  .se .se-changes-word{display:none}
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
@@ -418,12 +420,16 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 .se .se-bar{flex:none;gap:6px;padding:var(--space-1\.5) var(--space-2);min-height:46px;border-bottom:1px solid var(--hairline);background:var(--rail);flex-wrap:nowrap;position:relative;z-index:6}
 .se .se-bar .ftabs{display:flex;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
-.se .se-bar .ftab{width:176px;flex:0 0 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
+.se .se-bar .ftab{width:auto;min-width:140px;max-width:280px;flex:0 0 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
 .se .se-bar .ftab[data-on=true]{background:var(--elevated-2);border-color:var(--hairline-strong)}
 .se .se-bar .se-views button{padding:var(--space-1\.5) var(--space-2)}
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
 .se .se-bar .icon-btn{width:30px;height:30px;flex:none}
+.se .se-bar .icon-btn.se-changes{width:auto;gap:var(--space-1\.5);padding:0 var(--space-2);font-size:12px}
 .se .se-open-tree[data-hidden="true"]{display:none}
+/* The list is hidden: its button says how many wait. */
+.se .se-open-tree[data-waits]{position:relative}
+.se .se-open-tree[data-waits]::after{content:attr(data-waits);position:absolute;top:-4px;right:-4px;min-width:16px;padding:0 var(--space-1);border-radius:9999px;background:var(--amber);color:var(--canvas);font:600 11px/16px var(--font-sans);text-align:center}
 .se .se-barmenu{position:absolute;right:0;top:36px;width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
 .se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:8px 10px 4px;font-size:12px;color:var(--fg-muted)}
 .se .se-barmenu.gear-pop button[role]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:var(--space-1\.5) var(--space-2\.5) var(--space-1\.5) var(--space-8);text-align:left;position:relative}
@@ -431,6 +437,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-barmenu button[role=menuitem]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
 .se .se-barmenu button[role=menuitem]:hover{background:var(--elevated-2)}
 .se .se-board:has(.se-lone){padding:0}
+.se .se-lone .frame.live-border::before{display:none}
 .se .se-lone .frame{border:0;border-radius:0;box-shadow:none;min-height:0}
 .se .se-lone .frame-head{border-bottom:1px solid var(--hairline)}
 .se .frame-body:not(.se-multi) .sess-head:not([data-account=true]):has(.se-agents[data-many=false]){display:none}
@@ -449,4 +456,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-split-item:hover{background:var(--elevated-2)}
 .se .se-split-item svg{color:var(--fg-muted);flex:none}
 
-.se .se-empty-board{margin:auto;align-items:center;gap:var(--space-3);text-align:center}
+.se .se-empty-sign{position:relative;display:grid;place-items:center;width:36px;height:36px;margin-bottom:var(--space-2);border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
+/* Three sheets under one sign (coss ui, Empty). */
+.se .se-empty-sign::before,.se .se-empty-sign::after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
+.se .se-empty-sign::before{transform-origin:bottom left;transform:translateX(-2px) rotate(-10deg) scale(.84)}
+.se .se-empty-sign::after{transform-origin:bottom right;transform:translateX(2px) rotate(10deg) scale(.84)}
+.se .se-empty-board{isolation:isolate;margin:auto;align-items:center;gap:var(--space-3);text-align:center}

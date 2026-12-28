@@ -727,12 +727,6 @@ export function askNeedsRaw(tool: string, summary: string): boolean {
   return Object.entries(parseInput(summary)).some(([key, value]) => value !== short && !(tool === "Bash" && key === "description"));
 }
 
-/** The same question in one text, for places without a title. */
-export function approvalLine(tool: string, summary: string, tr: (text: string) => string, brake?: BrakeHit[]): string {
-  const { title, text } = approvalText(tool, summary, tr, brake);
-  return [title, text].filter(Boolean).join(tool === BROWSER_TOOL || brake?.length ? "\n" : " ");
-}
-
 /** What "Zawsze" allows, in words where the rule itself says nothing to a person. */
 export function alwaysText(rule: string, tr: (text: string) => string): string {
   if (isBrowserRule(rule)) return tr("„Zawsze” zezwoli w tej sesji na wszystkie kroki w przeglądarce obok.");
