@@ -22,17 +22,16 @@
 .dc-talk .composer-wrap>.questions-slot+.composer{border-top-left-radius:0;border-top-right-radius:0}
 @keyframes questions-in{from{grid-template-rows:0fr;min-height:0;transform:translateY(8px)}}
 @keyframes questions-out{to{grid-template-rows:0fr;opacity:0}}
-.dc-talk .questions{display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:12px 12px 0 0;background:color-mix(in oklab,var(--elevated-2) 88%,var(--fg) 5%);font-size:14px;line-height:20px;color:var(--fg);container:questions/inline-size}
-.dc-talk.chat-tile .questions{border-radius:12px 12px 0 0}
+.dc-talk .questions{display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:16px 16px 0 0;background:var(--elevated);font-size:14px;line-height:20px;color:var(--fg);container:questions/inline-size}
 .questions-head{display:flex;flex:none;align-items:center;gap:8px;min-height:48px;padding:8px 8px 8px 16px;text-align:left;color:var(--fg)}
 .questions-head strong{font-weight:600;white-space:nowrap}
 .questions-dot{width:8px;height:8px;border-radius:4px;background:var(--amber);flex:none}
 .questions-folded{width:100%}
 .questions-folded:hover{background:color-mix(in srgb,var(--fg) 4%,transparent)}
 .questions-labels{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--fg-muted)}
-.questions-text{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border-radius:16px;color:var(--fg-muted);white-space:nowrap}
+.questions-text{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border-radius:8px;color:var(--fg-muted);white-space:nowrap}
 .questions-text:hover:enabled{background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--fg)}
-.questions-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;margin:-6px 0;border-radius:16px;color:var(--fg-muted)}
+.questions-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;margin:-6px 0;border-radius:8px;color:var(--fg-muted)}
 .questions-icon:hover:enabled{background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--fg)}
 .questions-list{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;overflow:auto;padding:0 16px}
 .questions fieldset{display:flex;flex:none;flex-direction:column;gap:8px;min-width:0;margin:0;padding:8px 0 16px;border:0}
@@ -47,19 +46,20 @@
 .question-risk{display:flex;gap:8px;align-items:flex-start;color:var(--amber)}
 .question-risk svg{flex:none;margin-top:2px}
 .question-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.question-column{flex-direction:column;align-items:stretch;gap:4px}
-.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 16px;border-radius:16px;background:color-mix(in srgb,var(--fg) 8%,transparent);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color var(--m-fast, 140ms) ease}
+.question-column{flex-direction:column;align-items:stretch;gap:8px}
+/* Question of AI Elements: an answer is a button with a frame, its number stands on a small key. */
+.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 12px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--control);box-shadow:var(--shadow-control);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color var(--m-fast, 140ms) ease}
 /* A tile of Sesje keeps the text of its buttons in one line (`.se button`); an answer has to be read whole. */
 .questions .question-option{min-width:0;max-width:100%;white-space:normal}
-.question-column .question-option{align-items:flex-start;border-radius:12px}
-.question-option:hover:enabled{background:color-mix(in srgb,var(--fg) 14%,transparent)}
-.question-key{color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.question-column .question-option{align-items:flex-start}
+.question-option:hover:enabled{background:var(--control-hover)}
+.question-key{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:4px;background:color-mix(in oklab,currentColor 12%,transparent);color:var(--fg-muted);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
 .question-name{min-width:0}
 .question-name em{margin-left:6px;font-style:normal;font-weight:400;color:var(--emerald)}
 .question-name small{display:block;font-size:14px;font-weight:400;color:var(--fg-muted)}
 .question-option[aria-pressed="true"],.question-option[aria-pressed="true"]:hover:enabled{background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .question-option[aria-pressed="true"] :is(.question-key,small,em){color:inherit}
-.question-hold,.question-hold:hover:enabled{background:none;box-shadow:inset 0 0 0 1px var(--amber);touch-action:manipulation}
+.question-hold,.question-hold:hover:enabled{background:none;border-color:var(--amber);box-shadow:none;touch-action:manipulation}
 .question-hold>span{position:relative;z-index:1}
 .question-hold::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--amber) 36%,transparent);transform:scaleX(0);transform-origin:left;pointer-events:none}
 .question-hold[data-holding]::after{transform:scaleX(1);transition:transform .8s linear}
@@ -71,7 +71,7 @@
 @keyframes questions-time{to{transform:scaleX(0)}}
 .questions-foot{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;min-height:56px;padding:8px 8px 8px 16px;border-top:1px solid var(--hairline-strong)}
 .questions-info{flex:1 1 200px;min-width:0}
-.questions-cta{min-height:36px;padding:8px 16px;border-radius:16px;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
+.questions-cta{min-height:36px;padding:8px 16px;border-radius:8px;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .questions button:disabled,.questions fieldset:disabled .question-option{cursor:default;opacity:.55}
 /* A message typed now waits in the queue; the questions stay. */
 .questions-later-note{display:none;flex-basis:100%;color:var(--fg-muted)}
