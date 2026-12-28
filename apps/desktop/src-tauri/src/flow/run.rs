@@ -1652,7 +1652,13 @@ impl Run {
     // ── The owner ───────────────────────────────────────────────────────────
 
     fn still_active(&self) -> Result<(), String> {
-        if self.active() { Ok(()) } else { Err(tr!("Ten workflow już się skończył.", "This workflow has already ended.").into()) }
+        if self.active() {
+            Ok(())
+        } else if self.def.is_swarm() {
+            Err(tr!("Ten rój już się skończył.", "This swarm has already ended.").into())
+        } else {
+            Err(tr!("Ten workflow już się skończył.", "This workflow has already ended.").into())
+        }
     }
 
     fn answer(&mut self, question: u32, text: &str, now: i64) -> Result<(), String> {
@@ -1662,7 +1668,12 @@ impl Run {
             return Err(tr!("Odpowiedź jest pusta.", "The answer is empty.").into());
         }
         if self.closing.is_some() {
-            return Err(tr!("Ten workflow właśnie się kończy.", "This workflow is just ending.").into());
+            return Err(if self.def.is_swarm() {
+                tr!("Ten rój właśnie się kończy.", "This swarm is just ending.")
+            } else {
+                tr!("Ten workflow właśnie się kończy.", "This workflow is just ending.")
+            }
+            .into());
         }
         let q = self.questions.iter_mut().find(|q| q.id == question);
         let q = q.ok_or_else(|| tr!("Nie ma takiego pytania.", "There is no such question.").to_string())?;
@@ -1832,7 +1843,15 @@ impl Run {
         for id in gone {
             self.take_back(&id);
         }
-        self.note(now, tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.").into());
+        self.note(
+            now,
+            if self.def.is_swarm() {
+                tr!("Nowa wersja roju działa od następnego kroku.", "The new version of the swarm counts from the next step.")
+            } else {
+                tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.")
+            }
+            .into(),
+        );
         Ok(())
     }
 

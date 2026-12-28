@@ -216,7 +216,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
         <FlowWarnings list={view.warnings} />
       </div>
       <div className="row wrap rj-start">
-        {tmuxMissing && !active && <TmuxNeeded />}
+        {tmuxMissing && !active && <TmuxNeeded what="swarm" />}
         {!active && (view.needsAutoApprove || view.needsTrust) && (
           <div className="rj-zgody">
             {view.needsAutoApprove && (

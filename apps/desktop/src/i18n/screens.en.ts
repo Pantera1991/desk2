@@ -2112,6 +2112,7 @@ export const screensEn: Record<string, string> = {
   "Zostań przy głosie na komputerze": "Stay with the voice on this computer",
   "Brak postępu w naprawie testów mimo zmiany planu. Sprawa czeka na Ciebie.": "No progress fixing the tests even after changing the plan. Waiting for you.",
   "Workflow potrzebuje programu tmux, a na tym komputerze go nie ma.": "A workflow needs tmux, and this computer does not have it.",
+  "Rój potrzebuje programu tmux, a na tym komputerze go nie ma.": "A swarm needs tmux, and this computer does not have it.",
   "Połączenia z sesją potrzebują programu tmux, a na tym komputerze go nie ma.": "Calls with a session need tmux, and this computer does not have it.",
   "Wklej to polecenie w Terminalu (potrzebny jest Homebrew) — Desk wykryje tmux automatycznie po instalacji.": "Paste this command into Terminal (it needs Homebrew) — Desk will detect tmux automatically after installation.",
   "Wklej to polecenie w terminalu (w innej dystrybucji użyj jej menedżera pakietów) — Desk wykryje tmux automatycznie po instalacji.": "Paste this command into a terminal (on another distribution use its package manager) — Desk will detect tmux automatically after installation.",

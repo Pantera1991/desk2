@@ -348,10 +348,17 @@ impl Flows {
         if def.hash() == hash {
             return Ok(def);
         }
-        Err(tr!(
-            "Workflow zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
-            "The workflow has changed since the card was shown. Check the new version and click again."
-        )
+        Err(if def.is_swarm() {
+            tr!(
+                "Rój zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
+                "The swarm has changed since the card was shown. Check the new version and click again."
+            )
+        } else {
+            tr!(
+                "Workflow zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
+                "The workflow has changed since the card was shown. Check the new version and click again."
+            )
+        }
         .into())
     }
 
@@ -414,7 +421,12 @@ impl Flows {
         let run_id = {
             let mut slots = lock(&self.slots);
             if slots.iter().any(|s| s.run.active() && s.run.flow_id == def.id && s.run.project == folder) {
-                return Err(tr!("Ten workflow już działa.", "This workflow is already running.").into());
+                return Err(if def.is_swarm() {
+                    tr!("Ten rój już działa.", "This swarm is already running.")
+                } else {
+                    tr!("Ten workflow już działa.", "This workflow is already running.")
+                }
+                .into());
             }
             // Asked again under the lock: two starts at once must not both pass.
             if let Some(why) = manager.and_then(|_| led_by_manager(&slots, project)) {

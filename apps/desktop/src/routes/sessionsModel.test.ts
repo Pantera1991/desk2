@@ -192,6 +192,16 @@ describe("sessions model", () => {
 
     const renamed = buildSesModel({ ...input, layout: { ...layout, titles: { "sklep-codex": "Mój łowca" } } });
     expect(renamed.sessions[0].title).toBe("Mój łowca");
+
+    // A swarm/workflow session waiting on approval must never show idle/checkmark even if its hook reported idle.
+    const waitingRun = flowRunning();
+    waitingRun.roles.naprawia = { ...waitingRun.roles.naprawia, phase: "approval", turn: "approval" };
+    const waited = buildSesModel({
+      ...input,
+      states: [{ slug: "sklep-codex", state: "idle", event: "Notification", ts: Math.floor(now / 1000) }],
+      flows: flowSessions([waitingRun]),
+    });
+    expect(waited.sessions.find((s) => s.slug === "sklep-codex")?.status).toBe("waiting");
   });
 
   it("shows a branch once, also when two folders are on it", () => {

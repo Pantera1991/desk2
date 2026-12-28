@@ -513,11 +513,16 @@ impl Host for DeskHost {
         let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
         // The app says it inside its window; the owner may be looking at another one.
         let elsewhere = crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true));
+        let swarm = card.def.as_ref().is_some_and(Definition::is_swarm);
         let word = Word {
             chat: &flow_chat(Path::new(&card.project), &card.id, "draft"),
             what: What::Finished,
             title: name,
-            body: tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."),
+            body: if swarm {
+                tr!("Ten rój czeka na Twoje sprawdzenie.", "This swarm is waiting for you to check it.")
+            } else {
+                tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it.")
+            },
             project: &card.project,
         };
         self.notify(word, !elsewhere);
@@ -828,10 +833,17 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
 /// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
 fn can_hand_in(def: &Definition, tools: bool, tmux: bool) -> Result<(), String> {
     if !tmux {
-        return Err(tr!(
-            "Workflow działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
-            "A workflow needs tmux: without it Desk cannot see when a session has finished."
-        )
+        return Err(if def.is_swarm() {
+            tr!(
+                "Rój działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
+                "A swarm needs tmux: without it Desk cannot see when a session has finished."
+            )
+        } else {
+            tr!(
+                "Workflow działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
+                "A workflow needs tmux: without it Desk cannot see when a session has finished."
+            )
+        }
         .into());
     }
     if tools || def.roles.iter().all(has_no_tools) {
@@ -1122,9 +1134,10 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
     let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
     let slug = open_new(&app, &project, agent, None, None, None, &[], None, false, lock::Permit::Unlocked)?;
+    let kind = if def.is_swarm() { tr!("rój", "swarm") } else { "workflow" };
     let text = tr!(
-        format!("W pliku .desk/workflows/{id}.json jest workflow „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
-        format!("The file .desk/workflows/{id}.json holds the workflow \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
+        format!("W pliku .desk/workflows/{id}.json jest {kind} „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
+        format!("The file .desk/workflows/{id}.json holds the {kind} \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
     );
     let (app, to) = (app.clone(), slug.clone());
     std::thread::spawn(move || {
