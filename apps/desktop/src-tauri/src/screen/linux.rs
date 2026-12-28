@@ -35,7 +35,7 @@ use atspi::{
 use std::{
     collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{Mutex, OnceLock},
     thread::sleep,
@@ -122,9 +122,10 @@ fn save_portal_token(token: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if std::fs::write(&path, token).is_ok() {
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    // Whoever has it may control the computer without a question, so it is never readable by others, not even for a moment.
+    let _ = std::fs::remove_file(&path);
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path);
+    let _ = file.and_then(|mut file| std::io::Write::write_all(&mut file, token.as_bytes()));
 }
 
 fn process_name(pid: u32) -> String {
