@@ -1457,7 +1457,16 @@ impl Chat {
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
+        let in_swarm = self.desk_mcp.as_ref().is_some_and(|mcp| {
+            let slug = mcp
+                .chat_id
+                .strip_prefix("seschat:")
+                .or_else(|| mcp.chat_id.strip_prefix("tile:"))
+                .unwrap_or(&mcp.chat_id);
+            mcp.engine.is_swarm_session(slug)
+        });
         let response = if let Some(rpc) = &mut process.rpc {
+            rpc.set_desk_mcp(process.desk_mcp.is_some(), in_swarm);
             let reply = rpc.receive(line, &self.config, &process.images, turn, &mut events)?;
             match rpc.brake(&mut events, nobody, &mut self.consents) {
                 Some((answer, undone)) => {
@@ -1474,14 +1483,6 @@ impl Chat {
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
-                let in_swarm = self.desk_mcp.as_ref().is_some_and(|mcp| {
-                    let slug = mcp
-                        .chat_id
-                        .strip_prefix("seschat:")
-                        .or_else(|| mcp.chat_id.strip_prefix("tile:"))
-                        .unwrap_or(&mcp.chat_id);
-                    mcp.engine.is_swarm_session(slug)
-                });
                 turn.allow_looking(&mut events).or_else(|| {
                     (self.config.permission != Permission::Read && process.desk_mcp.is_some())
                         .then(|| turn.allow_desk_gated(&mut events, in_swarm))

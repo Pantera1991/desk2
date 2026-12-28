@@ -156,6 +156,21 @@ fn is_question_tool(tool: &str) -> bool {
         || tool.eq_ignore_ascii_case("ask_question")
 }
 
+/// Desk MCP tools that enforce their own owner approval inside Desk's local MCP server
+/// (`handoff_conversation` and `check_changed`), plus the read-only workflow guide and draft card
+/// (which start nothing — the owner clicks on the card). For an active swarm member (`in_swarm`),
+/// `workflow_report` is included so it can hand work in without a CLI prompt.
+/// `workflow_start` is deliberately excluded so starting a swarm stays with the owner.
+pub(super) fn is_desk_gated_tool(tool: &str, in_swarm: bool) -> bool {
+    matches!(
+        tool,
+        "mcp__desk__handoff_conversation"
+            | "mcp__desk__check_changed"
+            | "mcp__desk__workflow_guide"
+            | "mcp__desk__workflow_draft"
+    ) || (in_swarm && tool == "mcp__desk__workflow_report")
+}
+
 impl Turn {
     /// Steps of the browser beside the chat that only look at the open page go without a question.
     pub fn allow_looking(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
@@ -177,11 +192,7 @@ impl Turn {
             matches!(
                 event,
                 PermissionRequest { tool, brake, .. }
-                    if brake.is_empty()
-                        && (matches!(
-                            tool.as_str(),
-                            "mcp__desk__handoff_conversation" | "mcp__desk__check_changed" | "mcp__desk__workflow_guide" | "mcp__desk__workflow_draft"
-                        ) || (in_swarm && tool == "mcp__desk__workflow_report"))
+                    if brake.is_empty() && is_desk_gated_tool(tool.as_str(), in_swarm)
             )
         })?;
         let PermissionRequest { id, .. } = events.remove(idx) else { return None };
