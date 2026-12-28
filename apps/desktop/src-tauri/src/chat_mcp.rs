@@ -390,7 +390,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let desk = FakeDesk::new(Ok(true), Ok(()));
         let req = HandoffRequest {
-            project_path: dir.display().to_string(),
+            project_path: dir.path().display().to_string(),
             agent: "claude".into(),
             summary: "Tylko streszczenie".into(),
             last_messages: vec![],

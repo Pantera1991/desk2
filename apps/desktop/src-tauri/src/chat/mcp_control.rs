@@ -32,7 +32,7 @@ pub struct Operation {
     name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Server {
     name: String,
     status: &'static str,

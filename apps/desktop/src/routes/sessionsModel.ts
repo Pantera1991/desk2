@@ -131,6 +131,8 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** When the answer it writes now began, Unix ms. */
+  busySince?: number;
   /** Its chat waits for the person's permission; it is busy meanwhile. */
   waiting?: boolean;
   /** The last work of its chat ended with an error. */
@@ -395,6 +397,8 @@ export function buildSesModel(input: SesInput): SesModel {
       : override?.waiting ? "waiting"
         : override?.busy ? "working"
           : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
+    // The terminal under a chat knows nothing of its answers: its last change is older.
+    const since = (override?.busy ? override.busySince : st?.ts) ?? 0;
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = givenTitle(s, i.layout.titles);
@@ -408,7 +412,7 @@ export function buildSesModel(input: SesInput): SesModel {
         : null,
       title, named: !!customTitle, status, orphan: s.orphan, age: asleep ? tr("uśpiona") : s.orphan ? tr("bez terminala") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
-      elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      elapsed: status === "working" && since > 0 ? Math.max(0, Math.round((i.now - since) / 1000)) : 0,
       readAt: i.now,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
