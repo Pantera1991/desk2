@@ -60,6 +60,8 @@ vi.mock("@/state/notices", () => ({
   NoticesProvider: ({ children }: any) => children,
   useNotices: () => ({ parts: { waiting: [], finished: [], earlier: [] }, view: { rows: [], dots: [] }, open: () => {}, setBoxOpen: () => {} }),
 }));
+vi.mock("@/peer/peers", async (original) => ({ ...(await original<object>()), PeersProvider: ({ children }: any) => children }));
+vi.mock("@/peer/PeerParts", async (original) => ({ ...(await original<object>()), PeerStrip: () => null, PeerDialogs: () => null }));
 vi.mock("@/components/notices/NoticeStack", () => ({ NoticeCards: () => null, TopRightStack: ({ children }: any) => children }));
 vi.mock("@/components/notices/NoticeBox", () => ({ NoticeBox: () => null }));
 vi.mock("@/components/UnsavedFiles", () => ({ UnsavedFilesCount: () => null }));

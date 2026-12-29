@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-pair-wait"
+description = "Enables the peers_pair_wait command without any pre-configured scope."
+commands.allow = ["peers_pair_wait"]
+
+[[permission]]
+identifier = "deny-peers-pair-wait"
+description = "Denies the peers_pair_wait command without any pre-configured scope."
+commands.deny = ["peers_pair_wait"]

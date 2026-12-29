@@ -1048,6 +1048,11 @@ export class Component extends DCLogic {
     return key ? text + ' (' + key + ')' : text;
   }
 
+  /** Why a button that works only on the other computer does nothing here; empty on this one. */
+  get afarTip() {
+    return this.props.peer?.only ?? '';
+  }
+
   numberKey(n) {
     return n <= 9 ? fmtKey('⌘' + n) : '';
   }
@@ -1192,6 +1197,7 @@ export class Component extends DCLogic {
 
   /** Opens the name field of a session: in the tree, on its tab or in its tile. */
   renameSession(sess, place) {
+    if (this.props.peer) return this.notify(this.afarTip);
     this.setState({ renamingId: sess.id, renamingAt: place, rename: sess.title, moreMenuId: null });
   }
 
@@ -1608,7 +1614,10 @@ export class Component extends DCLogic {
       paneWorking: panes.length ? !!panes[0].working : false,
       frontOpen: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
       frontRef: this.props.place?.('front', proj.path),
-      frontSwitcher: createElement(FrontHeaderSwitcher, {
+      branchTip: this.afarTip || 'git switch · ' + (cloudBranch || proj.branch),
+      moreTip: this.afarTip || this.tr('Więcej opcji'),
+      closeTip: this.afarTip || this.tr('Zamknij projekt'),
+      frontSwitcher: this.props.peer ? null : createElement(FrontHeaderSwitcher, {
         projectPath: proj.path,
         active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
         onSelect: (open) => this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(proj.path, open),
@@ -1659,6 +1668,9 @@ export class Component extends DCLogic {
       const hCount = [...s.sessions, ...(this.props.swarms?.list ?? [])].filter((x) => hProjs.some((p) => p.id === x.projId)).length;
       return {
         name: this.tr(h.name),
+        // With another computer of the owner this row is the place to choose one.
+        alone: !this.props.hostHead,
+        head: this.props.hostHead?.({ count: hCount, open: !s.folds.has('host:' + h.id), toggle: (e) => this.fold(['host:' + h.id], !s.folds.has('host:' + h.id), e) }) ?? null,
         detail: h.detail,
         icon: h.icon,
         count: hCount,
@@ -1767,7 +1779,7 @@ export class Component extends DCLogic {
                     this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(p.path, false);
                     this.focusSession(en.id);
                   },
-                  frontRow: depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
+                  frontRow: !this.props.peer && depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
                     projectPath: p.path,
                     depth: Math.min(depth + 1, 4),
                     active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[p.path]),
@@ -2103,6 +2115,8 @@ export class Component extends DCLogic {
       waitCount: waits.length || undefined,
       waiting: waits.length ? createElement(WaitingList, { rows: waits, onOpen: (id) => this.openWaiting(id) }) : null,
       newWorktree: () => {
+        // The dialog of another computer asks for the project, the agent and the branch.
+        if (this.props.peer) return this.props.openNew();
         const projId = curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : '');
         const host = this.cloudEnabled() ? 'auto' : 'local';
         this.setState({ wtModal: true, wtProj: projId, wtHost: host, wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null });
@@ -2144,6 +2158,9 @@ export class Component extends DCLogic {
       openNew,
       openRun,
       openHistory: this.props.openHistory,
+      afar: !!this.props.peer,
+      afarTip: this.afarTip || undefined,
+      historyTip: this.afarTip || this.tr('Historia sesji'),
       hasChanges: !!this.props.toggleChanges, changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
       tabs,
       minis,

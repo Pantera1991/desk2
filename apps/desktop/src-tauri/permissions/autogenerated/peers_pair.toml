@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-pair"
+description = "Enables the peers_pair command without any pre-configured scope."
+commands.allow = ["peers_pair"]
+
+[[permission]]
+identifier = "deny-peers-pair"
+description = "Denies the peers_pair command without any pre-configured scope."
+commands.deny = ["peers_pair"]

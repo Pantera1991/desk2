@@ -466,8 +466,16 @@ pub fn unseen<R: Runtime>(app: &AppHandle<R>, place: Place) -> (u32, u32) {
     inbox(app).map_or((0, 0), |i| i.read(|d| d.unseen(&layout, place)))
 }
 
+/// Counts the changes, for whoever waits for the next one.
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn changes() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Tells everybody who shows the list.
 pub fn changed<R: Runtime>(app: &AppHandle<R>) {
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(inbox) = inbox(app) else { return };
     let _ = app.emit_to("main", EVENT, view(app));
     let (waiting, finished) = inbox.read(|d| (d.waiting(), d.finished()));

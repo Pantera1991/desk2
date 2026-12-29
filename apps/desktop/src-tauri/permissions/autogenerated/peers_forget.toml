@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-forget"
+description = "Enables the peers_forget command without any pre-configured scope."
+commands.allow = ["peers_forget"]
+
+[[permission]]
+identifier = "deny-peers-forget"
+description = "Denies the peers_forget command without any pre-configured scope."
+commands.deny = ["peers_forget"]

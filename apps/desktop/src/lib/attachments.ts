@@ -12,6 +12,9 @@ type ImageExt = "png" | "jpg" | "webp" | "gif";
 const previews = new Map<string, string>();
 export const previewOf = (path: string): string | undefined => previews.get(path);
 
+/** The same picture under another path: on the computer that it was sent to. */
+export const samePreview = (from: string, to: string) => { const shown = previews.get(from); if (shown) previews.set(to, shown); };
+
 export const isImage = (a: PickedAttachment) => a.image !== null;
 
 /** The format by content: a downloaded "photo.png" is often a JPEG. */

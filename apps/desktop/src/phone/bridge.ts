@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Account, Bot, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Account, Bot, Layout, SessionState, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, configureChat, deleteBotHistory, ensureBotLoaded, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
@@ -25,6 +25,7 @@ import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
+import { PeerHost, type PeerHostAsk } from "./peerHost";
 import { swarmAnswer } from "./swarms";
 import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
@@ -36,6 +37,10 @@ export interface PhoneDesk {
   agents: AgentInfo[];
   accounts: Account[];
   projects: Project[];
+  states: SessionState[];
+  branches: Map<string, string | null>;
+  dirtyCounts: Map<string, number | null>;
+  missingFolders?: Map<string, string | null>;
   home: string;
   /** How the owner wants to be called. */
   owner: string;
@@ -62,6 +67,7 @@ export interface PhoneParts {
 /** Files come from Rust with the bytes of the pictures. */
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
+  | PeerHostAsk
   | { kind: "startsInChat"; agent: string; delegated?: boolean }
   /** `effort`: exactly this one. `usualEffort`: without one, this or the nearest that the model has. */
   | { kind: "begin"; slug: string; text: string; model?: string | null; effort?: string | null; usualEffort?: string | null; reason?: string | null; permission?: "yolo" | "ask" | null }
@@ -138,7 +144,11 @@ export class PhoneBridge {
   /** What bots work on in calls, by the call. */
   private botTurns = new Map<string, BotTurn>();
 
-  constructor(private p: PhoneParts) {}
+  private peer: PeerHost;
+
+  constructor(private p: PhoneParts, storage: Pick<Storage, "getItem" | "setItem"> | null = null) {
+    this.peer = new PeerHost(p, { tile: (slug) => this.tile(slug), deliver: (id, text, files) => this.deliver(id, text, files), shown: (slug) => this.shown(slug), catalog: () => this.catalog() }, storage);
+  }
 
   async answer(ask: PhoneAskAction): Promise<unknown> {
     // The store shows events once per frame, which a window behind others may not have had yet.
@@ -219,6 +229,7 @@ export class PhoneBridge {
         return {};
       }
       case "swarms": case "swarm": case "swarmPlan": case "startSwarm": case "swarmAct": return swarmAnswer(ask, this.p.desk().tr);
+      case "peerBoard": case "peerChats": case "peerOlder": case "peerSay": case "peerAnswer": case "peerConfigure": case "peerQueueSend": case "peerCatalog": case "peerOpened": return this.peer.answer(ask);
       default: throw new Error("not a valid request");
     }
   }

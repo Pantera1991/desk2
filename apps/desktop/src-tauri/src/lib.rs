@@ -98,6 +98,7 @@ pub mod project;
 pub mod prompt_ai;
 pub mod pty;
 pub mod push_server;
+pub mod peer;
 pub mod phone;
 pub mod pictures;
 mod phone_host;
@@ -1130,6 +1131,14 @@ impl remote::Bridge for AppBridge {
         phone_host::run(&self.app, node, action)
     }
 
+    fn peer(&self, node: &str, ask: peer::Ask, alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
+        peer::host::run(&self.app, node, ask, alive)
+    }
+
+    fn link_changed(&self) {
+        let _ = self.app.emit_to("main", "remote://link", ());
+    }
+
     /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
     fn idle(&self) -> bool {
         inbox::left_for(OWNER_LEFT_SECS)
@@ -1221,13 +1230,26 @@ async fn remote_status(r: State<'_, remote::RemoteState>) -> Result<remote::Remo
 
 /// A fresh one-time code as the string for the QR code (valid 5 minutes).
 #[tauri::command]
-async fn remote_pairing(r: State<'_, remote::RemoteState>, lock: State<'_, lock::Lock>) -> Result<remote::PairingInfo, String> {
+async fn remote_pairing(r: State<'_, remote::RemoteState>, lock: State<'_, lock::Lock>, kind: Option<peer::DeviceKind>) -> Result<remote::PairingInfo, String> {
     let epoch = lock.begin_unlocked()?;
-    let code = r.pairing().await?;
+    let code = r.pairing(kind.unwrap_or_default()).await?;
     // Locked while it waited for the network: nobody gets the code, so it only expires.
     lock.still_unlocked(epoch)?;
     lock.owner_is_here();
     Ok(code)
+}
+
+/// The computer that asks to work with this one, for the question on the screen.
+#[tauri::command]
+fn remote_link(r: State<remote::RemoteState>) -> Option<peer::link::View> {
+    r.core().link_view(remote::now())
+}
+
+/// The person answered it: `rights` is a yes. False: somebody asks no more.
+#[tauri::command(async)]
+fn remote_link_answer(r: State<remote::RemoteState>, lock: State<lock::Lock>, id: String, rights: Option<phone::Rights>) -> Result<bool, String> {
+    unlocked(&lock)?;
+    r.core().link_answer(&id, rights, remote::now())
 }
 
 #[tauri::command]
@@ -5272,6 +5294,7 @@ pub fn run() {
             shells::here().follow(move || own.state::<App>().sessions.pids());
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
+            app.manage(peer::client::Peers::new(&support));
             app.manage(remote::RemoteState::new(
                 &support,
                 Arc::new(AppBridge::new(app.handle().clone())),
@@ -5576,6 +5599,18 @@ pub fn run() {
             remote_stop,
             remote_status,
             remote_pairing,
+            remote_link,
+            remote_link_answer,
+            peer::client::peers_list,
+            peer::client::peers_pair,
+            peer::client::peers_pair_wait,
+            peer::client::peers_pair_stop,
+            peer::client::peers_forget,
+            peer::client::peers_look,
+            peer::client::peers_ask,
+            peer::client::peers_send_file,
+            peer::client::peers_hold,
+            peer::client::peers_tell,
             remote_devices,
             remote_revoke,
             remote_set_terminal_access,

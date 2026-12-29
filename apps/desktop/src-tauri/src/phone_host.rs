@@ -26,10 +26,7 @@ const WRITE: Duration = Duration::from_secs(20);
 pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, String> {
     if let Action::Say { files, .. } | Action::NewTalk { files, .. } = &action {
         // Only what this phone sent: the message must not point the agent at any other file.
-        let sent = uploads();
-        if files.iter().any(|f| !Path::new(f).starts_with(&sent) || f.contains("..")) {
-            return Err("not a file from this phone".into());
-        }
+        own_files(files)?;
     }
     if let Action::Chat { slug, after, have, cards } = &action {
         let mut read = if action.in_window() { phone_window::ask(app, &json!(action), WRITE)? } else { chat(app, slug, after.as_deref(), false)? };
@@ -207,12 +204,21 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
     }
 }
 
+/// Only what a paired device has sent may be named in its message.
+pub(crate) fn own_files(files: &[String]) -> Result<(), String> {
+    let sent = uploads();
+    if files.iter().all(|f| crate::peer::host::sent_here(f, &sent)) { Ok(()) } else { Err("not a file from this phone".into()) }
+}
+
+pub(crate) fn picked(files: &[String]) -> Result<Value, String> {
+    Ok(json!(files.iter().map(|f| crate::chat::picked_attachment(Path::new(""), f.into())).collect::<Result<Vec<_>, _>>()?))
+}
+
 /// The action as the page gets it: with the bytes of the pictures, which the page itself may not read.
 fn with_pictures(action: &Action) -> Result<Value, String> {
     let mut ask = json!(action);
     if let Action::Say { files, .. } | Action::NewTalk { files, .. } = action {
-        let picked = files.iter().map(|f| crate::chat::picked_attachment(Path::new(""), f.into())).collect::<Result<Vec<_>, _>>()?;
-        ask["files"] = json!(picked);
+        ask["files"] = picked(files)?;
     }
     Ok(ask)
 }
@@ -724,6 +730,18 @@ fn choices(app: &AppHandle) -> Value {
 }
 
 fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<String>, task: Option<String>, account: Option<String>) -> Result<Value, String> {
+    let (path, account) = place_for(app, project, &agent, branch, task.as_deref(), account)?;
+    start_in(app, path, agent, task, account)
+}
+
+/// A session for another computer, as a chat: the window here stays where it is. Returns its slug.
+pub(crate) fn open_quietly(app: &AppHandle, project: String, agent: String, branch: Option<String>, account: Option<String>) -> Result<String, String> {
+    let (path, account) = place_for(app, project, &agent, branch, None, account)?;
+    app.open(&path, &agent, account, None, None, &[])
+}
+
+/// The folder and the account of a new session that a paired device asks for.
+fn place_for(app: &AppHandle, project: String, agent: &str, branch: Option<String>, task: Option<&str>, account: Option<String>) -> Result<(String, Option<String>), String> {
     let known = folders(app);
     if !known.iter().any(|p| p == Path::new(&project)) {
         return Err(tr!("Tego projektu nie ma w Desku.", "Desk does not know this project.").into());
@@ -745,7 +763,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
             match made {
                 // The session opens by itself, with its task, once the disk is there.
                 Err(e) if crate::worktree_disk::is_away(&e) => {
-                    crate::worktree_disk::commands::queue_session(&project, branch.trim(), None, &agent, task)?;
+                    crate::worktree_disk::commands::queue_session(&project, branch.trim(), None, agent, task.map(Into::into))?;
                     return Err(e);
                 }
                 made => made?.path,
@@ -753,7 +771,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
         }
         None => project,
     };
-    start_in(app, path, agent, task, account)
+    Ok((path, account))
 }
 
 /// Opens a session in this folder and gives it the task, in its chat or its terminal.

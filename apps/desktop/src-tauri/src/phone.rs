@@ -829,6 +829,14 @@ fn secret(name: &str) -> bool {
         || SECRET_STARTS.iter().any(|start| name.starts_with(start))
 }
 
+/// Whether something on the way to this file is hidden or keeps keys, as `.ssh` or `.aws`. Outside of the home folder only
+/// its own name counts.
+pub fn secret_place(path: &std::path::Path, home: &std::path::Path) -> bool {
+    let home = home.canonicalize().unwrap_or_else(|_| home.into());
+    let own = path.strip_prefix(&home).ok().or_else(|| path.file_name().map(std::path::Path::new)).unwrap_or(path);
+    own.iter().any(|part| secret(&part.to_string_lossy()))
+}
+
 /// `path` with links resolved, only when it lies in one of `roots`. The phone reads projects:
 /// a session opened in the home folder (or above it) does not make the whole account one.
 pub fn allowed_path(path: &str, roots: &[std::path::PathBuf], home: &std::path::Path) -> Result<std::path::PathBuf, String> {

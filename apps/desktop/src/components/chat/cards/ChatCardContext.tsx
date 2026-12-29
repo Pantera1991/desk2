@@ -17,6 +17,8 @@ export interface ChatCardEnv {
   sendMessage?: (text: string, attachments?: PickedAttachment[]) => void;
   /** Persist a rendered sketch PNG and return an attachment ready for `sendMessage`. */
   prepareSketchAttachment?: (base64Png: string) => Promise<PickedAttachment | null>;
+  /** A picture that an agent on another computer had made: it is not among the artifacts of this one. */
+  madePicture?: (id: string) => Promise<string>;
   /** Resolve a safe `artifact:<id>` or relative project path to a displayable URL (`still` iframe or data URL). */
   resolveImage?: (ref: string) => Promise<{ kind: "image" | "frame"; url: string } | null>;
 }

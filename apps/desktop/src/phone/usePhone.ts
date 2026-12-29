@@ -20,6 +20,8 @@ import { useOnboardingStatus } from "@/state/onboarding";
 import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "./bridge";
 
+const storage = () => { try { return localStorage; } catch { return null; } };
+
 /** The main window answers the paired phones: they show and continue the same conversations. */
 export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: MessageQueue; team: TeamChannel }) {
   const { store, kept, queue, team } = parts;
@@ -34,7 +36,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
     const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, missingFolders, dirtyCounts } = desk;
     const flows = flowSessions(runs ?? []);
     return {
-      sessions, hiddenSessions, layout, agents, accounts, projects, home, flows, tr, owner: named || desk.ownerFirstName,
+      sessions, hiddenSessions, layout, agents, accounts, projects, states, branches, missingFolders, dirtyCounts, home, flows, tr, owner: named || desk.ownerFirstName,
       switchAccount: desk.switchAccount,
       keepAccount: async (path, account) => {
         const picked = pickedAccountLayout(layout ?? {}, path, account, currentClaudeAccount(layout ?? {}, path, accounts));
@@ -50,7 +52,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
       },
     };
   };
-  const bridge = useMemo(() => new PhoneBridge({ store, kept, queue, team, qc, desk: () => now.current() }), [store, kept, queue, team, qc]);
+  const bridge = useMemo(() => new PhoneBridge({ store, kept, queue, team, qc, desk: () => now.current() }, storage()), [store, kept, queue, team, qc]);
 
   useEffect(() => {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;

@@ -1,0 +1,55 @@
+/* Work on another computer (docs/mockups/drugi-komputer). Only roles of colour and steps of spacing that Desk has. */
+.pk-strip { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; border-bottom: 1px solid var(--hairline); background: color-mix(in oklab, var(--accent) 12%, var(--canvas)); color: var(--fg); font-size: 12px; line-height: 16px; }
+.pk-strip[data-tone="bad"] { background: color-mix(in oklab, var(--rose) 12%, var(--canvas)); }
+.pk-strip > svg { flex: none; color: var(--accent); }
+.pk-strip[data-tone="bad"] > svg { color: var(--rose); }
+.pk-strip b { font-weight: 600; white-space: nowrap; }
+.pk-strip .pk-more { flex: 1; min-width: 0; color: var(--fg-muted); }
+.pk-strip button { flex: none; }
+.pk-head { position: relative; display: flex; align-items: center; gap: 2px; }
+.se .pk-head .se-host { flex: 1; min-width: 0; }
+.pk-head .se-host > span:first-of-type { white-space: nowrap; }
+.pk-head .menu { left: 0; right: 0; top: 40px; }
+.pk-pick { min-height: 44px !important; }
+.pk-pick > svg { flex: none; color: var(--fg-muted); }
+.pk-two { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pk-two > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-two > span + span { color: var(--fg-muted); font-size: 11px; line-height: 14px; }
+.pk-two .pk-waits { color: var(--amber); }
+.pk-full { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 24px; }
+.pk-state { max-width: 460px; display: flex; flex-direction: column; gap: 12px; }
+.pk-state > svg { color: var(--fg-subtle); }
+.pk-state h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0; }
+.pk-state p, .pk-dialog p { margin: 0; color: var(--fg-muted); }
+.pk-state ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.pk-state li { display: flex; gap: 8px; align-items: baseline; }
+.pk-state li b { flex: none; font-weight: 600; min-width: 116px; }
+.pk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.pk-dialog h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0; }
+.pk-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; counter-reset: s; }
+.pk-steps li { display: flex; gap: 8px; counter-increment: s; }
+.pk-steps li::before { content: counter(s); flex: none; width: 20px; height: 20px; border-radius: 9999px; background: var(--elevated-2); text-align: center; font-size: 12px; line-height: 20px; font-weight: 600; }
+.pk-code { font: 600 24px/32px var(--font-mono); letter-spacing: .08em; }
+.pk-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.pk-facts dt { color: var(--fg-muted); } .pk-facts dd { margin: 0; overflow-wrap: anywhere; }
+.pk-rights { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+.pk-rights label { display: flex; align-items: center; gap: 8px; }
+.pk-never { color: var(--fg-muted); font-size: 12px; line-height: 18px; }
+.pk-list { display: flex; flex-direction: column; }
+.pk-item { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--hairline); }
+.pk-item:first-child { border-top: 0; }
+.pk-item > svg { flex: none; color: var(--fg-muted); }
+.pk-item .pk-two { flex: 1 1 200px; }
+.pk-item .pk-rights { flex: 1 1 100%; }
+/* Without a connection the conversation stays readable; its answers are disabled in the parts themselves. */
+[data-pk-frozen] .btn-round.send { opacity: .5; }
+.pk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-radius: 12px; background: var(--elevated); color: var(--fg-muted); font-size: 12px; line-height: 16px; }
+.pk-note > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.pk-note > svg { flex: none; }
+.pk-note[data-bad] > svg { color: var(--rose); }
+.pk-term { font-family: var(--font-sans); background: var(--canvas); color: var(--fg); flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; }
+@media (max-width: 640px) { .pk-rights { grid-template-columns: 1fr; } }
+.se .pk-head .dot { background: var(--amber); }
+.se .pk-head .menu { width: auto; max-width: none; max-height: none; overflow: visible; }
+/* The cards of the notices leave the way back to this computer free. */
+.app2:has(.pk-strip) .nz-stack { top: 48px; max-height: calc(100vh - 64px); }

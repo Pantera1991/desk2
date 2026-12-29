@@ -11,6 +11,8 @@ import { EMPTY_VIEW, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@
 import { openChat } from "@/phone/useOwnerEvents";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
+import { usePeers } from "@/peer/peers";
+import { faultOf } from "@/peer/peerApi";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
@@ -74,7 +76,20 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
   const tr = useTr();
   const { store } = useChatsCore();
   const { locked, updateLayout, setActiveSlug, restoreSessionTiles } = useDesk();
-  const [view, send] = useView(locked);
+  const [own, sendOwn] = useView(locked);
+  // What waits on the other computers of the owner stands in the same list; it is settled there.
+  const { notices: afar, putAway, answerNotice, seenNotice } = usePeers();
+  const view = useMemo(() => (afar.length && !locked ? { ...own, rows: [...own.rows, ...afar], dots: [...own.dots, ...afar.filter((n) => n.fresh).map((n) => n.chat)] } : own), [own, afar, locked]);
+  const send = useCallback(async (what: NoticeAct) => {
+    if ((what.act === "seen" || what.act === "mute" || what.act === "unread") && what.chat.startsWith("peer:")) return what.act === "seen" ? seenNotice(what.chat) : undefined;
+    if (what.act === "close" || what.act === "lower") {
+      const there = what.ids.filter((id) => id.startsWith("peer:"));
+      if (there.length) putAway(there);
+      const ids = what.ids.filter((id) => !id.startsWith("peer:"));
+      return ids.length ? sendOwn({ ...what, ids }) : undefined;
+    }
+    return sendOwn(what);
+  }, [putAway, seenNotice, sendOwn]);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [boxOpen, setBoxOpen] = useState(false);
   const latest = useRef(view);
@@ -109,12 +124,21 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     }, runId);
   }, [act, restoreSessionTiles, setActiveSlug]);
 
-  const asked = useCallback((n: Notice) => (isTauriRuntime() ? askedBy(store, n) : noticeFixtureAsked(n)), [store]);
+  const asked = useCallback((n: Notice) => (n.computer ? null : isTauriRuntime() ? askedBy(store, n) : noticeFixtureAsked(n)), [store]);
 
   const answer = useCallback(async (n: Notice, how: Answer, quiet = false): Promise<Answered> => {
     const send = async (): Promise<Answered> => {
       // The list may be a moment behind: what is not on it any more waits for nobody.
       if (!latest.current.rows.some((r) => r.id === n.id && r.part === "waiting")) return "old";
+      if (n.computer) {
+        try {
+          await answerNotice(n, "text" in how ? { text: how.text } : { allow: !!how.allow });
+          return "sent";
+        } catch (e) {
+          const { code, message } = faultOf(e);
+          return code === "stale" ? "old" : { failed: code === "offline" ? tr("Brak połączenia z tym komputerem.") : message };
+        }
+      }
       if (isTauriRuntime()) return sendAnswer(n, how, store, api.mcpAnswerApproval);
       act({ act: "seen", chat: n.chat });
       return "sent";
@@ -123,7 +147,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     if (done === "old") toast(tr("Ta prośba jest już nieaktualna."));
     else if (done !== "sent" && !quiet) toast(done.failed || tr("Nie udało się wysłać odpowiedzi. Spróbuj jeszcze raz."));
     return done;
-  }, [act, store, toast, tr]);
+  }, [act, answerNotice, store, toast, tr]);
 
   // An answer from a notification of the computer or from a phone. It names one request, and only that one is answered.
   useEffect(() => {

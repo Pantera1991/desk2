@@ -12,10 +12,11 @@
 <div class="se-tree" ref="{{treeRef}}" onKeyDown="{{treeKeys}}">
 <sc-for list="{{hosts}}" as="host" hint-placeholder-count="2">
 <section class="se-hosts">
-<button class="se-host" onClick="{{host.toggle}}" aria-expanded="{{host.open}}">
+<sc-slot value="{{host.head}}"></sc-slot>
+<sc-if value="{{host.alone}}" hint-placeholder-val="{{true}}"><button class="se-host" onClick="{{host.toggle}}" aria-expanded="{{host.open}}">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{host.icon}}"/></svg><span>{{host.name}}</span><span class="mono muted cut grow">{{host.detail}}</span><span class="badge mono">{{host.count}}</span>
 <svg class="chev" data-open="{{host.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-</button>
+</button></sc-if>
 <sc-if value="{{host.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{host.projects}}" as="proj" by="id" hint-placeholder-count="3">
 <div class="row se-proj" data-drag="project" data-drag-id="{{proj.id}}" data-drag-name="{{proj.name}}" data-drop="project" data-drop-id="{{proj.id}}" data-ctx-kind="project" data-ctx-id="{{proj.id}}" data-ctx-path="{{proj.path}}" data-ctx-project="{{proj.path}}" data-ctx-name="{{proj.name}}" data-unread="{{proj.unread}}" data-pinned="{{proj.pinned}}">
@@ -151,7 +152,7 @@
 </sc-if>
 <sc-if value="{{preview}}" hint-placeholder-val="{{false}}"><span class="grow"></span></sc-if>
 <span class="vsep"></span>
-<button class="icon-btn" onClick="{{openHistory}}" aria-haspopup="dialog" aria-label="Historia sesji" title="Historia sesji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg></button>
+<button class="icon-btn" onClick="{{openHistory}}" disabled="{{afar}}" aria-haspopup="dialog" aria-label="Historia sesji" title="{{historyTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg></button>
 <sc-if value="{{hasChanges}}" hint-placeholder-val="{{true}}"><button class="icon-btn se-changes" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg><span class="se-changes-word">Zmiany</span></button></sc-if>
 <sc-if value="{{full}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{toggleSplit}}" aria-pressed="{{split}}" title="{{splitText}}" aria-label="{{splitText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM12 3v18"/></svg></button></sc-if>
 <div style="position: relative">
@@ -161,7 +162,7 @@
 <sc-if value="{{gearHasSession}}" hint-placeholder-val="{{true}}">
 <div class="gp-head"><span>Widok sesji</span><span class="cut">{{gearSessName}}</span></div>
 <button role="menuitemradio" aria-checked="{{gearChat}}" disabled="{{gearNoChat}}" onClick="{{gearToChat}}">{{gearChatLabel}}</button>
-<button role="menuitemradio" aria-checked="{{gearTerm}}" onClick="{{gearToTerm}}">Terminal</button>
+<button role="menuitemradio" aria-checked="{{gearTerm}}" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearToTerm}}">Terminal</button>
 <div class="sep"></div>
 </sc-if>
 <div class="gp-head">Układ</div>
@@ -174,8 +175,8 @@
 <button role="menuitem" onClick="{{smaller}}" disabled="{{fontMin}}">Pomniejsz<span class="se-key">⌘−</span></button>
 <button role="menuitem" onClick="{{defaultFont}}" disabled="{{fontDefault}}">Przywróć<span class="se-key">⌘0</span></button>
 <div class="sep"></div>
-<button role="menuitem" onClick="{{gearShell}}">Nowy terminal<span class="se-key">⌘T</span></button>
-<button role="menuitem" onClick="{{gearRun}}">Uruchom skrypt<span class="se-key">⌘U</span></button>
+<button role="menuitem" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearShell}}">Nowy terminal<span class="se-key">⌘T</span></button>
+<button role="menuitem" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearRun}}">Uruchom skrypt<span class="se-key">⌘U</span></button>
 <button role="menuitem" onClick="{{gearSecond}}">Nowa sesja w projekcie<span class="se-key">⌘D</span></button>
 <button role="menuitem" onClick="{{gearArrange}}">Ułóż kafelki<span class="se-key">⌘L</span></button>
 <button role="menuitem" onClick="{{gearRestore}}" disabled="{{noClosed}}">{{restoreText}}<span class="se-key">⌘⇧T</span></button>
@@ -229,7 +230,7 @@
 </button>
 </sc-if>
 <sc-if value="{{frame.showHeadBranch}}" hint-placeholder-val="{{false}}">
-<button class="branch" onClick="{{frame.branches}}" title="git switch · {{frame.branch}}" aria-label="Zmień gałąź {{frame.branch}}" aria-haspopup="menu" aria-expanded="{{frame.switching}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m-3 3a3 3 0 1 1 6 0 3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M18 9q0 7-9 9"/></svg><span class="cut">{{frame.branch}}</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+<button class="branch" onClick="{{frame.branches}}" disabled="{{afar}}" title="{{frame.branchTip}}" aria-label="Zmień gałąź {{frame.branch}}" aria-haspopup="menu" aria-expanded="{{frame.switching}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m-3 3a3 3 0 1 1 6 0 3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M18 9q0 7-9 9"/></svg><span class="cut">{{frame.branch}}</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 </sc-if>
 <sc-slot value="{{frame.frontSwitcher}}"></sc-slot>
 <sc-if value="{{frame.isCloud}}" hint-placeholder-val="{{false}}">
@@ -248,8 +249,8 @@
 <button class="icon-btn" onClick="{{frame.collapse}}" aria-expanded="{{frame.expanded}}" title="{{frame.foldText}}" aria-label="{{frame.foldText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.foldIcon}}"/></svg></button>
 </sc-if>
 <button class="icon-btn" onClick="{{frame.maximize}}" aria-label="{{frame.maxText}}" title="{{frame.maxText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.maxIcon}}"/></svg></button>
-<button class="icon-btn" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" title="Więcej opcji" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
-<button class="icon-btn" onClick="{{frame.close}}" aria-label="Zamknij projekt" title="Zamknij projekt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<button class="icon-btn" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" disabled="{{afar}}" title="{{frame.moreTip}}" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
+<button class="icon-btn" onClick="{{frame.close}}" disabled="{{afar}}" aria-label="Zamknij projekt" title="{{frame.closeTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </header>
 <sc-if value="{{frame.expanded}}" hint-placeholder-val="{{true}}">

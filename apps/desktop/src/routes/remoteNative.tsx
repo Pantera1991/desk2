@@ -7,6 +7,8 @@ import { useDesk } from "@/state/deskContext";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { PhoneApps } from "@/components/PhoneApps";
+import type { RemoteDevice } from "@desk2/protocol";
+import { PeerSection } from "@/peer/PeerParts";
 import { qrFor } from "./remoteModel";
 import { AskFirst } from "@/components/AskFirst";
 import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
@@ -34,6 +36,8 @@ function formatCountdown(expiresAt: number, nowSec: number): { text: string; exp
     expired: left <= 0,
   };
 }
+
+const phonesOf = (all: RemoteDevice[]) => all.filter((d) => d.kind !== "computer");
 
 export function NativeRemoteView() {
   const tr = useTr();
@@ -65,7 +69,8 @@ export function NativeRemoteView() {
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   const info = useQuery({ queryKey: ["remote-info"], queryFn: api.remoteStatus, refetchInterval: 5000 });
-  const devices = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, refetchInterval: 5000 });
+  // The computers have a section of their own, at the end.
+  const devices = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, refetchInterval: 5000, select: phonesOf });
   const settings = useQuery({ queryKey: ["remote-settings"], queryFn: api.remoteSettings });
   const push = useQuery({ queryKey: ["remote-push"], queryFn: remoteNative.push, refetchInterval: 5000 });
   const appleKey = useAppleKey();
@@ -898,6 +903,7 @@ export function NativeRemoteView() {
               <ServeHosts />
             </div>
           </details>
+          <PeerSection />
         </fieldset>
       </div>
     </div>

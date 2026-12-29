@@ -1175,3 +1175,22 @@ Rozmowy głosowe z telefonu działają tekstowo nad `desk/1` (wymagają `termina
 - **`apps/mobile/src/useLiveCall.ts`** — Odpytuje `pendingCalls`, prowadzi rozmowę przez `callStart`/`callSay`/`callEnd`, ponawia puste `callSay` po `timeout` (do `MAX_TURN_WAITS`), obsługuje `bargeIn` na mowie i powiadomienia lokalne w tle.
 - **`apps/mobile/src/callLogic.ts`** — Czysta maszyna stanów (`idle`, `ringing`, `connecting`, `listening`, `thinking`, `speaking`, `ended`), podział odpowiedzi na fragmenty do `220` znaków (`splitSentences`) oraz backoff odpytywania (`3 s`–`30 s`).
 - **`apps/mobile/src/callVoice.ts`** — Leniwie ładuje `expo-speech-recognition` i `expo-speech` (`pl-PL`) z `iosVoiceProcessingEnabled: true` i trybem `voiceChat` dla barge-in.
+
+---
+
+## 12. Praca na drugim komputerze
+
+Jeden Desk pracuje z Deskiem na innym komputerze właściciela. Transport jest ten sam co dla telefonu (iroh, `desk/1`), a lista próśb osobna. Ustalenia i dalsze etapy: `docs/badania/drugi-komputer.md`, bezpieczeństwo: `docs/SECURITY.md`.
+
+- **`packages/protocol/src/peer.ts`**, **`peer/mod.rs`** — Umowa: `PeerAsk` / `peer::Ask`, prawo każdej prośby, `PEER_PROTOCOL` i lista umiejętności. Wersję i umiejętności podaje odpowiedź `Computer`; gdy ich nie ma, Desk jest za stary.
+- **`peer/link.rs`** — Parowanie z pytaniem i sześcioma znakami. `remote::Core` trzyma osobny kod dla komputera.
+- **`peer/host.rs`** — Strona, która pracuje: woła okno (`phone/peerHost.ts`), skrzynkę i otwieranie sesji. `once` nie otwiera dwa razy tej samej sesji.
+- **`peer/client.rs`** — Strona, która pyta: własny klucz, jedno połączenie na komputer, wykrycie zerwania po 12 s. Niczego sama nie wysyła drugi raz.
+- **`src/phone/peerHost.ts`** — Okno na PC oddaje listę i rozmowy w swoim kształcie. Tura jest zapisywana raz (`packTurn`), idą tylko zmienione, a odpowiedź mieści się w ramce 1 MB. Słowa agenta wychodzą najwyżej co 250 ms.
+- **`src/peer/peerLink.ts`**, **`peerThreads.ts`** — Stan łącza, trzymane prośby (jedna o listę, jedna o wszystkie otwarte rozmowy) i wiadomości w drodze. Każda ma klucz: po zerwaniu idzie jeszcze raz z tym samym, a PC pamięta 300 ostatnich na dysku.
+- **`src/peer/peerWatch.ts`** — Jedna trzymana prośba o skrzynkę na każdy sparowany komputer, także niewybrany. Bez rozmów. Gdy komputer nie odpowiada, próby rzedną do jednej na 5 minut.
+- **`src/peer/PeerSessions.tsx`**, **`PeerChatPane.tsx`** — Ten sam szablon i logika Sesji i czatu co lokalnie, z czynnościami, które idą tylko przez `PeerLink`. Nie wołają komend tego komputera na ścieżkach z drugiego.
+
+Gdy okno jest ukryte, prośby o listę i rozmowy stoją. Gdy Desk jest zablokowany, stoją wszystkie.
+
+Próby dwóch Desków naprzeciw siebie: `peer/two_desks.rs` (prawdziwe połączenie) i `src/peer/twoDesks.test.ts` (prawdziwe okno). Stany ekranu: `screens/scenes/peers.mjs`.

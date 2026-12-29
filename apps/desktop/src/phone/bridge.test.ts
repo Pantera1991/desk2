@@ -53,7 +53,7 @@ function setup() {
   const sessions = [session("a", "/b"), session("t", "/a"), session("w", "/b-wt", "codex")];
   const projects = [project("/a"), project("/b"), project("/b-wt", "/b")];
   const now: PhoneDesk = {
-    sessions, hiddenSessions: [], layout, accounts: [], projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
+    sessions, hiddenSessions: [], states: [], branches: new Map(), dirtyCounts: new Map(), layout, accounts: [], projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
     switchAccount: vi.fn(async () => "a-biuro"), keepAccount: vi.fn(async () => {}),
     agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
     model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
@@ -1271,7 +1271,7 @@ describe("the account of a conversation", () => {
         return nextSlug;
       });
       const now: PhoneDesk = {
-        sessions, hiddenSessions: [], layout, accounts, projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
+        sessions, hiddenSessions: [], states: [], branches: new Map(), dirtyCounts: new Map(), layout, accounts, projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
         switchAccount, keepAccount: vi.fn(async () => {}),
         agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
         model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"]]), layout, now: 0 }),

@@ -28,6 +28,8 @@ interface Props {
   onReject: (requestId: string) => void;
   /** Where the safety brake works: tells Desk that a consent is held down. False: Desk saw no press of its own. */
   onHold?: (requestId: string, question: string, option: string) => Promise<boolean>;
+  /** Why no answer can be sent now. What was chosen stays. */
+  off?: string;
 }
 
 /**
@@ -107,7 +109,7 @@ function Hold({ onHold, children }: { onHold: () => void; children: (ask: ReactN
   );
 }
 
-function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, onHold }: Props & { pending: PermissionDetails; leaving: boolean }) {
+function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, onHold, off }: Props & { pending: PermissionDetails; leaving: boolean }) {
   const tr = useTr();
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -154,7 +156,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, 
     change((d) => ({ ...d, later: { ...d.later, [q.question]: later }, picks: { ...d.picks, [q.question]: [] }, typed: { ...d.typed, [q.question]: "" } }));
   };
   const send = async () => {
-    if ((!answered && !deferred) || sending || mirror) return;
+    if ((!answered && !deferred) || sending || mirror || off) return;
     const wrap = form.current?.closest(".composer-wrap");
     const later = Object.fromEntries(questions.filter((q) => draft.later[q.question]).map((q) => [q.question, tr("Na później: zapytaj o to ponownie.")]));
     setState("sending");
@@ -170,7 +172,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, 
   useEffect(() => {
     if (!chose.current) return;
     chose.current = false;
-    const plain = !mirror && answered > 0 && open.every((q) => !q.multi && (draft.picks[q.question] ?? []).length === 1 && !(draft.typed[q.question] ?? "").trim());
+    const plain = !mirror && !off && answered > 0 && open.every((q) => !q.multi && (draft.picks[q.question] ?? []).length === 1 && !(draft.typed[q.question] ?? "").trim());
     setState((s) => (s === "sending" ? s : plain ? "counting" : ""));
     // Only a new choice decides; what else is read here changes with the draft.
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -273,7 +275,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, 
           const column = !why && rest.length > 0;
           const brake = whole && onHold && !mirror ? passText(unseen[q.question] ? { ...q, options: [] } : q, tr) : "";
           return (
-            <fieldset key={`${i}:${q.question}`} data-q={i} disabled={mirror || sending} aria-labelledby={`${id}-q${i}`}>
+            <fieldset key={`${i}:${q.question}`} data-q={i} disabled={mirror || sending || !!off} aria-labelledby={`${id}-q${i}`}>
               <div className="question-title">
                 {number}
                 <span id={`${id}-q${i}`} className="question-text">{q.question}</span>
@@ -328,6 +330,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, 
       {state === "counting" && <div key={JSON.stringify(draft.picks)} className="questions-time" aria-hidden="true" />}
       <div className="questions-foot">
         {mirror ? <span className="muted">{tr("Na to pytanie odpowiesz w Terminalu.")}</span>
+          : off ? <span className="muted" role="status">{off}</span>
           : state === "counting" ? (
             <>
               <span className="questions-info" role="status">

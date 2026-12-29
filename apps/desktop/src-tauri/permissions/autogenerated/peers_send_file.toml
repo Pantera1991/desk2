@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peers-send-file"
+description = "Enables the peers_send_file command without any pre-configured scope."
+commands.allow = ["peers_send_file"]
+
+[[permission]]
+identifier = "deny-peers-send-file"
+description = "Denies the peers_send_file command without any pre-configured scope."
+commands.deny = ["peers_send_file"]

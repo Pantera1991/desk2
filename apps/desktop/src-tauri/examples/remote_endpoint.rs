@@ -593,7 +593,7 @@ async fn main() {
         }
     });
     let link = |token: String| {
-        let mut payload = serde_json::to_value(remote.payload(token)).unwrap();
+        let mut payload = serde_json::to_value(remote.payload(token, desk_lib::peer::DeviceKind::Phone)).unwrap();
         payload["addrs"] = serde_json::json!(addrs);
         format!("desk://pair/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap()))
     };
