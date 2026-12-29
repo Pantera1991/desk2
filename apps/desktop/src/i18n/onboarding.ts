@@ -1,6 +1,6 @@
 export const onboardingPl = {
   "onboard.title": "Pierwsze uruchomienie",
-  "onboard.intro": "Ustaw Desk po swojemu. Każdy krok zapisuje się po zatwierdzeniu. Możesz wrócić tutaj z Opcji.",
+  "onboard.intro": "Ustaw Desk po swojemu. Każdy krok zapisuje się po zatwierdzeniu. Możesz wrócić tutaj z Ustawień.",
   "onboard.reopen": "Otwórz kreator pierwszego uruchomienia",
   "onboard.owner": "Twoje imię",
   "onboard.agents": "Agenci i konta",

@@ -247,7 +247,7 @@ describe("Options → Płynna praca", () => {
     expect(saved()).toEqual({ smooth: { on: true, mode: "full", builds: null, tests: null, ...guards, youFirst: false } });
     await click(host.querySelector("[role='switch']"));
     expect(saved()).toEqual({ smooth: { on: false, mode: "balanced", builds: 1, tests: 3, ...guards } });
-    await click(button("Ustawienia temperatury"));
+    await click(button("Ustawienia temperatury →"));
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "coffee" } });
   });
 

@@ -55,3 +55,21 @@ it("leaves the system no title to show beside ours: not before the wait, not aro
   expect(titles()).toEqual(["Kafelek", "Zatrzymaj"]);
   act(() => root.unmount());
 });
+
+it("the keyboard brings it at once and takes it away, but a text field and a click with the mouse have none", () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  document.body.insertAdjacentHTML("beforeend", `<button id="bell" title="Powiadomienia · ⌘U" aria-label="Powiadomienia"></button><input id="name" title="Nazwa">`);
+  const [bell, name] = [document.getElementById("bell")!, document.getElementById("name")!];
+  const shown = () => document.querySelector("[role=tooltip]")?.textContent;
+  act(() => root.render(<Tooltips />));
+  const visible = vi.spyOn(bell, "matches").mockImplementation((s) => s === ":focus-visible" || Element.prototype.matches.call(bell, s));
+  act(() => void bell.dispatchEvent(new Event("focusin", { bubbles: true })));
+  expect([shown(), bell.hasAttribute("title")]).toEqual(["Powiadomienia · ⌘U", false]);
+  act(() => void bell.dispatchEvent(new Event("focusout", { bubbles: true })));
+  expect([shown(), bell.title]).toEqual([undefined, "Powiadomienia · ⌘U"]);
+  visible.mockImplementation((s) => s !== ":focus-visible" && Element.prototype.matches.call(bell, s));
+  act(() => void bell.dispatchEvent(new Event("focusin", { bubbles: true })));
+  act(() => { name.focus(); name.dispatchEvent(new Event("focusin", { bubbles: true })); });
+  expect(shown()).toBeUndefined();
+  act(() => root.unmount());
+});

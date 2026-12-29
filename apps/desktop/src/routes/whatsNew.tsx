@@ -25,7 +25,7 @@ const OPTION_ICONS = new Map<string, string>(OPTION_GROUPS.flatMap((g) => g.item
 
 function NewsIcon({ item }: { item: NewsItem }) {
   const id = item.icon ?? item.show?.split("/").at(-1);
-  const Screen = NAV.find((n) => n.id === id)?.icon;
+  const Screen = id && Object.hasOwn(NAV, id) ? NAV[id as keyof typeof NAV].icon : undefined;
   if (Screen) return <Screen />;
   const path = OPTION_ICONS.get(id === "shield" ? "privacy" : id ?? "");
   return path

@@ -19,7 +19,7 @@ export const OPTION_KEYS = [
   ["dropdown", "Dropdown", "⌘`"],
   // Until the person changes it, Control+Space opens the bar too (freefall.rs).
   ["freefall", "Pasek Desk", "⌥⇧Spacja"],
-  ["options", "Opcje", "⌘O"],
+  ["options", "Ustawienia", "⌘O"],
   ["full", "Pełny ekran", "⌘E"],
   ["fold", "Zwiń", "⌘J"],
   ["close", "Uśpij sesję", "⌘Q"],

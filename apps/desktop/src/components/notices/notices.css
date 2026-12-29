@@ -106,8 +106,10 @@
 
 /* Inbox under the bell */
 .ns-back { position: fixed; inset: 0; z-index: 84; }
-.ns-box.menu { position: fixed; left: 64px; bottom: 16px; z-index: 85; width: min(440px, calc(100vw - 80px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; border: 0; border-radius: var(--radius-2xl); background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 7%, var(--elevated)), var(--elevated) 160px); box-shadow: 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), var(--shadow-dialog); overflow: hidden; }
+.ns-box.menu { position: fixed; left: 86px; bottom: 10px; z-index: 85; width: min(440px, calc(100vw - 102px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; border: 0; border-radius: var(--radius-2xl); background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 7%, var(--elevated)), var(--elevated) 160px); box-shadow: 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), var(--shadow-dialog); overflow: hidden; }
+@media (max-width: 899px), (max-height: 599px) { .ns-box.menu { left: 66px; } }
 :is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .ns-box.menu { background: var(--elevated); box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-dialog); }
+.ns-settings { gap: var(--space-1\.5); font-size: 12px; }
 .ns-top { padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--hairline); flex: none; }
 /* `.menu button` is a row of a menu; the buttons of the list are plain ones. */
 .ns-box :is(.btn-ghost, .btn-primary, .btn-quiet) { justify-content: center; padding: var(--space-1) var(--space-3); border-radius: var(--radius-lg); }
@@ -133,7 +135,8 @@
 .ns-empty p { margin: 0; }
 
 /* The number at the bell */
-.dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font: 600 11px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
+.dk .nz-count { position: absolute; top: 2px; right: 10px; min-width: 16px; height: 16px; padding: 0 var(--space-1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font: 600 11px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
+.dock[data-thin="true"] .nz-count { right: 4px; }
 .dk .nz-count[data-waits] { background: var(--amber); }
 
 /* Something new in a session, with a bot or in a conversation */

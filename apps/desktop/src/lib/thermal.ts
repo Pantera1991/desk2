@@ -209,7 +209,7 @@ export function stateLines(s: ThermalStatus, tr: Tr): string[] {
       ? say("Od {limit}°C Desk awaryjnie zatrzyma pracę w sesjach.", { limit: s.emergency })
       : say("Od {limit}°C Desk awaryjnie zatrzyma pracę w sesjach. Najgorętszy czujnik ma {c}°C.", { limit: s.emergency, c: s.hottest }));
   }
-  return lines.length ? lines : [say("Przy przegrzaniu Desk nic nie robi. Zmienisz to w Opcjach.")];
+  return lines.length ? lines : [say("Przy przegrzaniu Desk nic nie robi. Zmienisz to w Ustawieniach.")];
 }
 
 /** What to announce between two readings; null: nothing worth it. */

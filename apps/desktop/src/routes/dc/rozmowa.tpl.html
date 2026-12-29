@@ -65,9 +65,9 @@
     </div>
     <sc-if value="{{hasActive}}"><button class="icon-btn changes-btn" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg><span class="cut">Zmiany</span></button></sc-if>
     <div style="position:relative" data-popup="true">
-      <button class="icon-btn" onClick="{{gearMenu}}" aria-haspopup="menu" aria-expanded="{{showGear}}" aria-label="Ustawienia widoku" title="Ustawienia widoku"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <button class="btn-quiet view-btn" onClick="{{gearMenu}}" aria-haspopup="menu" aria-expanded="{{showGear}}" aria-label="Widok rozmów" title="Widok rozmów"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M17 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4"/></svg><span class="view-word">Widok rozmów</span><span class="view-short">Widok</span></button>
       <sc-if value="{{showGear}}" hint-placeholder-val="{{false}}">
-        <div class="menu gear-pop" role="menu" aria-label="Ustawienia widoku">
+        <div class="menu gear-pop" role="menu" aria-label="Widok rozmów">
           <div class="gp-head"><span>Rozmiar tekstu</span><span class="mono">{{fsLabel}}</span></div>
           <button role="menuitem" onClick="{{fsUp}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Powiększ<span class="kbd">⌘=</span></button>
           <button role="menuitem" onClick="{{fsDown}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>Pomniejsz<span class="kbd">⌘−</span></button>
@@ -78,6 +78,8 @@
           <div class="sep"></div>
           <sc-if value="{{canResume}}" hint-placeholder-val="{{false}}"><button role="menuitem" onClick="{{resume}}">{{tileText}}</button></sc-if>
           <button role="menuitem" onClick="{{pinChat}}">{{pinLabel}}</button>
+          <div class="sep"></div>
+          <a role="menuitem" class="to-settings" href="#/settings?tab=chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M17 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4"/></svg>Ustawienia czatu i głosu<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
         </div>
       </sc-if>
     </div>

@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { OnboardingWizard } from "./onboarding";
-import { Rail } from "@/components/Rail";
-import { emptyOnboarding, type OnboardingSnapshot } from "@/lib/onboarding";
+import { emptyOnboarding, onboardingProgress, type OnboardingSnapshot } from "@/lib/onboarding";
 import { onboardingEn, onboardingPl } from "@/i18n/onboarding";
 import { setPrefs } from "@/state/prefs";
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
@@ -16,29 +15,16 @@ const fresh = (): OnboardingSnapshot => ({
   legacy: "missing", paired: false, platform: "macos",
 });
 const render = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><OnboardingWizard snapshot={snapshot} refresh={vi.fn()} /></QueryClientProvider>);
-const rail = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<Rail active="start" onboarding={snapshot} go={vi.fn()} onSearch={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} onOnboarding={vi.fn()} />);
 
 beforeEach(() => vi.stubGlobal("window", { __TAURI_INTERNALS__: {} }));
 afterEach(() => vi.unstubAllGlobals());
 
-describe("first-run view and real rail progress", () => {
+describe("first-run view", () => {
   it("prefills the supplied system name but does not show demo projects or credentials", () => {
     const html = render(fresh());
     expect(html).toContain('value="Zofia"');
     expect(html).toContain("onboarding-name");
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|fixture-pairing/);
-  });
-  it("the rail has real 0/7, not the fixed preview 3/8", () => {
-    const html = rail(fresh());
-    expect(html).toContain("0/7");
-    expect(html).not.toContain("3/8");
-  });
-  it("hides the ring only when all real choices are complete", () => {
-    const data = fresh();
-    data.state = { shown: true, ownerName: "Zofia", agent: "claude", projectPath: "", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian", phone: "skipped", legacy: "skipped" };
-    expect(rail(data)).not.toContain("ring-mini");
-    data.state.permissionsReviewed = false;
-    expect(rail(data)).toContain("6/7");
   });
   it("renders only installed available agents as tiles and hides uninstalled entries", () => {
     const data = fresh();
@@ -159,7 +145,7 @@ it.each(["windows", "linux"])("skips macOS permissions in the wizard and progres
   data.platform = platform;
   data.state.ownerName = "Zofia";
   data.state.agent = "claude";
-  expect(rail(data)).toContain("2/6");
+  expect(onboardingProgress(data)).toMatchObject({ done: 2, steps: { length: 6 } });
   expect(render(data)).not.toContain(onboardingEn["onboard.permissions"]);
   expect(render(data)).toContain(onboardingEn["onboard.voice"]);
 });

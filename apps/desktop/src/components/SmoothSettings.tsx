@@ -110,7 +110,7 @@ export function SmoothSettings() {
           {row("Za gorąco", slows(heat.mode)
             ? fill(tr("Od {limit}°C Desk zwalnia programy w sesjach. Progi i wiatraki zostają tam, gdzie dotąd."), { limit: heat.limit })
             : tr("Desk nie zwalnia sesji przy przegrzaniu. Zmienisz to w ustawieniach temperatury."),
-          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "coffee" } as never })}>{tr("Ustawienia temperatury")}</button>, true)}
+          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "coffee" } as never })}>{tr("Ustawienia temperatury")} →</button>, true)}
         </div>
         <p className="opt-hint">
           {work?.cpu != null && queue && `${tr("Gdy komputer jest przeciążony, Desk sam wpuszcza mniej zadań. W trybie Pełna moc tego nie robi.")} `}

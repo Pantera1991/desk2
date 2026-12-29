@@ -60,7 +60,9 @@ import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
 import { useMockupsWaiting } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
 import { useUnreadVersions } from "@/state/whatsNew";
-import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
+import { onboardingAgentOptions } from "@/lib/onboarding";
+import type { OptionTab } from "@/lib/optionTabs";
+import { SETTING_ROWS, TAB_ROWS, settingName, settingTitle } from "@/lib/settingsIndex";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
 import { onChatHistoryWriteError } from "@/lib/chatHistory";
@@ -632,6 +634,16 @@ function ShellInner() {
     };
   }, []);
 
+  const openSettings = (search: { tab: OptionTab; row?: string }) => {
+    setPaletteOpen(false);
+    void navigate({ to: SCREEN_ROUTE.opcje, search: search as never });
+  };
+  /** What only the screen of sessions can do: from another one the palette first goes there. */
+  const inSessions = (id: "second" | "arrange") => () => {
+    setPaletteOpen(false);
+    if (active === "sesje") window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: id, cancelable: true }));
+    else go("sesje");
+  };
   const actions: PaletteAction[] = (
     [
       ["sesje", "G S", () => go("sesje")],
@@ -643,7 +655,8 @@ function ShellInner() {
       ["files", displayCombo("files", keys), () => go("pliki")],
       ["run", displayCombo("run", keys), openRun],
       ["prev", displayCombo("preview", keys), openPreview],
-      ["second", displayCombo("second", keys), () => go("sesje")],
+      ["second", displayCombo("second", keys), inSessions("second")],
+      ["arrange", displayCombo("arrange", keys), inSessions("arrange")],
       ["term", displayCombo("terminal", keys), openTerminal],
       ["wf", "G W", () => go("workflow")],
       ["bots", displayCombo("bots", keys), () => go("boty")],
@@ -657,13 +670,19 @@ function ShellInner() {
       ["drop", displayCombo("dropdown", keys), toggleDrop],
       ["theme", "", nextTheme],
       ["opts", displayCombo("options", keys), () => go("opcje")],
-      ["keys", "", () => go("opcje")],
+      ["keys", "", () => openSettings({ tab: "shortcuts" })],
       ["call", "", () => { setPaletteOpen(false); setDlg(null); void callEngine.triggerIncoming(newSimulatedCall()); }],
       ["map", "", () => go("nowosci")],
     ] as [string, string, () => void][]
   ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: id === "newp" && afar ? tr("Nowa sesja") : t(`act.${id}` as MessageKey) }));
-  // The screens above have words of their own; these are found by the name they have in „Więcej”.
+  // The screens above have words of their own; these are found by the name they have in „Ekrany”.
   for (const s of ["start", "przegladarka", "automaty", "konta", "serwery", "docker"] as const) actions.push({ id: `nav-${s}`, key: "", run: () => go(s), label: t(`nav.${s}`) });
+
+  // Every setting by its name, once something is typed.
+  for (const { id, tab, name, words } of [...SETTING_ROWS, ...TAB_ROWS]) {
+    const title = settingTitle(settingName(name, t, tr));
+    actions.push({ id: `set-${tab}-${id}`, key: "", label: `${t("nav.opcje")}: ${title}`, words, run: () => openSettings({ tab, ...(name !== `opt.t.${tab}` && { row: id }) }) });
+  }
 
   const closeAll = () => {
     closeHistory();
@@ -685,22 +704,15 @@ function ShellInner() {
       <div className="body2" inert={locked || closing || historyOpen ||Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
         <Rail
           active={active}
-          onboarding={onboarding.data}
-          onOnboarding={() => { closeAll(); void navigate({ to: ONBOARDING_ROUTE }); }}
           go={go}
           onSearch={() => { setDlg(null); setPaletteOpen(true); }}
           onLock={lock}
-          onDrop={toggleDrop}
-          onKawa={cycleKawa}
-          kawaLevel={kawa}
           listening={listen > 0}
           onToggleListen={toggleListen}
           bar={bar}
           update={update}
-          onUpdate={() => setDlg({ kind: "upd" })}
           mockupsWaiting={mockupsWaiting}
           unread={unread}
-          canQuit={Boolean(layout?.dropdown)}
           onQuit={() => setDlg({ kind: "quit" })}
         />
         <div className="panel">

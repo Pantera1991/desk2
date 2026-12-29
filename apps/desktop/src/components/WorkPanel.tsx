@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { Settings2 } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { LEVEL_COLOR, actionText, cardText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
@@ -95,8 +95,8 @@ function WorkPanel({ anchor, last, heat, cloudRuns, onClose, onCpu }: { anchor: 
       <header>
         <h2>{tr("Płynna praca")}</h2>
         <span className="cpu-cores">{tr(!work.on ? "Wyłączona" : work.queue ? mode.name : "Włączona")}</span>
-        <button type="button" className="icon-btn" aria-label={tr("Ustawienia płynnej pracy")} title={tr("Ustawienia płynnej pracy")} onClick={() => { onClose(); openSettings(); }}>
-          <Settings2 size={14} aria-hidden="true" />
+        <button type="button" className="btn-quiet btn-sm cpu-settings" aria-label={tr("Ustawienia płynnej pracy")} onClick={() => { onClose(); openSettings(); }}>
+          <SlidersHorizontal size={14} aria-hidden="true" />{tr("Ustawienia")} →
         </button>
       </header>
       <section className="cpu-state" data-halted={heat?.halted || undefined}>

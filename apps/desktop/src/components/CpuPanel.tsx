@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Cpu, Gpu, Settings2 } from "lucide-react";
+import { Check, Cpu, Gpu, SlidersHorizontal } from "lucide-react";
 import { HISTORY, average, busy, cpuApi, ownerOf, sorted, type Busy, type CpuDetails } from "@/lib/cpu";
 import { CPU_PARTS, LEVEL_COLOR, actionText, cardText, colorsOf, fill, heatOf, heatSource, levelOf, stateLines, type HeatSource, type ThermalStatus } from "@/lib/thermal";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -107,8 +107,8 @@ export function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; sta
       <header>
         <h2>{tr("Procesor i karta graficzna")}</h2>
         {data && <span className="cpu-cores">{tr(few ? "{n} rdzenie" : "{n} rdzeni").replace("{n}", String(data.cores))}</span>}
-        <button type="button" className="icon-btn" aria-label={tr("Ustawienia temperatury")} title={tr("Ustawienia temperatury")} onClick={() => { onClose(); openSettings(); }}>
-          <Settings2 size={14} aria-hidden="true" />
+        <button type="button" className="btn-quiet btn-sm cpu-settings" onClick={() => { onClose(); openSettings(); }}>
+          <SlidersHorizontal size={14} aria-hidden="true" />{tr("Ustawienia temperatury")} →
         </button>
       </header>
       {data && !hidden.includes("why") && <Why data={data} celsius={status.celsius} onClose={onClose} />}
@@ -275,7 +275,7 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
           ))}
         </ol>
       </section>}
-      {CPU_PARTS.every(({ id }) => hidden.includes(id)) && <p className="cpu-wait">{tr("Wszystkie części panelu są ukryte. Włączysz je w Opcjach.")}</p>}
+      {CPU_PARTS.every(({ id }) => hidden.includes(id)) && <p className="cpu-wait">{tr("Wszystkie części panelu są ukryte. Włączysz je w Ustawieniach.")}</p>}
     </>
   );
 }

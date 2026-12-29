@@ -1,7 +1,7 @@
 /** Work on another computer (`src/peer`): the Polish text is the key. */
 export const peerEn: Record<string, string> = {
-  "Opcje dotyczą tego Maca": "Options are about this Mac",
-  "Opcje dotyczą tego komputera": "Options are about this computer",
+  "Ustawienia dotyczą tego Maca": "Settings are about this Mac",
+  "Ustawienia dotyczą tego komputera": "Settings are about this computer",
   "Sesje masz otwarte na {name}.": "Your sessions are open on {name}.",
   "Pracujesz na: {name}": "You are working on: {name}",
   "Połącz teraz": "Connect now",
@@ -35,7 +35,7 @@ export const peerEn: Record<string, string> = {
   "Otwórz aktualizacje": "Open updates",
   "Oba komputery potrzebują wersji Deska, które się rozumieją.": "Both computers need versions of Desk that understand each other.",
   "starszy, bez tej funkcji": "older, without this feature",
-  "Na {name} otwórz Opcje, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje.": "On {name} open Options, Updates. The agents there work as before, and the pairing stays.",
+  "Na {name} otwórz Ustawienia, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje.": "On {name} open Settings, Updates. The agents there work as before, and the pairing stays.",
   "Parowanie zostaje.": "The pairing stays.",
   "{screen}: jeszcze nie z {name}": "{screen}: not from {name} yet",
   "Ten ekran": "This screen",

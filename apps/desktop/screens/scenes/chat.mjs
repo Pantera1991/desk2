@@ -84,7 +84,7 @@ export const CHATS = [
     { name: "polecenia po ukośniku", steps: [type(FIELD, "/")] },
     { name: "długi tekst", steps: [key("Escape"), type(FIELD, "Pierwsza linia.\n".repeat(14))] },
     ...menus([
-      ["menu plusa", "Dodaj plik, skill albo narzędzie"], ["uprawnienia", "Uprawnienia"], ["wybór modelu", "css:.model-pick"], ["kontekst", "Kontekst"],
+      ["menu plusa", "Dodaj plik, załącznik, skill albo narzędzie"], ["uprawnienia", "Uprawnienia"], ["wybór modelu", "css:.model-pick"], ["kontekst", "Kontekst"],
       ["tryb wytrwały", "Tryb wytrwały"], ["widok kroków", "Ile kroków agenta widać"], ["gałąź", "Zmień gałąź"],
     ]),
   ] },

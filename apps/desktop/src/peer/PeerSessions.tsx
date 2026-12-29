@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Account, AgentInfo, Layout, PeerComputer } from "@desk2/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Brain, GitBranch, Globe, NotebookPen, PanelRight } from "lucide-react";
+import { BookOpen, Folder, GitBranch, Globe, NotebookPen } from "lucide-react";
 import "@/components/file-panel/panel.css";
 import { AskFirst } from "@/components/AskFirst";
 import { Dialog } from "@/components/ui/dialog";
@@ -157,6 +157,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
           model, actions, toast, tr, activeSlug: active, fontSize: layout.fontSize, home: board.home, layout, tileViews: views, place, keys: layout.keys, isTauri: false, overlayOpen: overlay,
           peer: { only }, hostHead: (head: { count: number; open: boolean; toggle: (e: unknown) => void }) => <HostHead {...head} />,
           go: (s: Screen) => { window.location.hash = `#${SCREEN_ROUTE[s]}`; },
+          openSettings: (tab: string) => { window.location.hash = `#${SCREEN_ROUTE.opcje}?tab=${tab}`; },
           startupRestoring: !!board.restoring, closed: [], waiting, workflows: [], workflowStatus: "ready", worktreesOnDisk: () => false, changesOpen, browserOpen: false,
           toggleChanges: openSlug && hosts[openSlug] ? () => toggleChanges(activeChat) : undefined,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcuts.current = fn; },
@@ -165,9 +166,9 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
         }}
       /></div>
         {/* The panel on the right needs the files of that computer: it stays in its place and says so. */}
-        <div className="fp-closed">
-          {([["Pliki", PanelRight], ["Przeglądarka", Globe], ["Pamięć projektu", Brain], ["Notatka", NotebookPen], ["Git", GitBranch]] as const).map(([label, Mark]) => (
-            <button key={label} type="button" className="icon-btn" disabled aria-label={tr(label)} title={only}><Mark size={16} aria-hidden="true" /></button>
+        <div className="fp-closed" data-tips="left">
+          {([["Pliki", Folder], ["Strona", Globe], ["Pamięć", BookOpen], ["Notatka", NotebookPen], ["Git", GitBranch]] as const).map(([label, Mark]) => (
+            <button key={label} type="button" className="fp-rk" disabled title={only}><Mark size={16} aria-hidden="true" /><span>{tr(label)}</span></button>
           ))}
         </div>
       </div>

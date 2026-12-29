@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { CLICK_MODEL_OPTIONS, useVoiceDefaults, VOICE_AGENT_OPTIONS, VOICE_PRESETS } from "@/lib/voiceDefaults";
 
@@ -23,6 +24,7 @@ function Choice<T extends string | number>({ label, options, value, pick }: { la
 
 /** The switches of Desk and the default voice: shown under Start on demand. */
 export function StartFunctions({ id, features, onEnableAll }: { id: string; features: StartFeatureToggle[]; onEnableAll?: () => void }) {
+  const tr = useTr();
   const navigate = useNavigate();
   const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
   const { preset, applyPreset, voiceAgent, setVoiceAgent, clickModelIdx, setClickModelIdx } = useVoiceDefaults();
@@ -32,7 +34,7 @@ export function StartFunctions({ id, features, onEnableAll }: { id: string; feat
         <div className="st-head">
           <h2>Funkcje Desk</h2>
           {onEnableAll && features.some((f) => !f.on) && <button type="button" className="st-b is-text" onClick={onEnableAll}>Włącz wszystkie</button>}
-          <button type="button" className="st-b is-text" onClick={() => go("opcje")}>Opcje</button>
+          <button type="button" className="st-b is-text" onClick={() => go("opcje")}>{tr("Wszystkie ustawienia")} →</button>
         </div>
         <div className="st-pairs">
           {features.map((f) => (

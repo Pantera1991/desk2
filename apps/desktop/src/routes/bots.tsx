@@ -1204,7 +1204,7 @@ export function BotsView() {
               aria-label={tr("Szukaj bota")}
             />
             {botFilter && (
-              <button type="button" className="icon-btn" style={{ width: 18, height: 18 }} onClick={() => setBotFilter("")}>
+              <button type="button" className="icon-btn" style={{ width: 20, height: 20 }} aria-label={tr("Wyczyść szukanie")} title={tr("Wyczyść szukanie")} onClick={() => setBotFilter("")}>
                 <X size={11} />
               </button>
             )}
@@ -1566,7 +1566,7 @@ export function BotsView() {
           <div className="nb-dlg" role="dialog" aria-modal="true" aria-label={editing ? tr("Edytuj bota") : tr("Nowy bot")} onClick={(e) => e.stopPropagation()}>
             <div className="between">
               <h2 className="nb-title">{editing ? tr("Edytuj bota") : tr("Nowy bot")}</h2>
-              <button type="button" className="icon-btn" onClick={closeModal} aria-label={tr("Zamknij")}>
+              <button type="button" className="icon-btn" onClick={closeModal} aria-label={tr("Zamknij")} title={tr("Zamknij")}>
                 <X size={16} />
               </button>
             </div>
@@ -1806,7 +1806,7 @@ export function BotsView() {
                     <option value="">{tr("Prywatny folder bota (bez projektu)")}</option>
                     {roots.filter((p) => p.path !== cleanDir).map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
                   </select>
-                  <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")}>
+                  <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")} title={tr("Odepnij projekt")}>
                     <X size={14} />
                   </button>
                 </div>

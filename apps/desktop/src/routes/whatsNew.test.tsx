@@ -75,7 +75,7 @@ describe("What's new", () => {
     await start("2.0.14");
     expect(h1()).toBe("Nic nowego");
     expect(updateLayout).toHaveBeenCalledTimes(1);
-    await click("Sprawdź aktualizacje");
+    await click("Ustawienia aktualizacji →");
     expect(nav.go).toHaveBeenLastCalledWith({ to: "/settings", search: { tab: "updates" } });
     await click("Zobacz nowości z 2.0.14");
     expect(h1()).toBe("Desk 2.0.14");

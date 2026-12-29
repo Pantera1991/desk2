@@ -60,6 +60,7 @@ button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offse
 @media (prefers-reduced-motion:reduce){.cpu-ring circle{transition:none}}
 .cpu-panel header{gap:8px}
 .cpu-panel header .cpu-cores{margin-left:auto;white-space:nowrap}
+.cpu-panel header .cpu-settings{flex:none;gap:var(--space-1\.5);padding:var(--space-1) var(--space-2);white-space:nowrap}
 .cpu-panel .cpu-state{border-bottom:1px solid var(--hairline);line-height:17px}
 .cpu-panel .cpu-state[data-halted]{background:color-mix(in oklab,var(--rose) 9%,transparent)}
 .cpu-panel .cpu-state[data-halted]>p{color:var(--fg)}

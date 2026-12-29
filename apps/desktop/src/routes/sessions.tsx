@@ -842,6 +842,7 @@ export function SessionsView() {
           wakes: background.wakes,
           cloudStatus,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
+          openSettings: (tab: string) => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab } as never }),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,
           frontOpenByProj,

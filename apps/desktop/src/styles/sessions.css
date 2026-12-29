@@ -46,8 +46,6 @@
 .se .se-empty-project{display:flex;align-items:center;gap:var(--space-1);margin-left:var(--space-5)}
 .se .se-remove-project{opacity:0;position:relative}
 .se .se-empty-project:hover .se-remove-project,.se .se-empty-project:focus-within .se-remove-project{opacity:1}
-/* Render the remove hint as part of the button so removing the row dismisses it immediately on WebKit. */
-.se .se-remove-project[data-tip]:hover::after,.se .se-remove-project[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 4px);z-index:20;width:max-content;max-width:210px;white-space:normal;text-align:left;padding:4px 8px;border-radius:var(--radius-md);background:var(--elevated);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-lg);color:var(--fg);font:11px/15px var(--font-sans);pointer-events:none}
 .se .se-proj{margin:var(--space-2) 0 0;gap:0}
 .se .se-work{position:relative;min-height:24px;padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4);gap:var(--space-2\.5);color:var(--fg-muted);font:11px/16px var(--font-mono)}
 .se .se-work>.dot{flex:none;width:8px;height:8px;border-radius:50%;box-shadow:0 0 0 3px var(--rail)}
@@ -185,7 +183,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-controls{gap:0;flex:none}
 .se .se-controls button.icon-btn{width:24px;height:24px}
 .se .se-controls svg{width:14px;height:14px}
-.se .se-tile-layout[aria-pressed=true]{background:var(--elevated-2);color:var(--fg)}
+.se .se-controls .se-tile-more{min-height:24px;height:24px;padding:0 var(--space-1\.5);gap:var(--space-1);font-size:11px;color:var(--fg-muted)}
 .se .se-closed{padding:var(--space-2) var(--space-2) var(--space-2) var(--space-3);min-height:44px}
 .se .se-closed button{color:var(--accent);font-weight:600}
 .se .se-closed button:hover{text-decoration:underline}
@@ -389,7 +387,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 @container deskSessions (max-width:810px){
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
-  .se .se-changes-word{display:none}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
   .se .se-open-tree,.se :is(.se-bar,.rj) .se-open-tree[data-hidden="true"]{display:flex}
@@ -407,10 +404,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-preview{flex-basis:460px;min-width:0}
   .se .se-lone{flex:1 0 430px}
 }
-/* The time gives way to the name first where the layout icons are; the sessions below show it too. */
-@container deskTile (max-width:560px){
-  .se .frame-head:has(.se-tile-layout) .se-tick{display:none}
-}
 @container deskTile (max-width:435px){
   .se .frame-head{padding-inline:8px;gap:var(--space-1)}
   .se .se-controls button.icon-btn{width:22px}
@@ -420,7 +413,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 /* In a narrow column the name and the buttons matter most; the branch is in the work tree as well. */
 @container deskTile (max-width:400px){
-  .se .frame-head .se-tick,.se .frame-head button.branch,.se .frame-head .se-tile-layout{display:none}
+  .se .frame-head .se-tick,.se .frame-head button.branch{display:none}
+  .se .se-tile-more>span{display:none}
+  .se .se-controls .se-tile-more{padding:0 var(--space-1)}
   .se .frame-head .se-name{flex:0 1 auto;max-width:none;min-width:48px}
 }
 @container deskTile (max-width:345px){
@@ -474,13 +469,38 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-bar .se-views button{padding:var(--space-1\.5) var(--space-2)}
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
 .se .se-bar .icon-btn{width:30px;height:30px;flex:none}
-.se .se-bar .icon-btn.se-changes{width:auto;gap:var(--space-1\.5);padding:0 var(--space-2);font-size:12px}
+/* What is not plain from a picture has its word. In a smaller window „Historia” and „Obok” go whole into „Więcej”, and the
+   view says „Widok”: a button never shows a cut word. */
+.se .se-bar{container:deskBar / inline-size}
+.se .se-bar .btn-quiet{flex:none;height:30px;padding:0 var(--space-2);white-space:nowrap}
+.se .se-bar .btn-quiet svg{flex:none;width:15px;height:15px}
+.se .se-bar .btn-quiet:not(.se-view){color:var(--fg-muted)}
+.se .se-bar .btn-quiet:is(:hover,[aria-pressed="true"],[aria-expanded="true"]):not(:disabled){color:var(--fg)}
+.se .se-narrow{display:none}
+@media (max-width:899px){
+  .se .se-wide{display:none}
+  .se div.se-narrow{display:block}
+  .se span.se-narrow{display:inline}
+}
+@container deskBar (max-width:700px){
+  .se .se-wide{display:none}
+  .se div.se-narrow{display:block}
+  .se span.se-narrow{display:inline}
+}
+/* The grid has its own switches in the same row. */
+@container deskBar (max-width:800px){
+  .se .se-bar:has(.se-layout) .se-wide{display:none}
+  .se .se-bar:has(.se-layout) div.se-narrow{display:block}
+  .se .se-bar:has(.se-layout) span.se-narrow{display:inline}
+}
 .se .se-open-tree[data-hidden="true"]{display:none}
 /* The list is hidden: its button says how many wait. */
 .se .se-open-tree[data-waits]{position:relative}
 .se .se-open-tree[data-waits]::after{content:attr(data-waits);position:absolute;top:-4px;right:-4px;min-width:16px;padding:0 var(--space-1);border-radius:9999px;background:var(--amber);color:var(--canvas);font:600 11px/16px var(--font-sans);text-align:center}
-.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:244px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:var(--space-1)}
-.se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:var(--space-1) var(--space-2);font-size:11px;line-height:16px;font-weight:500;color:var(--fg-muted)}
+.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:256px;max-width:none;max-height:calc(100vh - 56px);overflow-y:auto;flex-direction:column;z-index:40;padding:var(--space-1)}
+.se .se-barmenu>*{flex:none}
+@media (max-height:599px){.se .se-barmenu button[role]{min-height:28px}}
+.se .menu>.gp-head{display:flex;justify-content:space-between;gap:12px;padding:var(--space-1) var(--space-2);font-size:11px;line-height:16px;font-weight:500;color:var(--fg-muted)}
 .se .se-barmenu button[role]{display:flex;align-items:center;width:100%;padding:var(--space-1) var(--space-2);text-align:left}
 .se .se-board:has(.se-lone){padding:0}
 .se .se-lone .frame.live-border::before{display:none}
