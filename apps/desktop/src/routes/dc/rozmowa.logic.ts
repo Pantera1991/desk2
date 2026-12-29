@@ -7,6 +7,7 @@ import { restOutOfView } from "@/lib/restOutOfView";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
 import { threadModel } from "@/lib/tileChat";
+import { threadBrand } from "@/lib/sessionOverrides";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
 import type { ConversationState, DayGroup } from "@/lib/conversationList";
 import { wakesText } from "@/lib/background";
@@ -29,6 +30,7 @@ export interface RozmowaProps {
   /** The cards: conversations the owner opened and has not closed, in their order. */
   threads: RzCard[];
   activeId: string;
+  agyInstalled?: boolean;
   /** Every conversation of Rozmowy, open or not, newest first. */
   rows: RzConversation[];
   saved: RzSaved[];
@@ -124,7 +126,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     });
     const tabs = threads.map((t) => ({
       title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
-      av: threadModel(t.meta).agent,
+      av: threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled),
       state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
       on: t.meta.id === activeId,
       canClose: true,
