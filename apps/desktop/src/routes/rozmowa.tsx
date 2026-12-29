@@ -21,7 +21,8 @@ import { useChats } from "@/state/chats";
 import { useResumeSession } from "@/state/resume";
 import { useNotices } from "@/state/notices";
 import { taskWaits } from "@/lib/childReports";
-import { conversationState, conversationTime, dayGroup, useToday } from "@/lib/conversationList";
+import { conversationState, conversationTime, dayGroup, dayKey, liveClockTime, useToday } from "@/lib/conversationList";
+import { loadHistory } from "@/lib/screenLive";
 import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
@@ -153,21 +154,36 @@ export function ConversationsView() {
     const goingOn = new Set(queued.split("\n"));
     const works = workingIn(background ?? []);
     const wakes = wakesIn(background ?? []);
+    const liveLog = loadHistory(typeof localStorage !== "undefined" ? localStorage : null);
     const list: RzConversation[] = rows.map((r) => {
       const thread = byId.get(r.id);
       const agent = thread ? threadBrand(thread.meta, threadModel(thread.meta).agent, agyInstalled) : r.agent;
+      let livePatch: Partial<RzConversation> | undefined;
+      if (r.screenLive && !r.liveCommand && r.liveActions === undefined && liveLog.length) {
+        const hit = liveLog.find((e) => Math.abs(e.startedAt + e.durationMs - r.at) < 10_000 || Math.abs(e.startedAt - r.at) < 10_000);
+        if (hit) {
+          livePatch = {
+            ...(hit.title ? { liveCommand: hit.title } : {}),
+            liveDurationMs: hit.durationMs,
+            liveActions: hit.actions,
+          };
+        }
+      }
       return {
         ...r,
+        ...livePatch,
         ...(agent ? { agent } : {}),
-        ...conversationState(r.id, thread, goingOn.has(r.id), notices, works.has(r.id), wakes[r.id]),
+        ...conversationState(r.id, thread, goingOn.has(r.id), notices, works.has(r.id), wakes[r.id], tr),
         time: conversationTime(r.at, now),
+        clockTime: liveClockTime(r.at),
+        dayKey: dayKey(r.at),
         group: dayGroup(r.at, now),
       };
     });
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
     // `today`: after midnight the same conversations fall into other days.
-  }, [rows, savedNames, threads, queued, notices, today, background, agyInstalled]));
+  }, [rows, savedNames, threads, queued, notices, today, background, agyInstalled, tr]));
   const shownCards = useUnchanged(useMemo(() => tabs.map(cardOf), [tabs]));
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */

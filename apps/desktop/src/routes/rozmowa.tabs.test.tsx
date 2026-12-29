@@ -96,12 +96,16 @@ const click = async (el: Element | null | undefined) => {
   await act(async () => (el as HTMLElement).click());
   await settle();
 };
-const cards = () => [...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].map((b) => b.title);
+const cards = () => [...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].map((b) => b.dataset.title ?? "");
 const listed = () => [...host.querySelectorAll<HTMLButtonElement>(".conv-main")].map((b) => b.title);
 const open = (title: string) => click([...host.querySelectorAll<HTMLButtonElement>(".conv-main")].find((b) => b.title === title));
-const card = (title: string) => click([...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].find((b) => b.title === title));
+const card = (title: string) => click([...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].find((b) => b.dataset.title === title));
 const close = (title: string) => click(host.querySelector(`.ptab-x[aria-label="Zamknij kartę ${title}"]`));
 const newChat = () => click(host.querySelector(".new-chat"));
+const tempChat = async () => {
+  await click(host.querySelector(".new-chat-more"));
+  await click(host.querySelector(".temp-chat"));
+};
 const shown = () => host.querySelector("[data-thread]")?.getAttribute("data-thread") ?? "";
 
 beforeEach(async () => {
@@ -203,14 +207,14 @@ describe("Rozmowy: cards only for what the owner opened", () => {
       layout.permDefault = permDefault;
       await leave();
       await draw();
-      await click(host.querySelector(".temp-chat"));
+      await tempChat();
       expect(fake.chats.store.get(shown())!.meta).toMatchObject({ temporary: true, perm: permDefault });
     }
     delete layout.permDefault;
   });
 
   it("ends a temporary conversation with its card, as its button promises", async () => {
-    await click(host.querySelector(".temp-chat"));
+    await tempChat();
     const id = shown();
     await close("Rozmowa tymczasowa · tymczasowa");
     expect(fake.chats.store.get(id)).toBeUndefined();
@@ -234,7 +238,7 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     await talk("c1", "Pierwsza");
     await open("Pierwsza");
     await newChat();
-    await click(host.querySelector(".temp-chat"));
+    await tempChat();
     await restart();
     expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
   });
@@ -357,6 +361,32 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     const button = `[aria-label="Nowa rozmowa ${displayCombo("chat")}"]`;
     expect(host.querySelector(`.pane-bar ${button}`)).toBeTruthy();
     expect(host.querySelector(`.ptabs ${button}`)).toBeNull();
+  });
+
+  it("shows the card tooltip only when the tab title is truncated and shows waiting count on list-open", async () => {
+    await talk("c1", "Krótka");
+    await open("Krótka");
+    const btn = host.querySelector<HTMLButtonElement>(".ptab-main")!;
+    const clip = btn.querySelector<HTMLElement>(".clip")!;
+    // Not truncated: no tooltip.
+    Object.defineProperty(clip, "scrollWidth", { value: 60, configurable: true });
+    Object.defineProperty(clip, "clientWidth", { value: 120, configurable: true });
+    await act(async () => btn.focus());
+    expect(host.querySelector(".ptab-tip")).toBeNull();
+    await act(async () => btn.blur());
+    // Truncated: tooltip appears.
+    Object.defineProperty(clip, "scrollWidth", { value: 260, configurable: true });
+    Object.defineProperty(clip, "clientWidth", { value: 120, configurable: true });
+    await act(async () => btn.focus());
+    expect(host.querySelector(".ptab-tip")?.textContent).toBe("Krótka");
+    await act(async () => btn.blur());
+    expect(host.querySelector(".ptab-tip")).toBeNull();
+
+    // Waiting count on .list-open
+    await act(async () => emit("c1", "turn_start"));
+    await act(async () => emit("c1", "permission_request", { id: "p1", tool: "Bash", summary: "rm -rf" }));
+    await settle();
+    expect(host.querySelector(".list-open em")?.textContent).toBe("1");
   });
 
   it("does not poll background_view while Desk is locked", async () => {

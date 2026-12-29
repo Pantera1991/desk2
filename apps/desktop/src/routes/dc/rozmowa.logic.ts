@@ -1,3 +1,4 @@
+import { createElement, Fragment, type ReactElement } from "react";
 import { mapAvatarState } from "@desk2/protocol";
 import { avatarToneStyle } from "@/components/AgentAvatar";
 import { DCLogic } from "@/dc/logic";
@@ -10,22 +11,39 @@ import type { Thread } from "@/lib/chatStore";
 import { threadModel } from "@/lib/tileChat";
 import { threadBrand } from "@/lib/sessionOverrides";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
-import type { ConversationState, DayGroup } from "@/lib/conversationList";
+import { dayKey as dayKeyOf, liveClockTime, type ConversationState, type DayGroup } from "@/lib/conversationList";
+import { extractLiveCommand, isLiveConversation } from "@/lib/screenLive";
 import { wakesText } from "@/lib/background";
 import { treeStatusMeta } from "./sessions.logic";
 
-export type RzConversation = LooseRow & ConversationState & { time: string; group: DayGroup };
+export type RzConversation = LooseRow & ConversationState & {
+  time: string;
+  group: DayGroup;
+  /** Local `HH:MM` time for live-group kids; falls back to `time` if omitted in tests. */
+  clockTime?: string;
+  /** Local calendar day key (`YYYY-MM-DD`) for per-day live grouping; computed from `at` if omitted. */
+  dayKey?: string;
+};
 export interface RzSaved { id: string; name: string; description: string }
 
 /** What a card shows. Not the whole thread: that one changes with every word of an answer. */
 export interface RzCard {
-  meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "tileAgent" | "acpModel" | "selectedModel" | "projectPath" | "createdAt">;
+  meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "tileAgent" | "acpModel" | "selectedModel" | "projectPath" | "createdAt" | "screen">;
   chat: Pick<Thread["chat"], "sessionId" | "busy"> & { error: boolean; pending: boolean };
+  liveCommand?: string;
 }
-export const cardOf = ({ meta, chat }: Thread): RzCard => ({
-  meta: { id: meta.id, title: meta.title, temporary: meta.temporary, modelIdx: meta.modelIdx, tileAgent: meta.tileAgent, acpModel: meta.acpModel, selectedModel: meta.selectedModel, projectPath: meta.projectPath, createdAt: meta.createdAt },
-  chat: { sessionId: chat.sessionId, busy: chat.busy, error: !!chat.error, pending: !!chat.pending },
-});
+export const cardOf = ({ meta, chat }: Thread): RzCard => {
+  const liveCommand = isLiveConversation(meta.title, meta.screen) ? extractLiveCommand(chat.turns) : "";
+  return {
+    meta: {
+      id: meta.id, title: meta.title, temporary: meta.temporary, modelIdx: meta.modelIdx, tileAgent: meta.tileAgent,
+      acpModel: meta.acpModel, selectedModel: meta.selectedModel, projectPath: meta.projectPath, createdAt: meta.createdAt,
+      ...(meta.screen ? { screen: true } : {}),
+    },
+    chat: { sessionId: chat.sessionId, busy: chat.busy, error: !!chat.error, pending: !!chat.pending },
+    ...(liveCommand ? { liveCommand } : {}),
+  };
+};
 
 export interface RozmowaProps {
   /** The cards: conversations the owner opened and has not closed, in their order. */
@@ -67,19 +85,111 @@ export interface RozmowaProps {
   handoff?: { projectName: string; slug: string } | null;
 }
 
-interface RzState { query: string; menu: string; editing: string; newName: string; fs: number; width: number }
+interface TabTip {
+  id: string;
+  text: string;
+  left: number;
+  top: number;
+  minLeft: number;
+}
+
+interface RzState {
+  query: string;
+  menu: string;
+  editing: string;
+  newName: string;
+  fs: number;
+  width: number;
+  openLive: string[];
+  tabTip: TabTip | null;
+}
 
 const widthsPx = ["780px", "1040px", "100%"];
 const DAYS: [DayGroup, string][] = [["today", "Dzisiaj"], ["yesterday", "Wczoraj"], ["week", "Ostatnie 7 dni"], ["older", "Starsze"]];
 
-/** Rozmowy sidebar and header (Rozmowa.dc.html); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
+/** Polish plural category (singular / few / many) so `tr` maps cleanly to English too. */
+function pluralKey(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one;
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  return mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
+}
+
+/** Highlights the first case-insensitive occurrence of `q` in `text` with `<mark>`. */
+function highlight(text: string, q: string): ReactElement {
+  if (!q) return createElement(Fragment, null, text);
+  const idx = text.toLowerCase().indexOf(q);
+  if (idx < 0) return createElement(Fragment, null, text);
+  return createElement(
+    Fragment,
+    null,
+    text.slice(0, idx),
+    createElement("mark", null, text.slice(idx, idx + q.length)),
+    text.slice(idx + q.length),
+  );
+}
+
+/** Status short word shown on the second line of a conversation row. */
+function statusWordOf(status: string, wakesAt: number | undefined, tr: (t: string) => string): string {
+  switch (status) {
+    case "working": return tr("pracuje");
+    case "background": return tr("pracuje w tle");
+    case "waiting": return tr("czeka");
+    case "error": return tr("błąd");
+    case "wakes": return wakesAt ? wakesText(wakesAt, tr) : "";
+    default: return "";
+  }
+}
+
+/** Rozmowy sidebar and header ("Gałązka rozmów", Własny UI 9); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
 export class Component extends DCLogic<RozmowaProps, RzState> {
-  private listRef = listMotion(".saved, .conv");
+  private listRef = listMotion(".c-row, .c-kid");
+  private splitTriggerEl: HTMLButtonElement | null = null;
+  private newMenuEl: HTMLDivElement | null = null;
+  private pendingMenuFocus: "first" | "last" | null = null;
 
   constructor(props: RozmowaProps) {
     super(props);
-    this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0 };
+    this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0, openLive: [], tabTip: null };
   }
+
+  private focusMenuItem(which: "first" | "last" | number) {
+    const items = this.newMenuEl ? [...this.newMenuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')] : [];
+    if (!items.length) return;
+    if (which === "first") items[0].focus();
+    else if (which === "last") items[items.length - 1].focus();
+    else items[(which + items.length) % items.length].focus();
+  }
+
+  private closeNewMenu(restoreFocus: boolean) {
+    this.pendingMenuFocus = null;
+    this.setState({ menu: "" });
+    if (restoreFocus) queueMicrotask(() => this.splitTriggerEl?.focus());
+  }
+
+  private setSplitTrigger = (el: HTMLButtonElement | null) => {
+    this.splitTriggerEl = el;
+  };
+
+  private setNewMenuRef = (el: HTMLDivElement | null) => {
+    this.newMenuEl = el;
+    if (el && this.pendingMenuFocus) {
+      const target = this.pendingMenuFocus;
+      this.pendingMenuFocus = null;
+      queueMicrotask(() => this.focusMenuItem(target));
+    }
+  };
+
+  private clampTabTip = (el: HTMLDivElement | null) => {
+    const tip = this.state.tabTip;
+    if (!el || !tip) return;
+    const width = el.offsetWidth || 260;
+    const height = el.offsetHeight || 40;
+    const maxLeft = Math.max(tip.minLeft, window.innerWidth - width - 8);
+    const x = Math.round(Math.max(tip.minLeft, Math.min(tip.left, maxLeft)));
+    const y = Math.round(Math.max(8, Math.min(tip.top, window.innerHeight - height - 8)));
+    el.style.translate = `${x}px ${y}px`;
+  };
 
   renderVals(): Vals {
     const { threads, activeId, rows, saved, actions } = this.props;
@@ -89,56 +199,307 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const active = threads.find((t) => t.meta.id === activeId);
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
     const savedIds = new Set(saved.map((p) => p.id));
+    const openLiveSet = new Set(s.openLive);
+
     const state = (r?: ConversationState) => {
-      const meta = r?.status ? treeStatusMeta(r.status) : null;
-      return { status: r?.status ?? "", stateText: r?.wakesAt ? wakesText(r.wakesAt, (t) => this.tr(t)) : meta ? this.tr(meta.stateText) : "", icon: meta?.icon ?? "", unread: !!r?.unread };
-    };
-    // Saved conversations have their own place above. Temporary ones stay out of the search.
-    const shown = rows.filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName));
-    const list = shown
-      .map((r) => {
-        const av = r.agent || "claude";
-        return {
-          ...state(r),
-          av,
-          tone: avatarToneStyle(av),
-          id: r.id,
-          group: r.group,
-          title: r.title || this.tr("Nowa rozmowa"),
-          time: r.time,
-          project: r.projectName,
-          temporary: r.temporary,
-          active: r.id === activeId,
-          canSave: !!r.sessionId && !r.temporary,
-          // A conversation from the terminal belongs to Claude Code: Desk does not delete its file.
-          canRemove: !r.id.startsWith(TRANSCRIPT_ROW) && !r.temporary,
-          pick: () => actions.open(r.id),
-          save: () => actions.save(r.id),
-          remove: () => actions.remove(r.id),
-        };
-      });
-    const pins = saved.filter((p) => match(p.name, p.description)).map((p) => {
-      const commit = () => {
-        if (!s.newName.trim()) { this.props.toast(this.tr("Wpisz nazwę rozmowy")); return; }
-        actions.renameSaved(p.id, s.newName.trim());
-        this.setState({ editing: "", newName: "" });
-      };
-      const matchRow = rows.find((r) => r.sessionId === p.id);
-      const av = matchRow?.agent || "claude";
+      const status = r?.status ?? "";
+      const meta = status ? treeStatusMeta(status) : null;
+      const stateText = r?.wakesAt ? wakesText(r.wakesAt, (t) => this.tr(t)) : meta ? this.tr(meta.stateText) : "";
+      const statusWord = statusWordOf(status, r?.wakesAt, (t) => this.tr(t));
       return {
-        ...state(matchRow),
+        status,
+        stateText,
+        statusWord,
+        icon: meta?.icon ?? "",
+        unread: !!r?.unread,
+        showDot: !status && !!r?.unread,
+      };
+    };
+
+    const buildRow = (r: RzConversation, over?: { id?: string; title?: string; isSaved?: boolean; editing?: boolean; savedId?: string }) => {
+      const av = r.agent || "claude";
+      const st = state(r);
+      const title = over?.title ?? (r.title || this.tr("Nowa rozmowa"));
+      const project = r.projectName || "";
+      const preview = r.preview || "";
+      const detail = r.now || preview;
+      const hasStatusLine = !!st.status && st.status !== "background";
+      const hasDetail = hasStatusLine && !!detail;
+      const isTmp = !hasStatusLine && !!r.temporary;
+      const isNormal = !hasStatusLine && !isTmp;
+      const showBgFallback = isNormal && st.status === "background" && !project && !preview;
+      const showProjectDot = isNormal && !!project && !!preview;
+      const byMePrefix = r.byMe ? `${this.tr("Ty")}: ` : "";
+      const previewNode = preview
+        ? createElement(Fragment, null, byMePrefix, highlight(preview, q))
+        : createElement(Fragment, null, "");
+      const detailNode = detail
+        ? createElement(Fragment, null, r.now ? highlight(detail, q) : createElement(Fragment, null, byMePrefix, highlight(detail, q)))
+        : createElement(Fragment, null, "");
+
+      const canSave = !over?.isSaved && !!r.sessionId && !r.temporary;
+      // A conversation from the terminal belongs to Claude Code: Desk does not delete its file.
+      const canRemove = !over?.isSaved && !r.id.startsWith(TRANSCRIPT_ROW) && !r.temporary;
+      const hasTools = !r.temporary && (!!over?.isSaved || canSave || canRemove);
+      const rowActive = over?.isSaved ? (!!active && active.chat.sessionId === over.savedId) : r.id === activeId;
+
+      return {
+        ...st,
+        isLive: false as const,
         av,
         tone: avatarToneStyle(av),
-        id: `saved:${p.id}`, name: p.name, description: p.description, editing: s.editing === p.id, named: s.editing !== p.id, active: !!active && active.chat.sessionId === p.id,
-        pick: () => actions.openSaved(p.id), rename: () => this.setState({ editing: p.id, newName: p.name }), remove: () => actions.removeSaved(p.id), save: commit,
-        key: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") this.setState({ editing: "", newName: "" }); },
+        id: over?.id ?? r.id,
+        group: r.group,
+        at: r.at,
+        title,
+        titleNode: highlight(title, q),
+        time: r.time,
+        project,
+        projectNode: highlight(project, q),
+        preview,
+        previewNode,
+        detailNode,
+        hasStatusLine,
+        hasDetail,
+        isTmp,
+        isNormal,
+        showProject: isNormal && !!project,
+        showProjectDot,
+        showPreview: isNormal && !!preview,
+        showBgFallback,
+        temporary: !!r.temporary,
+        active: rowActive,
+        canSave,
+        canRemove,
+        hasTools,
+        isSaved: !!over?.isSaved,
+        editing: !!over?.editing,
+        named: !over?.editing,
+        pick: () => (over?.savedId ? actions.openSaved(over.savedId) : actions.open(r.id)),
+        save: () => actions.save(r.id),
+        remove: () => (over?.savedId ? actions.removeSaved(over.savedId) : actions.remove(r.id)),
       };
-    });
+    };
+
+    const liveActionsText = (count: number) =>
+      this.tr(pluralKey(count, "{n} czynność", "{n} czynności", "{n} czynności")).replace("{n}", String(count));
+
+    const liveUnreadText = (count: number) =>
+      this.tr(pluralKey(count, "{n} nowa", "{n} nowe", "{n} nowych")).replace("{n}", String(count));
+
+    const liveKidMeta = (r: RzConversation) => {
+      const clock = r.clockTime ?? liveClockTime(r.at);
+      if (r.liveDurationMs === undefined && r.liveActions === undefined) return clock;
+      const durMs = r.liveDurationMs ?? 0;
+      const count = r.liveActions ?? 0;
+      if (count === 0 && durMs < 30_000) return `${clock} · ${this.tr("zakończona od razu")}`;
+      const mins = Math.max(1, Math.round(durMs / 60_000));
+      return `${clock} · ${mins} ${this.tr("min")} · ${liveActionsText(count)}`;
+    };
+
+    const toggleLive = (groupId: string) => () => {
+      this.setState({
+        openLive: openLiveSet.has(groupId)
+          ? s.openLive.filter((id) => id !== groupId)
+          : [...s.openLive, groupId],
+      });
+    };
+
+    // Saved conversations (hidden completely when empty).
+    const pins = saved
+      .map((p) => {
+        const matchRow = rows.find((r) => r.sessionId === p.id);
+        return { p, matchRow };
+      })
+      .filter(({ p, matchRow }) => match(p.name, p.description, matchRow?.projectName, matchRow?.preview, matchRow?.now))
+      .map(({ p, matchRow }) => {
+        const commit = () => {
+          if (!s.newName.trim()) { this.props.toast(this.tr("Wpisz nazwę rozmowy")); return; }
+          actions.renameSaved(p.id, s.newName.trim());
+          this.setState({ editing: "", newName: "" });
+        };
+        const baseRow: RzConversation = matchRow ?? {
+          id: `saved:${p.id}`, title: p.name, projectName: "", sessionId: p.id, at: 0, open: false, temporary: false,
+          agent: "claude", status: "", unread: false, time: "", group: "older", preview: p.description !== p.name ? p.description : "",
+        };
+        return {
+          ...buildRow(baseRow, { id: `saved:${p.id}`, title: p.name, isSaved: true, editing: s.editing === p.id, savedId: p.id }),
+          name: p.name,
+          description: p.description,
+          rename: () => this.setState({ editing: p.id, newName: p.name }),
+          saveName: commit,
+          key: (e: KeyboardEvent) => {
+            if (e.key === "Enter") { e.preventDefault(); commit(); }
+            else if (e.key === "Escape") { e.preventDefault(); this.setState({ editing: "", newName: "" }); }
+          },
+        };
+      });
+
+    // Waiting conversations (non-saved) go to the top under "Czeka na Ciebie".
+    const waiting = rows
+      .filter((r) =>
+        r.status === "waiting"
+        && !(r.sessionId && savedIds.has(r.sessionId))
+        && (!r.temporary || !q)
+        && match(r.title, r.projectName, r.preview, r.now, r.liveCommand),
+      )
+      .map((r) => buildRow(r));
+
+    // Remaining conversations grouped by day, with same-day "Ekran na żywo" conversations folded into branches.
+    const restRows = rows.filter((r) =>
+      !(r.sessionId && savedIds.has(r.sessionId))
+      && r.status !== "waiting"
+      && (!r.temporary || !q),
+    );
+
+    const groups = DAYS.map(([day, label]) => {
+      const inDay = restRows.filter((r) => r.group === day);
+      const items: (ReturnType<typeof buildRow> | {
+        isLive: true;
+        id: string;
+        at: number;
+        tone: ReturnType<typeof avatarToneStyle>;
+        open: boolean;
+        holds: boolean;
+        count: number;
+        toggleTip: string;
+        subText: string;
+        unreadText: string;
+        hasUnreadClosed: boolean;
+        toggle: () => void;
+        kids: {
+          id: string;
+          title: string;
+          titleNode: ReactElement;
+          meta: string;
+          active: boolean;
+          more: boolean;
+          unread: boolean;
+          tone: ReturnType<typeof avatarToneStyle>;
+          pick: () => void;
+        }[];
+      })[] = [];
+
+      const liveByDay = new Map<string, RzConversation[]>();
+      for (const r of inDay) {
+        if (r.screenLive) {
+          const dk = r.dayKey ?? dayKeyOf(r.at);
+          const bucket = liveByDay.get(dk);
+          if (bucket) bucket.push(r);
+          else liveByDay.set(dk, [r]);
+        } else if (match(r.title, r.projectName, r.preview, r.now)) {
+          items.push(buildRow(r));
+        }
+      }
+
+      const liveGroupTitle = this.tr("Ekran na żywo");
+      for (const [dk, liveList] of liveByDay) {
+        const sortedKids = [...liveList].sort((a, b) => b.at - a.at);
+        const titleMatched = !!q && liveGroupTitle.toLowerCase().includes(q);
+        const matchedKids = q
+          ? sortedKids.filter((k) => match(k.liveCommand || this.tr("Bez polecenia"), k.preview, k.title))
+          : sortedKids;
+        const shownKids = q ? (matchedKids.length ? matchedKids : titleMatched ? sortedKids : []) : sortedKids;
+        if (!shownKids.length) continue;
+
+        const groupId = `live:${dk}`;
+        const open = !!q || openLiveSet.has(groupId);
+        const unreadCount = shownKids.filter((k) => k.unread).length;
+        const holds = !open && shownKids.some((k) => k.id === activeId);
+        const newest = shownKids[0];
+        const namesPreview = shownKids.slice(0, 2).map((k) => k.liveCommand || this.tr("Bez polecenia")).join(", ");
+        const kids = shownKids.map((k, idx) => {
+          const cmd = k.liveCommand || this.tr("Bez polecenia");
+          const av = k.agent || "claude";
+          return {
+            id: k.id,
+            title: cmd,
+            titleNode: highlight(cmd, q),
+            meta: liveKidMeta(k),
+            active: k.id === activeId,
+            more: idx < shownKids.length - 1,
+            unread: !!k.unread,
+            tone: avatarToneStyle(av),
+            pick: () => actions.open(k.id),
+          };
+        });
+
+        items.push({
+          isLive: true,
+          id: groupId,
+          at: newest.at,
+          tone: avatarToneStyle(newest.agent || "claude"),
+          open,
+          holds,
+          count: shownKids.length,
+          toggleTip: open ? this.tr("Zwiń rozmowy na żywo") : this.tr("Pokaż rozmowy na żywo"),
+          subText: open ? this.tr("sterowanie ekranem głosem") : namesPreview,
+          unreadText: unreadCount ? liveUnreadText(unreadCount) : "",
+          hasUnreadClosed: !open && unreadCount > 0,
+          toggle: toggleLive(groupId),
+          kids,
+        });
+      }
+
+      items.sort((a, b) => b.at - a.at);
+      return {
+        label: this.tr(label),
+        items,
+        // Kept for compatibility with tests reading `g.rows` directly.
+        rows: items.filter((it): it is ReturnType<typeof buildRow> => !it.isLive),
+      };
+    }).filter((g) => g.items.length);
+
+    const foundCount =
+      waiting.length
+      + pins.length
+      + groups.reduce((sum, g) => sum + g.items.reduce((acc, it) => acc + (it.isLive ? it.kids.length : 1), 0), 0);
+
+    const hasAnyRows = rows.length > 0 || saved.length > 0;
+    const hasQuery = !!q;
+    const foundText = hasQuery && foundCount > 0
+      ? this.tr(pluralKey(foundCount, "Znaleziono {n} rozmowę", "Znaleziono {n} rozmowy", "Znaleziono {n} rozmów")).replace("{n}", String(foundCount))
+      : "";
+
+    const waitingCount = rows.filter((r) => r.status === "waiting").length;
+    const chatKey = displayCombo("chat", this.props.keys);
+    const sideListKey = displayCombo("sidebar", this.props.keys);
+
+    const showTabTip = (id: string, title: string) => (e: MouseEvent | FocusEvent) => {
+      const btn = e.currentTarget as HTMLElement | null;
+      const clip = btn?.querySelector<HTMLElement>(".clip");
+      if (!clip || clip.scrollWidth <= clip.clientWidth) {
+        if (this.state.tabTip?.id === id) this.setState({ tabTip: null });
+        return;
+      }
+      const tab = btn?.closest<HTMLElement>(".ptab") ?? btn;
+      const rect = tab!.getBoundingClientRect();
+      const sheet = btn?.closest<HTMLElement>(".sheet");
+      const minLeft = Math.round(sheet ? sheet.getBoundingClientRect().left + 8 : 8);
+      this.setState({
+        tabTip: {
+          id,
+          text: title,
+          left: Math.round(Math.max(minLeft, rect.left)),
+          top: Math.round(rect.top + 38),
+          minLeft,
+        },
+      });
+    };
+    const hideTabTip = () => {
+      if (this.state.tabTip) this.setState({ tabTip: null });
+    };
+
     const tabs = threads.map((t) => {
       const av = threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled);
       const status = t.chat.pending ? "waiting" : t.chat.error ? "error" : t.chat.busy ? "working" : "";
+      const baseTitle = t.liveCommand
+        ? `${this.tr("Na żywo")}: ${t.liveCommand}`
+        : (t.meta.title || this.tr("Nowa rozmowa"));
+      const title = baseTitle + (t.meta.temporary ? " · " + this.tr("tymczasowa") : "");
       return {
-        title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
+        id: t.meta.id,
+        title,
         av,
         tone: avatarToneStyle(av),
         status,
@@ -147,18 +508,26 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         says: t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.error ? this.tr("błąd") : t.chat.busy ? this.tr("pracuje") : "",
         on: t.meta.id === activeId,
         canClose: true,
-        pick: () => actions.pick(t.meta.id),
-        close: () => actions.closeTab(t.meta.id),
+        pick: () => { hideTabTip(); actions.pick(t.meta.id); },
+        close: () => { hideTabTip(); actions.closeTab(t.meta.id); },
+        enter: showTabTip(t.meta.id, title),
+        leave: hideTabTip,
       };
     });
+
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
     const setFs = (n: number) => this.setState({ fs: Math.max(12, Math.min(20, n)) });
+
     return {
       keys: (e: KeyboardEvent) => {
         if (e.defaultPrevented || e.isComposing) return;
         const key = e.key.toLowerCase();
         const mod = hasDeskModifier(e);
-        if (key === "escape") this.setState({ menu: "", editing: "" });
+        if (key === "escape") {
+          const wasNew = s.menu === "new";
+          this.setState({ menu: "", editing: "", tabTip: null });
+          if (wasNew) queueMicrotask(() => this.splitTriggerEl?.focus());
+        }
         else if (mod && key === "=") { e.preventDefault(); setFs(s.fs + 1); }
         else if (mod && key === "-") { e.preventDefault(); setFs(s.fs - 1); }
         else if (mod && key === "0") { e.preventDefault(); setFs(15); }
@@ -166,31 +535,105 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       },
       listRef: this.listRef,
       restOutOfView,
-      listShow: this.props.list?.show ?? true, listHidden: !(this.props.list?.show ?? true), listDrawer: !!this.props.list?.drawer,
-      hideList: this.props.list?.hide, openList: this.props.list?.open,
-      chatKey: displayCombo("chat", this.props.keys),
+      listShow: this.props.list?.show ?? true,
+      listHidden: !(this.props.list?.show ?? true),
+      listDrawer: !!this.props.list?.drawer,
+      hideList: this.props.list?.hide,
+      openList: this.props.list?.open,
+      hideListTip: sideListKey ? `${this.tr("Ukryj listę")} (${sideListKey})` : this.tr("Ukryj listę"),
+      openListTip: sideListKey ? `${this.tr("Pokaż listę")} (${sideListKey})` : this.tr("Pokaż listę"),
+      openListLabel: waitingCount > 0 ? `${this.tr("Pokaż listę")} (${waitingCount})` : this.tr("Pokaż listę"),
+      waitingCount,
+      hasWaitingCount: waitingCount > 0,
+      chatKey,
+      newChatTip: chatKey ? `${this.tr("Nowa rozmowa w czystym folderze")} (${chatKey})` : this.tr("Nowa rozmowa w czystym folderze"),
       outside: (e: MouseEvent) => { if (s.menu && !(e.target as HTMLElement).closest("[data-popup]")) this.setState({ menu: "" }); },
-      newChat: () => actions.newChat(),
-      newTempChat: () => actions.newTempChat(),
+      newChat: () => { this.setState({ menu: "" }); actions.newChat(); },
+      newTempChat: () => { this.setState({ menu: "" }); actions.newTempChat(); },
+      showNewMenu: s.menu === "new",
+      newMenu: () => {
+        if (s.menu === "new") this.closeNewMenu(false);
+        else this.setState({ menu: "new" });
+      },
+      splitTriggerRef: this.setSplitTrigger,
+      newMenuRef: this.setNewMenuRef,
+      newMenuTriggerKey: (e: KeyboardEvent) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          this.pendingMenuFocus = e.key === "ArrowUp" ? "last" : "first";
+          if (s.menu !== "new") this.setState({ menu: "new" });
+          else this.focusMenuItem(this.pendingMenuFocus);
+        } else if (e.key === "Escape" && s.menu === "new") {
+          e.preventDefault();
+          this.closeNewMenu(true);
+        }
+      },
+      newMenuKey: (e: KeyboardEvent) => {
+        const items = this.newMenuEl ? [...this.newMenuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')] : [];
+        const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key === "ArrowDown") { e.preventDefault(); this.focusMenuItem(cur < 0 ? 0 : cur + 1); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); this.focusMenuItem(cur < 0 ? items.length - 1 : cur - 1); }
+        else if (e.key === "Home") { e.preventDefault(); this.focusMenuItem("first"); }
+        else if (e.key === "End") { e.preventDefault(); this.focusMenuItem("last"); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.closeNewMenu(true); }
+        else if (e.key === "Tab") { this.closeNewMenu(false); }
+      },
       keepTemp: () => actions.keepTemp(),
       openHandoff: () => actions.openHandoff(),
       isTemp: !!active?.meta.temporary,
       handoff: this.props.handoff ?? null,
       hasHandoff: !!this.props.handoff,
-      query: s.query, search: (e: { target: { value: string } }) => this.setState({ query: e.target.value }),
-      savedCount: pins.length, saved: pins, noSaved: !pins.length, savedHint: q ? this.tr("Brak pasujących nazw.") : this.tr("Użyj zakładki przy tytule rozmowy."),
-      newName: s.newName, typeName: (e: { target: { value: string } }) => this.setState({ newName: e.target.value }), cancelRename: () => this.setState({ editing: "", newName: "" }),
-      groups: DAYS.map(([day, label]) => ({ label: this.tr(label), rows: list.filter((r) => r.group === day) })).filter((g) => g.rows.length),
-      noList: !list.length, listHint: q ? this.tr("Brak pasujących rozmów.") : this.tr("Tu pojawią się Twoje rozmowy."),
-      tabs, hasActive: !!active, noActive: !active,
+      query: s.query,
+      hasQuery,
+      search: (e: { target: { value: string } }) => this.setState({ query: e.target.value }),
+      searchKey: (e: KeyboardEvent) => {
+        if (e.key === "Escape" && s.query) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.setState({ query: "" });
+        }
+      },
+      clearSearch: () => this.setState({ query: "" }),
+      hasFound: hasQuery && foundCount > 0,
+      foundText,
+      waiting,
+      hasWaiting: waiting.length > 0,
+      savedCount: pins.length,
+      saved: pins,
+      hasSaved: pins.length > 0,
+      newName: s.newName,
+      typeName: (e: { target: { value: string } }) => this.setState({ newName: e.target.value }),
+      cancelRename: () => this.setState({ editing: "", newName: "" }),
+      groups,
+      noConversations: !hasAnyRows,
+      noResults: hasAnyRows && hasQuery && foundCount === 0,
+      // Kept for unit tests expecting `noList`.
+      noList: !hasAnyRows || (hasQuery && foundCount === 0),
+      tabs,
+      tabTipText: s.tabTip?.text ?? "",
+      hasTabTip: !!s.tabTip,
+      tabTipRef: this.clampTabTip,
+      onTabsScroll: hideTabTip,
+      hasActive: !!active,
+      noActive: !active,
       withoutProject: !!active && !active.meta.projectPath,
-      changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
-      showGear: s.menu === "gear", gearMenu: menu("gear"),
-      fsLabel: s.fs + " px", fsDefault: s.fs === 15, fsUp: () => setFs(s.fs + 1), fsDown: () => setFs(s.fs - 1), fsReset: () => setFs(15),
-      chatZoom: (s.fs / 15).toFixed(3), chatW: widthsPx[s.width],
+      changesOpen: !!this.props.changesOpen,
+      toggleChanges: this.props.toggleChanges,
+      showGear: s.menu === "gear",
+      gearMenu: menu("gear"),
+      fsLabel: s.fs + " px",
+      fsDefault: s.fs === 15,
+      fsUp: () => setFs(s.fs + 1),
+      fsDown: () => setFs(s.fs - 1),
+      fsReset: () => setFs(15),
+      chatZoom: (s.fs / 15).toFixed(3),
+      chatW: widthsPx[s.width],
       widths: [this.tr("Wygodna"), this.tr("Szeroka"), this.tr("Pełna")].map((label, i) => ({ label, on: s.width === i, pick: () => this.setState({ width: i }) })),
-      canResume: actions.canResume, tileText: this.tr("Wznów w nowym kafelku"), resume: () => { this.setState({ menu: "" }); actions.resumeInTile(); },
-      pinLabel: actions.isPinned ? this.tr("Usuń z zapisanych") : this.tr("Zapisz rozmowę"), pinChat: () => { this.setState({ menu: "" }); actions.pinActive(); },
+      canResume: actions.canResume,
+      tileText: this.tr("Wznów w nowym kafelku"),
+      resume: () => { this.setState({ menu: "" }); actions.resumeInTile(); },
+      pinLabel: actions.isPinned ? this.tr("Usuń z zapisanych") : this.tr("Zapisz rozmowę"),
+      pinChat: () => { this.setState({ menu: "" }); actions.pinActive(); },
       hhmm: active ? hhmm(active.meta.createdAt) : "",
     };
   }

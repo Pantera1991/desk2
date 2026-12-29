@@ -136,10 +136,10 @@
 .dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font: 600 11px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
 .dk .nz-count[data-waits] { background: var(--amber); }
 
-/* Something new in a session, with a bot or in a conversation */
-.se-item, .bots-row, .dc-talk .saved, .dc-talk .conv { position: relative; }
-.se-item[data-unread=true]::before, .bots-row[data-unread=true]::before, .dc-talk .conv[data-unread=true]::before, .dc-talk .saved[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); z-index: 2; pointer-events: none; }
-.bots-row[data-unread=true] .ui-strong, .dc-talk .conv[data-unread=true] .ui-strong, .dc-talk .saved[data-unread=true] .clip { font-weight: 700; }
+/* Something new in a session or with a bot (Rozmowy shows its own 8 px dot on the right). */
+.se-item, .bots-row { position: relative; }
+.se-item[data-unread=true]::before, .bots-row[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); z-index: 2; pointer-events: none; }
+.bots-row[data-unread=true] .ui-strong { font-weight: 700; }
 
 /* Settings: a kind in a row, a place in a column */
 .no-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 64px; align-items: center; justify-items: center; }

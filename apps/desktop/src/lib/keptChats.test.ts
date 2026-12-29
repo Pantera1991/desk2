@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose } from "./keptChats";
+import { conversationPreview, forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose } from "./keptChats";
+import type { ChatHistoryBackend, ChatHistoryIndexEntry } from "./chatHistory";
 import { tileChatId } from "./tileChat";
 
 const memory = (limit = Infinity) => {
@@ -439,6 +440,96 @@ describe("looseRows", () => {
     expect(rows.map((r) => [r.id, r.title, r.open])).toEqual([
       ["c3", "", true], ["c1", "Otwarta", true], ["session:s9", "Z terminala", false], ["c2", "Zamknięta", false],
     ]);
+  });
+
+  it("persists preview/byMe and live screen command, duration and actions across close", async () => {
+    const { store, create, talk, kept, at } = mk();
+    create("c1");
+    await talk("c1", "Czym różni się faktura od paragonu", "Paragon bez NIP nie wystarczy.", "s1", 2_000);
+    await store.close("c1");
+
+    at(10_000);
+    create("live-1", { title: "Ekran na żywo", screen: true });
+    await store.send("live-1", "Zegar komputera: dziś.\n\nUżytkownik: Otwórz Brave i znajdź lot do Rzymu");
+    at(190_000);
+    for (const e of [
+      { type: "turn_start" },
+      { type: "text_delta", text: '{"actions":[{"type":"open","app":"Brave","why":"lot"},{"type":"click","x":10,"y":20,"why":"Szukaj"}],"done":true,"say":"Gotowe."}' },
+      { type: "turn_end", sessionId: "s-live", interrupted: false },
+    ]) store.handleEvent({ chatId: "live-1", ...e } as ChatEvent);
+    store.flush();
+    await store.close("live-1");
+
+    const rows = looseRows(store.getSnapshot(), kept.loose(), []);
+    expect(rows.find((r) => r.id === "c1")).toMatchObject({ preview: "Paragon bez NIP nie wystarczy.", byMe: false });
+    expect(rows.find((r) => r.id === "live-1")).toMatchObject({
+      screenLive: true,
+      liveCommand: "Otwórz Brave i znajdź lot do Rzymu",
+      liveDurationMs: 180_000,
+      liveActions: 2,
+      preview: "Gotowe.",
+      byMe: false,
+    });
+  });
+
+  it("preserves filenames and math in preview while stripping paired Markdown", () => {
+    const turns: Turn[] = [{
+      id: "a1", role: "agent", at: 1, endedAt: 2, running: false, interrupted: false, error: null,
+      blocks: [{ kind: "text", text: "Sprawdź **ważny** plik `raport_sprzedazy_2026.xlsx`, wynik 2*3*4 i _kursywę_ oraz ~~stare~~ (~100 zł)." }],
+    }];
+    expect(conversationPreview(turns)).toEqual({
+      preview: "Sprawdź ważny plik raport_sprzedazy_2026.xlsx, wynik 2*3*4 i kursywę oraz stare (~100 zł).",
+      byMe: false,
+    });
+  });
+
+  it("lazily backfills first command, duration and action count for legacy Ekran na żywo index entries", async () => {
+    const entry: ChatHistoryIndexEntry = {
+      id: "live-old", kind: "loose", meta: { title: "Ekran na żywo", projectName: "", createdAt: 10_000 },
+      sessionId: "s-old", usage: null, at: 70_000, turnCount: 2, byteSize: 500, updatedAt: 70_000,
+    };
+    const patchMeta = vi.fn(async () => entry);
+    const historyBackend: ChatHistoryBackend = {
+      list: vi.fn(async () => [entry]),
+      read: vi.fn(async () => ({
+        ...entry,
+        startOffset: 0,
+        totalTurns: 2,
+        hasMore: false,
+        hasMoreInTranscript: false,
+        recoveredComplete: true,
+        turns: [
+          { id: "u1", role: "user", text: "Zegar.\n\nUżytkownik: Zmień tapetę na ciemną", attachments: [], at: 10_000 },
+          { id: "a1", role: "agent", at: 12_000, endedAt: 70_000, running: false, interrupted: false, error: null, blocks: [{ kind: "text", text: '{"actions":[{"type":"click","x":1,"y":2,"why":"OK"}],"done":true,"say":"Zmienione."}' }] },
+        ] as Turn[],
+      })),
+      write: vi.fn(async () => entry),
+      patchMeta,
+      copy: vi.fn(async () => entry),
+      delete: vi.fn(async () => true),
+      stats: vi.fn(async () => null),
+    };
+    const storage = memory();
+    const b = { start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async () => {}) } satisfies ChatBackend;
+    const store = new ChatStore(b, () => 80_000);
+    const kept = new KeptChats(store, storage, historyBackend);
+    const stop = kept.connect();
+    try {
+      await kept.syncFromDisk();
+      const n = await kept.backfillLiveMetadata();
+      expect(n).toBe(1);
+      expect(kept.loose()[0]).toMatchObject({
+        id: "live-old",
+        screenLive: true,
+        liveCommand: "Zmień tapetę na ciemną",
+        liveDurationMs: 60_000,
+        liveActions: 1,
+        preview: "Zmienione.",
+      });
+      expect(patchMeta).toHaveBeenCalledWith("live-old", expect.objectContaining({ meta: expect.objectContaining({ _liveCommand: "Zmień tapetę na ciemną", _liveActions: 1, _liveBackfilled: true }) }));
+    } finally {
+      stop();
+    }
   });
 });
 
