@@ -22,9 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Claude in a chat is told to read and change files with its own tools instead of `cat`, `sed` and Python, and not to begin commands with `cd`. A sub-session is told which folder it already works in.
 
 ### Fixed
+- Linux: the .deb installs next to the first Desk (package `desk` 0.x), and both stay and work. They had four files of the same name, so the installation ended with an error; the program of Desk 2 is now `desk-2`. The menu entry stays where it was. When you update Desk 2 and have no first Desk, the command `desk` still opens Desk 2. If you install the first Desk after that update, first close the terminals that were open before it and open them again (or restart the computer): their safety brake still calls the old path.
+- Linux: while the first Desk is running, Desk 2 leaves the slowing and stopping of hot sessions to it, as on the Mac. Both see the same terminals.
 - Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.
 - Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
-- Linux: the .deb installs on a computer with the first Desk (package `desk` 0.x). Both have the same files, so the installation ended with an error; now the old program gives way, and its data in the home folder stays.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.
 - When a new version has no file for this system and processor, Desk says so plainly.
