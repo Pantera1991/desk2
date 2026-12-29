@@ -200,8 +200,13 @@ fn runtime_asset_url() -> Result<(&'static str, u64), String> {
             "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-ubuntu-x64.tar.gz",
             24_815_445,
         ))
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Ok((
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-ubuntu-arm64.tar.gz",
+            20_223_120,
+        ))
     } else {
-        Err("Wbudowany serwer lokalny (llama-server) obsługuje macOS Apple Silicon, Windows x64 i Linux x64.".into())
+        Err("Wbudowany serwer lokalny (llama-server) obsługuje macOS Apple Silicon, Windows x64 i Linux (x64 i ARM).".into())
     }
 }
 

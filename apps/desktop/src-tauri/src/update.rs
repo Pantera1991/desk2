@@ -294,6 +294,16 @@ pub fn release_tag_url(version: &str) -> String {
     format!("{RELEASES_URL}/tag/v{clean}")
 }
 
+/// Where "Download" leads when Desk cannot replace itself: straight to the .deb that latest.json names for the
+/// processor of this computer, because the page of the release lists one for each. Otherwise that page.
+fn manual_download_url(version: &str, file: &str) -> String {
+    if file.ends_with(".deb") && is_allowed_endpoint_url(file) {
+        file.to_string()
+    } else {
+        release_tag_url(version)
+    }
+}
+
 /// Whether this running instance supports in-place replacement; otherwise returns an honest reason.
 pub fn install_support(
     os: &str,
@@ -339,8 +349,8 @@ pub fn install_support(
                     false,
                     Some(
                         tr!(
-                            "Instalacja .deb/pakiet systemowy nie wspiera aktualizacji w miejscu — pobierz nową wersję ze strony wydań GitHub.",
-                            "This Linux install (.deb/system package) does not support in-place updates — download the new version from GitHub releases."
+                            "Desk z pakietu .deb nie podmienia się sam. Pobierz nową wersję i otwórz ją tak jak pierwszą.",
+                            "Desk from a .deb package does not replace itself. Download the new version and open it as you did the first one."
                         )
                         .to_string(),
                     ),
@@ -571,6 +581,14 @@ pub fn plan_endpoints(
 
 pub fn format_updater_error(err: &str) -> String {
     let lower = err.to_ascii_lowercase();
+    // The updater's words when latest.json names no file for this system and processor.
+    if lower.contains("response `platforms` object") {
+        return tr!(
+            "Nowa wersja nie ma jeszcze pliku dla tego systemu i procesora. Zajrzyj na stronę wydań GitHub.",
+            "The new version has no file for this system and processor yet. See the GitHub releases page."
+        )
+        .to_string();
+    }
     if lower.contains("404") || lower.contains("not found") {
         return tr!(
             "Nie znaleziono pliku latest.json w wydaniach GitHub (wydanie mogło nie być podpisane).",
@@ -708,7 +726,7 @@ pub async fn check(app: &AppHandle) -> UpdateCheckResult {
                 crate::env::is_dev(),
             );
             UpdateCheckResult::Available {
-                url: release_tag_url(&version),
+                url: manual_download_url(&version, update.download_url.as_str()),
                 version,
                 notes,
                 pub_date,
@@ -1147,6 +1165,15 @@ mod tests {
         assert!(!install_support("macos", false, false, false).0);
 
         assert_eq!(install_support("windows", false, false, false), (true, None));
+    }
+
+    #[test]
+    fn a_deb_is_downloaded_straight_and_everything_else_from_the_page() {
+        let deb = "https://github.com/knehrybecki/desk2/releases/download/v2.0.22/Desk.2_2.0.22_arm64.deb";
+        assert_eq!(manual_download_url("2.0.22", deb), deb);
+        let page = release_tag_url("2.0.22");
+        assert_eq!(manual_download_url("2.0.22", &deb.replace(".deb", ".AppImage")), page);
+        assert_eq!(manual_download_url("2.0.22", "https://example.com/Desk_arm64.deb"), page);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Which files of the GitHub releases the page offers. Used by the page itself and by build.mjs.
 export const RELEASES = "repos/knehrybecki/desk2/releases?per_page=50";
 // Computers only: Android comes from Google Play. The phones' releases keep their files for the installed app's updates.
-const FILES = { mac: /\.dmg$/, win: /-setup\.exe$/, linux: /\.AppImage$/, deb: /\.deb$/ };
+// Linux has a file for each processor, and a release from before 2.0.22 only those for Intel and AMD.
+const FILES = { mac: /\.dmg$/, win: /-setup\.exe$/, linux: /_amd64\.AppImage$/, deb: /_amd64\.deb$/, linuxArm: /_aarch64\.AppImage$/, debArm: /_arm64\.deb$/ };
 
 const numbers = (r) => r.tag_name.replace(/^\D+/, "").split(".").map(Number);
 function newerFirst(a, b) {

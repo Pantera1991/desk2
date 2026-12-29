@@ -111,6 +111,7 @@ jobs:
           scripts/check-changed.test.mjs
           scripts/check.test.mjs
           scripts/check-manager.mjs
+          scripts/release-latest.test.mjs
           scripts/release-mac.test.mjs
           scripts/release-tauri.test.mjs
 
@@ -307,7 +308,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:

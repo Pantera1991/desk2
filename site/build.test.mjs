@@ -19,7 +19,7 @@ const TESTFLIGHT = "https://testflight.apple.com/join/TkKX8mEb";
 
 const asset = (name) => ({ name, browser_download_url: `https://example.test/${name}`, size: 1048576 });
 const releases = [
-  { tag_name: "v9.9.9", draft: false, prerelease: false, assets: ["desk.dmg", "desk-setup.exe", "desk.AppImage", "desk.deb"].map(asset) },
+  { tag_name: "v9.9.9", draft: false, prerelease: false, assets: ["desk.dmg", "desk-setup.exe", "desk_amd64.AppImage", "desk_amd64.deb"].map(asset) },
   // The phones' releases keep their file: the installed app updates itself from it. The page does not offer it.
   { tag_name: "mobile-v9.9.9", draft: false, prerelease: true, assets: [asset("desk-android.apk")] },
 ];
@@ -30,8 +30,11 @@ const pages = [
 
 const CONTROLLER = { name: "Example & Person", email: "privacy@example.test" };
 
+/** The next release, with Linux for ARM. */
+const withArm = [{ ...releases[0], assets: ["desk_aarch64.AppImage", "desk_arm64.deb"].map(asset).concat(releases[0].assets) }, releases[1]];
+
 /** address: the Android test to build with; without it, the constant stays as in the repository. controller: what the file outside the repository holds, null when there is no file. */
-function build(t, address, controller = CONTROLLER) {
+function build(t, address, controller = CONTROLLER, list = releases) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desk-site-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const site = path.join(dir, "site");
@@ -43,7 +46,7 @@ function build(t, address, controller = CONTROLLER) {
   const source = fs.readFileSync(script, "utf8");
   assert.match(source, LINE, "build.mjs has no androidTest constant");
   if (address !== undefined) fs.writeFileSync(script, source.replace(LINE, () => `const androidTest = ${JSON.stringify(address)};`));
-  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\ncat <<'END'\n${JSON.stringify(releases)}\nEND\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\ncat <<'END'\n${JSON.stringify(list)}\nEND\n`, { mode: 0o755 });
   const run = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, DESK_POLICY_CONTROLLER: file, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
   const dist = path.join(site, "dist");
   const read = (file) => fs.readFileSync(path.join(dist, file), "utf8").replaceAll("\u00a0", " ");
@@ -52,12 +55,29 @@ function build(t, address, controller = CONTROLLER) {
   const data = (file) => JSON.parse(read(file).match(/<body data-text="([^"]*)"/)[1].replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&amp;", "&"));
   return { ...run, read, everything, data };
 }
-const row = (html, system) => html.match(new RegExp(`<li data-system="${system}">.*</li>`))[0];
+const row = (html, system) => html.match(new RegExp(`<li data-system="${system}"[^>]*>.*</li>`))[0];
 
 test("the list of releases has no Android file, so GitHub's answer cannot bring one back", () => {
   const { version, found } = pick(releases);
   assert.equal(version, "9.9.9");
   assert.deepEqual(Object.keys(found), ["mac", "win", "linux", "deb"]);
+});
+
+test("each Linux processor gets its own file, and ARM is not shown before a release has it", (t) => {
+  const { found } = pick(withArm);
+  assert.deepEqual(["linux", "deb", "linuxArm", "debArm"].map((k) => found[k].url.split("/").pop()), ["desk_amd64.AppImage", "desk_amd64.deb", "desk_aarch64.AppImage", "desk_arm64.deb"]);
+  for (const [list, hidden] of [[releases, " hidden"], [withArm, ""]]) {
+    const { status, stderr, read } = build(t, undefined, CONTROLLER, list);
+    assert.equal(status, 0, stderr);
+    for (const p of pages) {
+      const html = read(p.file), words = p.file.startsWith("en") ? ["Intel or AMD", "ARM processor"] : ["Intel lub AMD", "procesor ARM"];
+      for (const [system, word] of [["linux", words[0]], ["deb", words[0]], ["linuxArm", words[1]], ["debArm", words[1]]]) {
+        const line = row(html, system);
+        assert.ok(line.includes(word), `${p.file}: ${system}`);
+        assert.ok(line.startsWith(`<li data-system="${system}"${system.endsWith("Arm") ? hidden : ""}>`), `${p.file}: ${system} ${line}`);
+      }
+    }
+  }
 });
 
 test("the page as it is in the repository has no APK and leads to both tests", (t) => {

@@ -154,7 +154,7 @@ describe("version consistency and dev isolation", () => {
     expect(realSection).toContain("tauri-plugin-updater");
 
     expect(releaseYmlRaw).toContain("node scripts/release-meta.mjs");
-    expect(releaseYmlRaw).toContain("releaseBody: ${{ steps.meta.outputs.body }}");
+    expect(releaseYmlRaw).toContain("BODY: ${{ steps.meta.outputs.body }}");
     expect(releaseYmlRaw).not.toContain("See the assets below to download this release.");
     expect(releaseYmlRaw).toContain("libasound2-dev");
     expect(releaseYmlRaw).toContain("libclang-dev");
