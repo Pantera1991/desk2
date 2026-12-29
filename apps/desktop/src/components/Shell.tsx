@@ -56,7 +56,7 @@ import { AccountSwitchDialog } from "./AccountSwitchDialog";
 import { AccountPickDialog } from "./AccountPickDialog";
 import { useDraftNotice } from "@/routes/flow/flowData";
 import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
-import { useArtifacts } from "@/routes/artifacts/artifactData";
+import { useMockupsWaiting } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
 import { useUnreadVersions } from "@/state/whatsNew";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
@@ -133,7 +133,7 @@ function ShellInner() {
   const onboarding = useFirstRun(locked, message => toast(message), () => setFirstRun(true));
   const unread = useUnreadVersions(firstRun);
   useDraftNotice(locked);
-  const mockupsWaiting = useArtifacts(locked).artifacts.filter((a) => a.state === "review").length;
+  const mockupsWaiting = useMockupsWaiting(locked);
   const notices = useNotices();
   const openNoticeSettings = useCallback(() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never }), [navigate]);
 

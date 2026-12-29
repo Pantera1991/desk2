@@ -51,7 +51,7 @@ vi.mock("@/components/ClosingHost", () => ({ ClosingHost: () => null }));
 vi.mock("@/components/AccountPickDialog", () => ({ AccountPickDialog: () => null }));
 vi.mock("@/components/VoiceEnginePanel", () => ({ VoiceEngineNotice: () => null, VoiceEnginePanel: () => null }));
 vi.mock("@/components/VoiceAvatar", () => ({ VoiceAvatar: () => null }));
-vi.mock("@/routes/artifacts/artifactData", async (original) => ({ ...(await original<object>()), useArtifacts: () => ({ artifacts: [], ready: true, error: "", put: () => {} }) }));
+vi.mock("@/routes/artifacts/artifactData", async (original) => ({ ...(await original<object>()), useMockupsWaiting: () => 0 }));
 vi.mock("@/state/onboarding", () => ({ useFirstRun: () => ({ data: undefined }) }));
 vi.mock("@/state/call", () => ({ useCall: () => ({ engine: { setLocked: vi.fn() }, state: { phase: "idle" } }) }));
 vi.mock("@/components/Rail", () => ({ Rail: () => <div>Rail</div> }));

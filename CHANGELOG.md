@@ -12,12 +12,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Desk for Linux on ARM processors, as a .deb package and as an AppImage, with speech recognition and the Polish voice built in. The installer for Intel and AMD does not open on such a computer. The download page says which file is for which processor.
 
 ### Changed
+- Mockups shows one project at a time: the one of the session you work in, or the one you chose there last. All projects stand in a row above, each with the number of mockups that wait for your review, and "in other projects" leads straight to one of them. Loose conversations are under "No project". Nothing was removed.
+- News of a mockup says which project it is from: in the window, at the bell, on Start, in notifications of the system and in the inbox of the phone. A project you muted now mutes its mockups too, unless muted projects may still ask you (they may, by default).
 - Linux, Desk from a .deb package: "Download" in Options, Updates gives the new .deb for the processor of this computer straight away, instead of the page with all the files.
 - A connection that an agent has without its key is now shown as off, because it did not work. Desk used to leave the key out without a word and show the switch as on. Give it again, with your consent to the key.
 - Antigravity and Gemini CLI use in a chat the connections from their own settings, as in the terminal. Before, a chat quietly gave them those switched on for OpenCode. Give them the connections once on the new screen. When you had turned a connection off for one conversation, that conversation now asks you to decide, because these agents cannot turn it off only there.
 - The tab "Plugins" is gone from this screen: nothing could be changed there.
 
 ### Fixed
+- Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.
 - Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
 - Linux: the .deb installs on a computer with the first Desk (package `desk` 0.x). Both have the same files, so the installation ended with an error; now the old program gives way, and its data in the home folder stays.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
