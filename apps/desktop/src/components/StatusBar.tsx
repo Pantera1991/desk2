@@ -93,6 +93,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     const content = (
       <>
         {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" live={atWork.has(p.agent)} />}
+        {p.agent && atWork.has(p.agent) && <span className="sr-only">{tr("pracuje")}</span>}
         {dotClass && <span className={dotClass} aria-hidden="true" />}
         <span style={tone ? { color: tone } : undefined}>{p.text}</span>
       </>
