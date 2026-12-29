@@ -2218,6 +2218,9 @@ export const screensEn: Record<string, string> = {
 
   // Desktop views and controls
   "Nie ma tu jeszcze żadnej sesji": "No sessions here yet",
+  "Wznawiam sesje": "Bringing sessions back",
+  "Sesje wrócą po odblokowaniu Deska": "Sessions come back when Desk is unlocked",
+  "Za chwilę będą tu sesje, które były otwarte przed zamknięciem Deska.": "The sessions that were open before Desk closed will be here in a moment.",
   "Otwórz projekt lub wybierz sesję z listy.": "Open a project or choose a session from the list.",
   "Nowy projekt": "New project",
   "Brak skilli": "No skills",

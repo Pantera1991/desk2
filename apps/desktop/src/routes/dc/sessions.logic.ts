@@ -2215,6 +2215,10 @@ export class Component extends DCLogic {
       gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
       boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
       noFrames: !lanes.some(lane => lane.frames.length),
+      // After a start the sessions come back one by one. A locked Desk waits with it for its owner.
+      bringingBack: !!this.props.startupRestoring, noneYet: !this.props.startupRestoring,
+      backTitle: this.tr(this.props.startupLocked ? 'Sesje wrócą po odblokowaniu Deska' : 'Wznawiam sesje'),
+      backText: this.props.startupLocked ? '' : this.tr('Za chwilę będą tu sesje, które były otwarte przed zamknięciem Deska.'),
       lanes,
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),

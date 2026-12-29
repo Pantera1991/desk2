@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Right after a start, "Discard all" can no longer remove sessions that Desk was still bringing back, together with their drafts. The "Interrupted sessions" card now comes only when Desk has tried all of them, and lists only those that did not come back. Until then Sessions says "Bringing sessions back" instead of "No sessions here yet", also on a computer that works on another one whose Desk has just started. Locking and unlocking Desk during the start no longer leaves it unfinished.
+
 ## [2.0.21] - 2026-12-29
 
 ### Added
