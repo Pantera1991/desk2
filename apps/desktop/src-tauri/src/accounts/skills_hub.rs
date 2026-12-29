@@ -4,6 +4,7 @@ use super::*;
 use crate::claude_import::{ClaudeImportSummary, DiscoveredSkill, McpScope};
 mod grok;
 mod mcp_entry;
+pub(crate) mod share;
 pub(crate) mod builtin;
 
 const AGENT_TARGETS: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
@@ -192,21 +193,19 @@ fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, 
     Ok(paths.into_iter().map(|p| p.parent().unwrap().join("skills")).collect())
 }
 
+/// Where the skill lies, and where Codex has the link to it.
+fn codex_places(config: &Path, skill: &DiscoveredSkill) -> Result<Vec<PathBuf>, String> {
+    let source = Path::new(&skill.path).parent().ok_or("Brak folderu skilla.")?;
+    let target = config.parent().unwrap_or(config).join("skills").join(source.file_name().unwrap_or_default());
+    Ok(vec![source.to_path_buf(), target])
+}
+
 fn skill_config(support: &Path, home: &Path, skill: &claude_import::DiscoveredSkill, agent: &str, enabled: bool) -> Result<(), String> {
     let paths = config_paths(support, home, agent)?;
     let mut edits = McpEdits::default();
     for path in &paths {
         if agent == "codex" {
-            let old = read_optional_text(path)?;
-            let _: toml::Value = toml::from_str(&old).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-            // A stable path-specific block does not overwrite unrelated skill preferences.
-            let source = Path::new(&skill.path).parent().ok_or("Brak folderu skilla.")?;
-            let name = source.file_name().unwrap_or_default().to_string_lossy();
-            let begin = format!("# >>> desk skill {name}"); let end = format!("# <<< desk skill {name}");
-            let target = path.parent().unwrap().join("skills").join(name.as_ref());
-            let block = [source, target.as_path()].into_iter().map(|dir| format!("[[skills.config]]\npath = {}\nenabled = {enabled}\n",serde_json::to_string(&dir.display().to_string()).unwrap())).collect::<String>();
-            let next = replace_named_block(&old,&block,&begin,&end)?;
-            let _: toml::Value = toml::from_str(&next).map_err(|_| "Niepoprawna konfiguracja skilli Codex.".to_string())?;
+            let next = share::codex_text(path, &skill.name, &codex_places(path, skill)?, enabled)?;
             edits.toml.push((path.clone(),next));
         } else {
             let mut root = read_json_object(path)?;
@@ -252,19 +251,7 @@ pub(crate) fn opencode_skill_rules(support: &Path) -> Option<serde_json::Map<Str
 
 fn skill_allowed(path: &Path, skill: &claude_import::DiscoveredSkill, agent: &str) -> Result<bool, String> {
     if agent == "codex" {
-        let text = read_optional_text(path)?;
-        let root: toml::Value = toml::from_str(&text).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-        let source = Path::new(&skill.path).parent().unwrap();
-        let target = path.parent().unwrap().join("skills").join(source.file_name().unwrap());
-        let mut allowed = true;
-        if let Some(entries) = root.get("skills").and_then(|v|v.get("config")).and_then(toml::Value::as_array) {
-            for entry in entries {
-                if entry.get("path").and_then(toml::Value::as_str).is_some_and(|v| Path::new(v)==source || Path::new(v)==target) {
-                    allowed = entry.get("enabled").and_then(toml::Value::as_bool).unwrap_or(true);
-                }
-            }
-        }
-        return Ok(allowed);
+        return share::codex_allows(path, &skill.name, &codex_places(path, skill)?);
     }
     let root = read_json_object(path)?;
     if agent == "claude" { return Ok(root.get("skillOverrides").and_then(|v|v.get(&skill.name)).and_then(Value::as_str) != Some("off")); }

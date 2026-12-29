@@ -2,7 +2,7 @@
 
 Stan kodu: `8fce2863`, 29.12.2026. To rozpoznanie i propozycja na wydanie po 2.0.21. Makieta „Skille i połączenia: to samo u wszystkich agentów” (`docs/mockups/wspolne-skille`) jest **przyjęta 29.12.2026** w wersji 1. Opis stanu dziś i numery wierszy są sprzed etapu 0.
 
-**Budowa:** etap 0 napisany, nieskompilowany i nieprzetestowany (robi to Kierownik po scaleniu). Etapy 1–5 niezaczęte.
+**Budowa:** stan jest na końcu, w „Stan prac”.
 
 Ścieżki bez folderu są w `apps/desktop/src-tauri/src`. **Kod**: przeczytane w źródle. **Dokumentacja**: przeczytane 29.12.2026 na podanej stronie. **Próba**: druga sesja sprawdziła to 29.12 na Macu właściciela. **Domysł**: trzeba sprawdzić przed budową.
 
@@ -148,14 +148,36 @@ Etap 0 można wydać osobno. Etapy 1–4 wychodzą razem, bo bez kluczy przycisk
 
 Testy, które łapią poważny błąd: cudzy wpis zostaje po włączeniu, wyłączeniu i cofnięciu; klucz nie pojawia się w odpowiedzi do okna ani w błędzie; błąd zapisu u jednego agenta nie psuje pozostałych.
 
-## Do sprawdzenia przed budową
+## Sprawdzone przed budową (29.12.2026)
 
-1. Podwójne skille w OpenCode i Grok, gdy ten sam skill jest w `~/.claude/skills` i `~/.agents/skills`.
-2. Czy Vibe, OpenCode, Grok i Gemini wchodzą w dowiązania. Dokumentacja o tym milczy.
-3. Czy Antigravity umie wyłączyć jeden skill.
-4. Co robi Antigravity z 74 skillami przy limicie 20 000 tokenów.
-5. Format MCP w OpenCode 1 i 2.
-6. Mac właściciela ma już 74 dowiązania i 4 serwery ze skryptu `agent-parity`. Desk ma je rozpoznać jako „ma już”, a nie jako konflikt. Skrypt i Desk nie mogą później poprawiać ich naraz.
+Próby na katalogu tymczasowym z własnym `HOME`: Codex 0.180.0, OpenCode 1.19.3, Grok 2.0.15, Vibe 3.2.8. Antigravity wymaga logowania, więc tu są tylko jego wbudowana dokumentacja, lista zmian i skille na tym Macu.
+
+1. **Podwójne skille: nie.** OpenCode i Grok pokazują jeden wpis, gdy ten sam skill jest w `~/.claude/skills` i `~/.agents/skills`.
+2. **Dowiązania: tak** u Codexa, OpenCode, Grok i Vibe. W Antigravity działają od dawna dowiązania do skilli Deska. Gemini CLI nie jest zainstalowane, więc jest niesprawdzone.
+3. **Antigravity nie umie pominąć skilla ze wspólnego folderu.** Wyjątki w `skills.json` opisano tylko dla folderów wpisanych w tym pliku. Własne dowiązanie Desk po prostu zdejmuje.
+4. **Limit Antigravity: 74 skille powinny się zmieścić (szacunek, nie próba).** 20 000 tokenów dotyczy nazw i opisów, a nie treści. Nagłówki 89 skilli na tym Macu mają razem 36 tys. znaków, czyli około 9–12 tys. tokenów.
+5. **OpenCode 1.19.3 używa `mcp.<nazwa>` i `enabled`**, czyli tego, co Desk już pisze. Wersji 2 nie sprawdzono, bo jej tu nie ma.
+6. **`agent-parity` na Macu właściciela:** skill we wspólnym folderze liczy się jako „ma już”, a Desk go nie zdejmuje.
+
+Przy okazji:
+
+- **Reguła wyłączająca skill w Codeksie nie działała.** Desk wpisywał ścieżkę folderu, a Codex uznaje tylko nazwę albo ścieżkę `SKILL.md`. Do tego dwa skille o nazwach, z których jedna zaczyna drugą (`cloudflare`, `cloudflare-one`), dawały błąd zapisu. Etap 1 naprawia oba.
+- **Grok sam czyta skille Claude i serwery z `~/.claude.json`, razem z kluczami.** Desk nic tu nie dokłada i nie może tego zatrzymać. Ekran ma to mówić.
+- **Vibe** zapisuje MCP w `[[mcp_servers]]`, nagłówki w `auth.headers`, a pojedynczy serwer wyłącza polem `disabled`.
+
+### Zmiany wobec propozycji
+
+- **Dowiązania leżą we własnym folderze każdego agenta, nie w `~/.agents/skills`.** Wspólny folder dałby skill także agentowi odznaczonemu w podglądzie, a w Antigravity nie dałoby się go wyłączyć. Źródłem nadal jest jeden folder Claude.
+- **Windows:** dowiązanie wymaga tam uprawnień administratora albo trybu programisty, więc Desk robi kopię z odciskiem i odświeża ją przy starcie. Kopii, którą ktoś zmienił, nie rusza.
+- **MCP dla OpenCode zostaje w pliku Deska.** Działa w kafelkach i w czacie, nie działa w OpenCode uruchomionym poza Deskiem.
+
+## Stan prac
+
+| Etap | Stan |
+| --- | --- |
+| 0 | gotowy, testy zielone |
+| 1, Rust | napisany, czeka na kompilację: `accounts/skills_hub/share.rs`, `share/skills.rs`, `share/rules.rs`, polecenia `skills_share_*` |
+| 2–5 | niezaczęte. Zapis tego, co dodał Desk, jest w `share.json` (`Op`), etap 2 dopisuje do niego połączenia |
 
 ## Decyzje właściciela
 
