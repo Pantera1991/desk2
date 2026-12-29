@@ -1,0 +1,36 @@
+# Karta graficzna: co da się odczytać
+
+Podstawa do budowy panelu „Procesor i karta graficzna”. Budowa czeka na przyjęcie makiety (`docs/mockups/karta-graficzna`).
+
+## macOS: sprawdzone 29.12.2026 na Apple M5 Pro, bez hasła administratora
+
+| Co | Skąd w IOKit |
+| --- | --- |
+| Użycie całej karty | usługa `IOAccelerator`, `PerformanceStatistics`, `Device Utilization %` |
+| Liczba rdzeni karty | ta sama usługa, `gpu-core-count` |
+| Program | `AGXDeviceUserClient`, `IOUserClientCreator` = `pid 179, WindowServer` |
+| Jego praca | `AppUsage`, suma `accumulatedGPUTime` (nanosekundy, rośnie) |
+
+- Procent programu = przyrost `accumulatedGPUTime` / czas między odczytami. Pomiar przez 5 s: suma programów 21%, całość z 10 odczytów 0 do 26%, średnio 17%. Jednostka i sposób się zgadzają.
+- Jeden program ma kilka klientów i kilka wpisów w `AppUsage`: sumować po pid. Klient, który zniknął, zmniejsza sumę, więc ujemny przyrost to 0.
+- Pojedynczy odczyt całości skacze (od 0 do 26%). Pokazywać średnią z ok. 10 s, tak jak `Monitor::busy` w `cpu.rs`.
+- Czytać przez IOKit: `IOServiceGetMatchingServices` i `IORegistryEntryCreateCFProperty`. Klienci są dziećmi usługi, więc trzeba przejść po nich przez `IORegistryEntryGetChildIterator`; samo dopasowanie po klasie może ich nie zwrócić, bo są `!registered`. Nie uruchamiać `ioreg`. Tutaj użyto go tylko do sprawdzenia, że dane są dostępne; odczyt z Rusta nie był jeszcze próbowany.
+- Procesy czytać tylko przy otwartym panelu, jak dziś `ps`. Całość co 5 s razem z temperaturą.
+- Maki z Intelem mają inną klasę klienta: tam pokazać całość, a przy programach nic. Nie sprawdzone.
+
+## Windows: z dokumentacji, nie sprawdzone na maszynie
+
+- Liczniki wydajności (PDH): `\GPU Engine(*)\Utilization Percentage`. Nazwa wpisu zaczyna się od `pid_<n>_` i kończy rodzajem silnika, np. `engtype_3D`. Nazwy trzeba wyliczyć, nie zgadywać.
+- Całość według Menedżera zadań to najbardziej zajęty silnik, a nie suma wszystkich.
+- Czy wystarczą zwykłe uprawnienia: źródła tego nie mówią, sprawdzić na maszynie testowej. Gdy licznika nie ma: „brak odczytu”.
+
+## Linux: z dokumentacji, nie sprawdzone na maszynie
+
+- Program: `/proc/<pid>/fdinfo/*`, pola `drm-engine-<nazwa>` w nanosekundach (przyrost jak na Macu). Ten sam `drm-client-id` liczyć raz. Zwykły użytkownik powinien widzieć tylko swoje programy.
+- Całość dla AMD: `/sys/class/drm/card*/device/gpu_busy_percent`. To wiem z praktyki, wyszukiwanie tego nie potwierdziło.
+- NVIDIA: biblioteka NVML (`nvmlDeviceGetUtilizationRates`, `nvmlDeviceGetProcessUtilization`), ładowana tylko, gdy jest. Użytkownicy zgłaszają, że wynik na program bywa niepełny, a całość na części kart nieobsługiwana.
+- Intel i sterowniki bez tych pól: „brak odczytu”.
+
+Dziś na obu systemach Desk nie czyta nawet użycia procesora (`cpu.rs`, `mod os` dla innych systemów). Bez niego nie da się tam napisać „grzeje procesor”, więc przy budowie warto dodać oba odczyty razem.
+
+Źródła: [DRM client usage stats](https://docs.kernel.org/gpu/drm-usage-stats.html), [GPU w Menedżerze zadań](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/), [liczniki GPU na program](https://learn.microsoft.com/en-us/answers/questions/5641645/how-to-get-the-special-process-gpu-usage-with-the), [NVML](https://docs.nvidia.com/deploy/nvml-api/group__nvmlDeviceQueries.html), [NVML na program, zgłoszenie](https://forums.developer.nvidia.com/t/questions-on-per-process-gpu-utilization/265460).
