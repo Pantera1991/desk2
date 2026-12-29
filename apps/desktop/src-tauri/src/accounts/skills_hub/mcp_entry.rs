@@ -468,16 +468,20 @@ pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(sp
 pub(super) fn reachable<'a>(support: &Path, home: &Path, cwd: &Path, agent: &str, names: &'a [String]) -> Result<Option<&'a String>, String> {
     let mut paths = files(support, home, agent)?;
     let of_project = match agent { "agy" => ".agents/mcp_config.json", "mistral-vibe" => ".vibe/config.toml", "grok" => ".grok/config.toml", _ => ".gemini/settings.json" };
-    paths.extend(cwd.ancestors().map(|dir| dir.join(of_project)).filter(|file| file.is_file()));
+    // Through a link the folder has other parents than the ones in its name. The agent may go either way.
+    let real = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let folders: Vec<&Path> = cwd.ancestors().chain(real.ancestors()).collect();
+    paths.extend(folders.iter().map(|dir| dir.join(of_project)).filter(|file| file.is_file()));
     for path in paths {
         let settings = Settings::open(&path, agent)?;
         for name in names { if settings.get(agent, name)?.is_some_and(|entry| is_on(&entry)) { return Ok(Some(name)); } }
     }
     if agent != "grok" { return Ok(None); }
     // Grok also reads the servers of Claude: those of the person and those of the project.
-    let folders: Vec<String> = cwd.ancestors().map(|dir| dir.display().to_string()).collect();
-    let specs = claude_import::read_mcp_specs(home, &folders);
-    Ok(names.iter().find(|name| specs.iter().any(|spec| spec.name == **name && spec.project_path.as_ref().is_none_or(|path| folders.contains(path)))))
+    let specs = claude_import::read_mcp_specs(home, &folders.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>());
+    // Claude and Desk may write the same folder another way: with a link, or on Windows with other slashes.
+    let folders: HashSet<String> = folders.into_iter().map(normalize_key).collect();
+    Ok(names.iter().find(|name| specs.iter().any(|spec| spec.name == **name && spec.project_path.as_ref().is_none_or(|path| folders.contains(&normalize_key(Path::new(path)))))))
 }
 
 /// One change of one file, with what stood there before.
