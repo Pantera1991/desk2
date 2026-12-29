@@ -33,6 +33,8 @@ const DATA: [u8; 16] = *b"desk2-extensions";
 /// What the pages of the extensions themselves save. Apart from the sites the person visits.
 const PAGES: [u8; 16] = *b"desk2-ext-pages.";
 const PATIENCE: Duration = Duration::from_secs(20);
+/// For the first start of the background of an extension.
+const BACKGROUND: Duration = Duration::from_secs(5);
 
 type Context = Retained<WKWebExtensionContext>;
 type AnyTab = ProtocolObject<dyn WKWebExtensionTab>;
@@ -51,6 +53,10 @@ pub fn system_version() -> String {
 /// Runs `f` on the main thread (at once, when this is it) and waits for what it sends. An answer that comes only
 /// later must not be waited for on the main thread.
 fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(MainThreadMarker, mpsc::Sender<T>) + Send + 'static) -> Option<T> {
+    on_main_within(PATIENCE, app, f)
+}
+
+fn on_main_within<T: Send + 'static>(patience: Duration, app: &AppHandle, f: impl FnOnce(MainThreadMarker, mpsc::Sender<T>) + Send + 'static) -> Option<T> {
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
         if let Some(main) = MainThreadMarker::new() {
@@ -58,7 +64,7 @@ fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(MainThreadMarker, 
         }
     })
     .ok()?;
-    rx.recv_timeout(PATIENCE).ok()
+    rx.recv_timeout(patience).ok()
 }
 
 fn late() -> String {
@@ -803,7 +809,22 @@ fn sync() -> bool {
 
 // ── For browser_extensions.rs. None of these on the main thread. ────────────
 
+/// Waits until the background of the extension runs, or cannot. Until its first start WebKit does not know what it
+/// listens to, and before the fix of webkit.org/b/317981 it answers a message of a page with nothing. Then the
+/// extension, a password manager for example, does not work on the first page until that page is loaded again.
+fn wait_for_background(app: &AppHandle, id: &str) {
+    let id = id.to_string();
+    // An extension may have no background, or a broken one: the pages do not wait longer for it.
+    let _ = on_main_within(BACKGROUND, app, move |_, tx: mpsc::Sender<()>| {
+        let Some(context) = host().and_then(|h| h.context(&id)) else { return };
+        let done = RcBlock::new(move |_: *mut NSError| drop(tx.send(())));
+        // SAFETY: main thread, a loaded context and a block with the type of Apple's header.
+        unsafe { context.loadBackgroundContentWithCompletionHandler(&done) };
+    });
+}
+
 pub fn load(app: &AppHandle, record: &Record) -> Result<(), String> {
+    let id = record.id.clone();
     let (of_main, record) = (app.clone(), record.clone());
     on_main(app, move |main, tx: mpsc::Sender<Result<(), String>>| {
         let host = host_or_new(&of_main, main);
@@ -814,6 +835,7 @@ pub fn load(app: &AppHandle, record: &Record) -> Result<(), String> {
         make(&path, main, move |made| drop(tx.send(made.and_then(|extension| host.load(&record, &extension, main)))));
     })
     .unwrap_or_else(|| Err(late()))?;
+    wait_for_background(app, &id);
     tabs_changed(app);
     Ok(())
 }
