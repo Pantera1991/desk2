@@ -297,7 +297,7 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 7400,
     breatheDurationMs: 5200,
   }),
-  codex: makeSpec("codex", "squircle", "#2B2B2E", "#5C5C62", "#18181B", "#222226", {
+  codex: makeSpec("codex", "squircle", "#60636C", "#8C909B", "#3E4047", "#222328", {
     colorVar: "--agent-codex",
     eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 38, e2x: 62, ey: 46, ew: 8.5, eh: 12 },
@@ -338,7 +338,7 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 7800,
     breatheDurationMs: 5300,
   }),
-  grok: makeSpec("grok", "shield", "#18181B", "#4B4B52", "#09090B", "#1D1D21", {
+  grok: makeSpec("grok", "shield", "#5B5E68", "#888B96", "#3A3C43", "#202126", {
     colorVar: "--agent-grok",
     eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 39, e2x: 61, ey: 45, ew: 8.5, eh: 12 },
@@ -347,7 +347,7 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 8200,
     breatheDurationMs: 5400,
   }),
-  cursor: makeSpec("cursor", "squircle", "#26251E", "#58564B", "#14130F", "#22211D", {
+  cursor: makeSpec("cursor", "squircle", "#646158", "#918E83", "#413F39", "#24231F", {
     colorVar: "--agent-cursor",
     eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 39, e2x: 61, ey: 47, ew: 8.5, eh: 12 },
@@ -356,7 +356,7 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 8100,
     breatheDurationMs: 5400,
   }),
-  aider: makeSpec("aider", "sprout", "#4B4B4B", "#828282", "#2B2B2B", "#222224", {
+  aider: makeSpec("aider", "sprout", "#666972", "#9396A1", "#43454C", "#232429", {
     colorVar: "--agent-codex",
     eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 50, ew: 8.5, eh: 12 },
@@ -365,7 +365,7 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 7800,
     breatheDurationMs: 5300,
   }),
-  opencode: makeSpec("opencode", "bloom", "#4B4B4B", "#828282", "#2B2B2B", "#222224", {
+  opencode: makeSpec("opencode", "bloom", "#666972", "#9396A1", "#43454C", "#232429", {
     colorVar: "--agent-codex",
     eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 40, e2x: 60, ey: 48, ew: 8.5, eh: 12 },

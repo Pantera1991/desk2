@@ -68,7 +68,7 @@ const BRANDS = {
   claude: { form: "sun", color: "#D97757", light: [39, 0.8], mark: line(2.2, TURNS.map((turn) => (
     <path key={turn} d={`M12 12V${turn % 60 ? 4.4 : 2.4}`} transform={`rotate(${turn} 12 12)`} />
   ))) },
-  codex: { form: "bloom", color: "#2B2B2E", light: [260, 0.05], mark: line(1.55, [0, 60, 120, 180, 240, 300].map((turn) => (
+  codex: { form: "bloom", color: "#60636C", light: [260, 0.05], mark: line(1.55, [0, 60, 120, 180, 240, 300].map((turn) => (
     <rect key={turn} x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform={`rotate(${turn} 12 12)`} />
   ))) },
   gemini: { form: "clover", color: "#3186FF", light: [258, 1], mark: (
@@ -77,12 +77,12 @@ const BRANDS = {
   antigravity: { form: "tri", color: "#4F7DF0", light: [258, 0.75], mark: (
     <path fill="currentColor" d="M5.5 19.5C8 14.5 10 5 12 5C14 5 16 14.5 18.5 19.5C16.2 16.8 14.2 15.2 12 15.2C9.8 15.2 7.8 16.8 5.5 19.5Z" />
   ) },
-  grok: { form: "round", color: "#18181B", light: [260, 0.05], mark: line(2.1, <path d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />) },
-  opencode: { form: "square", color: "#4B4B4B", light: [260, 0.05], mark: (
+  grok: { form: "round", color: "#5B5E68", light: [260, 0.05], mark: line(2.1, <path d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />) },
+  opencode: { form: "square", color: "#666972", light: [260, 0.05], mark: (
     <>{line(2, <rect x="4" y="4" width="16" height="16" rx="2.5" />)}<rect x="9" y="9" width="6" height="6" rx="0.8" fill="currentColor" /></>
   ) },
-  cursor: { form: "hex", color: "#26251E", light: [90, 0.05], mark: line(1.7, <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4ZM12 12.2v9.3M12 12.2l8.5-4.8M12 12.2 3.5 7.4" />) },
-  aider: { form: "drop", color: "#4B4B4B", light: [260, 0.05], mark: line(2.2, <path d="M5 18 12 5l7 13M8 13h8" />) },
+  cursor: { form: "hex", color: "#646158", light: [90, 0.05], mark: line(1.7, <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4ZM12 12.2v9.3M12 12.2l8.5-4.8M12 12.2 3.5 7.4" />) },
+  aider: { form: "drop", color: "#666972", light: [260, 0.05], mark: line(2.2, <path d="M5 18 12 5l7 13M8 13h8" />) },
   mistral: { form: "square", color: "#FA500F", light: [38, 1], mark: (
     <path fill="currentColor" d="M2 3h4v4H2zM18 3h4v4h-4zM2 7h8v3.5H2zM14 7h8v3.5h-8zM2 10.5h20V14H2zM2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4zM2 17.5h4V21H2zM18 17.5h4V21h-4z" />
   ) },
@@ -131,7 +131,7 @@ const CATALOG_MONOGRAMS: Record<string, string> = {
 const CATALOG_BRANDS: Record<string, BrandLook> = Object.fromEntries(
   Object.entries(CATALOG_MONOGRAMS).map(([id, letters]) => [
     id,
-    { form: "square" as AvatarForm, color: "#4B4B4B", light: [260, 0.05] as const, mark: monogram(letters) },
+    { form: "square" as AvatarForm, color: "#666972", light: [260, 0.05] as const, mark: monogram(letters) },
   ]),
 );
 

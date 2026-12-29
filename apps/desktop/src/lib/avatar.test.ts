@@ -148,7 +148,7 @@ describe("audio level helpers", () => {
     expect(claudeHtml).toContain("--av-base:#D97757");
     expect(claudeHtml).not.toContain("desk-av__eyes");
     expect(codexHtml).toContain('data-av-brand="codex"');
-    expect(codexHtml).toContain("--av-base:#2B2B2E");
+    expect(codexHtml).toContain("--av-base:#60636C");
     expect(codexHtml).not.toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av--bot");
@@ -188,6 +188,37 @@ describe("audio level helpers", () => {
     expect(baseOf("opencode2")).toBe("oklch(0.66 0.0047 260)");
     // Bots keep their hex base colour unchanged.
     expect(baseOf("bot-blob-orange")).toBe("#E3794A");
+  });
+
+  it("keeps every brand Stworek visibly separated from dark surfaces (#17171B) and legible under a white mark", () => {
+    const lum = (hex: string) => {
+      const n = Number.parseInt(hex.slice(1), 16);
+      const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((c) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => {
+      const [l1, l2] = [lum(a), lum(b)];
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const neutralBrands = ["codex", "dot", "grok", "cursor", "opencode", "aider", "copilot"] as const;
+    for (const id of [...neutralBrands, "claude", "gemini", "antigravity", "mistral-vibe", "amp"] as const) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      const base = /--av-base:(#[0-9a-f]{6})/i.exec(html)?.[1];
+      expect(base, `missing --av-base for ${id}`).toBeDefined();
+      expect(ratio(base!, "#17171B"), `${id} (${base}) blends into dark elevated #17171B`).toBeGreaterThanOrEqual(2.5);
+      expect(ratio(base!, "#FFFFFF"), `${id} (${base}) white mark contrast`).toBeGreaterThanOrEqual(3.0);
+      expect(ratio(resolveAvatarSpec(id).baseColor, "#17171B"), `protocol ${id} blends into #17171B`).toBeGreaterThanOrEqual(2.5);
+    }
+    for (const id of neutralBrands) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      const base = /--av-base:(#[0-9a-f]{6})/i.exec(html)![1];
+      expect(ratio(base, "#FFFFFF"), `neutral ${id} (${base}) white mark contrast >= 4.5`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(base, "#F7F7F8"), `neutral ${id} (${base}) light canvas contrast >= 4.5`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("clamps audio levels cleanly into 0..1", () => {
