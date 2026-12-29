@@ -10,6 +10,7 @@
 - Obie apki (2.0.20 i 2.0.21) powstały z `desk-dev-efa7871e.apk` (28.12) przez podmianę JS, z tym samym podpisem testowym. Ta baza różni się od dzisiejszego kodu natywnego dwoma plikami dzwonienia (język ekranu dzwonienia).
 - **Połączenie prawdziwe:** `remote_endpoint` z 27.12 przez iroh i prośby przez MCP Deska. Program z 28.12 zamykał apkę w „Więcej” (T-5).
 - **Komputer podstawiony:** ten sam kod ekranów, a w miejscu połączenia `docs/mockups/telefon-2/computer.ts`. Tak sprawdzono rój, pytania i bardzo długie nazwy.
+- **Druga runda, program z kodu 2.0.21** (`desk-dev/debug/examples/remote_endpoint`, kopia): powtórzone parowanie i aktualizacja, T-1, odmowa długiej prośby, makiety, kolejka i konto. Zrzuty `80-` do `83-`.
 - iPhone: symulator „Desk QA iPhone Duo” bez okna, apka z 28.12 z podmienionym JS, wbudowany przykład bez komputera.
 - Zrzuty: `/Volumes/agents/build/proba-telefon-2021/shots`. Nie udostępniać: ekran parowania pokazuje nazwę Maca.
 
@@ -26,17 +27,17 @@
 | Dotknięcie otwiera pytanie, po odpowiedzi znika | DZIAŁA | odpowiedź w dzienniku (`answer`, `ask-2`), wiersz zniknął |
 | Długiej prośby nie da się zatwierdzić przed końcem | DZIAŁA | „Pokaż dalej” cztery razy, dopiero potem „Zezwól”; `21-dluga`, `22-koniec`. Na Starcie długa prośba nie ma „Zezwól” |
 | Drugie dotknięcie nie zatwierdza: karta prośby | DZIAŁA | trzy szybkie dotknięcia na końcu treści niczego nie zatwierdziły |
-| Drugie dotknięcie nie zatwierdza: Start | **NIE DZIAŁA** | T-1, 3 na 3 próby |
+| Drugie dotknięcie nie zatwierdza: Start | **NIE DZIAŁA** | T-1, 4 na 4 próby |
 | Odmowa i zezwolenie dochodzą do komputera | DZIAŁA | MCP: „Owner denied … (via phone)” oraz wpis dodany do planu |
 | Makiety: przyjęcie | DZIAŁA | prawdziwe połączenie, `46-makieta-przywrocona` |
-| Makiety: anulowanie i przywrócenie | DZIAŁA częściowo | właściwe żądania wychodzą (`cancelled`, `null`), ekran anulowanej jest poprawny. Zapisu na prawdziwym komputerze NIE SPRAWDZONO: anulowanie jest nowe w 2.0.21, a oba programy pokazowe (27 i 28.12) są starsze. Apka poprawnie pisze wtedy „Ta funkcja wymaga nowszego Deska na komputerze” |
-| Czat: wysyłanie, cytat, usunięcie z kolejki, załącznik | DZIAŁA | prawdziwe połączenie; `51-wyslane`, `52-zalacznik`, `53-po-zalaczniku` |
-| Boty, limity, lista kont, terminal | DZIAŁA | otwierają się; polecenie w terminalu wysłane. Samej zmiany konta i uruchomienia bota NIE SPRAWDZONO |
+| Makiety: anulowanie i przywrócenie | DZIAŁA | program 2.0.21 zapisuje obie decyzje; po ponownym starcie apki makieta nadal „Cancelled”, `81-r2-anulowana`. Ze starszym Deskiem apka pisze „Ta funkcja wymaga nowszego Deska na komputerze” |
+| Czat: wysyłanie, cytat, kolejka (usunięcie i zmiana trybu), załącznik | DZIAŁA | prawdziwe połączenie; `51-wyslane`, `52-zalacznik`, `53-po-zalaczniku` |
+| Boty, limity i konta, terminal | DZIAŁA | otwierają się; polecenie w terminalu wysłane, konto zmienione („Zapas”, `83-r2-konto-po`). Uruchomienia bota NIE SPRAWDZONO |
 | Jasny i ciemny motyw, angielski, bardzo długie nazwy | DZIAŁA | `T-dl`, `T-dark`, `T-dk` |
 | Duże litery | DZIAŁA przy 130%, przy 200% T-3 | `T-dl13`, `T-dl2`, dla porównania `T-old2` |
 | Zgodność z makietą | DZIAŁA, poza T-2 | porównanie z opisami w `telefon-2/notes.js`, nie nakładane piksel w piksel |
 | Listy nie skaczą, gdy agenci pracują | DZIAŁA | sześć zrzutów co sekundę: zmienia się tylko znikający pasek przewijania. Dane komputera przy tym się nie zmieniały |
-| Zamknięcia apki i błędy w logcat | DZIAŁA | w 2.0.21 zero zamknięć i zero błędów JS; jedyne zamknięcie było w 2.0.20 (T-5) |
+| Zamknięcia apki i błędy w logcat | DZIAŁA | w 2.0.21 zero zamknięć i zero błędów JS; poza T-5, które wywołuje tylko program pokazowy |
 | Procesor przy bezczynnej apce nie większy niż w 2.0.20 | DZIAŁA | średnio 1,36% w 2.0.21 i 1,52% w 2.0.20, tabela niżej |
 | Zmiana sparowanego komputera | DZIAŁA | apka pyta, czy zastąpić poprzedni, i łączy się z nowym |
 | iPhone: wygląd, zgoda, pisanie z klawiaturą | DZIAŁA | wbudowany przykład, jasny i ciemny; `ios45`, `ios6` |
@@ -48,7 +49,7 @@
 
 1. Na Starcie czekają dwie krótkie prośby, jedna pod drugą.
 2. Dotknij dwa razy „Zezwól” przy pierwszej, w odstępie 0,3, 0,6 albo 1,0 s.
-3. Komputer dostaje zgodę na obie: 3 na 3 próby.
+3. Komputer dostaje zgodę na obie: 4 na 4 próby, w tym jedna z programem 2.0.21.
 
 Po pierwszej zgodzie druga prośba wskakuje dokładnie pod palec. `WaitRow` w `apps/mobile/src/desk/Home.tsx` odlicza 700 ms tylko od chwili, gdy wiersz się pojawił, a ten wiersz był na ekranie już wcześniej. Ekran Powiadomień ma właściwy wzór: `Inbox.tsx`, około wiersza 97, czeka, aż ustali się kolejność.
 
@@ -68,7 +69,7 @@ Pracujący czat, otwarcie z Sesji: 1 na 4 w 2.0.21 i 1 na 3 w 2.0.20 (`op.jpg`, 
 
 ### T-5. Program pokazowy zamyka apkę w „Więcej”. Nie dotyczy użytkowników
 
-`remote_endpoint` odpowiada `{}` na pytanie o roje, a apka czyta `swarms.plans.length`. Prawdziwy Desk zawsze wysyła listę. Zamknięcie widziano w 2.0.20; w 2.0.21 ten sam wiersz jest w `App.tsx:1474`. Poprawiona, nieskompilowana kopia programu: `/Volumes/agents/build/proba-telefon-2021/remote_endpoint.rs`.
+`remote_endpoint` odpowiada `{}` na pytanie o roje, a apka czyta `swarms.plans.length`. Prawdziwy Desk zawsze wysyła listę. Zamknięcie widziano na żywo w 2.0.20 i w 2.0.21 (`App.tsx:1474`). Poprawiona, nieskompilowana kopia programu: `/Volumes/agents/build/proba-telefon-2021/remote_endpoint.rs`.
 
 ## Procesor
 
@@ -86,5 +87,5 @@ Po rozgrzaniu różnicy nie widać. W pierwszych 20–30 s po starcie 2.0.21 wyp
 
 - iPhone: parowanie, aktualizacja z zachowaniem danych, długa prośba, załączniki.
 - Prawdziwy telefon: dzwonienie, powiadomienia w tle, gest cofania, płynność przewijania, bateria.
-- Połączenie z prawdziwym Deskiem 2.0.21: komputerem był program pokazowy z 27.12.
-- Zapis anulowania i przywrócenia makiety na komputerze, zmiana konta, uruchomienie bota, zmiana trybu wiadomości w kolejce.
+- Połączenie z pełnym Deskiem 2.0.21: komputerem były programy pokazowe, w drugiej rundzie z kodu 2.0.21.
+- Uruchomienie bota.
