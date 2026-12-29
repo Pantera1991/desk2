@@ -2,7 +2,33 @@
 
 29.12.2026, od 10:41. Maszyna OSMates „Desk Windows” (Windows 11 Pro 26H2, ARM, 4 rdzenie, 8 GB, do 11:19 bez internetu). Instalatory x64 z `8a83d68f`, sumy SHA-256 zgodne ze zleceniem. Desk działa przez emulację, więc liczby służą tylko do porównania 2.0.20 z 2.0.21. Agentem był udawany `claude.exe`, żadnego konta nie użyto.
 
-## Ocena: WYDAĆ dla Windowsa, pod warunkiem próby Mac → Windows
+## Końcowa paczka `9a9a2ca8`: WYDAĆ
+
+29.12.2026, 11:52–12:09, ta sama maszyna, z internetem. Instalator SHA-256 `4ae90c1e…3431`, zgodny z plikiem na Macu. Udawany `claude`, żadnego konta nie użyto.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Instalacja na `8a83d68f`, po zamknięciu Deska | DZIAŁA | „Add/Reinstall components”, potem „Run Desk 2” otwiera Deska |
+| Instalacja przy otwartym Desku | NIE DZIAŁA, jak w 2.0.20 | 2 z 2: „Insufficient permissions to close Desk 2, please close it and try again”. Nic nie podmienia, Desk działa dalej. Instalator 2.0.20 na tej samej maszynie: to samo (1 z 1) |
+| Sesje i szkice | DZIAŁA | 8 z 8 sesji, szkice w „Koszyk żółty” i Alfie |
+| P-14 na samym Windowsie | DZIAŁA | Własna nazwa „Koszyk żółty” i pozostałe nazwy są po aktualizacji i po kolejnym uruchomieniu Deska. Widoku z Maca nie oglądano |
+| Nowa sesja, wiadomość, odpowiedź | DZIAŁA | „Gotowe #1: Koncowa sesja proba” |
+| Zmiana sesji ze szkicem | DZIAŁA | Szkic wraca, kursor na końcu, dopisek na miejscu; jest też po restarcie Deska |
+| Autokorekta i Ctrl+Z | DZIAŁA | „robie wiec ” → „robie więc ” → Ctrl+Z → „robie wiec ” → „robie wiec dalej pisze”. „robie” nie jest poprawiane |
+| „Zdalnie i telefon” | DZIAŁA | Kod z odliczaniem. Sparowany wcześniej „Desk Mac” połączył się sam: „połączony teraz, przez przekaźnik” |
+| Zamknięcie Deska | DZIAŁA | 2 z 2: zero procesów `desk` i `claude` |
+| Zacięcia i awarie | BRAK | `stalls.jsonl` nie powstał, brak zdarzeń błędów w Windowsie |
+
+Powód oceny: wszystko, co zmieniło się od `8a83d68f` i dało się tu sprawdzić, działa. Nowych usterek wobec 2.0.20 nie znaleziono.
+
+Dwie rzeczy na później, obie są już w 2.0.20:
+
+- **D-5.** Instalator nie umie zamknąć otwartego Deska (wyżej). Aktualizacji z wnętrza Deska nie sprawdzono, więc nie wiadomo, czy jej to dotyczy.
+- **D-6.** Po starcie przez kilka do ok. 20 sekund widać „Nie ma tu jeszcze żadnej sesji” albo tylko część sesji i kartę „Przerwane sesje (9)” z przyciskiem „Odrzuć wszystkie”. Potem sesje wracają, a karta znika sama. Co się stanie po kliknięciu w tym czasie, nie sprawdzano. Kod karty i zapisu sesji jest taki sam jak w 2.0.20.
+
+Stan maszyny: włączona, Desk `9a9a2ca8` działa, 9 sesji. Kopia profilu sprzed instalacji: `C:\build\proba-2021\dane-8a83d68f`. Dalsze części opisują paczkę `8a83d68f`.
+
+## Ocena paczki `8a83d68f`: WYDAĆ dla Windowsa, pod warunkiem próby Mac → Windows
 
 Nie znaleziono błędu blokującego, utraty danych ani pogorszenia wobec 2.0.20. Aktualizacja zachowuje dane, a wszystkie sprawdzone punkty Sesji, czatu, terminala i zamykania działają. Warunek: pierwsza pozycja „Co nowego” obiecuje pracę na drugim komputerze, a tej drogi na Windowsie ta próba nie obejmuje. Sprawdza ją sesja `proba-koncowa-79`.
 
