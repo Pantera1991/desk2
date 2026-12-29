@@ -62,3 +62,23 @@ Drobne, w tym samym przejściu:
 ## Czego nie sprawdzono
 
 Testów i typów (zrobi to Kierownik po scaleniu), WebKit, paska 248 px, chmurki i drugiego komputera na żywo.
+
+---
+
+## Drugi odbiór: commit 91cccd11 — **można scalać**
+
+Sprawdzone wszystkie punkty 1–11 na żywej aplikacji z commita `91cccd11` (ciemny i jasny motyw) oraz na porównaniu z `23442c1e` (108 stanów, zero nowych błędów w konsoli). Nic obok się nie zepsuło.
+
+| Nr | Poprawka | Wynik | Dowód |
+| --- | --- | --- | --- |
+| 1 | Nić bez przerw (podsesje, rój pod Kierownikiem) | DONE | `routes/dc/sessions.logic.ts:1806-1840`, `routes/flow/SwarmRows.tsx:31-51`, `styles/sessions.css:80-86`; ciągła linia 19 px obok poziomów 1–3 i agentów roju pod Kierownikiem, kończy się czysto na ostatnim wierszu |
+| 2 | Karty nie ściskają nazw (Sesje i Rozmowy) | DONE | `styles/sessions.css:235,463-467`, `styles/rozmowa.css:345`; długie nazwy mają do 200 px, skróty znikają pierwsze, potem pasek się przewija |
+| 3 | Windows: brak limitu 280 px na kartę | DONE | `styles/sessions.css:235,463`; na Windows widać całą wybraną kartę z `Ctrl+Shift+1` (291 px), bez pustej dziury |
+| 4 | Scena „okno: usuń bota” z najechaniem | DONE | `apps/desktop/screens/scenes/dialogs.mjs:38`; sprawdzone na żywo na `91cccd11`: najechanie na wiersz `Majster` odsłania `.bots-row-acts` (`opacity: 1`, `pointer-events: auto`), kliknięcie „Usuń Majster” otwiera `.bots-ask` |
+| 5 | Liczniki zwiniętej gałęzi z `wLooks` | DONE | `routes/dc/sessions.logic.ts:1770-1774`; liczy z tej samej tablicy co kropka (`working` obejmuje też `background`) |
+| 6 | `.se-fold` bez tła w spoczynku | DONE | `styles/sessions.css:98-99`; zmierzone `rgba(0, 0, 0, 0)` na wszystkich rozwiniętych przyciskach |
+| 7 | Korona pełna | DONE | `routes/dc/sessions.tpl.html`; zmierzone wypełnienie `rgb(222, 176, 85)` na obrazach i w DOM |
+| 8 | Wybrana rozmowa: 600 tylko dla nazwy | DONE | `styles/rozmowa.css:57`; zmierzone nazwa `600`, projekt `400` |
+| 9 | Pomocnik `--fg` 500 + Inter; godzina rozmowy Inter | DONE | `styles/sessions.css:94-96`, `styles/rozmowa.css:44`; zmierzone `--fg`, `500`, `Inter` |
+| 10 | Rozmowa z błędem i pytaniem naraz: kolejność czeka → błąd → pracuje | DONE | `routes/dc/rozmowa.logic.ts:147` |
+| 11 | Usunięte nieużywane `.bots-state-dot` | DONE | `routes/bots.css`, `styles/motion.css`; zero wystąpień w repo (`git grep`) |
