@@ -11,9 +11,10 @@ export function Mark({ is }: { is: State }) {
   return <span className={`st-i is-${is}`} aria-hidden="true">{Icon ? <Icon size={12} strokeWidth={3} /> : is === "wait" ? "!" : is === "bez" ? "?" : null}</span>;
 }
 
-export function Head({ children, link, onLink }: { children: ReactNode; link?: string; onLink?: () => void }) {
+export function Head({ children, link, onLink, dot }: { children: ReactNode; link?: string; onLink?: () => void; dot?: "work" | "wait" | "bad" | "done" }) {
   return (
     <div className="st-head">
+      {dot && <i className="s-dot" data-st={dot} aria-hidden="true" />}
       <h2>{children}</h2>
       {link && <button type="button" className="st-b is-text" onClick={onLink}>{link}</button>}
     </div>
