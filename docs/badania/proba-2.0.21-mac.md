@@ -1,5 +1,17 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 5: Desk Dev 2.0.21 z `8a83d68f`
+
+29.12.2026, od 10:21, ta sama maszyna i te same dwa Deski (A: klikam, B: pracuje). Suma paczki i podpis zgodne. Agent udawany, bez internetu.
+
+### P-12, kopiowanie długiej rozmowy z drugiego komputera
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Cmd+A, Cmd+C w A | DZIAŁA | 2 z 2: Sigma i Tau (Tau zaraz po pierwszym otwarciu na B i w A): w schowku pytania i odpowiedzi 1–220, dymek „Skopiowano całą rozmowę” |
+| To samo przy wolnym łączu (560 ms) | DZIAŁA | 220 z 220, dymek przyszedł między 2. a 8. sekundą. Do tego czasu nic nie mówi, że kopiowanie trwa |
+| Połączenie zerwane w trakcie | DZIAŁA | 2 z 2 niepełne kopie: 131–220 (dymek przegapiony między zrzutami) i 161–220 z dymkiem „Skopiowano tylko część rozmowy. Wiadomości: 120. Wcześniejszych nie udało się wczytać.” Liczba zgadza się ze schowkiem |
+
 ## Tura 4: Desk Dev 2.0.21 z `335cbf9a`
 
 29.12.2026, od 09:46, ta sama maszyna, nadal bez internetu; dwa Deski i przekaźnik w maszynie jak w Turze 3. Suma paczki i podpis zgodne.
