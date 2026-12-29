@@ -28,7 +28,7 @@
 
 **P-11. Klik w następne pole nie przenosi klawiatury, gdy autokorekta poprawia ostatnie słowo — PRZESZKADZA.** „Nowa sesja na …”: zadanie kończące się słowem „galezi” → klik w „Osobna gałąź” → pisanie. Słowo zmienia się na „gałęzi”, a dalszy tekst trafia do pola zadania; pole gałęzi zostaje puste. 2 z 2. Gdy ostatnie słowo jest poprawne, klik działa (1 z 1). Skutek w próbie: sesja ruszyła na `main`, a nie na osobnej gałęzi.
 
-Pomiar przyczyny, na prośbę sesji naprawiającej: to systemowa autokorekta macOS w oknie Deska. Pod słowem stoi dymek „gałęzi ×”, pierwszy klik tylko go zatwierdza, drugi działa. Tak samo z wyłączoną opcją „Poprawiaj literówki podczas pisania”, ze słowem „juz” i w czacie z dwiema sesjami obok siebie (po 1 razie, wszystko w A oglądającym B). Nie sprawdzano 2.0.20 ani innych aplikacji.
+Pomiar przyczyny, na prośbę sesji naprawiającej: to systemowa autokorekta macOS w oknie Deska. Pod słowem stoi dymek „gałęzi ×”, pierwszy klik tylko go zatwierdza, drugi działa. Tak samo z wyłączoną opcją „Poprawiaj literówki podczas pisania”, ze słowem „juz” i w czacie z dwiema sesjami obok siebie (po 1 razie, wszystko w A oglądającym B). W Safari w tej samej maszynie jest tak samo, a pole z `autocorrect="off"` nie ma dymka i klik działa za pierwszym razem (po 1 razie). Nie sprawdzano 2.0.20.
 
 | Punkt | Wynik | Dowód |
 | --- | --- | --- |
