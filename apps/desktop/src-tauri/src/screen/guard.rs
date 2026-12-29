@@ -13,7 +13,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 const WINDOW: Duration = Duration::from_millis(600);
@@ -95,6 +97,15 @@ pub(crate) fn stop_live() {
     LIVE.lock().unwrap().stopped = true;
 }
 
+/// Tells a long reading that the person has stopped it. A stop holds until their next task, and a command is read before
+/// that task begins: one from earlier must not cut short every reading that follows.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn stops_from_now() -> impl Fn() -> bool {
+    let stopped = || LIVE.lock().unwrap_or_else(|e| e.into_inner()).stopped;
+    let before = stopped();
+    move || !before && stopped()
+}
+
 fn live() -> Live {
     LIVE.lock().unwrap().mode
 }
@@ -150,7 +161,23 @@ fn takeover(app: &AppHandle) {
     }
 }
 
+/// On Wayland the global shortcut reaches Desk only from windows of the old kind (XWayland), so Esc Esc would often do
+/// nothing. There Desk moves and types nothing.
+#[cfg(target_os = "linux")]
+pub(super) fn escape_is_heard() -> Result<(), String> {
+    if !super::linux::on_wayland() {
+        return Ok(());
+    }
+    Err(tr!(
+        "Na Wayland Desk tylko czyta okna: nie usłyszałby zatrzymania klawiszem Esc Esc i nie wie, w które okno trafi klik. Przy logowaniu wybierz sesję X11.",
+        "On Wayland Desk only reads windows: it would not hear the stop with Esc Esc and cannot tell which window gets a click. Choose an X11 session when you log in."
+    )
+    .into())
+}
+
 fn install_fallback(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    escape_is_heard()?;
     let manager = app.global_shortcut();
     if manager.is_registered(escape()) {
         return Err(tr!(
@@ -250,10 +277,26 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
         )
         .into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if live_task()? != task {
+            return Err(stopped());
+        }
+        #[cfg(target_os = "linux")]
+        escape_is_heard()?;
+        if VIA_SHORTCUT.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa zatrzymywanie klawiszem Esc. Nic nie wykonano.",
+            "Stopping with the Esc key does not work. Nothing was done."
+        )
+        .into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = task;
-        Err("Sterowanie jest dostępne tylko na macOS.".into())
+        Err("Sterowanie jest dostępne tylko na macOS, Windows i Linux.".into())
     }
 }
 
@@ -529,7 +572,7 @@ mod tests {
         assert!(!session.enter(Live::Returning));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
     fn after_a_stop_nothing_moves_until_the_person_gives_a_new_task() {
         let enter = |mode| assert!(LIVE.lock().unwrap().enter(mode));

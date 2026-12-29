@@ -15,7 +15,7 @@ export function ScreenBlindNotice({ text, wanted = false }: { text?: string | nu
   useEffect(() => {
     if (!ask) return setDenied(false);
     let alive = true;
-    const look = () => void api.screenPermissions().then((p) => alive && setDenied(p.supported && !p.screenRecording)).catch(() => {});
+    const look = () => void api.screenPermissions().then((p) => alive && setDenied(p.supported && !p.screenRecording && (p.platform ?? "macos") === "macos")).catch(() => {});
     look();
     window.addEventListener("focus", look);
     return () => {
