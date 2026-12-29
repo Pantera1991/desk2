@@ -4,7 +4,7 @@ import { tileChatId } from "@/lib/tileChat";
 import type { PeerAbout, PeerShown, PeerTransport } from "./peerApi";
 
 // Sample data of the browser preview: another computer that is not there. `#/sessions?peer=on` picks its state:
-// mac, on, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
+// mac, on, starting, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
 // `peerdlg=code|match|done|ask` opens a dialog of pairing.
 
 const read = (key: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.split("?")[1] ?? "").get(key));
@@ -37,6 +37,7 @@ function chatOf(events: Said[]): ChatState {
 }
 
 function boardOf(state: string): PeerBoard {
+  if (state === "starting") return { ...boardOf("on"), rev: "b-starting", restoring: true, projects: [], sessions: [], states: [], chats: [] };
   const now = Math.floor(Date.now() / 1000);
   const waits = state === "ask" || state === "brake" || state === "lost";
   const first = waits ? "waiting" : state === "back" ? "idle" : "working";

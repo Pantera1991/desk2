@@ -1113,6 +1113,7 @@ export const screensEn: Record<string, string> = {
   "Zeskanuj, aby sparować": "Scan to pair",
   "Nowy kod": "New code",
   "Bezpośrednio w LAN": "Directly on the LAN",
+  "Po awarii Deska, który był zablokowany, telefony i inne komputery połączą się dopiero, gdy odblokujesz Deska albo otworzysz ten ekran.": "After a crash of a locked Desk, phones and other computers connect again only when you unlock Desk or open this screen.",
   "Bez haseł i konta w chmurze: klucze zostają w pęku kluczy iOS i w Android Keystore.": "No passwords and no cloud account: the keys stay in the iOS keychain and in the Android Keystore.",
   "Odłącz {{device.name}}": "Disconnect {{device.name}}",
   "Odłącz": "Disconnect",
