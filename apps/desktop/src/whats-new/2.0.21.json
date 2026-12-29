@@ -72,6 +72,14 @@
   ],
   "fixes": [
     {
+      "pl": "Rozmowa tymczasowa pyta o zgodę, gdy tak masz ustawione w Opcjach.",
+      "en": "A temporary conversation asks for consent when your settings say so."
+    },
+    {
+      "pl": "Polecenie po „!” wykonuje się dokładnie tak, jak je wpiszesz.",
+      "en": "A command after \"!\" runs exactly as you type it."
+    },
+    {
       "pl": "Plik z listy „@” wybierzesz strzałkami i wstawisz Enterem.",
       "en": "Choose a file from the \"@\" list with the arrows and insert it with Enter."
     },

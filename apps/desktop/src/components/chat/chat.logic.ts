@@ -830,6 +830,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private setDraft(v: string, extra: Partial<PaneState> = {}) {
     this.setState((s) => ({ drafts: { ...s.drafts, [this.id]: v }, ...extra }));
   }
+  /** Puts a message in the field as a quote, and the cursor under it. */
+  private quote(text: string) {
+    const quoted = text.split("\n").map((line) => "> " + line).join("\n") + "\n\n";
+    this.setDraft(quoted);
+    this.field?.focus();
+    requestAnimationFrame(() => {
+      if (this.field?.value === quoted) this.field.setSelectionRange(quoted.length, quoted.length);
+    });
+  }
   private atts() {
     return this.state.attachments[this.id] ?? [];
   }
@@ -1317,7 +1326,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           })
         : null,
       copyButton: copyText ? createElement(CopyButton, { onCopy: () => this.copy(copyText) }) : null,
-      quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+      quote: () => this.quote(copyText),
       fork: () => this.props.actions.fork?.(t.id),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
       asked: resolved ? createElement(ConsentAnswer, { allowed: resolved.allow, text: resolved.text }) : null,
@@ -1450,7 +1459,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 hasImages: t.attachments.some(previewOf),
                 time: hhmm(t.at),
                 copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
-                quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+                quote: () => this.quote(t.text),
               }
             : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, flowCards[i]),
       ];

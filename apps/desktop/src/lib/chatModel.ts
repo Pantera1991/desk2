@@ -730,7 +730,29 @@ export function askNeedsRaw(tool: string, summary: string): boolean {
 /** What "Zawsze" allows, in words where the rule itself says nothing to a person. */
 export function alwaysText(rule: string, tr: (text: string) => string): string {
   if (isBrowserRule(rule)) return tr("„Zawsze” zezwoli w tej sesji na wszystkie kroki w przeglądarce obok.");
-  return tr("„Zawsze” zezwoli w tej sesji: {rule}").replace("{rule}", () => rule);
+  return tr("„Zawsze” zezwoli w tej sesji: {rule}").replace("{rule}", () => ruleWords(rule, tr));
+}
+
+/** The rules of Claude (`[{"toolName":"Bash","ruleContent":"ls:*"}]`) in words, none left out. One of another shape stays as it is. */
+function ruleWords(rule: string, tr: (text: string) => string): string {
+  let rules: unknown;
+  try { rules = JSON.parse(rule); } catch { return rule; }
+  if (!Array.isArray(rules) || !rules.length) return rule;
+  const words = rules.map((r: { toolName?: unknown; ruleContent?: unknown } | null) => {
+    if (typeof r?.toolName !== "string" || (r.ruleContent !== undefined && typeof r.ruleContent !== "string")) return null;
+    const { toolName: tool, ruleContent: what } = r as { toolName: string; ruleContent?: string };
+    if (!what) return tool;
+    const say = (text: string, x: string) => tr(text).replace("{x}", () => x);
+    if (tool === "Bash") {
+      const start = /^([^*]+?)(?::\*| \*)$/.exec(what)?.[1];
+      return start ? say("polecenia zaczynające się od „{x}”", start) : say(what.includes("*") ? "polecenia pasujące do „{x}”" : "polecenie „{x}”", what);
+    }
+    if (tool === "Read") return say("czytanie „{x}”", what);
+    if (tool === "Edit" || tool === "Write") return say("zmiany w „{x}”", what);
+    if (tool === "WebFetch" && what.startsWith("domain:")) return say("strony z „{x}”", what.slice(7));
+    return `${tool}: ${what}`;
+  });
+  return words.includes(null) ? rule : words.join(", ");
 }
 
 /** Context fill in percent: the CLI's own number when it reports one, else input tokens against `fallbackLimit`. */

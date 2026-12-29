@@ -76,5 +76,8 @@ describe("where the steps show", () => {
     expect(isBrowserRule("Read(a.ts)")).toBe(false);
     expect(alwaysText(rule, tr)).toBe("„Zawsze” zezwoli w tej sesji na wszystkie kroki w przeglądarce obok.");
     expect(alwaysText("Read(a.ts)", tr)).toBe("„Zawsze” zezwoli w tej sesji: Read(a.ts)");
+    // The rules of Claude in words, each of them.
+    const rules = [{ toolName: "Bash", ruleContent: "ls:*" }, { toolName: "Bash", ruleContent: "npm test" }, { toolName: "Read", ruleContent: "//Users/a/**" }];
+    expect(alwaysText(JSON.stringify(rules), tr)).toBe("„Zawsze” zezwoli w tej sesji: polecenia zaczynające się od „ls”, polecenie „npm test”, czytanie „//Users/a/**”");
   });
 });
