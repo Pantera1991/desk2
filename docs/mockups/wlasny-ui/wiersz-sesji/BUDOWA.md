@@ -46,7 +46,7 @@ Makieta „Własny UI 6: wiersz sesji i karty, od Claude” (`wlasny-ui-6-wiersz
 | czeka i otwarty | bursztyn 34%, ramka 40%, bez światła agenta |
 | błąd | `--rose` 15% od lewej; słowo `--rose` 80% na `--fg` |
 | uśpiony | tekst `--fg-muted` zamiast przezroczystości .72 |
-| karta u góry | wysokość 34, róg 12, najwęższa 132, nazwa do 200 |
+| karta u góry | wysokość 34, róg 12, najwęższa 132, nazwa do 200; karta nie zwęża się poniżej nazwy, najpierw znika skrót, potem pasek się przewija |
 | „Czeka na Ciebie” | tła z `.t-wait`, róg 12, pytanie do dwóch linii, przed nim „projekt · ” |
 
 ## Stany i skąd się biorą

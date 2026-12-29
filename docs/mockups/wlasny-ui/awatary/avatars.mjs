@@ -45,8 +45,11 @@ export const WHO = {
 const sign = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 /** Rysunki dokładane przez inne makiety: id → [za bryłą, na twarzy]. */
 export const EXTRA = {};
+/** Inna makieta może podstawić własny rysunek firmy (twarze-firm/logos.mjs): draw(id, rozmiar, stan) → html albo nic. */
+export const LOOK = { draw: null };
 /** `own`: ten awatar ma stały stan i nie słucha przycisków. */
 export function face(id, size, s = "rest", own = false) {
+  const other = LOOK.draw?.(id, size, s); if (other) return other;
   const [name, shape, h, c, ey = 50] = WHO[id], bot = WHO[id].length > 4;
   const eyes = `<i class="e"></i><i class="e"></i><svg class="joy" viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" aria-hidden="true"><path d="M3 12Q8 1 13 12M27 12Q32 1 37 12"/></svg>`;
   return `<span class="a" data-id="${id}" data-kind="${bot ? "bot" : "agent"}" data-z="${size <= 28 ? "s" : size <= 64 ? "m" : "l"}" data-s="${s}"${own ? " data-own" : ""} style="--av:${size}px;--n:${size / 100};--h:${h};--c:${c};${h > 20 && h < 110 ? "--w2:-44;--w3:-22" : "--w2:62;--w3:-48"};--own:var(--p-${shape});--ofy:${ey}px" role="img" aria-label="${name}"><i class="fall"></i><i class="ring"><i></i></i><span class="w0"><span class="nod">${EXTRA[id]?.[0] ?? ""}<span class="sp"><i class="rim"></i><span class="in"><i class="b b1"></i><i class="b b2"></i><i class="b b3"></i><i class="gr0"></i></span></span><i class="gl"></i><span class="fc">${EXTRA[id]?.[1] ?? ""}${bot ? eyes : mark(id)}</span></span></span><i class="bdg">${sign('<path class="q" d="M12 5v8M12 19v.01"/><path class="k" d="m5 12.500 4.500 4.500L19 7.500"/><path class="x" d="M7 7l10 10M17 7 7 17"/><path class="d" d="M5 12v.01M12 12v.01M19 12v.01"/><path class="m" d="M8 7h8l-8 10h8"/>')}</i></span>`;
