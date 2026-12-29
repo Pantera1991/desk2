@@ -312,6 +312,7 @@ export class Component extends DCLogic {
         ...channel, on: false, disabled: true, title: unavailable, icon: REMOTE_ICONS[channel.kind], toggle: soon
       })),
       modal: !!s.dialog,confirming: !!target,addingSSH: s.dialog === 'ssh',
+      dialogTone: target ? 'bad' : 'plain', dialogSmall: !!target,
       dialogTitle: target ? 'Odłączyć ' + target.name + '?' : 'Dodaj host SSH',
       cancel,
       dialogKey: e => {
