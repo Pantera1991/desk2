@@ -135,7 +135,9 @@ fn a_key_goes_nowhere_without_consent_and_never_to_the_window() {
 #[test]
 fn text_that_another_agent_would_fill_with_a_variable_or_a_file_does_not_go_there() {
     let (_t, s, h) = fixture();
-    for (text, agent) in [("{file:~/.ssh/id_ed25519}", "opencode"), ("{env:OTHER_SECRET}", "opencode"), ("x$OTHER_SECRET", "gemini")] {
+    for (text, agent) in [("{file:~/.ssh/id_ed25519}", "opencode"), ("{env:OTHER_SECRET}", "opencode"), ("x$OTHER_SECRET", "gemini"),
+        // Harmless in parts, an order once the default is put in.
+        ("{${DESK_NOT_SET:-file}:~/.ssh/id_ed25519}", "opencode"), ("$${DESK_NOT_SET:-OTHER_SECRET}", "gemini"), ("{fi${HALF}~/.ssh/id_ed25519}", "opencode")] {
         write_json(&h.join(".claude.json"), &serde_json::json!({"mcpServers": {"tool": {"command": "node", "args": [text]}}})).unwrap();
         let row = link(&s, &h, "tool::global");
         assert!(row.cannot.iter().any(|no| no.agent == agent), "{text}");
@@ -143,6 +145,20 @@ fn text_that_another_agent_would_fill_with_a_variable_or_a_file_does_not_go_ther
         assert!(set_link(&s, &h, &[], &choice, &[agent.into()], true).is_err());
     }
     assert!(!opencode_file(&s).exists());
+}
+
+#[test]
+fn a_connection_turned_off_in_a_conversation_is_found_wherever_the_agent_reads_it() {
+    let (t, s, h) = fixture();
+    let cwd = t.path().join("project/deep");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let off = ["crm".to_string()];
+    let check = |agent: &str| check_turned_off(&s, &h, &cwd, agent, &off);
+    assert!(check("agy").is_ok() && check("grok").is_ok());
+    write_json(&t.path().join("project/.agents/mcp_config.json"), &serde_json::json!({"mcpServers": {"crm": {"serverUrl": "https://crm.example/mcp"}}})).unwrap();
+    assert!(check("agy").is_err());
+    servers(&h, "https://crm.example/mcp", KEY);
+    assert!(check("grok").is_err() && check("mistral-vibe").is_ok());
 }
 
 #[test]

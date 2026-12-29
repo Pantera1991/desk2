@@ -59,8 +59,9 @@ export function SkillsHubView() {
   });
   const undo = () => run(async () => { await api.skillsShareUndo(); setResult(null); toast(t("sks.undone")); });
   const setSkill = (s: SharedSkill, agents: string[], on: boolean) => run(() => api.skillsShareSkill(s.id, agents, on, extra));
-  const linkOn = (link: SharedLink, agents: string[], on: boolean) =>
-    run(async () => { await api.skillsShareLink({ id: link.id, place: link.place, key: on && link.key, replace: [] }, agents, on, extra); setOne(null); });
+  /** `key`: only from the window that asked for it. Without it Desk refuses to hand a key over. */
+  const linkOn = (link: SharedLink, agents: string[], on: boolean, key = false) =>
+    run(async () => { await api.skillsShareLink({ id: link.id, place: link.place, key, replace: [] }, agents, on, extra); setOne(null); });
   const setLink = (link: SharedLink, agents: string[], on: boolean) => {
     // Turning on again what the agent has of its own hands over nothing.
     const fresh = agents.filter((a) => !link.conflicts.some((c) => c.agent === a));
@@ -217,7 +218,7 @@ export function SkillsHubView() {
       {open === "give" && <GiveDialog all={all} busy={busy} keep={keep} onGive={give} onClose={() => setOpen(null)} />}
       {open === "add" && <AddDialog taken={all.links.map((l) => l.name)} agents={agents.filter((a) => ["codex", "gemini", "opencode"].includes(a))} onClose={() => setOpen(null)}
         onAdd={async (input) => { await skillsDataApi.add(input, extra); await qc.invalidateQueries({ queryKey: [KEY] }); setOpen(null); setTab("links"); toast(t("sks.added", { name: input.name })); }} />}
-      {one && <OneDialog link={one.link} agents={one.agents} busy={busy} onClose={() => setOne(null)} onGive={() => linkOn(one.link, one.agents, true)} />}
+      {one && <OneDialog link={one.link} agents={one.agents} busy={busy} onClose={() => setOne(null)} onGive={() => linkOn(one.link, one.agents, true, one.link.key)} />}
       {result && <ResultDialog rows={result.rows} trouble={result.trouble} open={{ n: got.length, agents: [...new Set(got)] }} busy={busy} onUndo={undo} onAgain={result.again} onFile={openFile} onClose={() => setResult(null)} />}
       {picked && (
         <Dialog modal className="sk-dialog" label={t("sks.preview")} onClose={() => setShown(null)}>

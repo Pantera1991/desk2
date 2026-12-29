@@ -440,7 +440,7 @@ impl Client {
                     (None, Agent::Gemini) if super::is_agy(&cfg.program) => "agy",
                     _ => "gemini",
                 };
-                crate::accounts::skills_hub::share::check_turned_off(&crate::env::support_dir(), &crate::env::home(), agent, &cfg.disabled_mcp)?;
+                crate::accounts::skills_hub::share::check_turned_off(&crate::env::support_dir(), &crate::env::home(), &cfg.cwd, agent, &cfg.disabled_mcp)?;
             }
             let mut params = json!({"cwd":cfg.cwd,"mcpServers":servers});
             let method = if let Some(id) = session {

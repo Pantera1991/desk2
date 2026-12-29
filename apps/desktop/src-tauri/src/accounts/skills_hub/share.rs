@@ -160,9 +160,9 @@ pub(super) fn specs(support: &Path, home: &Path) -> Result<Vec<McpSpec>, String>
 }
 
 /// A conversation where a connection was turned off must not start while the agent has it in its own settings.
-pub(crate) fn check_turned_off(support: &Path, home: &Path, agent: &str, names: &[String]) -> Result<(), String> {
+pub(crate) fn check_turned_off(support: &Path, home: &Path, cwd: &Path, agent: &str, names: &[String]) -> Result<(), String> {
     if names.is_empty() || !AGENTS.contains(&agent) { return Ok(()); }
-    match mcp_entry::reachable(support, home, agent, names)? {
+    match mcp_entry::reachable(support, home, cwd, agent, names)? {
         None => Ok(()),
         Some(name) => Err(tr!("W tej rozmowie wyłączono połączenie {name}, a ten agent nie umie wyłączyć go tylko tutaj. Włącz je w tej rozmowie albo wyłącz temu agentowi na ekranie „Skille i połączenia”.", "The connection {name} is turned off in this conversation, and this agent cannot turn it off only here. Turn it on in this conversation, or turn it off for this agent on the screen “Skills & connections”.").replace("{name}", name)),
     }

@@ -211,36 +211,52 @@ impl Settings {
 #[derive(Clone, Copy, PartialEq)]
 enum Refs { Shell, OpenCode, None }
 
+/// Stands where Desk itself wrote a reference, while the text around it is checked.
+const OWN: char = '\u{0}';
+
 /// Plain text for Claude that another agent would read as an order to put in a variable or a whole file. Handing it over
 /// would send out something that nobody has seen or agreed to.
-fn means_more(raw: &str, agent: &str) -> bool {
+fn means_more(text: &str, agent: &str) -> bool {
     match agent {
-        "opencode" => raw.contains("{env:") || raw.contains("{file:"),
-        "gemini" => raw.split('$').skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) || cfg!(windows) && raw.matches('%').count() > 1,
+        // OpenCode fills variables first and files after that, so what a variable brings can finish a brace that was open.
+        "opencode" => text.contains("{env:") || text.contains("{file:") || text.contains('{') && text.contains(OWN),
+        "gemini" => text.split('$').skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '{' | OWN))) || cfg!(windows) && text.matches('%').count() > 1,
+        "grok" => text.contains("${") || text.contains("$\u{0}"),
         _ => false,
     }
 }
 
-/// `${NAME}` as the agent writes it. An agent without such a way gets the value that Desk sees now.
-fn fill(raw: &str, refs: Refs) -> Result<String, String> {
+fn refused() -> String {
+    tr!("Ustawienia tego połączenia znaczyłyby u tego agenta coś innego niż w Claude.", "The settings of this connection would mean something else for this agent than for Claude.").into()
+}
+
+/// `${NAME}` as the agent writes it. An agent without such a way gets the value that Desk sees now. What comes out is
+/// checked as a whole, because a default or a value can join with the text beside it.
+fn fill(raw: &str, refs: Refs, agent: &str) -> Result<String, String> {
     let mut out = String::new();
+    let mut checked = String::new();
     let mut rest = raw;
     while let Some(at) = rest.find("${") {
         let Some(end) = rest[at..].find('}') else { break };
         out.push_str(&rest[..at]);
+        checked.push_str(&rest[..at]);
         let inner = &rest[at + 2..at + end];
         let (name, other) = inner.split_once(":-").map_or((inner, None), |(name, other)| (name, Some(other)));
+        let is_name = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if refs != Refs::None && !is_name { return Err(refused()); }
         match (refs, other) {
-            (Refs::Shell, None) => out.push_str(&rest[at..=at + end]),
-            (Refs::OpenCode, None) => out.push_str(&format!("{{env:{name}}}")),
+            (Refs::Shell, None) => { out.push_str(&rest[at..=at + end]); checked.push(OWN); }
+            (Refs::OpenCode, None) => { out.push_str(&format!("{{env:{name}}}")); checked.push(OWN); }
             _ => match std::env::var(name).ok().or_else(|| other.map(str::to_string)) {
-                Some(value) => out.push_str(&value),
+                Some(value) => { out.push_str(&value); checked.push_str(&value); }
                 None => return Err(tr!("Brakuje zmiennej {name}, z której Claude bierze klucz.", "The variable {name}, where Claude takes the key from, is missing.").replace("{name}", name)),
             },
         }
         rest = &rest[at + end + 1..];
     }
     out.push_str(rest);
+    checked.push_str(rest);
+    if raw.contains(OWN) || means_more(&checked, agent) { return Err(refused()); }
     Ok(out)
 }
 
@@ -255,28 +271,27 @@ fn pairs(config: &Value, field: &str) -> Vec<(String, String)> {
 /// The entry with everything that the server needs, in the form of the agent.
 fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
     let config = &spec.config;
-    let words = ["url", "command", "cwd"].iter().filter_map(|field| config[*field].as_str()).chain(config["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
-    let given = pairs(config, if config["url"].is_string() { "headers" } else { "env" });
-    if words.chain(given.iter().map(|(_, value)| value.as_str())).any(|text| means_more(text, agent)) {
-        return Err(tr!("Ustawienia tego połączenia znaczyłyby u tego agenta coś innego niż w Claude.", "The settings of this connection would mean something else for this agent than for Claude.").into());
-    }
+    // Names go into the file too, and OpenCode fills the whole text of it.
+    let names = pairs(config, if config["url"].is_string() { "headers" } else { "env" });
+    if names.iter().map(|(name, _)| name.as_str()).chain([spec.name.as_str()]).any(|name| means_more(name, agent)) { return Err(refused()); }
     let kind = config["type"].as_str().unwrap_or("").to_ascii_lowercase();
     let refs = match agent { "opencode" => Refs::OpenCode, "grok" | "gemini" => Refs::Shell, _ => Refs::None };
-    let plain = if refs == Refs::Shell && agent == "gemini" { Refs::None } else { refs };
+    // Gemini fills variables only in headers and in the environment.
+    let plain = if agent == "gemini" { Refs::None } else { refs };
     let mut entry = serde_json::Map::new();
-    let filled = |field: &str| pairs(config, field).into_iter().map(|(name, value)| Ok((name, Value::from(fill(&value, refs)?)))).collect::<Result<serde_json::Map<String, Value>, String>>();
+    let filled = |field: &str| pairs(config, field).into_iter().map(|(name, value)| Ok((name, Value::from(fill(&value, refs, agent)?)))).collect::<Result<serde_json::Map<String, Value>, String>>();
     if let Some(url) = config["url"].as_str() {
         if kind == "ws" || kind == "sse" && !matches!(agent, "gemini" | "opencode") {
             return Err(tr!("Ten agent nie obsługuje takiego połączenia.", "This agent does not support such a connection.").into());
         }
         let field = match agent { "agy" => "serverUrl", "gemini" if kind != "sse" => "httpUrl", _ => "url" };
-        entry.insert(field.into(), fill(url, plain)?.into());
+        entry.insert(field.into(), fill(url, plain, agent)?.into());
         if agent == "codex" {
             let (mut fixed, mut named) = (serde_json::Map::new(), serde_json::Map::new());
             for (name, value) in pairs(config, "headers") {
                 if let Some(variable) = whole_ref(&value) { named.insert(name, variable.into()); }
                 else if let Some(variable) = value.strip_prefix("Bearer ").and_then(whole_ref).filter(|_| name.eq_ignore_ascii_case("authorization")) { entry.insert("bearer_token_env_var".into(), variable.into()); }
-                else { fixed.insert(name, fill(&value, Refs::None)?.into()); }
+                else { fixed.insert(name, fill(&value, Refs::None, agent)?.into()); }
             }
             if !fixed.is_empty() { entry.insert("http_headers".into(), fixed.into()); }
             if !named.is_empty() { entry.insert("env_http_headers".into(), named.into()); }
@@ -293,8 +308,8 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
             _ => {}
         }
     } else {
-        let command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain)?;
-        let args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain)).collect::<Result<Vec<_>, _>>()?;
+        let command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain, agent)?;
+        let args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain, agent)).collect::<Result<Vec<_>, _>>()?;
         if agent == "opencode" {
             entry.insert("type".into(), "local".into());
             entry.insert("command".into(), std::iter::once(command).chain(args).collect::<Vec<_>>().into());
@@ -305,7 +320,7 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
         if agent == "codex" {
             let (mut fixed, mut named) = (serde_json::Map::new(), Vec::new());
             for (name, value) in pairs(config, "env") {
-                if whole_ref(&value) == Some(name.as_str()) { named.push(name); } else { fixed.insert(name, fill(&value, Refs::None)?.into()); }
+                if whole_ref(&value) == Some(name.as_str()) { named.push(name); } else { fixed.insert(name, fill(&value, Refs::None, agent)?.into()); }
             }
             if !fixed.is_empty() { entry.insert("env".into(), fixed.into()); }
             if !named.is_empty() { entry.insert("env_vars".into(), named.into()); }
@@ -313,7 +328,7 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
             let env = filled("env")?;
             if !env.is_empty() { let field = if agent == "opencode" { "environment" } else { "env" }; entry.insert(field.into(), env.into()); }
         }
-        if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), fill(cwd, plain)?.into()); }
+        if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), fill(cwd, plain, agent)?.into()); }
         if agent == "mistral-vibe" { entry.insert("transport".into(), "stdio".into()); }
     }
     match agent {
@@ -371,7 +386,7 @@ pub(super) fn place(spec: &McpSpec) -> String { place_of(&spec.config) }
 /// Whether the entry stands for the same server as the one of Claude, whatever its form.
 fn same_target(spec: &McpSpec, entry: &Value) -> bool {
     let mut own = spec.config.clone();
-    let plain = |value: &mut Value| if let Some(text) = value.as_str() && let Ok(filled) = fill(text, Refs::None) { *value = filled.into(); };
+    let plain = |value: &mut Value| if let Some(text) = value.as_str() && let Ok(filled) = fill(text, Refs::None, "") { *value = filled.into(); };
     for field in ["url", "command"] { if own[field].is_string() { plain(&mut own[field]); } }
     if let Some(args) = own.get_mut("args").and_then(Value::as_array_mut) { args.iter_mut().for_each(plain); }
     target(&own) == target(entry) || target(&spec.config) == target(entry)
@@ -448,13 +463,21 @@ pub(super) fn has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, Stri
 /// Why the agent cannot have this server at all.
 pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(spec, agent, &key(spec, agent)).err() }
 
-/// The first of these names that the agent reaches by its own settings, where Desk cannot turn it off for one conversation.
-pub(super) fn reachable<'a>(support: &Path, home: &Path, agent: &str, names: &'a [String]) -> Result<Option<&'a String>, String> {
-    for path in files(support, home, agent)? {
+/// The first of these names that the agent reaches by settings of its own or of the project, where Desk cannot turn it off
+/// for one conversation.
+pub(super) fn reachable<'a>(support: &Path, home: &Path, cwd: &Path, agent: &str, names: &'a [String]) -> Result<Option<&'a String>, String> {
+    let mut paths = files(support, home, agent)?;
+    let of_project = match agent { "agy" => ".agents/mcp_config.json", "mistral-vibe" => ".vibe/config.toml", "grok" => ".grok/config.toml", _ => ".gemini/settings.json" };
+    paths.extend(cwd.ancestors().map(|dir| dir.join(of_project)).filter(|file| file.is_file()));
+    for path in paths {
         let settings = Settings::open(&path, agent)?;
         for name in names { if settings.get(agent, name)?.is_some_and(|entry| is_on(&entry)) { return Ok(Some(name)); } }
     }
-    Ok(None)
+    if agent != "grok" { return Ok(None); }
+    // Grok also reads the servers of Claude: those of the person and those of the project.
+    let folders: Vec<String> = cwd.ancestors().map(|dir| dir.display().to_string()).collect();
+    let specs = claude_import::read_mcp_specs(home, &folders);
+    Ok(names.iter().find(|name| specs.iter().any(|spec| spec.name == **name && spec.project_path.as_ref().is_none_or(|path| folders.contains(path)))))
 }
 
 /// One change of one file, with what stood there before.
