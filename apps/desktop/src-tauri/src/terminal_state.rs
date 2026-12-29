@@ -102,14 +102,16 @@ struct Said {
 }
 
 impl Said {
-    /// What Desk says of it. A session that works in its chat has a terminal nobody looks at: what stands there, such
-    /// as a question about the folder, holds up nothing.
+    /// What Desk says of it. A session that works in its chat has a terminal nobody looks at: only its startup
+    /// trust/bypass prompt is silenced; real work (`Working`) and other questions stay visible.
     fn told(&self, by_chat: bool) -> Option<SessionState> {
         let mut state = self.state.clone()?;
-        if by_chat {
-            (state.state, state.message) = (State::Idle, None);
-        } else if self.trust && state.state == State::Waiting {
-            state.message = Some(tr!("pyta, czy ufasz temu folderowi", "asks if you trust this folder").into());
+        if self.trust && state.state == State::Waiting {
+            if by_chat {
+                (state.state, state.message) = (State::Idle, None);
+            } else {
+                state.message = Some(tr!("pyta, czy ufasz temu folderowi", "asks if you trust this folder").into());
+            }
         }
         Some(state)
     }
@@ -152,17 +154,29 @@ impl Terminals {
         self.rule().views = views;
     }
 
-    /// What the window is to hear: of the `changed` those that count, and every session that has gone from its
-    /// terminal to its chat or back.
+    /// What the window is to hear: of the `changed` those that count, and every session whose startup trust prompt
+    /// has been hidden or shown again as it moved between terminal and chat.
     pub fn news(&self, changed: Vec<SessionState>, open: impl Fn(&str) -> bool) -> Vec<SessionState> {
         let mut rule = self.rule();
         let said = self.said();
         let by_chat: HashSet<String> = said.keys().filter(|slug| rule.by_chat(slug, &open)).cloned().collect();
         let mut news: Vec<SessionState> = by_chat.symmetric_difference(&rule.by_chat)
-            .filter_map(|slug| said.get(slug)?.told(by_chat.contains(slug))).collect();
+            .filter_map(|slug| said.get(slug).filter(|s| s.trust)?.told(by_chat.contains(slug)))
+            .collect();
         for state in changed {
-            if !by_chat.contains(&state.slug) && !news.iter().any(|s| s.slug == state.slug) {
-                news.push(said.get(&state.slug).and_then(|s| s.told(false)).unwrap_or(state));
+            if news.iter().any(|s| s.slug == state.slug) {
+                continue;
+            }
+            let is_chat = by_chat.contains(&state.slug);
+            if let Some(s) = said.get(&state.slug) {
+                if is_chat && s.trust && state.state == State::Waiting {
+                    continue;
+                }
+                if let Some(told) = s.told(is_chat) {
+                    news.push(told);
+                }
+            } else {
+                news.push(state);
             }
         }
         rule.by_chat = by_chat;
@@ -440,6 +454,25 @@ mod tests {
         // The owner went over to the terminal, while the agent of the chat is still there.
         show(View::Term);
         assert_eq!((now(true).state, news(true)), (State::Waiting, vec![State::Waiting]));
+
+        // Real work in the hidden terminal is never masked, even when the chat is active: cannot close.
+        show(View::Chat);
+        let work = said(State::Working, 2);
+        terminals.said().insert("s".into(), work.clone());
+        let working_state = now(true);
+        assert_eq!(working_state.state, State::Working);
+        assert!(crate::tiles::checkout::idle(matches!(working_state.state, State::Working | State::Waiting), false).is_err());
+
+        // Real non-trust question in the hidden terminal stays visible too.
+        let other_q = said(State::Waiting, 3);
+        terminals.said().insert("s".into(), other_q);
+        assert_eq!(now(true).state, State::Waiting);
+
+        // Chat finished + startup trust prompt in the hidden terminal: can close.
+        terminals.said().insert("s".into(), Said { trust: true, ..asks });
+        let trust_under_chat = now(false);
+        assert_eq!(trust_under_chat.state, State::Idle);
+        assert!(crate::tiles::checkout::idle(matches!(trust_under_chat.state, State::Working | State::Waiting), false).is_ok());
     }
 
     /// Real tmux on a socket of its own, with scripts in place of the agents.

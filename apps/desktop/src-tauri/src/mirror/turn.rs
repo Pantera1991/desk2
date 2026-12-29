@@ -398,7 +398,7 @@ impl Watch {
         };
         self.ready |= begun || matches!(field, Screen::Ready { .. });
         self.asks_trust = None;
-        self.at_trust = !self.ready && field == Screen::Trust;
+        self.at_trust = !self.ready && matches!(field, Screen::Trust | Screen::Bypass);
         if !self.ready {
             if field == Screen::Trust && look.runs {
                 self.asks_trust = trust_key(&pane.agent, &look.screen);

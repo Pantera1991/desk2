@@ -97,7 +97,7 @@ Wysyła do webview zdarzenie `session-state`.
 Funkcje: `read_all` i `watch`.
 
 **`terminal_state.rs`** — Stan agentów bez hooków (Codex, Gemini, Antigravity) czytany z ekranu terminala, zdarzenie `terminal`.
-Sesja, która pracuje w czacie, ma też ukryty terminal: jego ekran nie czyni jej ani czekającą, ani pracującą.
+Sesja, która pracuje w czacie, ma też ukryty terminal: z jego ekranu wyciszane jest tylko startowe pytanie o zaufanie/bypass (`Trust`/`Bypass`), natomiast prawdziwa praca (`Working`) i inne pytania pozostają widoczne.
 O tym, czy liczy się czat, decyduje widok kafla, który okno podaje przez `tile_views`; zanim poda, wystarczy działający agent czatu (`Chats::has_tile`).
 Gdy sesja w terminalu pyta o zaufanie folderowi, `message` mówi o tym słowami. Desk sam na to nie odpowiada.
 
