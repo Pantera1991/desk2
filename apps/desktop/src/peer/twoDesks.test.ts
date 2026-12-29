@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { PEER_AWAY } from "@desk2/protocol";
-import type { AgentInfo, Layout, PeerAsk, PeerFault, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Layout, PeerAsk, PeerBoard, PeerFault, Project, SessionInfo } from "@desk2/protocol";
 
 vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
@@ -47,7 +47,7 @@ function pc(disk = memory()) {
   const qc = new QueryClient();
   const bridge = new PhoneBridge({ store, kept, queue, team, qc, desk: () => now }, disk);
   const says = (event: Record<string, unknown>) => { store.handleEvent({ chatId: "seschat:shop-claude-1", ...event } as never); store.flush(); };
-  return { backend, store, queue, qc, bridge, now, says, disk };
+  return { backend, store, kept, queue, qc, bridge, now, says, disk };
 }
 
 /** What `host.rs` makes of a request, over a cable that can be pulled out before or after the other side got it. */
@@ -151,6 +151,16 @@ describe("two Desks", () => {
     const after = pc(disk);
     await after.bridge.answer(say);
     expect([before.backend.send.mock.calls.length, after.backend.send.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it("calls a chat that nobody opened since the start as the list there does, and does not read it", async () => {
+    const two = pc();
+    const name = async () => (await two.bridge.answer({ kind: "peerBoard", from: "mac", wait: 0 }) as PeerBoard).chats[0].name;
+    expect(await name()).toBeUndefined();
+    // The index of the disk comes after the first answer.
+    vi.spyOn(two.kept, "tileNames").mockReturnValue(new Map([[SLUG, "Napraw koszyk"]]));
+    expect(await name()).toBe("Napraw koszyk");
+    expect(two.store.getSnapshot()).toEqual([]);
   });
 
   it("gives a consent only to the request that stands there", async () => {

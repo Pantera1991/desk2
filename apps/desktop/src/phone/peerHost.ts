@@ -206,16 +206,20 @@ export class PeerHost {
     const { sessions, hiddenSessions, layout, projects, agents, flows, states, branches, dirtyCounts, missingFolders, home, owner } = desk;
     if (!layout) return null;
     const threads = this.quiet();
-    const from = [sessions, hiddenSessions, layout, projects, agents, states, branches, dirtyCounts, missingFolders, threads, home, owner];
-    if (this.board && this.board.from.every((part, i) => part === from[i])) return this.board.board;
     const all = [...sessions, ...hiddenSessions];
+    // A chat that nobody opened since the start has its name only in the index, which may come after the first answer.
+    const kept = this.p.kept.tileNames();
+    const names = all.map((s) => kept.get(s.slug));
+    const flowNames = all.map((s) => flows.get(s.slug)?.title);
+    const from = [sessions, hiddenSessions, layout, projects, agents, states, branches, dirtyCounts, missingFolders, threads, home, owner, JSON.stringify([names, flowNames])];
+    if (this.board && this.board.from.every((part, i) => part === from[i])) return this.board.board;
     const looks = sessionOverrides(threads, agents, { sessions: all, layout, flows });
-    const chats = all.map((s): PeerTile => {
+    const chats = all.map((s, i): PeerTile => {
       const view = sessionTileViews.peek(s.slug, s.agent, layout, flows.has(s.slug));
       const ask = threads.find((t) => t.meta.id === tileChatId(s.slug))?.chat.pending;
       const look = looks.get(s.slug);
       return {
-        slug: s.slug, view, ...(look && { look: { ...look } }),
+        slug: s.slug, view, ...(look && { look: { ...look, ...(flowNames[i] && { title: flowNames[i] }) } }), ...(names[i] && { name: names[i] }),
         // The whole request is only in its conversation.
         ...(ask && { asks: { id: ask.id, tool: ask.tool, summary: ask.summary.length > 4_000 ? "" : ask.summary } }),
       };

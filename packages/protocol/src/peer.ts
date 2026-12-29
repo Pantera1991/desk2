@@ -77,7 +77,8 @@ export interface PeerBoard {
   /** Per session: its chat as the list shows it (`SessionThreadOverride`), what it asks, and whether the tile is a terminal. */
   chats: PeerTile[];
 }
-export interface PeerTile { slug: string; view: "chat" | "term"; look?: Record<string, unknown>; asks?: { id: string; tool: string; summary: string } }
+/** `name`: what its chat is called there, also when nobody has opened it since that Desk started. */
+export interface PeerTile { slug: string; view: "chat" | "term"; name?: string; look?: Record<string, unknown>; asks?: { id: string; tool: string; summary: string } }
 
 export type PeerNotices = { rev: string; same: true } | { rev: string; same?: undefined; working: number; rows: Notice[]; dots: NoticeView["dots"] };
 
