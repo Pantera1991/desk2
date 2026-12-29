@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SHOW_BOT, takeBot } from "@/lib/showBot";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,7 +31,7 @@ import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { AgentAvatar, avatarToneStyle } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { UserMessageText } from "@/components/chat/UserMessageText";
@@ -1213,7 +1213,7 @@ export function BotsView() {
 
         <div className="bots-list" ref={rows}>
           {hasChatGptDot && dotStatus && (
-            <div className="bots-row bots-row--dot" data-active={isDotSelected}>
+            <div className="bots-row bots-row--dot" data-active={isDotSelected} style={avatarToneStyle("codex")}>
               <button
                 type="button"
                 className="bot-item grow"
@@ -1241,7 +1241,7 @@ export function BotsView() {
           )}
 
           {bots.length > 0 && (
-            <div className="bots-row bots-row--team" data-active={isTeamSelected}>
+            <div className="bots-row bots-row--team" data-active={isTeamSelected} style={{ "--av-base": "var(--accent)" } as CSSProperties}>
               <button
                 type="button"
                 className="bot-item grow"
@@ -1272,9 +1272,15 @@ export function BotsView() {
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             const asleep = listLine(bot, tr);
             const Sign = bot.triggers.some(isEvent) ? Zap : Clock;
+            const botAvatar = bot.avatar || "bot-blob-yellow";
+            const botState = isRunning ? "working"
+              : asleep?.tone === "rose" ? "error"
+                : bot.paused || bot.wakes?.hold === "night" || bot.wakes?.hold === "pace" || bot.wakes?.hold === "own" ? "asleep"
+                  : "idle";
             return (
               <Fragment key={bot.id}>
-              <div className="bots-row" data-row={bot.id} data-active={active} data-unread={dots.has(bot.id) || undefined}
+              <div className="bots-row" data-row={bot.id} data-active={active} data-status={botState} data-unread={dots.has(bot.id) || undefined}
+                style={avatarToneStyle(botAvatar)}
                 onContextMenu={(e) => { e.preventDefault(); setBotMenu({ id: bot.id, x: e.clientX, y: e.clientY }); }}
                 onKeyDown={(e) => {
                   if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
@@ -1289,12 +1295,7 @@ export function BotsView() {
                   onClick={() => pick(bot.id)}
                 >
                   <span className="bots-dot-av-wrap">
-                    <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" busy={isRunning} />
-                    <span
-                      className="bots-state-dot"
-                      data-state={isRunning ? "busy" : hasRoutine && !asleep?.idle ? "active" : "idle"}
-                      {...(isRunning ? { role: "img", "aria-label": tr("pracuje"), title: tr("pracuje") } : { "aria-hidden": true })}
-                    />
+                    <AgentAvatar id={botAvatar} size="sm" state={botState} label={isRunning ? tr("pracuje") : undefined} />
                   </span>
                   <span className="bots-row-meta grow">
                     <span className="row" style={{ gap: 4, minWidth: 0 }}>

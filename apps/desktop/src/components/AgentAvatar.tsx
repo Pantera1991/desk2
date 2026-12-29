@@ -111,6 +111,43 @@ function isWarm(hex: string): boolean {
   return r > b && g > b && r >= g;
 }
 
+/** OKLCH hue in degrees [0, 360) for a #rgb / #rrggbb colour. */
+function oklchHue(hex: string): number {
+  const n = Number.parseInt(hex.slice(1).replace(/^(.)(.)(.)$/, "$1$1$2$2$3$3"), 16);
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const r = lin(n >> 16);
+  const g = lin((n >> 8) & 255);
+  const b = lin(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const okb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return ((Math.atan2(okb, a) * 180) / Math.PI + 360) % 360;
+}
+
+const toneCache = new Map<string, CSSProperties>();
+
+/**
+ * Agent/bot base colour and secondary light shift (`--av-base`, `--av-k2`) for session rows,
+ * top tabs, conversations and bots. Warm hues (20..110) turn towards pink (-50) so they never read as amber.
+ */
+export function avatarToneStyle(id: string): CSSProperties {
+  const key = id || "";
+  const hit = toneCache.get(key);
+  if (hit) return hit;
+  const brand = resolveBrandAgent(key);
+  const color = brand ? BRANDS[brand].color : resolveAvatarSpec(key).baseColor;
+  const hue = oklchHue(color);
+  const shift = hue > 20 && hue < 110 ? -50 : 55;
+  const style = Object.freeze({ "--av-base": color, "--av-k2": shift } as CSSProperties);
+  toneCache.set(key, style);
+  return style;
+}
+
 const SIGNS: Partial<Record<AvatarState, string>> = {
   "waiting-for-approval": "M12 5v8M12 19v.01",
   done: "m5 12.5 4.5 4.5L19 7.5",

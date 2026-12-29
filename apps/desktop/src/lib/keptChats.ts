@@ -1389,21 +1389,24 @@ export interface LooseRow {
   at: number;
   open: boolean;
   temporary: boolean;
+  /** Agent identifier for the conversation's Stworek face (same source as card `tb.av`). */
+  agent?: string;
 }
 
 export const TRANSCRIPT_ROW = "session:";
 
 /** One list of Rozmowy: open tabs, conversations kept by Desk and those from the transcripts, each once, newest first. */
-export function looseRows(threads: Thread[], records: KeptRecord[], transcripts: Pick<HistorySession, "id" | "title" | "modifiedMs">[]): LooseRow[] {
+export function looseRows(threads: Thread[], records: KeptRecord[], transcripts: (Pick<HistorySession, "id" | "title" | "modifiedMs"> & { agent?: string })[]): LooseRow[] {
   const rows: LooseRow[] = threads.map(({ meta, chat }) => ({
     id: meta.id, title: meta.title, projectName: meta.projectName, sessionId: chat.sessionId,
     at: lastAt(chat.turns, meta.createdAt), open: true, temporary: !!meta.temporary,
+    agent: meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent,
   }));
   const ids = new Set(rows.map((r) => r.id));
   for (const r of records) if (!ids.has(r.id)) rows.push({ ...r, open: false, temporary: false });
   const sessions = new Set(rows.map((r) => r.sessionId));
   for (const t of transcripts) {
-    if (!sessions.has(t.id)) rows.push({ id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.modifiedMs, open: false, temporary: false });
+    if (!sessions.has(t.id)) rows.push({ id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.modifiedMs, open: false, temporary: false, agent: t.agent ?? "claude" });
   }
   return rows.sort((a, b) => b.at - a.at);
 }
