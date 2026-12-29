@@ -62,9 +62,32 @@ describe("the cards", () => {
     set(noticeFixture("#/?notices=all"));
     await cards();
     expect([...host.querySelectorAll("[data-id]")].map((c) => c.getAttribute("data-id"))).toEqual(["n1", "n2"]);
+    expect(host.querySelector(".nz-row .nz-faces")).not.toBeNull();
     expect(host.textContent).toContain("Jeszcze 2 czekają");
     expect(host.textContent).toContain("Skończone: 5");
     expect(host.textContent).toContain("Jeszcze 2 w skrzynce");
+  });
+  it("lights failed cards in rose, waits in amber and finished in emerald, and holds short countdown on hover or focus", async () => {
+    const holdShort = vi.fn();
+    set(noticeFixture("#/?notices=short"), { holdShort });
+    await cards();
+    const card = host.querySelector<HTMLElement>('[data-id="n10"]')!;
+    expect(card.dataset.tone).toBe("ok");
+    await act(async () => { card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", true);
+    await act(async () => { card.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", false);
+    const openBtn = button("Otwórz");
+    await act(async () => { openBtn.focus(); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", true);
+    await act(async () => { openBtn.blur(); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", false);
+
+    const all = noticeFixture("#/?notices=all");
+    const failedOnly = { ...all, rows: [all.rows.find((r) => r.kind === "failed")!] };
+    set(failedOnly);
+    await cards();
+    expect(host.querySelector<HTMLElement>('[data-id="n3"]')!.dataset.tone).toBe("bad");
   });
   it("shows nothing while Desk is locked, on the screens with the list, and under the open list", async () => {
     set(noticeFixture("#/?notices=all"));

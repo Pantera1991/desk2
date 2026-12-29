@@ -1,8 +1,11 @@
 import * as React from "react";
+import { Check, CircleAlert, X } from "lucide-react";
+import { useTr } from "@/dc/useTr";
 
 interface ToastItem {
   id: number;
   text: string;
+  tone: "ok" | "bad";
   actLabel?: string;
   run?: () => void;
   more?: ToastAction;
@@ -22,6 +25,9 @@ export function useToast(): ToastFn {
   return React.useContext(ToastContext);
 }
 
+const BAD_TOAST = /^(nie udało|błąd|nie można|nie skopiowano|nie da się|failed|error|couldn't|cannot)/i;
+const toastTone = (text: string): "ok" | "bad" => (BAD_TOAST.test(text.trim()) ? "bad" : "ok");
+
 /** Toast stack (.toast-stack > .toast.surface): last 3, each fades after 5 s. Place it inside `.app2`. */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = React.useState<ToastItem[]>([]);
@@ -34,7 +40,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const toast = React.useCallback<ToastFn>((text, actLabel, run, more) => {
     const id = ++nextId.current;
-    setItems((s) => [...s, { id, text, actLabel, run, more }].slice(-3));
+    setItems((s) => [...s, { id, text, tone: toastTone(text), actLabel, run, more }].slice(-3));
     timers.current.push(window.setTimeout(() => dismiss(id), 5000));
   }, [dismiss]);
 
@@ -55,10 +61,12 @@ function ToastStack({
   onAction: (id: number, run?: () => void) => void;
   onDismiss: (id: number) => void;
 }) {
+  const tr = useTr();
   return (
     <div className="toast-stack">
       {items.map((n) => (
-        <div key={n.id} className="toast surface" role="status">
+        <div key={n.id} className="toast surface" data-tone={n.tone} role="status">
+          {n.tone === "bad" ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
           <span>{n.text}</span>
           {n.actLabel ? (
             <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.run)}>
@@ -73,12 +81,11 @@ function ToastStack({
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 22, height: 22, marginLeft: 4 }}
-            aria-label="Zamknij powiadomienie"
-            title="Zamknij"
+            aria-label={tr("Zamknij powiadomienie")}
+            title={tr("Zamknij")}
             onClick={() => onDismiss(n.id)}
           >
-            ✕
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       ))}

@@ -1,16 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BellOff, Check, CircleAlert, HardDrive, MessageSquare, MoreHorizontal, ShieldCheck } from "lucide-react";
 import type { AvatarState, Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
+import { answersOf, canMute, KINDS, nameOf, noticeTone, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
 import { AgentAvatar } from "../AgentAvatar";
 import { useToast } from "../ui/toast";
 import { IconMockup, IconWorkflow } from "../icons";
-import "../kit/work/kit-work.css";
 import "./notices.css";
 
 /** The age of a notice, renewed while it is on the screen. */
@@ -38,7 +37,11 @@ export function Face({ n, size = 28, state, once }: { n: Pick<Notice, "chat" | "
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
   const thing = THINGS.find(([of]) => n.chat.startsWith(of));
-  if (thing) return <span className="nz-face" aria-hidden="true">{thing[1]}</span>;
+  const tone = n.kind || n.part ? noticeTone({ kind: n.kind ?? "finished", part: n.part ?? "finished" }) : undefined;
+  if (thing) {
+    const vars = size !== 28 ? ({ "--nz-s": `${size}px` } as CSSProperties) : undefined;
+    return <span className="nz-face" data-tone={tone} style={vars} aria-hidden="true">{thing[1]}</span>;
+  }
   const face = bot ? data?.find((b) => `bot:${b.id}` === n.chat)?.avatar || (n.agent.startsWith("bot-") ? n.agent : "bot-blob-yellow") : n.agent || "claude";
   const resolved: AvatarState = state
     ?? (n.kind === "failed"
@@ -53,10 +56,10 @@ export function Face({ n, size = 28, state, once }: { n: Pick<Notice, "chat" | "
 
 export function KindLine({ n }: { n: Notice }) {
   const tr = useTr();
-  const tone = n.kind === "failed" ? "bad" : n.part === "waiting" ? "waits" : "ok";
+  const tone = noticeTone(n);
   return (
     <span className="nz-kind" data-tone={tone}>
-      {tone === "bad" ? <CircleAlert size={14} aria-hidden="true" /> : tone === "waits" ? <i aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+      {tone === "bad" ? <CircleAlert size={13} aria-hidden="true" /> : tone === "wait" ? <i aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
       {tr(KINDS[n.kind].name)}
     </span>
   );
@@ -132,7 +135,7 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
         </>
       )}
       {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{order ? order.text : n.command}</pre>}
-      {cut && <p className="t-amber" role="note">{cut}</p>}
+      {cut && <p className="nz-cut" role="note">{cut}</p>}
       {actions && (
         <div className="row nz-acts">
           {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${primary(b) ? "btn-primary" : "btn-ghost"} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
@@ -207,9 +210,10 @@ export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean;
   const { open } = useNotices();
   const old = n.part === "earlier";
   const place = placeOf(n, tr);
+  const tone = old ? undefined : noticeTone(n);
   return (
-    <div className="ns" data-old={old || undefined} data-chat={n.chat}>
-      <Face n={n} />
+    <div className="ns" data-old={old || undefined} data-tone={tone} data-chat={n.chat}>
+      <Face n={n} once />
       <div className="ns-text">
         <div className="ns-head">
           <button type="button" className="ns-name cut" onClick={() => openNotice(open, n)}>{nameOf(n, tr)}</button>
