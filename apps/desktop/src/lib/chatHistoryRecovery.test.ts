@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { makeFakeHistoryBackend } from "./chatHistory.test";
-import { CHAT_INDEX_KEY, getHistoryWindow, type RecoverRequest, type RecoverResult } from "./chatHistory";
+import { CHAT_INDEX_KEY, getHistoryWindow, loadWholeHistory, type RecoverRequest, type RecoverResult } from "./chatHistory";
 import { migrateLegacyChatStorage } from "./chatHistoryMigration";
 import type { Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { KeptChats } from "./keptChats";
+import { forgetTileChat, KeptChats } from "./keptChats";
 import { corruptHistoryText } from "@/components/chat/CorruptHistoryBar";
 import { makeTr } from "@/i18n/tpl";
 
@@ -86,6 +86,95 @@ describe("transcript recovery on open and scroll-up", () => {
       "Druga odpowiedź",
     ]);
     stop();
+  });
+
+  describe("a conversation opened for the first time from the end of its transcript (P-1)", () => {
+    const whole = Array.from({ length: 440 }, (_, i) => (i % 2 ? agentTurn(`rec-${i}`, `Odpowiedź ${i}`, i + 1) : userTurn(`rec-${i}`, `Pytanie ${i}`, i + 1)));
+    const openPast = () => {
+      const fake = makeFakeHistoryBackend();
+      const read = async (req: RecoverRequest): Promise<RecoverResult | null> => {
+        const file = fake.files.get(req.id)!;
+        // The 80 shown messages have ids of their own: the backend knows them by what they say.
+        const older = whole.slice(0, 360);
+        file.turns = [...structuredClone(older), ...file.turns];
+        file.recovered = { sessionId: req.sessionId, byteOffset: 0, complete: true };
+        return {
+          prependedTurns: older.slice(-60), addedTotal: 360, totalTurns: file.turns.length, startOffset: 300,
+          hasMoreOnDisk: true, hasMoreInTranscript: false, complete: true, foundTranscript: true,
+        };
+      };
+      const recover = vi.fn(read);
+      fake.backend.recover = recover;
+      const store = new ChatStore(makeChatBackend(), () => 1000);
+      const kept = new KeptChats(store, makeStorage(), fake.backend);
+      const stop = kept.connect();
+      const id = store.create({
+        id: "seschat:p-1", tile: "p-1", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", sessionId: SID,
+        turns: whole.slice(360).map((t) => ({ ...t, id: `shown-${t.id}` })),
+      });
+      kept.continuePast(id);
+      return { fake, read, recover, store, kept, stop, id, ats: () => store.get(id)!.chat.turns.map((t) => t.at) };
+    };
+
+    it("gives all of it without leaving the session, also with a message sent meanwhile", async () => {
+      const { fake, store, kept, stop, id, ats } = openPast();
+      // At once the end alone, and the chat knows that there is more.
+      expect(ats()).toHaveLength(80);
+      expect(getHistoryWindow(id).hasMoreTranscript).toBe(true);
+      await store.send(id, "Nowe pytanie");
+      expect(await loadWholeHistory(id)).toBe(true);
+      expect(ats().slice(0, 440)).toEqual(whole.map((t) => t.at));
+      expect(store.get(id)!.chat.turns.at(-1)).toMatchObject({ role: "user", text: "Nowe pytanie" });
+      await kept.flush();
+      expect(fake.files.get(id)!.turns).toHaveLength(441);
+      stop();
+    });
+
+    it("reads the beginning by itself once the end is saved", async () => {
+      const { stop, kept, recover, ats } = openPast();
+      await kept.flush();
+      await vi.waitFor(() => expect(ats()).toHaveLength(140));
+      expect(recover).toHaveBeenCalledOnce();
+      stop();
+    });
+
+    it("says that a part is missing when the transcript cannot be read, and reads it at the next try", async () => {
+      const { recover, read, stop, id, ats } = openPast();
+      recover.mockResolvedValue(null);
+      expect(await loadWholeHistory(id)).toBe(false);
+      expect(getHistoryWindow(id).hasMoreTranscript).toBe(true);
+      expect(ats()).toHaveLength(80);
+      recover.mockImplementation(read);
+      expect(await loadWholeHistory(id)).toBe(true);
+      expect(ats()).toHaveLength(440);
+      stop();
+    });
+
+    it.each(["at once", "while the beginning is read"])("comes back whole when closed %s", async (when) => {
+      const { fake, recover, read, store, kept, stop, id, ats } = openPast();
+      let go = () => {};
+      if (when !== "at once") {
+        const gate = new Promise<void>((resolve) => { go = resolve; });
+        recover.mockImplementationOnce(async (req) => { await gate; return read(req); });
+        void kept.flush();
+        await vi.waitFor(() => expect(recover).toHaveBeenCalled());
+      }
+      const packed = kept.snapshotForClose("p-1", "r1")!;
+      go();
+      expect(await kept.snapshotSaved("p-1")).toBeNull();
+      await store.close(id);
+      forgetTileChat("p-1");
+      await fake.backend.delete(id);
+      expect(fake.files.has(id)).toBe(false);
+
+      kept.unpack("p-1", packed);
+      expect(await kept.unpacked("p-1")).toBe(true);
+      kept.revive("p-1");
+      await kept.ensureLoaded(id);
+      expect(await loadWholeHistory(id)).toBe(true);
+      expect(ats()).toEqual(whole.map((t) => t.at));
+      stop();
+    });
   });
 
   it("loads older chunks from a huge transcript on demand when scrolling up", async () => {

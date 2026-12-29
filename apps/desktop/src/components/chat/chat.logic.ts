@@ -1,6 +1,6 @@
 import { McpPanel } from "./McpPanel";
 import { isMcpName, parseMcpOperation, type McpOperation, type McpServer } from "@/lib/chatMcp";
-import { createElement, type ReactNode } from "react";
+import { createElement, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
@@ -1362,18 +1362,19 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const tr = (text: string) => this.tr(text);
     const request = approvalSummary(pend.tool, pend.summary, tr);
     const brake = pend.brake ?? [];
-    const answer = (allow: boolean, always: boolean) => {
+    const answer = (allow: boolean, always: boolean, click: ReactMouseEvent) => {
       const what = brake.length ? [...new Set(brake.map((hit) => hit.what))].join(", ") : request.trim().split("\n")[0].slice(0, 200) || pend.tool;
       const said = allow ? (always ? this.tr("Zezwolono zawsze") : this.tr("Zezwolono")) : this.tr("Odrzucono");
       if (turnId) this.setState((prev) => ({ resolvedAsks: { ...prev.resolvedAsks, [turnId]: { text: `${said}: ${what}`, allow } } }));
       actions.answer(pend.id, allow, always);
-      const at = document.activeElement;
-      if (!at || at === document.body || at.closest?.(".kw-consent")) this.field?.focus();
+      // WebKit gives the focus of a clicked button to what is around it and can hold it, here the whole screen. So only a
+      // field where somebody writes counts as taken. A press of a key (no `detail`) leaves the keyboard where it is.
+      if (click.detail && !document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")) this.field?.focus();
     };
     const card = createElement(ConsentCard, {
       key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
-      onAllow: () => answer(true, false), onAlways: () => answer(true, true), onDeny: () => answer(false, false), onReview: actions.openReview,
+      onAllow: (e) => answer(true, false, e), onAlways: (e) => answer(true, true, e), onDeny: (e) => answer(false, false, e), onReview: actions.openReview,
     });
     this.consent = { from: this.props, card };
     return card;

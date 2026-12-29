@@ -50,12 +50,14 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     // No tile can open in a folder that was removed. `GoneFolderBar` says so and offers the project instead.
     if (loose || session.gone) {
       const perm = layout?.permDefault === "yolo" ? "yolo" : "ask";
-      return showChat(store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past }));
+      const made = store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past });
+      kept.continuePast(made);
+      return showChat(made);
     }
     const slug = await openProjectSession(path, agent, { view: "chat", account });
     if (!slug) return;
     // Only now: a chat whose tile is not there yet is closed.
-    store.create({ ...tileChatOptions({ slug, path, agent, account }, layout, agents), ...past });
+    kept.continuePast(store.create({ ...tileChatOptions({ slug, path, agent, account }, layout, agents), ...past }));
     return showTile(slug, "chat");
   };
 }
