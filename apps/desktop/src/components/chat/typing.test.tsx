@@ -130,3 +130,26 @@ it("puts the chosen file in on Enter and Tab instead of sending what is typed af
   await press("Enter");
   expect(runShell).toHaveBeenCalledWith("ssh ja@x @not");
 });
+
+it("puts the cursor behind the draft in a session opened again, and leaves it where the owner moved it", async () => {
+  const at = (id: string): ChatPaneProps => { const p = props([]); return { ...p, thread: { ...p.thread, meta: { ...p.thread.meta, id } } }; };
+  const caret = () => [field().selectionStart, field().selectionEnd];
+  await type("szkic");
+  // After a restart the field is new.
+  await act(async () => root.render(null));
+  await show(at("c1"));
+  field().setSelectionRange(0, 0);
+  field().focus();
+  expect(caret()).toEqual([5, 5]);
+  field().setSelectionRange(2, 2);
+  field().blur();
+  field().focus();
+  expect(caret()).toEqual([2, 2]);
+  // Another session in the same field, and back.
+  await show(at("c2"));
+  field().blur();
+  await show(at("c1"));
+  field().setSelectionRange(0, 0);
+  field().focus();
+  expect(caret()).toEqual([5, 5]);
+});

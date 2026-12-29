@@ -250,9 +250,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private field: HTMLTextAreaElement | null = null;
   private unregisterDrop?: () => void;
   private unregisterDraft?: () => void;
+  /** The conversation whose draft the cursor is in. The browser leaves it before the first letter of a draft that came back. */
+  private caretOf = "";
+  /** The first focus in a conversation puts the cursor behind the draft. A click then moves it to its own place. */
+  private onFieldFocus = () => {
+    if (this.caretOf === this.id) return;
+    this.caretOf = this.id;
+    this.field?.setSelectionRange(this.field.value.length, this.field.value.length);
+  };
   private setField = (el: HTMLTextAreaElement | null) => {
     this.unregisterDrop?.();
+    this.field?.removeEventListener("focus", this.onFieldFocus);
     this.field = el;
+    this.caretOf = "";
+    el?.addEventListener("focus", this.onFieldFocus);
     const talk = this.talkEl();
     if (talk) this.unregisterDrop = registerFileDrop(talk, (paths) => this.read([], "drop", paths));
   };
@@ -776,6 +787,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
       this.bindDraft();
+      this.caretOf = "";
+      if (this.field && document.activeElement === this.field) this.onFieldFocus();
       this.resetThreadMotion(this.props);
       if (this.state.visibleLimit !== INITIAL_VISIBLE_TURNS) {
         this.setState({ visibleLimit: INITIAL_VISIBLE_TURNS });
