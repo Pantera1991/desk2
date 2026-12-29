@@ -6,7 +6,7 @@ const oval = (a, x, y, n = 2) => (Math.abs(Math.cos(a) / x) ** n + Math.abs(Math
 const puffs = (list) => (a) => { let s = 0; for (let k = -4; k <= 4; k++) { const t = a + k * .045; s += Math.max(...list.map(([x, y, r]) => { const b = x * Math.cos(t) + y * Math.sin(t), d = b * b - (x * x + y * y - r * r); return d < 0 ? 0 : b + Math.sqrt(d); })); } return s / 9; };
 const petals = (n, base, amp, turn = 0) => (a) => base + amp * Math.cos(n * (a + turn));
 /** Kształty liczone tym samym wzorem i z tą samą liczbą punktów, dlatego każdy płynnie przechodzi w każdy. */
-const FORM = {
+export const FORM = {
   star: [(a) => .77 + .2 * Math.cos(5 * (a - UP)) + .02 * Math.cos(10 * (a - UP)), 3], clover: [petals(4, .84, .13, Math.PI / 4)], drop: [(a) => .8 + .24 * near(a, UP, .42), 5],
   cloud: [puffs([[-.42, .12, .5], [.02, -.24, .6], [.46, .1, .48], [0, .24, .52]]), 0], pebble: [(a) => .88 + .07 * Math.cos(2 * a + .7) + .035 * Math.cos(3 * a + 1)],
   bloom: [petals(6, .88, .075, Math.PI / 6)], square: [(a) => oval(a, .86, .86, 4)], pill: [(a) => oval(a, .98, .74, 3.2)], sprout: [(a) => .78 + .24 * near(a, UP - .55, .27) + .24 * near(a, UP + .55, .27), 6],
@@ -43,9 +43,11 @@ export const WHO = {
   ceny: ["Ceny", "star", 80, .85, 50, "bot-blob-yellow"], raporty: ["Raporty", "cloud", 250, .85, 50, "bot-blob-blue"], testy: ["Testy", "sprout", 150, .85, 56, "bot-blob-green"], zwroty: ["Zwroty", "bloom", 5, .9, 49, "bot-blob-pink"], poczta: ["Poczta", "drop", 38, 1, 56, "bot-blob-orange"], grafik: ["Grafik", "pebble", 300, .9, 48, "bot-blob-violet"], dostawy: ["Dostawy", "square", 190, .8, 47, "bot-blob-teal"], kopie: ["Kopie", "pill", 260, .16, 49, "bot-blob-grey"],
 };
 const sign = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+/** Rysunki dokładane przez inne makiety: id → [za bryłą, na twarzy]. */
+export const EXTRA = {};
 /** `own`: ten awatar ma stały stan i nie słucha przycisków. */
 export function face(id, size, s = "rest", own = false) {
   const [name, shape, h, c, ey = 50] = WHO[id], bot = WHO[id].length > 4;
   const eyes = `<i class="e"></i><i class="e"></i><svg class="joy" viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" aria-hidden="true"><path d="M3 12Q8 1 13 12M27 12Q32 1 37 12"/></svg>`;
-  return `<span class="a" data-id="${id}" data-kind="${bot ? "bot" : "agent"}" data-z="${size <= 28 ? "s" : size <= 64 ? "m" : "l"}" data-s="${s}"${own ? " data-own" : ""} style="--av:${size}px;--n:${size / 100};--h:${h};--c:${c};${h > 20 && h < 110 ? "--w2:-44;--w3:-22" : "--w2:62;--w3:-48"};--own:var(--p-${shape});--ofy:${ey}px" role="img" aria-label="${name}"><i class="fall"></i><i class="ring"><i></i></i><span class="w0"><span class="nod"><span class="sp"><i class="rim"></i><span class="in"><i class="b b1"></i><i class="b b2"></i><i class="b b3"></i><i class="gr0"></i></span></span><i class="gl"></i><span class="fc">${bot ? eyes : mark(id)}</span></span></span><i class="bdg">${sign('<path class="q" d="M12 5v8M12 19v.01"/><path class="k" d="m5 12.500 4.500 4.500L19 7.500"/><path class="x" d="M7 7l10 10M17 7 7 17"/><path class="d" d="M5 12v.01M12 12v.01M19 12v.01"/><path class="m" d="M8 7h8l-8 10h8"/>')}</i></span>`;
+  return `<span class="a" data-id="${id}" data-kind="${bot ? "bot" : "agent"}" data-z="${size <= 28 ? "s" : size <= 64 ? "m" : "l"}" data-s="${s}"${own ? " data-own" : ""} style="--av:${size}px;--n:${size / 100};--h:${h};--c:${c};${h > 20 && h < 110 ? "--w2:-44;--w3:-22" : "--w2:62;--w3:-48"};--own:var(--p-${shape});--ofy:${ey}px" role="img" aria-label="${name}"><i class="fall"></i><i class="ring"><i></i></i><span class="w0"><span class="nod">${EXTRA[id]?.[0] ?? ""}<span class="sp"><i class="rim"></i><span class="in"><i class="b b1"></i><i class="b b2"></i><i class="b b3"></i><i class="gr0"></i></span></span><i class="gl"></i><span class="fc">${EXTRA[id]?.[1] ?? ""}${bot ? eyes : mark(id)}</span></span></span><i class="bdg">${sign('<path class="q" d="M12 5v8M12 19v.01"/><path class="k" d="m5 12.500 4.500 4.500L19 7.500"/><path class="x" d="M7 7l10 10M17 7 7 17"/><path class="d" d="M5 12v.01M12 12v.01M19 12v.01"/><path class="m" d="M8 7h8l-8 10h8"/>')}</i></span>`;
 }
