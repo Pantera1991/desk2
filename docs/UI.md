@@ -164,7 +164,7 @@ Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy, agent znak swojej
 - Kształt i znak mówią stan bez koloru i bez ruchu. Nowy stan dostaje własny kształt albo znak, nie sam kolor.
 - Wszystkie kształty mają tyle samo punktów, więc jeden przechodzi w drugi. Nowy dopisz w `FORMS`, nie jako gotową ścieżkę.
 - Kolory liczą się z jednego (`--av-base`), także z koloru bota wybranego przez człowieka. Ciepłe idą tylko w stronę czerwieni, bo obok żółci leży brudna zieleń.
-- Do 28 px twarz jest prostsza: bez krawędzi, ziarna i cienia, a w spoczynku bez ruchomych świateł. Dzięki temu długa lista nic nie kosztuje.
+- Do 28 px twarz jest prostsza: bez krawędzi, ziarna i cienia, a światła obracają się z bryłą, zamiast ruszać się osobno. 40 takich pracujących twarzy to około 5% głównego wątku, z osobnymi światłami było 9%.
 - Rozmiar podaje `size` albo `--av`. Ekran nie dodaje twarzy tła, ramki ani koloru.
 
 ## Czat
