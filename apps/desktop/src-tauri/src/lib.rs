@@ -2791,7 +2791,17 @@ fn hands_out_skills() -> bool {
 fn install_builtin_skills() {
     if !hands_out_skills() { return; }
     if let Err(e) = accounts::skills_hub::builtin::install(&env::support_dir(), &env::home()) { eprintln!("Built-in skills: {e}"); }
-    if let Err(e) = accounts::skills_hub::share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
+}
+
+/// Keeps the other agents the same as Claude for as long as Desk runs. A development build does it too, because it acts only
+/// on a consent given in this very Desk.
+fn keep_skills_same(app: AppHandle) {
+    accounts::skills_hub::share::watch(env::support_dir(), env::home(), move || { let _ = app.emit_to("main", "skills-share://news", ()); });
+}
+
+/// A development build does not come with a question about the real agents of this computer, unless a trial asks for it.
+fn asks_about_skills() -> bool {
+    hands_out_skills() || env::is_dev() && std::env::var_os("DESK_ASK_SKILLS").is_some_and(|v| v == "1")
 }
 
 /// The design skills that come with Desk, for Options → Agents.
@@ -2863,16 +2873,17 @@ async fn skills_share_load(lock: State<'_, lock::Lock>, extra_projects: Vec<Stri
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
         use accounts::skills_hub::share;
-        // Only what this Desk gave before; without a click on „Give” there is nothing to bring up to date.
-        if let Err(e) = share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
-        share::overview(&env::support_dir(), &env::home(), &extra_projects, &share::installed())
+        let here = share::installed();
+        // Without the consent it hands out nothing; see `share::run`.
+        if let Err(e) = share::run(&env::support_dir(), &env::home(), &here) { eprintln!("Shared skills: {e}"); }
+        share::overview(&env::support_dir(), &env::home(), &extra_projects, &here)
     }).await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
 }
 
 #[tauri::command(async)]
-async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>) -> Result<accounts::skills_hub::share::Done, String> {
+async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>, keep: accounts::skills_hub::share::Keep) -> Result<accounts::skills_hub::share::Done, String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links))
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links, &keep))
         .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
 }
 
@@ -2904,9 +2915,23 @@ async fn skills_share_only_claude(lock: State<'_, lock::Lock>, id: String) -> Re
 }
 
 #[tauri::command(async)]
-async fn skills_share_keep(lock: State<'_, lock::Lock>, keep: bool) -> Result<(), String> {
+async fn skills_share_keep(lock: State<'_, lock::Lock>, keep: bool, keys: bool) -> Result<(), String> {
     unlocked(&lock)?;
-    accounts::skills_hub::share::set_keep(&env::support_dir(), keep)
+    tauri::async_runtime::spawn_blocking(move || {
+        use accounts::skills_hub::share;
+        share::set(&env::support_dir(), &env::home(), &share::installed(), keep, keys)
+    }).await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+
+/// The one question about keeping the agents the same, and what Desk did by itself since the last time. `seen`: what the
+/// window has just shown.
+#[tauri::command(async)]
+async fn skills_share_news(lock: State<'_, lock::Lock>, seen: Vec<String>) -> Result<accounts::skills_hub::share::News, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use accounts::skills_hub::share;
+        share::news(&env::support_dir(), &env::home(), &share::installed(), asks_about_skills(), &seen)
+    }).await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
 }
 
 #[tauri::command(async)]
@@ -5201,7 +5226,11 @@ pub fn run() {
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
             brake::desk::start(app.handle(), &support, &saved);
-            std::thread::spawn(install_builtin_skills);
+            let own = app.handle().clone();
+            let _ = std::thread::Builder::new().name("skills-same".into()).spawn(move || {
+                install_builtin_skills();
+                keep_skills_same(own);
+            });
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
@@ -5963,6 +5992,7 @@ pub fn run() {
             skills_share_link,
             skills_share_only_claude,
             skills_share_keep,
+            skills_share_news,
             skills_hub_toggle,
             skills_hub_add,
             skills_hub_test,

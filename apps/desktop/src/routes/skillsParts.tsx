@@ -3,7 +3,8 @@ import { ChevronDown, Globe, KeyRound, SquareTerminal } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import type { MessageKey } from "@/i18n";
 import { agentName } from "@/lib/projectView";
-import type { SharedLink } from "@/lib/skillsShareApi";
+import { Switch } from "@/components/ui/switch";
+import type { Deed, SharedLink } from "@/lib/skillsShareApi";
 import { useT } from "@/state/prefs";
 
 const NAMES: Record<string, string> = { claude: "Claude", agy: "Antigravity", "mistral-vibe": "Vibe", opencode: "OpenCode", grok: "Grok", gemini: "Gemini" };
@@ -31,6 +32,20 @@ export function useBoth() {
     const [a, b] = [skills ? count("skills", skills) : "", links ? count("links", links) : ""];
     return a && b ? t("sks.and", { a, b }) : a || b;
   };
+}
+
+/** „Others got: a, b. Changed: c. Removed: d.” */
+export function useDeedText() {
+  const t = useT();
+  const list = (names: string[]) => names.slice(0, 3).join(", ") + (names.length > 3 ? ` ${t("sks.andMore", { n: names.length - 3 })}` : "");
+  return ({ given, changed, gone }: Pick<Deed, "given" | "changed" | "gone">) =>
+    [given.length && t("sks.deedGiven", { names: list(given) }), changed.length && t("sks.deedChanged", { names: list(changed) }), gone.length && t("sks.deedGone", { names: list(gone) })].filter(Boolean).join(" ");
+}
+
+/** The switch that needs one consent, and its easy choice about keys. */
+export function KeepRow({ on, disabled, onChange }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  const t = useT();
+  return <div className="sk-keep"><span className="sk-two"><b>{t("sks.keep")}</b><span>{t("sks.keepHint")}</span></span><Switch label={t("sks.keep")} checked={on} disabled={disabled} onChange={onChange} /></div>;
 }
 
 export function Faces({ of }: { of: string[] }) {

@@ -163,7 +163,7 @@ fn backup(path: &Path) -> Result<(), String> {
 fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool, key: bool) -> Result<(), String> {
     if !spec.is_global() { return Err("Serwer projektu pozostaje przypisany do projektu. Zmień jego plik .mcp.json.".into()); }
     if agent == "claude" { return set_claude_mcp(support,home,spec,enabled); }
-    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false }, &mut vec![])
+    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false, gentle: false }, &mut vec![])
 }
 
 fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, String> {
@@ -400,7 +400,7 @@ pub fn add(support: &Path, home: &Path, projects: &[String], input: AddInput) ->
         let mut links = Vec::new();
         if input.agent != "claude"
             && let Err(error) = files::check(support, home, &input.agent)
-                .and_then(|()| mcp_entry::set(support, home, &added_spec(&entry), &input.agent, &mcp_entry::Ask { enabled: true, key: true, replace: false }, &mut links))
+                .and_then(|()| mcp_entry::set(support, home, &added_spec(&entry), &input.agent, &mcp_entry::Ask { enabled: true, key: true, replace: false, gentle: false }, &mut links))
         {
             for change in links.iter().rev() { let _ = mcp_entry::undo(support, change); }
             write_store(&path, &previous)?;

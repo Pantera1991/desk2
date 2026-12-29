@@ -369,6 +369,31 @@ fn target(entry: &Value) -> (String, Vec<String>) {
     (Path::new(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(program), words)
 }
 
+/// Letters and digits without a word in them, as keys are made. Better to ask once too often than to hand one over unasked.
+fn opaque(text: &str) -> bool {
+    let bare: String = text.chars().filter(|c| *c != '-').collect();
+    let hex = bare.len() == 32 && bare.chars().all(|c| c.is_ascii_hexdigit());
+    hex || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| {
+        let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
+        run.len() >= if mixed { 16 } else { 28 }
+    })
+}
+
+/// A word of a command with what may be a key in it, also inside the address of a database.
+fn opaque_word(word: &str) -> bool { opaque(word) || word.contains("://") && word.contains(['@', '?']) }
+
+/// A key can stand in the address or in the command itself, where nothing calls it a key.
+fn may_hide_key(config: &Value) -> bool {
+    if claude_import::literal_credential_reason(config).is_some() { return true; }
+    if let Some(raw) = config["url"].as_str() {
+        return url::Url::parse(raw).map_or(true, |url| {
+            !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() || url.path().split('/').any(opaque)
+        });
+    }
+    let (program, args) = target(config);
+    args.iter().chain([&program]).any(|word| opaque_word(word))
+}
+
 /// What the person sees of a target: no path of the address, no name or password, no argument that may be a key.
 fn place_of(entry: &Value) -> String {
     let (program, args) = target(entry);
@@ -376,7 +401,7 @@ fn place_of(entry: &Value) -> String {
         return url::Url::parse(&program).ok().and_then(|url| Some(match url.port() { Some(port) => format!("{}:{port}", url.host_str()?), None => url.host_str()?.to_string() })).unwrap_or_default();
     }
     let config = serde_json::json!({"command": program, "args": args});
-    let words = if claude_import::literal_credential_reason(&config).is_some() { vec![program] } else { std::iter::once(program).chain(args).collect() };
+    let words = if may_hide_key(&config) { vec![program] } else { std::iter::once(program).chain(args).collect() };
     let text = words.join(" ");
     if text.chars().count() > 120 { text.chars().take(119).chain(['…']).collect() } else { text }
 }
@@ -402,7 +427,8 @@ fn values(entry: &Value) -> BTreeMap<String, String> {
 /// The server works with a key, or with something that may be one. Everything that stands beside the address counts.
 pub(super) fn needs_key(spec: &McpSpec) -> bool {
     !pairs(&spec.config, "headers").is_empty() || !pairs(&spec.config, "env").is_empty()
-        || claude_import::literal_credential_reason(&spec.config).is_some()
+        || may_hide_key(&spec.config)
+        || spec.config["cwd"].as_str().is_some_and(|cwd| cwd.contains("${"))
         || target(&spec.config).1.iter().chain([&target(&spec.config).0]).any(|text| text.contains("${"))
 }
 
@@ -417,19 +443,33 @@ pub(super) enum Found {
     Old { key: bool },
 }
 
-struct Look { found: Found, on: bool, ours: bool }
+struct Look {
+    found: Found,
+    on: bool,
+    ours: bool,
+    /// Exactly as Desk left it, so nobody has changed it since.
+    marked: bool,
+}
+
+impl Look {
+    /// Desk may write here by itself: there is nothing, or its own entry of something that Claude has another way now.
+    fn wants(&self) -> bool {
+        match self.found { Found::Missing => true, Found::Old { .. } => self.on && self.marked, _ => false }
+    }
+}
 
 fn look(settings: &Settings, spec: &McpSpec, agent: &str, key: &str, written: Option<&String>) -> Result<Look, String> {
-    let Some(entry) = settings.get(agent, key)? else { return Ok(Look { found: Found::Missing, on: false, ours: false }) };
+    let Some(entry) = settings.get(agent, key)? else { return Ok(Look { found: Found::Missing, on: false, ours: false, marked: false }) };
     let on = is_on(&entry);
     let now = mark(&entry);
     let new = wanted(spec, agent, key).ok();
     // An entry of the person that says the same is still theirs. Only Gemini has no switch, and there it can come back with one click.
-    let ours = written == Some(&now);
-    if new.as_ref().is_some_and(|new| mark(new) == now) { return Ok(Look { found: Found::Works, on, ours: ours || agent == "gemini" }); }
+    let marked = written == Some(&now);
+    let ours = marked;
+    if new.as_ref().is_some_and(|new| mark(new) == now) { return Ok(Look { found: Found::Works, on, ours: ours || agent == "gemini", marked }); }
     if older(spec, agent, key).is_some_and(|old| mark(&old) == now) {
         let lacks = claude_import::literal_value(&spec.config, |name| std::env::var_os(name).is_some()).is_some();
-        return Ok(Look { found: if lacks { Found::Old { key: true } } else { Found::Works }, on, ours: ours || agent == "gemini" });
+        return Ok(Look { found: if lacks { Found::Old { key: true } } else { Found::Works }, on, ours: ours || agent == "gemini", marked });
     }
     let same = same_target(spec, &entry);
     let (theirs, mine) = (values(&entry), new.as_ref().map(values).unwrap_or_default());
@@ -439,7 +479,7 @@ fn look(settings: &Settings, spec: &McpSpec, agent: &str, key: &str, written: Op
         (false, false) => Found::Differs { theirs: place_of(&entry), key: same },
         (true, _) => Found::Old { key: same },
     };
-    Ok(Look { found, on, ours })
+    Ok(Look { found, on, ours, marked })
 }
 
 /// What an agent has under the name of the server: in all its accounts, or as in the first that differs.
@@ -453,6 +493,28 @@ pub(super) fn find(support: &Path, home: &Path, spec: &McpSpec, agent: &str) -> 
         all = Some((seen.found, seen.on));
     }
     Ok(all.unwrap_or((Found::Missing, false)))
+}
+
+/// Whether Desk by itself has something to write for this agent, in any of its accounts.
+pub(super) fn lacks(support: &Path, home: &Path, spec: &McpSpec, agent: &str) -> Result<bool, String> {
+    let key = key(spec, agent);
+    let written = read_written(support)?;
+    for path in files(support, home, agent)? {
+        let seen = look(&Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
+        if seen.wants() { return Ok(true); }
+    }
+    Ok(false)
+}
+
+/// Desk put the server there and somebody else removed it. A settings file that is gone as a whole is a new start.
+pub(super) fn taken_out(support: &Path, home: &Path, spec: &McpSpec, agent: &str) -> Result<bool, String> {
+    let key = key(spec, agent);
+    let written = read_written(support)?;
+    for path in files(support, home, agent)?.into_iter().filter(|path| path.is_file()) {
+        let put = written.get(&normalize_key(&path)).is_some_and(|servers| servers.contains_key(&key));
+        if put && Settings::open(&path, agent)?.get(agent, &key)?.is_none() { return Ok(true); }
+    }
+    Ok(false)
 }
 
 pub(super) fn has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, String> {
@@ -494,6 +556,14 @@ pub(super) struct Change {
     /// The entry before was of Desk too.
     was_ours: bool,
     after: String,
+    /// It went away because Claude does not have it any more.
+    #[serde(default)]
+    left: bool,
+}
+
+impl Change {
+    pub fn is_new(&self) -> bool { self.before.is_none() }
+    pub fn same_place(&self, other: &Self) -> bool { self.file == other.file && self.key == other.key }
 }
 
 pub(super) struct Ask {
@@ -502,6 +572,8 @@ pub(super) struct Ask {
     pub key: bool,
     /// The person chose the settings of Claude over those of the agent.
     pub replace: bool,
+    /// Desk does it by itself: only what `Look::wants`, whatever else stands in the settings.
+    pub gentle: bool,
 }
 
 /// Turn the server on or off for one agent, in all its accounts. Every change is added to `done` as soon as it is on the disk.
@@ -512,6 +584,7 @@ pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask:
         let mut settings = Settings::open(&path, agent)?;
         let file = normalize_key(&path);
         let seen = look(&settings, spec, agent, &key, written.get(&file).and_then(|servers| servers.get(&key)))?;
+        if ask.gentle && !seen.wants() { continue; }
         let before = settings.piece(agent, &key);
         let mut ours = seen.ours;
         match (&seen.found, ask.enabled) {
@@ -538,7 +611,7 @@ pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask:
             write_written(support, &last)?;
             return Err(problem);
         }
-        done.push(Change { file, agent: agent.into(), key: key.clone(), before, was_ours: seen.ours, after });
+        done.push(Change { file, agent: agent.into(), key: key.clone(), before, was_ours: seen.ours, after, left: false });
     }
     Ok(())
 }
@@ -554,7 +627,8 @@ pub(super) fn undo(support: &Path, change: &Change) -> Result<(), String> {
     if now == change.after || written.get(&change.file).and_then(|servers| servers.get(key)) == Some(&now) {
         match &change.before { Some(piece) => settings.put_piece(agent, key, piece)?, None => settings.remove(agent, key) }
         let servers = written.entry(change.file.clone()).or_default();
-        match settings.get(agent, key)?.filter(|_| change.was_ours) { Some(entry) => { servers.insert(key.into(), mark(&entry)); } None => { servers.remove(key); } }
+        // Brought back though Claude has lost it, it belongs to the person: Desk would only take it away again.
+        match settings.get(agent, key)?.filter(|_| change.was_ours && !change.left) { Some(entry) => { servers.insert(key.into(), mark(&entry)); } None => { servers.remove(key); } }
         files::save(support, agent, path, &settings.text()?)?;
         write_written(support, &written)?;
     }
@@ -568,7 +642,7 @@ fn forget_copies(support: &Path, path: &Path, agent: &str, key: &str, now: Optio
     let secrets = |entry: &Value| {
         let (program, args) = target(entry);
         let config = if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) { serde_json::json!({"url": program}) } else { serde_json::json!({"command": program, "args": args}) };
-        let inside = claude_import::literal_credential_reason(&config).map(|_| config.to_string());
+        let inside = may_hide_key(&config).then(|| config.to_string());
         (values(entry), inside)
     };
     let left = now.map(&secrets).unwrap_or_default();
@@ -604,7 +678,7 @@ pub(super) fn drop_left(support: &Path, home: &Path, agent: &str, name: &str, do
             let before = settings.piece(agent, name);
             settings.remove(agent, name);
             files::save(support, agent, &path, &settings.text()?)?;
-            done.push(Change { file, agent: agent.into(), key: name.into(), before, was_ours: true, after: String::new() });
+            done.push(Change { file, agent: agent.into(), key: name.into(), before, was_ours: true, after: String::new(), left: true });
         }
         write_written(support, &written)?;
     }

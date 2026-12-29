@@ -34,6 +34,7 @@ import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
+import { SkillsSameNotice } from "./SkillsSameNotice";
 import { BotCallConsentNotice, CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import { watchClipNotices } from "@/lib/clipNotice";
@@ -826,6 +827,7 @@ function ShellInner() {
         <NoticeCards locked={locked} quiet={active === "opcje" || active === "start"} onSettings={openNoticeSettings} />
         <CallVoiceConsentNotice locked={locked} />
         <BotCallConsentNotice locked={locked} />
+        <SkillsSameNotice locked={locked} here={active === "skille"} onOpen={() => go("skille")} />
         <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>

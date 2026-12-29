@@ -1,4 +1,4 @@
-import type { LinkChoice, SharedLink, SharedOverview, SharedSkill } from "@/lib/skillsShareApi";
+import type { KeepChoice, LinkChoice, SharedLink, SharedOverview, SharedSkill } from "@/lib/skillsShareApi";
 
 /** What Claude has and the others can get. The skills of Desk, of a project or of one agent do not count. */
 export const givenSkills = (all: SharedOverview): SharedSkill[] => all.skills.filter((s) => s.kind === "claude" && s.claude);
@@ -16,11 +16,25 @@ export interface Picks {
   agents: string[];
   /** Connections left out with their switch. */
   skipped: string[];
-  /** The one consent of the window, to the keys of the connections it names. */
+  /** Desk keeps them the same from now on. */
+  keep: boolean;
+  /** The one consent of the window, to the keys of the connections it names; with `keep` also to those that come later. */
   keys: boolean;
   /** `id|agent`: the settings of Claude instead of those of the agent. */
   replace: string[];
 }
+/** Before the first answer the switch is on, as in the accepted mockup; later it says what the person chose. */
+export const firstPicks = (all: SharedOverview): Picks => ({
+  agents: all.agents.filter((a) => !all.damaged.some((d) => d.agent === a)), skipped: [], keep: all.keep || !all.asked, keys: all.keep && all.keys, replace: [],
+});
+/** A consent given for the keys of today does not become one for all later keys. */
+export const withKeep = (picks: Picks, keep: boolean): Picks => ({ ...picks, keep, keys: picks.keys && !keep });
+export const keepOf = (all: SharedOverview, picks: Picks): KeepChoice => ({
+  on: picks.keep, keys: picks.keep && picks.keys, skipped: picks.skipped,
+  // One that cannot be ticked now was not left out by the person.
+  left: all.agents.filter((a) => !picks.agents.includes(a) && !all.damaged.some((d) => d.agent === a)),
+});
+
 const taken = (picks: Picks, link: SharedLink, agent: string) => picks.replace.includes(`${link.id}|${agent}`);
 
 /** Connections that go out with these picks. One with a key goes only with the consent. */
