@@ -1,5 +1,35 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 7: praca z Maca na Windowsie
+
+29.12.2026, 11:21–11:33. „Desk Mac” (`8fce2863`) klika, „Desk Windows” (Windows 11 na ARM, instalator x64 z `8a83d68f`) pracuje. Dwie osobne maszyny bez wspólnej sieci, połączone wyłącznie przez publiczny przekaźnik iroh: na ekranie „przez przekaźnik”, 239–395 ms, chwilami „Słabe łącze” 0,7–1,7 s. Agent udawany.
+
+### Ocena Mac → Windows: WYDAĆ, z jednym nowym błędem do decyzji (P-16)
+
+Cała droga działa także na słabym łączu. Nie znaleziono błędu blokującego, utraty danych ani dziury w dostępie.
+
+**P-16. Po ponownym uruchomieniu Deska na Windowsie Mac gubi wybraną sesję — PRZESZKADZA.** Wybrana sesja z `t7-galaz` → Desk na Windowsie zamknięty i włączony → A przez chwilę pokazuje „Nie ma tu jeszcze żadnej sesji”, a potem pierwszą sesję z listy (Alfa). 2 z 2 (zamknięcie i ubicie procesu). Szkic w poprzedniej sesji ocalał. Pisanie bez kliknięcia nigdzie nie trafia, więc nie idzie do złej sesji, ale przepada. Prawdopodobna przyczyna: tuż po starcie Windows zgłasza pustą listę sesji, bo je dopiero odtwarza (`PeerSessions.tsx`, `shown`). Mac–Mac tego nie miał, tam sesje trzyma tmux.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Parowanie | DZIAŁA | Te same znaki `AG 5P PX` na obu ekranach, połączenie po „Zezwól”, kod od razu zużyty. Odmowy i złego kodu na Windowsie NIE SPRAWDZONO |
+| Kopiowanie rozmowy 220 tur przez przekaźnik | DZIAŁA | 220 z 220 pytań i odpowiedzi, dymek w 5 s |
+| Nowa sesja na `main` i na osobnej gałęzi | DZIAŁA | Od razu wybrane; agent w `C:\build\proba-2021\sklep` i w `sklep-worktrees\session\_\t7-galaz` |
+| Plik z Maca | DZIAŁA | „zażółć gęślą jaźń.bin”, 900 KB, ta sama suma SHA-256, ok. 25 s. Następna wiadomość poczekała na swoją kolej |
+| Zgoda | DZIAŁA | „Zezwól” i „Odrzuć” dotarły do agenta; karta pokazuje komputer i folder |
+| Zerwanie w trakcie pracy | DZIAŁA | Agent pracuje dalej. Gdy A już wie o braku łącza, tekst zostaje w polu; powrót sam w ok. 5 s, rozmowa aktualna |
+| Wiadomość wysłana tuż po zerwaniu | DZIAŁA | 30 s przerwy, „Pójdzie sama i tylko raz”: doszła raz, 4 s po powrocie sieci |
+| Zamknięcie Deska na Windowsie i start na ekranie Sesji | DZIAŁA | Zdalny dostęp wrócił sam, A połączył się w kilka sekund; to samo po ubiciu procesu. Po zamknięciu nie został żaden `desk` ani `claude` |
+| Odebranie prawa do plików | DZIAŁA | Od razu, powód po polsku |
+| „Odłącz” w trakcie pracy agenta | DZIAŁA | Po ok. sekundzie „DESK-WINDOWS odłączył ten komputer”; wiadomość wpisana potem nie doszła, agent pracował dalej. Ponownego parowania po odłączeniu na Windowsie nie robiono |
+| Awarie i zacięcia | BRAK na Windowsie | Bez pliku `stalls.jsonl` i bez awarii w dzienniku systemu |
+
+Drobne: przy przesyłaniu pliku na słabym łączu nie widać postępu, wiadomość stoi po prostu bez odpowiedzi. Agent na Windowsie dostaje ścieżkę pliku z przedrostkiem `\\?\C:\…`; node, PowerShell i git bash ją czytają, innych narzędzi nie sprawdzano.
+
+**Nie sprawdzono:** nazw sesji po restarcie Windowsa z nową paczką (tu jest `8a83d68f`, więc P-14 nadal widać: „Claude Code #2”), kierunku Windows → Mac, blokady Deska na Windowsie, zgody na hamulcu, wiadomości czekającej ponad 10 minut, komputera z procesorem x64, prawdziwego konta Claude, innych agentów, Linuksa.
+
+**Stan maszyn:** obie włączone, sterowanie zwolnione, sieć przywrócona. Na Windowsie Desk 2.0.21 działa, doszły dwie sesje i worktree `t7-galaz`; sesji tamtej próby nie zamykano, folderów spoza Deska nie ruszano, Windowsa nie restartowano. Mac nie jest już sparowany z Windowsem, w „Twoje komputery” został nieczynny wpis DESK-WINDOWS.
+
 ## Tura 6: końcowa paczka, Desk Dev 2.0.21 z `8fce2863`
 
 29.12.2026, 11:06–11:16, „Desk Mac” z internetem. Suma paczki i podpis zgodne. Dwa Deski jak w Turze 5, agent udawany.
@@ -31,7 +61,7 @@ Drobne: otwarty panel rozszerzeń zostaje na wierzchu po wpisaniu adresu i zasł
 
 **Nie sprawdzono:** jak w Turze 5, poza internetem na jednej maszynie. Doszło: prawdziwe rozszerzenia (Bitwarden).
 
-**Część 2, Mac → Windows: NIE ZACZĘTA, blokuje ją sieć.** „Desk Windows” (192.168.68.3) nie ma internetu ani DNS (sprawdziła to sesja proba-windows-44), a ping między maszynami nie dochodzi w żadną stronę.
+**Część 2, Mac → Windows:** o 11:16 blokowała ją sieć „Desk Windows”; zrobiona później, patrz Tura 7.
 
 **Stan maszyny:** włączona, sterowanie zwolnione. A i B działają na `8fce2863`, sparowane przez publiczny iroh; własny przekaźnik wyłączony. B uruchamia teraz `/Users/Shared/proba-2021/drugi-pub.sh start`. W A zostało rozszerzenie „Proba Tury 6” z `/Users/tester/rozsz-t6`. Poprzednia paczka: `/Users/Shared/proba-2021/Desk Dev 8a83d68f.app`.
 
