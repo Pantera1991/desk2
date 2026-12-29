@@ -59,7 +59,7 @@ button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offse
 .cpu-most .cpu-owner{display:inline;white-space:normal;font-weight:600;text-align:left}
 @media (prefers-reduced-motion:reduce){.cpu-ring circle{transition:none}}
 .cpu-panel header{gap:8px}
-.cpu-panel header .cpu-cores{margin-left:auto}
+.cpu-panel header .cpu-cores{margin-left:auto;white-space:nowrap}
 .cpu-panel .cpu-state{border-bottom:1px solid var(--hairline);line-height:17px}
 .cpu-panel .cpu-state[data-halted]{background:color-mix(in oklab,var(--rose) 9%,transparent)}
 .cpu-panel .cpu-state[data-halted]>p{color:var(--fg)}
@@ -83,5 +83,4 @@ button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offse
 @container (max-width:339px){
   .cpu-main .cpu-rings{grid-template-columns:1fr 1fr;row-gap:12px}
   .cpu-main .cpu-columns{grid-template-columns:1fr;gap:8px}
-  .cpu-heads button,.cpu-both .cpu-row>b{width:62px;min-width:62px}
 }

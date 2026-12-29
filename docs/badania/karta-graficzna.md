@@ -2,7 +2,19 @@
 
 Podstawa panelu „Procesor i karta graficzna”. Makieta (`docs/mockups/karta-graficzna`) przyjęta 29.12.2026.
 
-Zbudowane: macOS (`src-tauri/src/gpu.rs`, `cpu.rs`, `components/CpuPanel.tsx`). Na Windowsie i Linuksie panel pisze „brak odczytu”, bo odczytu jeszcze tam nie ma; niżej jest opis, skąd go wziąć.
+Zbudowane w `src-tauri/src/gpu.rs` i `cpu.rs`, ekran w `components/CpuPanel.tsx`:
+
+| System | Cała karta | Programy | Użycie procesora i procesy |
+| --- | --- | --- | --- |
+| macOS | IOKit | IOKit | jak dotąd |
+| Windows | liczniki `GPU Engine`, najbardziej zajęta część | te same liczniki | `GetSystemTimes`, `GetProcessTimes`; bez średniego obciążenia, bo Windows go nie liczy |
+| Linux, AMD | `gpu_busy_percent` | `fdinfo` | `/proc` |
+| Linux, inne sterowniki z `fdinfo` (np. Intel) | brak odczytu | `fdinfo` | `/proc` |
+| Linux, zamknięty sterownik NVIDIA | brak odczytu | brak odczytu | `/proc` |
+
+NVIDIA na Linuksie wymaga jej biblioteki NVML. Odpytywana co kilka sekund może nie pozwolić karcie zasnąć, więc nie ma jej bez próby na takim komputerze.
+
+Kolejka ciężkiej pracy i zwalnianie sesji nadal biorą użycie procesora tylko na Macu (`Monitor::busy`). Nowy odczyt na Windowsie i Linuksie służy wyłącznie panelowi i paskowi (`Monitor::cpu`).
 
 ## macOS: sprawdzone 29.12.2026 na Apple M5 Pro, bez hasła administratora
 

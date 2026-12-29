@@ -35,7 +35,7 @@ export const heatEn: Record<string, string> = {
   "Ostatnie 10 minut, średnio:": "Last 10 minutes, on average:",
   "procesor {n}%": "processor {n}%",
   "Procesor najbardziej obciąża {owner}: {n}%, głównie {program}": "{owner} uses the processor the most: {n}%, mainly {program}",
-  "% karty": "% of the card",
+  "% karty": "% of card",
   "Opis stanu: co Desk robi przy przegrzaniu": "State: what Desk does about the heat",
   "Historia użycia": "Usage history",
   "Szczegóły: użytkownik, system, bezczynny": "Details: user, system, idle",

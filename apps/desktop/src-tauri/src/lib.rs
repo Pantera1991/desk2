@@ -2626,7 +2626,7 @@ struct Heat {
 }
 
 fn heat(status: thermal::Status, cpu: &cpu::Monitor) -> Heat {
-    Heat { status, cpu_busy: cpu.busy(), gpu_busy: cpu.gpu() }
+    Heat { status, cpu_busy: cpu.cpu(), gpu_busy: cpu.gpu() }
 }
 
 /// The tiles, chats and running bots with their first process.

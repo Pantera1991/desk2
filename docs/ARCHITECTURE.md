@@ -541,7 +541,7 @@ Komendy Tauri: `fans_info`, `fans_install`, `fans_uninstall`.
 
 **`cpu.rs`** — Użycie procesora do panelu na dolnym pasku.
 Komenda Tauri: `cpu_details`.
-Obok stoi karta graficzna (`gpu.rs`, tylko macOS, IOKit bez hasła): całość co 5 s razem z temperaturą, programy tylko przy otwartym panelu. Co grzeje, rozstrzyga `heatSource` w `lib/thermal.ts`: komputer jest gorący od progu z Opcji, a winne jest to, co pracuje w co najmniej 50%.
+Obok stoi karta graficzna (`gpu.rs`, bez hasła: IOKit, liczniki Windowsa, sterownik na Linuksie; bez odczytu panel pisze „brak odczytu”): całość co 5 s razem z temperaturą, programy tylko przy otwartym panelu. Co grzeje, rozstrzyga `heatSource` w `lib/thermal.ts`: komputer jest gorący od progu z Opcji, a winne jest to, co pracuje w co najmniej 50%.
 
 **`admin.rs`** — Polecenia z hasłem administratora, dla kawy i wiatraków.
 

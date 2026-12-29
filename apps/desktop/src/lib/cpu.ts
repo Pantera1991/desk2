@@ -18,8 +18,8 @@ export interface CpuProcess {
 export interface CpuDetails {
   celsius: number | null;
   cores: number;
-  /** The last 1, 5 and 15 minutes. */
-  load: [number, number, number];
+  /** The last 1, 5 and 15 minutes; null: Windows does not count it. */
+  load: [number, number, number] | null;
   /** The graphics card in the last 10 s, %. */
   gpu: number | null;
   /** One for every 5 s, oldest first. */

@@ -167,7 +167,9 @@ function Why({ data, celsius, onClose }: { data: CpuDetails; celsius: number | n
   const alone = source === "cpu" && data.gpu === null ? "Zajęty w {cpu}%." : source === "gpu" && cpu === null ? "Zajęta w {gpu}%." : text;
   const guilty = (source === "both" ? (["cpu", "gpu"] as const) : source === "cpu" || source === "gpu" ? [source] : [])
     .map((by) => ({ by, p: sorted(data.top, by)[0] }))
-    .filter(({ by, p }) => p && (by === "gpu" ? p.gpu ?? 0 : p.percent) >= NOTABLE);
+    .filter(({ by, p }) => p && (by === "gpu" ? p.gpu ?? 0 : p.percent) >= NOTABLE)
+    // One program may keep both busy.
+    .filter(({ p }, i, all) => all.findIndex((other) => other.p === p) === i);
   return (
     <section className="cpu-why" data-heat={source}>
       <span className="cpu-why-node" aria-hidden="true"><Icon size={14} /></span>
@@ -194,17 +196,19 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
   const card = data.gpu !== null;
   const line = data.history.flatMap((s, i) => (s.gpu === null ? [] : [{ x: HISTORY - data.history.length + i + 0.5, n: s.gpu }]));
 
+  /** The column for the card: a driver may count the programs and not say how busy the whole card is. */
+  const column = data.top.some((p) => p.gpu !== null);
   const owner = useOwner(onClose);
   const most = data.busiest && data.busiest.percent >= NOTABLE ? data.busiest : null;
   const mostOwner = most && owner(most.owner);
   // Functions, because a program chooses its name: "$&" in it must stay plain text.
   const [before, after] = most
-    ? tr(card ? "Procesor najbardziej obciąża {owner}: {n}%, głównie {program}" : "Najbardziej obciąża {owner}: {n}%, głównie {program}").replace("{n}", String(Math.round(most.percent))).split("{owner}")
+    ? tr(column ? "Procesor najbardziej obciąża {owner}: {n}%, głównie {program}" : "Najbardziej obciąża {owner}: {n}%, głównie {program}").replace("{n}", String(Math.round(most.percent))).split("{owner}")
     : [];
 
-  // Where Desk cannot tell how busy the processor is (Windows, Linux), the temperature is all there is.
-  const measured = data.history.length > 0 || data.load[0] > 0;
-  const shows = (part: string) => !hidden.includes(part) && (measured || part === "gauges");
+  // Where Desk cannot tell how busy the processor is, the temperature is all there is.
+  const measured = data.history.length > 0;
+  const shows = (part: string) => !hidden.includes(part) && (part === "gauges" || (part === "load" ? !!data.load : part === "top" ? data.top.length > 0 : measured));
   const color = LEVEL_COLOR[levelOf(celsius, colors)] ?? "var(--accent)";
 
   return (
@@ -213,7 +217,7 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
         <Ring label={tr("Temperatura")} value={celsius === null ? "—" : `${celsius}°C`} arcs={[[celsius ?? 0, color]]} />
         {measured && <Ring label={tr("Procesor")} value={percent(busy(now))} arcs={[[now.user, "var(--accent)"], [now.system, "var(--cpu-system)"]]} />}
         <Ring label={tr("Karta graficzna")} value={card ? percent(data.gpu!) : <small>{tr("brak odczytu")}</small>} arcs={card ? [[data.gpu!, "var(--cpu-card)"]] : []} />
-        {measured && <Ring label={tr("Obciążenie")} value={load(data.load[0])} arcs={[[(data.load[0] / data.cores) * 100, "var(--accent)"]]} />}
+        {data.load && <Ring label={tr("Obciążenie")} value={load(data.load[0])} arcs={[[(data.load[0] / data.cores) * 100, "var(--accent)"]]} />}
       </div>}
 
       {!hidden.includes("why") && data.gpu === null && heatSource(celsius, colors, data.history.length ? busy(now) : null, null) === "unknown" && (
@@ -250,7 +254,7 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
         {shows("load") && <section>
           <h3>{tr("Średnie obciążenie")}</h3>
           {["1 minuta", "5 minut", "15 minut"].map((time, i) => (
-            <div key={time} className="cpu-row"><span>{tr(time)}</span><b>{load(data.load[i])}</b></div>
+            <div key={time} className="cpu-row"><span>{tr(time)}</span><b>{load(data.load![i])}</b></div>
           ))}
         </section>}
       </div>}
@@ -258,16 +262,16 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
       {shows("top") && <section>
         <h3>{tr("Top procesy")}</h3>
         {mostOwner && <p className="cpu-most">{before}{mostOwner}{after.replace("{program}", () => most!.program)}</p>}
-        <div className="cpu-row cpu-quiet"><span>{tr("Proces")}</span>{card ? (
+        <div className="cpu-row cpu-quiet"><span>{tr("Proces")}</span>{column ? (
           <span className="cpu-heads">
             {([["cpu", "% rdzenia"], ["gpu", "% karty"]] as const).map(([id, label]) => (
               <button key={id} type="button" aria-pressed={by === id} onClick={() => setBy(id)}>{tr(label)}</button>
             ))}
           </span>
         ) : <span>{tr("% rdzenia")}</span>}</div>
-        <ol className={card ? "cpu-both" : undefined} data-by={by}>
+        <ol className={column ? "cpu-both" : undefined} data-by={by}>
           {sorted(data.top, by).map((p, i) => (
-            <li key={i} className="cpu-row"><span className="clip" title={p.name}>{p.name}</span>{owner(p.owner)}<b>{percent(p.percent)}</b>{card && <b>{p.gpu !== null && p.gpu >= 0.5 ? percent(p.gpu) : "–"}</b>}</li>
+            <li key={i} className="cpu-row"><span className="clip" title={p.name}>{p.name}</span>{owner(p.owner)}<b>{percent(p.percent)}</b>{column && <b>{p.gpu !== null && p.gpu >= 0.5 ? percent(p.gpu) : "–"}</b>}</li>
           ))}
         </ol>
       </section>}
