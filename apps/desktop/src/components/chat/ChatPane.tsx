@@ -249,6 +249,7 @@ export function ChatPane({
         : (discover?.mcpServers ?? [])
           .filter((m) => !m.projectPath || m.projectPath === thread.meta.cwd)
           .map((m) => ({ id: m.id, name: m.name })),
+      ownMcp: thread.meta.mirror ? thread.meta.tileAgent !== "claude" : !!acpAgent && !usesSharedMcp,
       projects: roots,
       cleanDir,
       branch,
