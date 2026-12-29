@@ -34,7 +34,7 @@ export function StartFunctions({ id, features, onEnableAll }: { id: string; feat
         <div className="st-head">
           <h2>{tr("Funkcje Desk")}</h2>
           {onEnableAll && features.some((f) => !f.on) && <button type="button" className="st-b is-text" onClick={onEnableAll}>{tr("Włącz wszystkie")}</button>}
-          <button type="button" className="st-b is-text" onClick={() => go("opcje")}>{tr("Opcje")}</button>
+          <button type="button" className="st-b is-text" onClick={() => go("opcje")}>{tr("Wszystkie ustawienia")} →</button>
         </div>
         <div className="st-pairs">
           {features.map((f) => (

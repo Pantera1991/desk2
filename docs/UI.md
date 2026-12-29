@@ -88,7 +88,7 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
 
 ## Podpowiedzi
 
-Wystarczy zwykły `title`: `components/kit/Tooltips.tsx` pokaże go w wyglądzie Deska, także przy brzegu okna. Ikona bez słowa ma mieć `aria-label`. Gdy go nie ma, podpowiedź na czas pokazania sama nim zostaje, żeby czytnik ekranu nie zgubił nazwy.
+Wystarczy zwykły `title`: `components/kit/Tooltips.tsx` pokaże go w wyglądzie Deska, także przy brzegu okna i od razu po przejściu klawiszem `Tab` (`:focus-visible`; pola tekstowe go nie mają). Na bocznych paskach (`data-tips="right"` albo `"left"`) stoi obok przycisku i przychodzi szybciej, bo w małym oknie jest jedynym napisem. Skrót dopisuje się po kropce: `Sesje · ⌘1–9`. Ikona bez słowa ma mieć `aria-label`. Gdy go nie ma, podpowiedź na czas pokazania sama nim zostaje, żeby czytnik ekranu nie zgubił nazwy.
 
 ## Prośba o zgodę
 
@@ -192,7 +192,7 @@ Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, warian
 
 ## Czat
 
-- **Pole pisania mówi, co robi.** Uprawnienia, Wytrwały, Rój i kontekst mają słowa. Gdy brakuje miejsca, najpierw znikają słowa Wytrwałego i Roju, potem reszta. Przyciski zostają; tylko spinacz chowa się w wąskim kafelku, bo jest też w menu plusa.
+- **Pole pisania mówi, co robi.** Uprawnienia, Wytrwały, Rój i kontekst mają słowa. Gdy brakuje miejsca, najpierw znika całe słowo Wytrwałego, potem Roju, potem reszta; nic nie jest ucięte, a przyciski zostają. Pliki dodaje jedno „+ Dodaj” (załącznik jest pierwszy w menu), wklejenie albo upuszczenie.
 - **Akcje pod wiadomością widać od razu.** Ostatnia odpowiedź ma je słowami, starsze jako spokojniejsze ikony.
 - **Kroki jednego rodzaju to jeden wiersz** nici (niżej, „Kroki pracy agenta”), a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem odchodzą od nici w jednym miejscu; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
 - **Pisanie nie rysuje historii.** To, od czego zależą wiadomości, jest w `from` w `renderVals` (`chat.logic.ts`). Stan jednego przycisku albo karty trzymaj w nim samym (`CopyButton`, `ConsentCard`). Pilnuje tego `typing.test.tsx`.
@@ -232,6 +232,18 @@ Dziewiąty element „Własny UI”: makieta „Własny UI 9: pasek Rozmów, od 
 - **Rozmowy „Ekran na żywo”** z jednego dnia zwijają się w jeden wiersz z licznikiem, a po rozwinięciu wiszą na nici `2 px` z łukiem `8 px`, nazwane pierwszym poleceniem użytkownika, z godziną, czasem trwania i liczbą czynności.
 - **Dymek karty u góry** pokazuje się tylko wtedy, gdy nazwa jest ucięta (`scrollWidth > clientWidth`), stoi pod kartą w najwyżej dwóch liniach i nie wystaje za pasek ani za okno.
 - **Pusta lista i brak wyników** pokazują Stworka Deska (`48 px`, `idle` / `asleep`), nigdy logo firmy.
+
+## Lewy pasek, widok i Ustawienia
+
+Makiety „Własny UI: jedno wejście do ustawień, od Claude” i „Własny UI: ikony, które się rozumie, od Claude”, przyjęte 29.12.2026 (`docs/mockups/wlasny-ui/ustawienia-wejscie`, `docs/mockups/wlasny-ui/ikony`).
+
+- **Pasek ma 76 px i słowo pod każdą ikoną.** W oknie węższym niż 900 px albo niższym niż 600 px ma 56 px, a słowo mówi podpowiedź. Tak samo prawy panel (`.fp-closed`). Rozmiary liczy `railScreens` w `lib/rail.ts`; gdy przypiętych jest za dużo, najpierw znikają słowa, potem nadmiar zostaje w „Ekrany”.
+- **Jedna czynność ma jeden rysunek**: suwaki to każde wejście do ustawień i widoku, folder to Pliki, ekran na nóżce to makieta. Koła zębatego nie używamy.
+- **„Ekrany” pokazuje tylko to, czego nie ma na pasku.** Przypina się w „Edytuj pasek”. Pod linią „Aplikacja” są Zablokuj i Zakończ. Ustawień tam nie dopisujemy.
+- **Ustawienia mają jedno wejście** na dole paska (`⌘O`), z niebieską kropką nowej wersji. Mają cztery grupy (`lib/optionTabs.ts`). Nowe ustawienie dopisz też w `lib/settingsIndex.ts`: stąd biorą je wyszukiwarka i paleta, a skok trafia do wiersza po jego nazwie. Test w `settings.test.tsx` powie, gdy nazwa się nie zgadza.
+- **Widok ekranu** ma przycisk „Widok …” w prawym górnym rogu (`components/ViewMenu.tsx`, w szablonach `.btn-quiet` z suwakami), a na dole menu link do Ustawień. W małym oknie mówi „Widok”.
+- **Link do ustawień** z innego miejsca brzmi „Ustawienia [czego] →” i otwiera właściwą sekcję (`?tab=`), a gdy trzeba, także wiersz (`&row=`).
+- **Krótkie słowo jest całe albo go nie ma.** Gdy brakuje miejsca nad sesją, „Historia” i „Obok” przechodzą do „Więcej”.
 
 ## Skąd bierzemy elementy
 

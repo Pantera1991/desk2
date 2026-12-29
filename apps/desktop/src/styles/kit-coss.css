@@ -29,9 +29,9 @@
 :where(.app2, .menu, .dialog, .se-ctx-menu) :where(button, a.btn-primary, a.btn-ghost, a.btn-quiet) { transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease, color var(--m-fast) ease, border-color var(--m-fast) ease, box-shadow var(--m-fast) ease, opacity var(--m-fast) ease; }
 :is(.app2, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: var(--press, 0.97); }
 /* A wide row would move too far: it answers with its ground. */
-:is(.menu, .se-ctx-menu, .palette, .tree, .tabs) button, .nav-btn, button.li, .choice, .more-item, .nz-list button,
+:is(.menu, .se-ctx-menu, .palette, .tree, .tabs) button, .nav-btn, button.li, .choice, .nz-list button,
 :is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row), :is(.st-list, .st-pairs) > button, :is(.ftab, .cx-fold) button { --press: 1; }
-:is(.menu, .palette, .tree) button:not(.switch, .btn-primary, .btn-danger-solid):active, .se-ctx-item:active, .nav-btn:active, button.li:active, .choice:active, .more-item:active, .nz-list button:active,
+:is(.menu, .palette, .tree) button:not(.switch, .btn-primary, .btn-danger-solid):active, .se-ctx-item:active, .nav-btn:active, button.li:active, .choice:active, .nz-list button:active,
 :is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row):active, :is(.st-list, .st-pairs) > button:active, :is(.ftab, .cx-fold, .tabs) button:active { background-color: color-mix(in oklab, var(--fg) 10%, transparent); }
 
 /* ---- Button (5 kinds × 7 states) ---- */
@@ -209,7 +209,7 @@ button.chip[aria-pressed="true"] {
   animation: kitMenu var(--m-base) var(--m-ease-out);
 }
 .menu { position: absolute; z-index: 40; min-width: 220px; padding: var(--space-1); display: flex; flex-direction: column; gap: 1px; }
-.menu[style*="right:"], .nz-menu, .gear-pop, .dn-menu { --from: 100% 0; }
+.menu[style*="right:"], .nz-menu, .gear-pop, .dn-menu, .view-menu { --from: 100% 0; }
 .menu[style*="bottom:"], .rail-more, .ns-box { --from: 0 100%; }
 .menu[style*="right:"][style*="bottom:"], .cx-ctx { --from: 100% 100%; }
 .menu :where(button:not(.switch, .icon-btn, .btn-primary, .btn-ghost, .btn-quiet), a) {
@@ -249,6 +249,16 @@ button.chip[aria-pressed="true"] {
 .menu .sep { height: 1px; margin: var(--space-1) var(--space-2); background: var(--hairline); }
 .se-ctx-sep { background: var(--hairline); }
 .menu :is(.kbd, .se-key) { margin-left: auto; background: none; color: var(--fg-muted); }
+/* The view of a screen, in its top right corner. A smaller window has the short word, never a cut one. */
+.view-btn { flex: none; white-space: nowrap; }
+.view-short { display: none; }
+@media (max-width: 899px) { .view-word { display: none; } .view-short { display: inline; } }
+.menu.view-menu { right: 0; top: calc(100% + 6px); width: 256px; }
+.view-menu .gp-head { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-2); font-size: 11px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
+/* From a menu of a view to all the settings: the last row, with an arrow. */
+.menu .to-settings { color: color-mix(in oklab, var(--kit-c1) 70%, var(--fg)); font-weight: 500; }
+.menu .to-settings > svg { flex: none; width: 14px; height: 14px; }
+.menu .to-settings > svg:last-child { margin-left: auto; }
 /* Checked radio option in a menu: checkmark on the right, before any shortcut */
 .menu button[role="menuitemradio"] { justify-content: flex-start; }
 .menu button[role="menuitemradio"] :is(.kbd, .se-key) { order: 2; margin-left: auto; }
@@ -499,6 +509,8 @@ select.field {
   animation: kitFade var(--m-fast) ease-out;
 }
 .kit-tip kbd { font: 500 11px/16px var(--font-sans); color: var(--fg-muted); margin-left: auto; padding-left: var(--space-3); white-space: nowrap; flex: none; }
+/* "Sesje · ⌘1": the space says it. The dot stays in the text. */
+.kit-tip-dot { opacity: 0; }
 .kit-tip[data-instant="true"] { animation: none; }
 
 /* Less motion: nothing moves or grows, it only fades in. */

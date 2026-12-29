@@ -205,7 +205,7 @@ describe("a Live session on the Mac", () => {
     layout.computerUse = false;
     await task("otwórz Safari");
     expect(live.state.phase).toBe("idle");
-    expect(toast).toHaveBeenCalledWith("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
+    expect(toast).toHaveBeenCalledWith("Sterowanie komputerem jest wyłączone. Włącz je w Ustawieniach → Przeglądarka i komputer.");
     expect(api.screenQuickPlan).not.toHaveBeenCalled();
     expect(chats.create).not.toHaveBeenCalled();
   });

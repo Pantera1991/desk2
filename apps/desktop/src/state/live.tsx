@@ -408,7 +408,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       api.onGlobalDictateToggle(() => {
         if (!alive || lockedRef.current || session.active) return;
         if (!getGlobalDictationEnabled()) {
-          toast("Globalne dyktowanie jest wyłączone. Włącz je w Opcjach → Czat i głos.");
+          toast("Globalne dyktowanie jest wyłączone. Włącz je w Ustawieniach → Czat i głos.");
           return;
         }
         if (globalToggleActiveRef.current) {
@@ -524,7 +524,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (session.active || lockedRef.current) return;
       const { enabled, free, freeClicks, preview } = computerPolicy(layout, getClickApprovalMode());
       if (!fixture && !enabled) {
-        toast("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
+        toast("Sterowanie komputerem jest wyłączone. Włącz je w Ustawieniach → Przeglądarka i komputer.");
         return;
       }
       // Mode change: discard any pending held-Fn question so it cannot leak into Live.

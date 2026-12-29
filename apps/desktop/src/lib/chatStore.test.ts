@@ -400,7 +400,7 @@ describe("ChatStore", () => {
     };
     await s.configure(id, { managerMode: true });
     s.setDeskTools(false);
-    expect(await say("zleć")).toMatch(/Serwer MCP „desk” jest teraz wyłączony[^\n]*Opcje → Orkiestracja/);
+    expect(await say("zleć")).toMatch(/Serwer MCP „desk” jest teraz wyłączony[^\n]*Ustawienia → Orkiestracja/);
     s.setDeskTools(true);
     expect(await say("zleć")).not.toContain("jest teraz wyłączony");
   });

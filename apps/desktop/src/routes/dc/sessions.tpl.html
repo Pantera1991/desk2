@@ -102,7 +102,7 @@
 </sc-for>
 <sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><div class="se-empty-project"><button class="se-tool" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{proj.reopenText}}</button>
 <sc-if value="{{proj.canRemove}}" hint-placeholder-val="{{false}}">
-<button type="button" class="icon-btn se-remove-project" onClick="{{proj.remove}}" aria-label="{{proj.removeTip}}" data-tip="{{proj.removeTip}}">✕</button>
+<button type="button" class="icon-btn se-remove-project" onClick="{{proj.remove}}" aria-label="{{proj.removeTip}}" title="{{proj.removeTip}}">✕</button>
 </sc-if>
 </div></sc-if>
 </sc-if>
@@ -154,15 +154,24 @@
 </sc-if>
 <sc-if value="{{preview}}" hint-placeholder-val="{{false}}"><span class="grow"></span></sc-if>
 <span class="vsep"></span>
-<button class="icon-btn" onClick="{{openHistory}}" disabled="{{afar}}" aria-haspopup="dialog" aria-label="Historia sesji" title="{{historyTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg></button>
-<sc-if value="{{hasChanges}}" hint-placeholder-val="{{true}}"><button class="icon-btn se-changes" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg><span class="se-changes-word">Zmiany</span></button></sc-if>
-<sc-if value="{{full}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{toggleSplit}}" aria-pressed="{{split}}" title="{{splitText}}" aria-label="{{splitText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM12 3v18"/></svg></button></sc-if>
-<div style="position: relative">
-<button class="icon-btn" onClick="{{toggleBarMenu}}" aria-haspopup="menu" aria-expanded="{{barMenu}}" aria-label="Ustawienia widoku" title="Ustawienia widoku"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+<button class="btn-quiet se-wide" onClick="{{openHistory}}" disabled="{{afar}}" aria-haspopup="dialog" aria-label="Historia sesji" title="{{historyTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg><span>Historia</span></button>
+<sc-if value="{{hasChanges}}" hint-placeholder-val="{{true}}"><button class="btn-quiet se-changes" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg><span>Zmiany</span></button></sc-if>
+<sc-if value="{{full}}" hint-placeholder-val="{{true}}"><button class="btn-quiet se-wide" onClick="{{toggleSplit}}" aria-pressed="{{split}}" title="{{splitText}}" aria-label="{{splitText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM12 3v18"/></svg><span>Obok</span></button></sc-if>
+<div class="se-narrow" data-bar-menu="true" style="position: relative">
+<button class="btn-quiet" onClick="{{toggleBarMore}}" aria-haspopup="menu" aria-expanded="{{barMore}}" title="Więcej"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg><span>Więcej</span></button>
+<sc-if value="{{barMore}}" hint-placeholder-val="{{false}}">
+<div class="menu se-barmenu gear-pop" role="menu" aria-label="Więcej">
+<button role="menuitem" onClick="{{moreHistory}}" disabled="{{afar}}" title="{{afarTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg>Historia sesji</button>
+<sc-if value="{{full}}" hint-placeholder-val="{{true}}"><button role="menuitemcheckbox" aria-checked="{{split}}" onClick="{{moreSplit}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM12 3v18"/></svg>{{splitText}}</button></sc-if>
+</div>
+</sc-if>
+</div>
+<div data-bar-menu="true" style="position: relative">
+<button class="btn-quiet se-view" onClick="{{toggleBarMenu}}" aria-haspopup="menu" aria-expanded="{{barMenu}}" aria-label="Widok sesji" title="Widok sesji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M17 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4"/></svg><span class="se-wide">Widok sesji</span><span class="se-narrow">Widok</span></button>
 <sc-if value="{{barMenu}}" hint-placeholder-val="{{false}}">
-<div class="menu se-barmenu gear-pop" role="menu" aria-label="Ustawienia widoku">
+<div class="menu se-barmenu gear-pop" role="menu" aria-label="Widok sesji">
 <sc-if value="{{gearHasSession}}" hint-placeholder-val="{{true}}">
-<div class="gp-head"><span>Widok sesji</span><span class="cut">{{gearSessName}}</span></div>
+<div class="gp-head"><span>Tryb</span><span class="cut">{{gearSessName}}</span></div>
 <button role="menuitemradio" aria-checked="{{gearChat}}" disabled="{{gearNoChat}}" onClick="{{gearToChat}}">{{gearChatLabel}}</button>
 <button role="menuitemradio" aria-checked="{{gearTerm}}" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearToTerm}}">Terminal</button>
 <div class="sep"></div>
@@ -177,11 +186,7 @@
 <button role="menuitem" onClick="{{smaller}}" disabled="{{fontMin}}">Pomniejsz<span class="se-key">⌘−</span></button>
 <button role="menuitem" onClick="{{defaultFont}}" disabled="{{fontDefault}}">Przywróć<span class="se-key">⌘0</span></button>
 <div class="sep"></div>
-<button role="menuitem" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearShell}}">Nowy terminal<span class="se-key">⌘T</span></button>
-<button role="menuitem" disabled="{{afar}}" title="{{afarTip}}" onClick="{{gearRun}}">Uruchom skrypt<span class="se-key">⌘U</span></button>
-<button role="menuitem" onClick="{{gearSecond}}">Nowa sesja w projekcie<span class="se-key">⌘D</span></button>
-<button role="menuitem" onClick="{{gearArrange}}">Ułóż kafelki<span class="se-key">⌘L</span></button>
-<button role="menuitem" onClick="{{gearRestore}}" disabled="{{noClosed}}">{{restoreText}}<span class="se-key">⌘⇧T</span></button>
+<button role="menuitem" class="to-settings" onClick="{{gearSettings}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M17 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4"/></svg>Wszystkie ustawienia sesji<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
 </div>
 </sc-if>
 </div>
@@ -252,14 +257,8 @@
 </sc-if>
 <sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking"><sc-slot value="{{frame.paneTimer}}"></sc-slot></span></sc-if>
 <div class="row se-controls">
-<sc-if value="{{grid}}" hint-placeholder-val="{{true}}">
-<sc-for list="{{frame.layouts}}" as="fl" hint-placeholder-count="3">
-<button class="icon-btn se-tile-layout" onClick="{{fl.pick}}" aria-pressed="{{fl.on}}" title="{{fl.label}}" aria-label="{{fl.label}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{fl.icon}}"/></svg></button>
-</sc-for>
-<button class="icon-btn" onClick="{{frame.collapse}}" aria-expanded="{{frame.expanded}}" title="{{frame.foldText}}" aria-label="{{frame.foldText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.foldIcon}}"/></svg></button>
-</sc-if>
 <button class="icon-btn" onClick="{{frame.maximize}}" aria-label="{{frame.maxText}}" title="{{frame.maxText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.maxIcon}}"/></svg></button>
-<button class="icon-btn" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" disabled="{{afar}}" title="{{frame.moreTip}}" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
+<button class="btn-quiet se-tile-more" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" disabled="{{afar}}" title="{{frame.moreTip}}" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg><span>Więcej</span></button>
 <button class="icon-btn" onClick="{{frame.close}}" disabled="{{afar}}" aria-label="Zamknij projekt" title="{{frame.closeTip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </header>
@@ -486,9 +485,16 @@
 <sc-if value="{{moreMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu kafelka"></button>
 <div class="menu" role="menu" aria-label="Opcje kafelka" style="{{moreMenuStyle}}">
+<sc-if value="{{moreCanChat}}" hint-placeholder-val="{{true}}">
+<button role="menuitem" onClick="{{moreToView}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{moreViewIcon}}"/></svg><span>{{moreViewText}}</span></button>
+</sc-if>
+<sc-if value="{{moreCanFold}}" hint-placeholder-val="{{true}}">
+<button role="menuitem" onClick="{{moreFold}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{moreFoldIcon}}"/></svg><span>{{moreFoldText}}</span><span class="se-key">{{moreFoldKey}}</span></button>
+</sc-if>
+<div class="sep"></div>
 <div class="gp-head">Sesje w tym kafelku</div>
 <sc-for list="{{moreLayouts}}" as="l" hint-placeholder-count="4">
-<button role="menuitemradio" aria-checked="{{l.on}}" onClick="{{l.pick}}"><span>{{l.label}}</span><span>{{l.mark}}</span></button>
+<button role="menuitemradio" aria-checked="{{l.on}}" onClick="{{l.pick}}"><span>{{l.label}}</span></button>
 </sc-for>
 <div class="sep"></div>
 <button role="menuitem" onClick="{{moreRename}}"><span>Zmień nazwę</span><span class="se-small muted">2×klik</span></button>
@@ -505,7 +511,7 @@
 <div class="dialog" style="position: relative; z-index: 41; width: 560px">
 <div class="between">
 <div class="subheading">Nowy worktree</div>
-<button class="icon-btn" onClick="{{closeWtModal}}" aria-label="Zamknij">✕</button>
+<button class="icon-btn" onClick="{{closeWtModal}}" aria-label="Zamknij" title="Zamknij">✕</button>
 </div>
 <div class="se-form-grid">
 <label class="lbl">Projekt

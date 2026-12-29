@@ -26,7 +26,7 @@ const Icon = ({ os, off, size = 16 }: { os: PeerComputer["os"]; off?: boolean; s
 const hereOs = (): PeerComputer["os"] => (isMac() ? "macos" : "windows");
 
 /** Screens that are about the computer one sits at, whatever is chosen. */
-const OWN: Record<string, string> = { "/settings": "Opcje", "/remote": "Zdalnie i telefon", "/glos": "Głos i gesty", "/whats-new": "Co nowego", "/onboarding": "Pierwsze kroki" };
+const OWN: Record<string, string> = { "/settings": "Ustawienia", "/remote": "Zdalnie i telefon", "/glos": "Głos i gesty", "/whats-new": "Co nowego", "/onboarding": "Pierwsze kroki" };
 const NAMES: Record<string, string> = {
   "/": "Start", "/rozmowa": "Rozmowy", "/makiety": "Makiety", "/bots": "Boty", "/pliki": "Pliki", "/browser": "Przeglądarka", "/workflow": "Workflow", "/przeglad": "Przegląd",
   "/automations": "Automatyzacje", "/skills": "Skille", "/accounts": "Konta i limity", "/serwery": "Serwery", "/docker": "Docker",
@@ -59,7 +59,7 @@ function OnStrip() {
     <div className="pk-strip" data-tone={bad ? "bad" : undefined} role={bad ? "alert" : "status"}>{icon}<b>{title}</b><span className="pk-more">{more}</span>{extra}{back}</div>
   );
   if (OWN[path]) {
-    return strip(<Icon os={hereOs()} />, path === "/settings" ? tr(isMac() ? "Opcje dotyczą tego Maca" : "Opcje dotyczą tego komputera") : `${tr(OWN[path])}: ${tr(HERE())}`, fill(tr("Sesje masz otwarte na {name}."), { name }));
+    return strip(<Icon os={hereOs()} />, path === "/settings" ? tr(isMac() ? "Ustawienia dotyczą tego Maca" : "Ustawienia dotyczą tego komputera") : `${tr(OWN[path])}: ${tr(HERE())}`, fill(tr("Sesje masz otwarte na {name}."), { name }));
   }
   const works = fill(tr("Pracujesz na: {name}"), { name });
   const retry = <button type="button" className="btn-ghost btn-sm" onClick={() => link?.retry()}>{tr("Połącz teraz")}</button>;
@@ -147,7 +147,7 @@ export function PeerScreen({ children, sessions, version }: { children: ReactNod
           acts={<>{older ? again("Sprawdź ponownie") : <button type="button" className="btn-primary" onClick={() => void navigate({ to: "/settings", search: { tab: "updates" } as never })}>{tr("Otwórz aktualizacje")}</button>}{here}</>}>
           <p>{tr("Oba komputery potrzebują wersji Deska, które się rozumieją.")}</p>
           <dl className="pk-facts"><dt>{tr(HERE())}</dt><dd>{version}</dd><dt>{name}</dt><dd>{on.version || tr("starszy, bez tej funkcji")}</dd></dl>
-          <p>{older ? fill(tr("Na {name} otwórz Opcje, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje."), { name }) : tr("Parowanie zostaje.")}</p>
+          <p>{older ? fill(tr("Na {name} otwórz Ustawienia, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje."), { name }) : tr("Parowanie zostaje.")}</p>
         </State>
       );
     }

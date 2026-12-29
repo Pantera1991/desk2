@@ -10,6 +10,8 @@ export interface PaletteAction {
   label: string;
   key: string;
   run: () => void;
+  /** More words that find it. With them it is on the list only once something is typed. */
+  words?: string;
 }
 
 interface PaletteProps {
@@ -73,7 +75,7 @@ export function Palette(props: PaletteProps) {
     [projects, removed, q],
   );
   const isRemoved = (p: Project) => Boolean(removed?.includes(p));
-  const shownActions = useMemo(() => actions.filter((a) => !q || a.label.toLowerCase().includes(q)), [actions, q]);
+  const shownActions = useMemo(() => actions.filter((a) => (q ? `${a.label} ${a.words ?? ""}`.toLowerCase().includes(q) : a.words === undefined)), [actions, q]);
 
   const count = shownProjects.length + shownActions.length;
   // The list may get shorter while it is open.

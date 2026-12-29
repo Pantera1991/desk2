@@ -83,9 +83,9 @@ export const PATHS = [
     ["pasek stanu przełączony", click("Pasek stanu")],
     ["większa czcionka", click("Zwiększ czcionkę")],
   ]),
-  path("opcje: szukanie prowadzi do ustawienia", "opcje", `/settings${N}`, [
-    ["wyniki", type("Szukaj w opcjach", "monitor")],
-    ["wyczyszczone", clear("Szukaj w opcjach")],
+  path("ustawienia: szukanie prowadzi do ustawienia", "opcje", `/settings${N}`, [
+    ["wyniki", type("Szukaj ustawień", "monitor")],
+    ["wyczyszczone", clear("Szukaj ustawień")],
   ]),
   path("co nowego", "nowosci", `/whats-new${N}`, [
     ["starsza wersja", click("2.0.12")],

@@ -270,7 +270,6 @@
 .dc-talk .ctools > div:has(> .model-pick) { flex:0 1 auto; min-width:0 }
 .dc-talk .ctool { width:32px; height:32px; border-radius:var(--radius-lg); display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool.has-text { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-1\.5); width:auto; min-width:32px; padding:0 var(--space-2); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; font-variant-numeric:tabular-nums }
-.dc-talk .clip-tool:disabled { opacity:.45; cursor:default }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
 .dc-talk .model-pick { height:32px; padding:0 var(--space-2); border-radius:var(--radius-lg); border:1px solid transparent; display:inline-flex; align-items:center; gap:var(--space-1\.5); font-size:var(--text-body); font-weight:500; color:var(--fg); min-width:0; max-width:100%; flex:0 1 auto; overflow:hidden }
@@ -343,22 +342,31 @@
   .dc-talk .model-pick .model-pick-prof { display:none }
   .dc-talk .model-pick .model-pick-name { max-width:92px }
 }
-/* With less room the words go first, those of the switches before the rest; the buttons stay. The clip is under the plus as well. */
+/* With less room the words go first, those of the switches before the rest; the buttons stay. */
+/* A word is there whole or not at all: when the row is too narrow, it falls to a second line that is not seen. Wytrwały gives way
+   before Rój, and both before the name and the effort of the model. */
+.dc-talk .pm-tool.has-text { flex:0 1000 auto; flex-wrap:wrap; align-content:flex-start; gap:0 var(--space-1\.5); overflow:hidden }
+.dc-talk .pm-tool.has-text:has(+ .pm-tool) { flex-shrink:1000000 }
+.dc-talk .pm-tool.has-text > * { height:32px }
+.dc-talk .pm-tool.has-text > .ctool-text { line-height:32px }
 .dc-talk .ctools:has(.price-mark, .model-pick-prof, .model-pick-mgr) .pm-tool .ctool-text { display:none }
 /* The English names of the rights are longer. */
 .dc-talk .ctools:has([data-mode="ask"], [data-mode="read"]):lang(en) .pm-tool .ctool-text { display:none }
 @container thread (max-width:720px) {
-  .dc-talk .pm-tool .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
+  .dc-talk :is(.pm-tool, .add-tool) .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
+  .dc-talk .add-tool.has-text { width:32px; padding:0 }
 }
-@container thread (max-width:600px) {
+/* The head of the tile has the face already; here the name needs the room. */
+@container deskPane (max-width:390px) { .dc-talk .model-pick > :is(.desk-av, .eff) { display:none } }
+@container thread (max-width:690px) {
   .dc-talk .ctool-text { display:none }
   .dc-talk .ctool.has-text { width:32px; padding:0 }
 }
 @container thread (max-width:560px) {
   .dc-talk .model-pick:has(.price-mark, .model-pick-prof, .model-pick-mgr) .eff { display:none }
-  .dc-talk .clip-tool { display:none }
   .dc-talk .ctools { gap:var(--space-0\.5) }
   .dc-talk .ctool, .dc-talk .ctool.has-text, .dc-talk .send { width:28px; min-width:28px; height:28px }
+  .dc-talk .pm-tool.has-text > * { height:28px }
 }
 @container thread (max-width:380px) {
   .dc-talk .ctool, .dc-talk .ctool.has-text { width:26px; min-width:26px }
@@ -440,7 +448,8 @@
 .dc-talk .pane-bar .changes-btn { width:auto; gap:var(--space-1\.5); padding:0 var(--space-2); font-size:12px }
 @container conversations (max-width:700px) { .dc-talk .changes-btn .cut { display:none } }
 .dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-menu) }
-.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:244px; z-index:40; padding:var(--space-1) }
+.dc-talk .view-btn { flex:none; height:var(--bar-control); padding:0 var(--space-2); white-space:nowrap }
+.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:256px; z-index:40; padding:var(--space-1) }
 .dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:var(--space-1) var(--space-2); font-size:11px; line-height:16px; font-weight:500; color:var(--fg-muted) }
 .dc-talk .gear-pop button { display:flex; align-items:center; gap:var(--space-2); width:100%; padding:var(--space-1) var(--space-2); text-align:left; position:relative }
 .dc-talk .gear-pop .kbd { margin-left:auto }

@@ -1,6 +1,6 @@
 // Every screen of `SCREEN_ROUTE` (src/lib/nav.ts) with its tabs and with nothing in it.
 // `scenes.test.mjs` fails when a screen of the application is missing here.
-import { click, key, type } from "./steps.mjs";
+import { clear, click, key, type } from "./steps.mjs";
 
 const QUIET = "?notices=none";
 const one = (name) => [{ name }];
@@ -29,7 +29,7 @@ const SKILLS_SAME = {
 };
 const SKILLS_NO_KEYS = { ...SKILLS_SAME, keys: false, waiting: ["bank::global"], links: [...SKILLS_SAME.links, crmLink("bank", { key: true, on: ["grok"] })] };
 const SKILLS_ASK = { ask: { agents: ["codex", "agy", "mistral-vibe"], skills: 5, links: 3, keys: true }, done: [], trouble: [], held: [] };
-const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
+const OPTIONS = ["Wysuwane okno", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Powiadomienia", "Temperatura i kawa", "Płynna praca", "Aktualizacje", "Pierwsze kroki", "Prywatność i dane"];
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
 
@@ -74,7 +74,7 @@ export const SCREENS = [
   ] },
   { id: "sesje: Windows", screen: "sesje", at: `/sessions${QUIET}`, weight: 5, chain: true, setup: { platform: "Win32", boot: { sessions: MANY, states: manyStates, layout: { slept: [], hiddenSessionSlugs: [], titles: {} } } }, states: [
     { name: "karty i drzewo" },
-    { name: "menu widoku", steps: [click("Ustawienia widoku")] },
+    { name: "menu widoku", steps: [click("Widok sesji")] },
     { name: "siatka", steps: [key("Escape"), click("Wróć do siatki")] },
     { name: "sesje jako karty w kafelku", steps: [click("Karty")] },
   ] },
@@ -106,7 +106,7 @@ export const SCREENS = [
   tabs("pliki", "pliki", "/pliki", [["folder", "src"], ["plik", "README.md"]], { tall: false }),
   empty("pliki: bez projektów", "pliki", "/pliki", NO_SESSIONS, { tall: false }),
 
-  tabs("przeglądarka", "przegladarka", "/browser", [["ustawienia", "Ustawienia przeglądarki"]], { tall: false }),
+  tabs("przeglądarka", "przegladarka", "/browser", [["widok", "Widok przeglądarki"]], { tall: false }),
 
   tabs("workflow", "workflow", "/workflow", [["pytania", "Pytania"], ["przekazania", "Przekazania"], ["krok czeka", "03"]], { tall: false }),
   empty("workflow: bez workflow", "workflow", "/workflow", { flowList: [], flowRuns: [], workflowList: [] }, { tall: false }),
@@ -152,8 +152,9 @@ export const SCREENS = [
   tabs("opcje", "opcje", "/settings", byName(OPTIONS.slice(0, half), "css:.nav-btn >> "), { weight: 9 }),
   tabs("opcje, dalej", "opcje", "/settings", byName(OPTIONS.slice(half), "css:.nav-btn >> "), { weight: 9, noFirst: true }),
   { id: "opcje: szukanie", screen: "opcje", at: `/settings${QUIET}`, tall: true, states: [
-    { name: "znalezione", steps: [type("Szukaj w opcjach", "kawa")] },
-    { name: "nic nie pasuje", steps: [type("Szukaj w opcjach", "qqqq")] },
+    { name: "znalezione", steps: [type("Szukaj ustawień", "kawa")] },
+    { name: "nic nie pasuje", steps: [type("Szukaj ustawień", "qqqq")] },
+    { name: "skok do ustawienia", steps: [clear("Szukaj ustawień"), type("Szukaj ustawień", "schowek"), click("css:.opt-hit")] },
   ] },
 
   // The browser skips macOS permissions. Count from the end to compare with older builds.

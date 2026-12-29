@@ -602,7 +602,7 @@ export function NativeRemoteView() {
               <div className="stack" style={{ gap: 8 }}>
                 <div className="between" style={{ fontSize: 12 }}>
                   <span>{tr("O czym telefon powiadamia")}</span>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Wybierz w Opcjach")}</button>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Ustawienia powiadomień")} →</button>
                 </div>
                 {EVENTS.map(([id, label]) => {
                   const checked = !!push.data?.preferences.events.includes(id);

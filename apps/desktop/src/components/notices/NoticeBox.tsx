@@ -49,7 +49,7 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
         <div className="between ns-top">
           <span className="subheading">{tr("Powiadomienia")}</span>
           <span className="row" style={{ gap: 4 }}>
-            <button type="button" className="icon-btn" aria-label={tr("Ustawienia powiadomień")} title={tr("Ustawienia powiadomień")} onClick={settings}><SlidersHorizontal size={14} aria-hidden="true" /></button>
+            <button type="button" className="btn-quiet btn-sm ns-settings" onClick={settings}><SlidersHorizontal size={14} aria-hidden="true" />{tr("Ustawienia powiadomień")} →</button>
             <button type="button" className="icon-btn" aria-label={tr("Zamknij")} title={tr("Zamknij")} onClick={() => setBoxOpen(false)}><X size={14} aria-hidden="true" /></button>
           </span>
         </div>
