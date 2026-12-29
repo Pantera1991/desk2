@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { PhoneUsage } from '@desk2/protocol';
 import { Limits } from './ListScreens';
 import { liveProjects, type Place, type SessionRow, type TalkRow, type Wait } from './logic';
+import { useSettled } from './settled';
 import { TalkLine } from './Talks';
 import { Badge, Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, NARROW, Page, Row, Scroll, SearchField, STRONG, T, themed, Top, type Tone } from './ui';
 import type { Words } from './words';
@@ -42,12 +43,6 @@ export const badgeOf = (row: SessionRow, w: Words): [string, Tone] =>
 
 /** One row of the box of decisions: what only the user can move on. What is allowed here is shown here whole; anything longer opens its conversation. */
 function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait: Wait; busy: boolean; onAllow: () => void; onReject: () => void; onOpen: () => void }) {
-  // It may have just taken the place of another one, under a finger already on its way.
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), 700);
-    return () => clearTimeout(timer);
-  }, []);
   return (
     <View style={s.wait}>
       <T accessibilityRole="header" numberOfLines={2} style={STRONG}>{wait.title}</T>
@@ -57,8 +52,8 @@ function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait:
       <View style={s.buttons}>
         {wait.kind === 'approval' ? (
           <>
-            {wait.whole ? <Button kind="main" label={w.allow} disabled={busy || !ready} onPress={onAllow} style={s.answer} /> : null}
-            <Button label={w.reject} disabled={busy || !ready} onPress={onReject} />
+            {wait.whole ? <Button kind="main" label={w.allow} disabled={busy} onPress={onAllow} style={s.answer} /> : null}
+            <Button label={w.reject} disabled={busy} onPress={onReject} />
             <Button kind={wait.whole ? 'quiet' : 'main'} label={w.openIt} onPress={onOpen} />
           </>
         ) : <Button kind="main" label={w.reply} onPress={onOpen} />}
@@ -91,6 +86,7 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
   const { width } = useWindowDimensions();
   /** By day the silence is far from the finger; in the evening, and while it lasts, it comes first. */
   const late = !!silent || new Date(now).getHours() >= 17 || new Date(now).getHours() < 5;
+  const still = useSettled([late, !!stopped, !!banner, ...waits.map((x) => `${x.id}:${x.request ?? ''}:${x.text}:${x.code}`)].join('\n'));
   const empty = !silent && !waits.length && !listed && !live.length && !talks.length && !limits && !toReview;
   return (
     <Page>
@@ -107,7 +103,7 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
         {waits.length && !silent ? (
           <Group plain name={w.isWaiting} right={<Count n={waits.length} waiting />}>
             <View style={s.box}>
-              {waits.map((wait, i) => <View key={`${wait.id}:${wait.request ?? ''}`} style={i ? s.ruled : null}><WaitRow w={w} wait={wait} busy={busy} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} /></View>)}
+              {waits.map((wait, i) => <View key={`${wait.id}:${wait.request ?? ''}`} style={i ? s.ruled : null}><WaitRow w={w} wait={wait} busy={busy || !still} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} /></View>)}
             </View>
           </Group>
         ) : null}

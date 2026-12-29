@@ -175,7 +175,15 @@ impl Bridge for DemoBridge {
     fn phone(&self, _node: &str, action: Action) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let ms = now() * 1000;
+        // DEMO_ANSWERS=<folder>: `<kind>.json` there is the answer to that action, for example `swarms.json`.
+        if let Some(dir) = std::env::var_os("DEMO_ANSWERS") {
+            let kind = serde_json::to_value(&action).ok().and_then(|v| v["kind"].as_str().map(String::from)).unwrap_or_default();
+            if let Some(told) = std::fs::read(PathBuf::from(dir).join(format!("{kind}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                return Ok(told);
+            }
+        }
         Ok(match action {
+            Action::Swarms => json!({ "runs": [], "plans": [], "ready": { "stopOne": true, "merge": true, "fix": true, "diff": true, "options": true } }),
             // DEMO_BATTERY=64: it works on its battery, with that much left.
             Action::Computer => {
                 let battery = std::env::var("DEMO_BATTERY").ok().and_then(|p| p.parse::<u8>().ok());

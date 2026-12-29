@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { isConsent, type PhoneAsk } from '@desk2/protocol';
 import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { FONTS } from '../theme';
+import { useSettled } from './settled';
 import { Act, Kard, NARROW, Pair, Pos, Radio, Stack, TOUCH, Txt } from './chatKit';
 import { agentName } from './logic';
 import { MotionEnter, motionTokens, useChatMotion } from './motion';
@@ -34,13 +35,10 @@ const quick = (questions: Question[]) => questions.length === 1 && !questions[0]
  */
 function useSeen(some: boolean) {
   const [seen, setSeen] = useState<boolean | null>(null);
-  const [ready, setReady] = useState(false);
   const whole = !some || seen === true;
-  useEffect(() => {
-    if (!whole) return;
-    const timer = setTimeout(() => setReady(true), 700);
-    return () => clearTimeout(timer);
-  }, [whole]);
+  const ready = useSettled(String(whole)) && whole;
+  /** "Reject" needs no reading, but it too may stand where a finger has just answered another card. */
+  const still = useSettled('');
   const area = useRef<ComponentRef<typeof ScrollView>>(null);
   const at = useRef({ room: 0, words: 0, from: 0 });
   const measure = (part: Partial<typeof at.current>) => {
@@ -51,7 +49,7 @@ function useSeen(some: boolean) {
   };
   const scrolled = ({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => measure({ from: e.contentOffset.y });
   return {
-    more: some && seen === false, ready,
+    more: some && seen === false, ready, still,
     next: () => area.current?.scrollTo({ y: at.current.from + Math.max(at.current.room - 32, 32), animated: true }),
     watch: {
       ref: area, scrollEventThrottle: 16, onScroll: scrolled, onMomentumScrollEnd: scrolled,
@@ -64,7 +62,7 @@ function useSeen(some: boolean) {
 function Questions({ w, who, questions, busy, onAnswer }: { w: Words; who: string; questions: Question[]; busy: boolean; onAnswer: OnAnswer }) {
   const { width, height } = useWindowDimensions();
   const one = quick(questions);
-  const { more, ready, next, watch } = useSeen(true);
+  const { more, ready, still, next, watch } = useSeen(true);
   const [picked, setPicked] = useState<Record<string, string[]>>(() => (one && !questions[0].consent && !isConsent(questions[0]) ? { [questions[0].question]: [questions[0].options[0]] } : {}));
   const [own, setOwn] = useState<Record<string, string>>({});
   const answers = Object.fromEntries(questions.map((q) => [q.question, [...(picked[q.question] ?? []), own[q.question]?.trim() ?? ''].filter(Boolean).join(', ')]));
@@ -80,7 +78,7 @@ function Questions({ w, who, questions, busy, onAnswer }: { w: Words; who: strin
       d={ICON.chat} tone="waiting" title={questions.length === 1 ? questions[0].question : w.asksYou(who)}
       footer={(
         <Pair
-          side={{ label: w.reject, disabled: busy, onPress: () => onAnswer(false) }}
+          side={{ label: w.reject, disabled: busy || !still, onPress: () => onAnswer(false) }}
           main={more ? { label: w.conv.showMore, onPress: next } : { label: w.reply, disabled: busy || !ready || Object.values(answers).some((a) => !a), onPress: () => onAnswer(true, answers) }}
         />
       )}
@@ -119,7 +117,7 @@ export const AskCard = (p: CardProps) => <Card key={JSON.stringify([p.ask.id, p.
 function Card({ w, agent, ask, busy, onAnswer }: CardProps) {
   const motion = useChatMotion();
   const { height } = useWindowDimensions();
-  const { more, ready, next, watch } = useSeen(!!ask.view.full);
+  const { more, ready, still, next, watch } = useSeen(!!ask.view.full);
   const who = ask.who ?? agentName(agent, w);
   const content = ask.questions?.length ? (
     <Questions w={w} who={who} questions={ask.questions} busy={busy} onAnswer={onAnswer} />
@@ -131,8 +129,8 @@ function Card({ w, agent, ask, busy, onAnswer }: CardProps) {
         d={ICON.shieldCheck} tone="waiting" title={ask.title || w.wants(who)} note={note}
         footer={(
           <>
-            {ask.block ? <Act label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
-              : <Pair side={{ label: w.reject, disabled: busy, onPress: () => onAnswer(false) }} main={more ? { label: w.conv.showMore, onPress: next } : { label: w.allow, disabled: wait, onPress: () => onAnswer(true) }} />}
+            {ask.block ? <Act label={w.reject} disabled={busy || !still} onPress={() => onAnswer(false)} />
+              : <Pair side={{ label: w.reject, disabled: busy || !still, onPress: () => onAnswer(false) }} main={more ? { label: w.conv.showMore, onPress: next } : { label: w.allow, disabled: wait, onPress: () => onAnswer(true) }} />}
             {ask.always && !ask.block && !more ? (
               <>
                 <Act kind="text" label={w.conv.allowAlways} say={`${w.conv.allowAlways}. ${ask.always}`} disabled={wait} onPress={() => onAnswer(true, undefined, true)} />

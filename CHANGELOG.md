@@ -32,7 +32,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Reply with a quote" puts the cursor in the message field, under the quote. "Always" says in words what it will allow ("commands that begin with “ls”").
 - On Windows and Linux the tabs of sessions show their names again. The shortcut (Ctrl+Shift+1) had taken all the room. Now it gives way to the name on tabs, in the work tree and on tiles, and stays in the tooltip. The view menu no longer cuts its longest shortcuts.
 - Phone: a request that is too long to be seen at once cannot be allowed before you reach its end. "Show more" stands in place of "Allow" until then, and "Allow" comes a moment later, so a second tap does not allow anything by accident. The same holds for a long list of answers.
+- Phone: two quick taps answer one request, not two. After an answer the next request moves into the same place, and a second tap within a second allowed or rejected it unseen. Now the answers on Start, in Notifications, in a chat and in a swarm wait until what is under the finger has stood still for a moment. The same holds for taking a message out of the queue and for stopping one agent of a swarm.
 - Phone: with large letters the way to bring a cancelled mockup back, the keys of the terminal and its "Run" button stay on the screen.
+- Phone: with the largest letters of the system the words in small frames ("working", "To review") and the numbers next to them are no longer cut.
+- Android: a conversation opens at its end at once, also while the agent works. Before, its beginning could be seen first, for a moment or, on a busy phone, for a few seconds.
+- Phone: the app no longer closes when a computer answers without a list of swarms.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
 - The Mac can fall asleep while Desk is open. Desk held the speaker from its start, also when it played nothing. Now it takes the speaker for a sound and lets it go a moment later.
 - With no session open Desk no longer asks tmux more often than with several.

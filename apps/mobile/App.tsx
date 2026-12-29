@@ -39,6 +39,7 @@ import { answerOf, type Answer } from './src/desk/reportText';
 import { TerminalScreen } from './src/desk/SessionScreens';
 import { sharePicture } from './src/desk/sharePicture';
 import { AccountSheet, AskSheet, BotSheet,ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
+import { useSettled } from './src/desk/settled';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { SwarmsScreen } from './src/desk/SwarmList';
 import { besideSwarms, swarmTr, swarmWaits, swarmWords, withSwarms } from './src/desk/swarmLogic';
@@ -466,7 +467,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const askSwarms = usePoll(async () => {
     try {
-      setSwarms(await act<PhoneSwarms>({ kind: 'swarms' }));
+      const told = await act<Partial<PhoneSwarms>>({ kind: 'swarms' });
+      // A computer that leaves a list out has none: the app must not close over it.
+      setSwarms({ runs: told.runs ?? [], plans: told.plans ?? [], ready: told.ready ?? NOT_READY });
       setSwarmError(null);
       setNoSwarms(false);
     } catch (e) {
@@ -778,6 +781,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const copy = (text: string) => Clipboard.setStringAsync(text).catch(() => false);
 
   const queue = (chat?.queue ?? NONE).filter((q) => q.state !== 'sent');
+  /** One that is taken out moves the others under the same finger. */
+  const queueStill = useSettled(queue.map((q) => q.id).join('\n'));
   const requeue = async (item: PhoneQueued, mode: PhoneQueueMode | 'remove', edit = false) => {
     if (!slug) return;
     const id = slug;
@@ -1266,7 +1271,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           <View style={{ gap: 8 }}>
             {queue.map((q) => (
               <QueueRow
-                key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
+                key={q.id} w={w} item={q} busy={busy || !queueStill} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
                 reported={reported.has(`${at1.slug}:${q.id}`)} onReport={() => report(`${at1.slug}:${q.id}`, q.answer ?? '', '')} onCopy={copy}
               />
             ))}

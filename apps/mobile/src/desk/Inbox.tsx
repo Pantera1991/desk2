@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { Notice, NoticeKind, PhoneBot, PhoneInbox } from '@desk2/protocol';
 import { BotFace } from './BotFace';
 import { answersOf, bellOf, KINDS, nameOf, noConversation, partsOf } from './inboxLogic';
 import type { InboxWords } from './inboxWords';
 import { ago } from './logic';
+import { useSettled } from './settled';
 import { Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, Page, Row, Scroll, STRONG, SwitchRow, T, themed, Top } from './ui';
 import type { Words } from './words';
 
@@ -14,7 +15,7 @@ export function Bell({ i, inbox, onPress }: { i: InboxWords; inbox: PhoneInbox; 
   return (
     <IconButton label={i.bell(all)} onPress={onPress}>
       <Icon d={ICON.bell} color={C.muted} />
-      {n ? <View style={[s.number, { backgroundColor: waits ? C.waiting : C.muted }]}><T color={C.bg} maxFontSizeMultiplier={1.2} style={{ fontSize: 11, lineHeight: 18, ...STRONG }}>{n > 99 ? '99+' : String(n)}</T></View> : null}
+      {n ? <View style={[s.number, { backgroundColor: waits ? C.waiting : C.muted }]}><T color={C.bg} allowFontScaling={false} style={{ fontSize: 11, lineHeight: 18, ...STRONG }}>{n > 99 ? '99+' : String(n)}</T></View> : null}
     </IconButton>
   );
 }
@@ -94,13 +95,7 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
   onAnswer: (n: Notice, how: Say) => void; onOpen: (n: Notice) => void; onRead: () => void; onSettings: () => void; onBack: () => void;
 }) {
   const { waiting, finished, earlier } = partsOf(inbox);
-  // A card may have just taken the place of another one, under a finger already on its way.
-  const order = waiting.map((n) => n.id).join('\n');
-  const [still, setStill] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setStill(order), 700);
-    return () => clearTimeout(timer);
-  }, [order]);
+  const still = useSettled([!!banner, ...waiting.map((n) => `${n.id}:${n.request}:${n.text}:${n.command}`)].join('\n'));
   const when = (n: Notice) => ago(n.at * 1000, now, w, locale);
   const row = (n: Notice, old: boolean) => {
     const text = old ? n.done || n.text : n.text;
@@ -123,7 +118,7 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
           <Group plain name={i.waiting} right={<Count n={waiting.length} waiting />}>
             <View style={s.box}>
               {waiting.map((n, at) => (
-                <View key={n.id} style={at ? s.ruled : null}><WaitingCard w={w} i={i} n={n} when={when(n)} rights={rights} busy={busy || !online || still !== order} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} /></View>
+                <View key={n.id} style={at ? s.ruled : null}><WaitingCard w={w} i={i} n={n} when={when(n)} rights={rights} busy={busy || !online || !still} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} /></View>
               ))}
             </View>
           </Group>
