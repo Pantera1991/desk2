@@ -4606,7 +4606,7 @@ impl mcp::McpHost for DesktopMcpHost {
         delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed, &free)
     }
 
-    fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
+    fn send_child_task(&self, parent: &str, slug: &str, task: &str, when: &str) -> Result<serde_json::Value, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
@@ -4624,11 +4624,20 @@ impl mcp::McpHost for DesktopMcpHost {
                     .child_session(parent, slug)
                     .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
             };
-        phone_host::assign(
+        phone_host::assign_with(
             &self.app,
             slug,
             &agents::task_text_for_agent(task, Some(&child), has_mcp),
+            when,
         )
+    }
+
+    fn stop_child_session(&self, parent: &str, slug: &str, clear_queue: bool) -> Result<serde_json::Value, String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        let _ = own_child(&self.app, parent, slug)?;
+        phone_host::stop_child(&self.app, slug, clear_queue)
     }
 
     fn create_worktree(

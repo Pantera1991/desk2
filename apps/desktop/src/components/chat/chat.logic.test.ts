@@ -969,3 +969,37 @@ describe("owner shell commands (!)", () => {
     expect(s.actions.runShell).not.toHaveBeenCalled();
   });
 });
+
+describe("composer while agent is busy", () => {
+  it("sends right away on Enter and offers a labeled When done choice", () => {
+    const s = screen(false);
+    s.logic.props.thread.meta.id = "busy-composer-test";
+    const enqueue = vi.fn();
+    s.actions.enqueue = enqueue;
+    s.actions.queue = { subscribe: () => () => {}, list: () => [] } as never;
+    s.logic.props.thread.chat.busy = true;
+
+    const vals = () => s.logic.renderVals() as unknown as {
+      showSendAfter: boolean;
+      sendAfterText: string;
+      sendLabel: string;
+      promptHint: string;
+      typeDraft: (e: { target: { value: string } }) => void;
+      send: () => void;
+      sendAfter: () => void;
+    };
+    expect(vals().promptHint).toContain("od razu");
+    expect(vals().showSendAfter).toBe(false);
+
+    vals().typeDraft({ target: { value: "Zmień kolor" } });
+    expect(vals().showSendAfter).toBe(true);
+    expect(vals().sendAfterText).toBe("Po skończeniu");
+    expect(vals().sendLabel).toBe("Wyślij od razu (Enter)");
+    vals().send();
+    expect(enqueue).toHaveBeenLastCalledWith("Zmień kolor", []);
+
+    vals().typeDraft({ target: { value: "Nowe zadanie" } });
+    vals().sendAfter();
+    expect(enqueue).toHaveBeenLastCalledWith("Nowe zadanie", [], undefined, "after");
+  });
+});
