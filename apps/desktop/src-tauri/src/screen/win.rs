@@ -33,7 +33,7 @@ use windows::Win32::{
         StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop},
         SystemInformation::GetTickCount,
         Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+            AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
         },
     },
@@ -51,11 +51,11 @@ use windows::Win32::{
             UIA_ValuePatternId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
         },
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
-            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_ABSOLUTE,
+            GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetLastInputInfo, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
             MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput, VIRTUAL_KEY,
-            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL,
+            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON, VK_RMENU, VkKeyScanExW,
         },
         WindowsAndMessaging::{
             EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos,
@@ -87,6 +87,9 @@ const FORWARD_LIMIT: Duration = Duration::from_millis(800);
 const BETWEEN_KEYS: Duration = Duration::from_millis(10);
 /// In milliseconds.
 const TAKES_KEYS: u32 = 300;
+/// A character that no key gives. Notepad of Windows 11 keeps only the last of those that wait for it.
+const BETWEEN_PACKETS: Duration = Duration::from_millis(80);
+const HELD_KEYS: Duration = Duration::from_millis(1500);
 const SETTLES: Duration = Duration::from_millis(150);
 
 fn taken() -> String {
@@ -454,6 +457,84 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: windows::Win32::UI::Input::Keybo
 
 fn tap(vk: VIRTUAL_KEY) -> [INPUT; 2] {
     [key_input(vk, 0, Default::default()), key_input(vk, 0, KEYEVENTF_KEYUP)]
+}
+
+/// The keys of the person's layout that give a character, as if they typed it themselves.
+struct Layout {
+    keys: HKL,
+    caps: bool,
+}
+impl Layout {
+    /// Of the thread that owns the window.
+    fn of(hwnd: HWND) -> Self {
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+        let own = unsafe { GetCurrentThreadId() };
+        // Whether Caps Lock is on is known only together with a thread that gets the keys.
+        let together = thread != own && unsafe { AttachThreadInput(own, thread, true) }.as_bool();
+        let caps = unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) } & 1 != 0;
+        if together {
+            let _ = unsafe { AttachThreadInput(own, thread, false) };
+        }
+        Self { keys: unsafe { GetKeyboardLayout(thread) }, caps }
+    }
+
+    /// What this key writes with Shift and AltGr. None for nothing, for more than one character and for a dead key,
+    /// which would wait for the next one.
+    fn writes(&self, vk: u16, scan: u16, shift: bool, altgr: bool) -> Option<u16> {
+        let mut state = [0u8; 256];
+        for (code, down) in [(0x10, shift), (0xA0, shift), (0x11, altgr), (0xA2, altgr), (0x12, altgr), (0xA5, altgr)] {
+            state[code] = if down { 0x80 } else { 0 };
+        }
+        state[usize::from(VK_CAPITAL.0)] = u8::from(self.caps);
+        let mut out = [0u16; 8];
+        // Bit 2: the state of the keyboard stays as it is.
+        let count = unsafe { ToUnicodeEx(u32::from(vk), u32::from(scan), &state, &mut out, 0x4, Some(self.keys)) };
+        (count == 1).then_some(out[0])
+    }
+
+    fn keys_for(&self, unit: u16) -> Option<Vec<INPUT>> {
+        let found = unsafe { VkKeyScanExW(unit, self.keys) };
+        if found == -1 {
+            return None;
+        }
+        let vk = (found & 0xFF) as u16;
+        let with = found >> 8;
+        // Ctrl and Alt go only together, as AltGr: alone they would be a shortcut.
+        let altgr = match with & !1 {
+            0 => false,
+            6 => true,
+            _ => return None,
+        };
+        let scan = unsafe { MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC, Some(self.keys)) } as u16;
+        // With Caps Lock on, a letter needs Shift the other way round.
+        let shift = [with & 1 != 0, with & 1 == 0].into_iter().find(|&shift| self.writes(vk, scan, shift, altgr) == Some(unit))?;
+        let mut held = Vec::new();
+        if shift {
+            held.push((VK_LSHIFT, 0x2A, Default::default()));
+        }
+        if altgr {
+            held.push((VK_LCONTROL, 0x1D, Default::default()));
+            held.push((VK_RMENU, 0x38, KEYEVENTF_EXTENDEDKEY));
+        }
+        let mut keys: Vec<INPUT> = held.iter().map(|&(vk, scan, flags)| key_input(vk, scan, flags)).collect();
+        keys.push(key_input(VIRTUAL_KEY(vk), scan, Default::default()));
+        keys.push(key_input(VIRTUAL_KEY(vk), scan, KEYEVENTF_KEYUP));
+        keys.extend(held.iter().rev().map(|&(vk, scan, flags)| key_input(vk, scan, flags | KEYEVENTF_KEYUP)));
+        Some(keys)
+    }
+}
+
+/// With a Ctrl, Alt, Shift or Windows key in the person's hand a letter would be a shortcut.
+fn wait_for_free_keys() -> Result<(), String> {
+    let held = || [0x10, 0x11, 0x12, 0x5B, 0x5C].into_iter().any(|vk| unsafe { GetAsyncKeyState(vk) } < 0);
+    let until = Instant::now() + HELD_KEYS;
+    while held() {
+        if Instant::now() > until {
+            return Err(tr!("Trzymasz Ctrl, Alt, Shift albo klawisz Windows, więc Desk nie pisze.", "You hold Ctrl, Alt, Shift or the Windows key, so Desk does not type.").into());
+        }
+        sleep(BETWEEN_KEYS);
+    }
+    Ok(())
 }
 
 fn other(button: Button) -> Button {
@@ -971,8 +1052,9 @@ impl ScreenPlatform for WindowsPlatform {
         }
         let (hwnd, _) = foreground_window()?;
         let reader = FocusReader::new()?;
-        // One character at a time: Notepad of Windows 11 writes the last character of a batch in place of all of them.
+        let layout = Layout::of(hwnd);
         for character in text.chars() {
+            wait_for_free_keys()?;
             // The caret may go to another field between any two characters, and a stop holds at once.
             keys::refuse_unless_field(reader.look())?;
             check()?;
@@ -980,16 +1062,26 @@ impl ScreenPlatform for WindowsPlatform {
                 return Err(tr!("Aktywne okno się zmieniło. Nic więcej nie wpisano.", "The active window changed. Nothing more was typed.").into());
             }
             let mut units = [0u16; 2];
-            let mut keys = Vec::with_capacity(4);
-            for &unit in character.encode_utf16(&mut units).iter() {
-                match unit {
-                    0x000D | 0x000A => keys.extend(tap(VIRTUAL_KEY(0x0D))),
-                    0x0009 => keys.extend(tap(VIRTUAL_KEY(0x09))),
-                    code => keys.extend([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), code, flags))),
-                }
+            let units = character.encode_utf16(&mut units);
+            let known = match *units {
+                [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D)).to_vec()),
+                [0x0009] => Some(tap(VIRTUAL_KEY(0x09)).to_vec()),
+                [unit] => layout.keys_for(unit),
+                _ => None,
+            };
+            let packet = known.is_none();
+            let keys = known.unwrap_or_else(|| {
+                units
+                    .iter()
+                    .flat_map(|&unit| [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), unit, flags)))
+                    .collect()
+            });
+            if let Err(why) = send_inputs(&keys) {
+                // Only a part may have gone out: no modifier may stay pressed.
+                let _ = send_inputs(&[(VK_LSHIFT, Default::default()), (VK_LCONTROL, Default::default()), (VK_RMENU, KEYEVENTF_EXTENDEDKEY)].map(|(vk, flags)| key_input(vk, 0, flags | KEYEVENTF_KEYUP)));
+                return Err(why);
             }
-            send_inputs(&keys)?;
-            sleep(BETWEEN_KEYS);
+            sleep(if packet { BETWEEN_PACKETS } else { BETWEEN_KEYS });
             // Answers once the program has come to its messages; a busy one gets the next key later.
             let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
             if matches!(character, '\t' | '\n' | '\r') {

@@ -174,6 +174,10 @@ export class Component extends DCLogic {
     if (this.props.screenLive?.state.consent && !prevProps.screenLive?.state.consent && this.state.tab !== 3 && !(this.props.isMac ?? isMac())) {
       this.setState({ tab: 3 });
     }
+    if (this.props.screenLive?.state.consent && this.shownConsent !== this.props.screenLive.state.consent && this.state.tab === 3) {
+      this.shownConsent = this.props.screenLive.state.consent;
+      if (typeof document !== "undefined") document.querySelector(".sl-consent")?.scrollIntoView?.({ block: "nearest" });
+    }
     const gm = this.props.gestureMode;
     if (gm && (gm.seq !== prevProps?.gestureMode?.seq || gm.mode !== prevProps?.gestureMode?.mode) && gm.mode !== this.state.mode) {
       this.setState({ mode: gm.mode });
