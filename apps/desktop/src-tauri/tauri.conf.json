@@ -75,12 +75,6 @@
         ],
         "recommends": [
           "tmux"
-        ],
-        "conflicts": [
-          "desk (<< 2)"
-        ],
-        "replaces": [
-          "desk (<< 2)"
         ]
       }
     }
