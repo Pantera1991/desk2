@@ -1,5 +1,65 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Ostatnia tura: Desk Dev 2.0.21 z `97763c2f`
+
+29.12.2026, od 08:00, ta sama maszyna. Wersja 2.0.21 i podpis (Team A2DCXJLSYL) sprawdzone w maszynie. Agentem jest udawany `claude`. Dalsze części raportu opisują starsze paczki.
+
+### Wyniki poprzedniego testera
+
+Przerwał z braku sieci; wpisane z jego zapisu w rozmowie, nie powtarzane.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-8, „×” i ⌘⇧T | DZIAŁA | 9 z 9, treść co do znaku ta sama razem z „!”: od razu 4, dwie naraz z restartem 2, dwie naraz i po minucie 2, w trakcie odpowiedzi 1 |
+| P-8, Historia sesji | DZIAŁA | Nic nie ginie. Zwykły wiersz Historii otwiera wersję bez „!”, a ⌘⇧T potem przywraca pełną; powstaje druga karta tej samej rozmowy |
+| Aktualizacja na danych z 2.0.20 | DZIAŁA | Wróciła nawet rozmowa Gamma, zgubiona przez 2.0.20 (220 pytań) |
+| P-3, kursor po powrocie do sesji | DZIAŁA | Kursor stoi na końcu szkicu |
+| P-4, filtry makiet | DZIAŁA | Filtry niezasłonięte, liczba jest na dzwonku |
+
+### Wyniki dokończenia próby (od 08:31)
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| „Co nowego” | DZIAŁA | „Co zmieniło się w wersji 2.0.21”, 5 pozycji, „Szybciej i lżej” 1, „Poprawki” 6. Kliknięte „Pokaż” dla Sesji, Rozmów i Makiet (3 z 5; pozostałe dwa prowadzą według kodu na te same ekrany) |
+| Ustawienia i szkic po aktualizacji z 2.0.20 | DZIAŁA | `layout-desk2.json` przed i po różni się tylko językiem (pusty → `pl`) i numerem przeczytanej wersji. Szkic „SZKIC z wersji 2020” jest w polu |
+| P-5, cytat i od razu pisanie | DZIAŁA | „Odpowiedz cytatem” i tekst bez klikania pola: trafił pod cytat i do agenta |
+| P-5, „Zawsze” słowami | DZIAŁA | „»Zawsze« zezwoli w tej sesji: polecenia zaczynające się od »ls«”; agent dostał regułę `ls:*` |
+| P-6, rozmowa tymczasowa | DZIAŁA | Przy „Pytaj o zgodę” karta zgody dla `rm` i `ls`. Odmowa i „Zawsze” są w dzienniku agenta |
+| P-7, polecenie po „!” | DZIAŁA | 2 z 2: `echo zrodlo bardoz jutor > zrodlo-jutor.txt` utworzyło plik o tej nazwie i z tą treścią |
+| P-2, „@not” i Enter | DZIAŁA | Wstawia `@notatka.txt`, dalszy tekst trafia za nazwę, nic się nie wysyła. Menu nadal zasłania pisany tekst |
+| P-1, rozmowa już wcześniej otwierana | DZIAŁA | 220 z 220 pytań w schowku i dymek „Skopiowano całą rozmowę. Wiadomości: 440.” (Gamma, Beta po powrocie) |
+| P-1, rozmowa pierwszy raz otwarta z Historii sesji | **NIE DZIAŁA** | 2 z 2 (Beta, Alfa), opis niżej |
+| „Czeka na Ciebie” | DZIAŁA | Pojawia się z pytaniem, projektem i czasem, także ze zwiniętego projektu; klik otwiera sesję; po „Zezwól” znika. W wąskim oknie liczba stoi na przycisku drzewa |
+| Przeciąganie | DZIAŁA | W drzewie i na pasku kart, po 1 razie; kolejność zapisana w `layout-desk2.json` |
+| ⌘1–9 | DZIAŁA | Sprawdzone ⌘1, ⌘3, ⌘4 i ⌘→; numery idą za nową kolejnością |
+| Kolory, jasny i ciemny motyw | DZIAŁA | „Mgła” i „Obsydian”: zielony tylko przy pracy, bursztynowy tylko przy czekaniu |
+| Wąskie okno (800 px) | DZIAŁA | Drzewo wysuwa się, zgoda i pole mieszczą się w całości. Wybrana karta spoza paska nie przewija się do widoku (P-9, drobne, w kodzie 2.0.20 też nie ma tego przewijania) |
+
+| Zgoda nad polem pisania | DZIAŁA | W Rozmowach i w Sesjach, w szerokim i wąskim oknie; „Zezwól”, „Zawsze” i „Odrzuć” dotarły do agenta |
+| Pisanie w długiej rozmowie i zmiana sesji przy pracy innych | DZIAŁA | Pracowały 4 inne sesje (3 czaty, 1 terminal). 135 znaków szybkiego pisania, 6 przełączeń co 0,3 s i dopisek: nic nie zginęło, kursor na końcu. Czujnik zacięć bez nowego wpisu. Okno 15–20% rdzenia, Desk 9–11% |
+| Głośnik przy bezczynnym Desku | DZIAŁA | Brak wpisu `coreaudiod` po 22 min działania Deska i ponownie o 08:38 |
+| Dźwięk po bezczynności | DZIAŁA, częściowo sprawdzone | Pół godziny po starcie bot zadzwonił: głośnik zajęty przez 12 s dzwonienia, zwolniony ok. sekundy po „Odrzuć”. Dowodem jest `pmset`, nikt tego nie słyszał. Dźwięków gestów, których dotyczyła naprawa `98e8df58`, NIE SPRAWDZONO: maszyna nie ma kamery |
+| P-5, dwa dymki naraz | NIE DZIAŁA (drobne) | Przy przycisku wysyłania nadal widać dymek Deska „Wyślij (Enter)” i systemowy „Zatrzymaj odpowiedź” |
+| P-5, zamiana sesji miejscami przy klikaniu bez przerwy | NIE SPRAWDZONE | Klikano z przerwą 0,3 s, kolejność się nie zmieniła |
+
+Jedyny wpis czujnika zacięć z tej tury: otwarcie systemowego okna wyboru folderu (612 ms `main`, 904 ms `window`, to samo zdarzenie). Nowych raportów awarii nie ma. Pasek stanu pokazywał „Aktywni agenci: 1” przy czterech pracujących sesjach; nie sprawdzano, czy tak ma być.
+
+Zrzuty: `17-p1-z-historii-konczy-na-181.jpg`, `18-p1-kopiowanie-bez-dymku.jpg`, `19-czeka-na-ciebie-zwiniety-projekt.jpg`, `20-waskie-okno-karta-poza-paskiem.jpg`, `21-bot-dzwoni.jpg`.
+
+### Ocena: NIE WYDAWAĆ
+
+Powód: P-1 jest naprawione tylko w części. Pierwsze otwarcie długiej rozmowy z Historii pokazuje i kopiuje 40 z 220 pytań bez ostrzeżenia, 2 z 2, a „Co nowego” obiecuje wszystkie wiadomości. Przy zasadzie „tylko w 100% działające” to zatrzymuje wydanie. Danych nie ubywa i innego błędu blokującego nie znaleziono. Po poprawce wystarczy powtórzyć próbę P-1 i krótko P-8, bo to ten sam kod.
+
+Nie sprawdzono: dźwięków gestów, dźwięku na słuch, zamiany sesji przy klikaniu bez przerwy, „Czeka na Ciebie” dla roju i terminala, ⌘5–9, prawdziwego konta Claude, innych agentów, głosu i telefonu, Windows i Linuksa.
+
+**Stan maszyny:** włączona, Desk Dev zamknięty. Profil próby zostaje w `desk-dev`, z nowym projektem `proba21-1` i botem „Asystent Operacyjny”. Podstawiony `claude` umie teraz polecenie `DZWON` (`/Users/Shared/proba-2021/dopisz-dzwon.js`).
+
+**P-1, co zostało.** Historia sesji → rozmowa z 220 turami, której Desk jeszcze nie ma → Cmd+A, Cmd+C. Jest 40 pytań (181–220), bez dymku i bez ostrzeżenia. Przewijanie też kończy się na 181, a nad nią stoi „Start w proba21-1”. W `chat-history` jest wtedy tylko 40 pytań, bez wpisu `recovered`. Przejście do innej sesji i powrót naprawia to: Beta miała potem 220 na dysku i w schowku. Plik Claude jest cały, więc nic nie ginie.
+
+Prawdopodobna przyczyna: `copyWhole` rusza tylko przy `hasMoreHistory` (`chat.logic.ts:695`), a po pierwszym otwarciu okno nie wie o starszych turach, bo `recoverIfNeeded` (`keptChats.ts`) jeszcze nie pobiegło. „Co nowego” obiecuje tu „wszystkie wiadomości”.
+
+**P-10, drobne.** Po kliknięciu „Zawsze” na karcie zgody pole nie dostaje klawiatury i pisany od razu tekst przepada (1 raz; w 2.0.20 nie sprawdzano).
+
 28/29.12.2026, 23:30–00:10, maszyna „Desk Mac” (macOS 27.3.1, 6 rdzeni, 12 GB). Desk Dev zbudowany z `93026b4b`, podpis Developer ID poprawny. Porównanie: wydane 2.0.20 z GitHuba. Agentem był udawany `claude`, prawdziwego konta nie użyto. Zrzuty: `/Volumes/agents/przeglad-zrzuty/mac-2021/`.
 
 **Uwaga: ta ocena dotyczy commita `93026b4b`. Wersji z nowym wyglądem Sesji (`22860663`) nie udało się sprawdzić, patrz niżej.**
