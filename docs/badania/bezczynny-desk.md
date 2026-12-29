@@ -63,3 +63,47 @@ Nie wiem, który element wysyła te zdarzenia. Pokaże to nagranie w Desk Dev, n
 5. **Jeden wspólny odczyt `ps`** dla kolejki, terminali i powłok zamiast trzech. Zysk ok. 0,02 rdzenia i mniej uruchamianych programów.
 
 Po punkcie 1 trzeba powtórzyć pomiar: `ps -M -p <pid>` dwa razy w odstępie 60 s.
+
+# Co zmieniono (punkty 1 i 2)
+
+Numery wierszy powyżej dotyczą kodu sprzed zmiany.
+
+## Kto korzysta z rozmiaru folderów
+
+| Odbiorca | Skąd miał rozmiar | Skąd ma teraz |
+| --- | --- | --- |
+| Opcje, „Zajęte: X z Y GB”, pasek i przycisk „Wyczyść” (`SmoothSettings.tsx`) | `work_status`, pamiętane 30 s | osobne `work_shared_usage` |
+| Opcje, „Gotowe wzorce: N” | jak wyżej | jak wyżej |
+| Pasek na dole, panel pracy, wybór chmury (`StatusBar`, `WorkPanel`, `cloud/mod.rs`) | dostawali liczbę, ale jej nie używali | już jej nie dostają |
+| Limit miejsca: usuwanie najdawniej używanych wzorców (`prune_store`) | **liczy samo**, w chwili gdy ma sprzątać | bez zmian |
+| Usuwanie folderów po worktree, których już nie ma (`prune_orphaned_worktree_targets`, `remove_worktree_targets`) | liczy tylko usuwany folder | bez zmian |
+| „Wyczyść”, liczba zwolnionych GB (`clear`) | liczy samo przed usunięciem | bez zmian |
+
+Automatyczne sprzątanie i limity nigdy nie brały tej zapamiętanej liczby, więc zmiana ich nie dotyka. Sprzątanie rusza po zapisaniu nowego wzorca i po obniżeniu limitu w Opcjach. Pilnowanie dysku zewnętrznego (`worktree_disk/`) ma własne liczenie i tej liczby nie używa.
+
+## Liczenie miejsca (`heavy/shared.rs`)
+
+- `work_status` nie czyta już plików wzorców i kompilacji. Pasek może pytać co 3 s za darmo.
+- Liczy się tylko wtedy, gdy ktoś ma otwarte Opcje „Płynna praca”: raz po otwarciu, po zmianie zrobionej przez Deska najwcześniej po minucie, bez zmiany po 10 minutach (kompilacje rosną same). „Wyczyść” i inny dysk liczą się od razu.
+- Osobny wątek o niższym priorytecie, zawsze najwyżej jeden. Do końca liczenia Opcje pokazują ostatnią liczbę, a za pierwszym razem „Liczę zajęte miejsce…”.
+- Kolejka ciężkich zadań nie czeka już na: liczenie dla Opcji, „Wyczyść” oraz sprzątanie po zapisaniu wzorca przed pierwszą kompilacją. Czeka nadal na samo kopiowanie wzorca, bo kompilacja musi go zastać gotowego.
+
+## Okno (`lib/pageStage.ts`, `lib/floaters.ts`)
+
+**Potwierdzenie.** Druga próbka okna (15 s) pokazuje czytanie stylów wewnątrz `updateAnimations → dispatchEvent → nasz kod`. W całym oknie tylko `pageStage` słucha zdarzeń animacji i przejść na dokumencie i czyta w nich style. Potwierdza to test: na starym kodzie zdarzenia czytały style, na nowym nie czyta ich żadne. Nadal nie wiadomo, który element wysyłał te zdarzenia u właściciela.
+
+- W zdarzeniu animacji, przejścia i przewinięcia nie czyta się już żadnego stylu ani wymiaru. Najpierw sprawdza się po samej budowie strony, czy element ma związek z warstwą nad podglądem. Pozostałe ocenia się razem, raz w klatce.
+- W spoczynku nic się nie liczy. Co sekundę Desk sprawdza tylko, czy miejsce podglądu się nie przesunęło, i powtarza je systemowi, bo bez tego podgląd by zniknął.
+- Przegląd całej strony co 5 s działa tylko wtedy, gdy coś się w niej zmieniło.
+- Ruch myszy mierzy najwyżej co 120 ms, a nie w każdej klatce. Warstwa pokazana samym najechaniem schowa podgląd do 0,12 s później. Okienka, menu i karty działają od razu, jak dotąd.
+- Kółka stanu i buźki są bez zmian.
+
+## Spodziewany zysk
+
+| Miejsce | Zysk |
+| --- | --- |
+| Proces Deska | ok. 0,11 do 0,15 rdzenia z 0,28 |
+| Okno, gdy obok stoi przeglądarka albo podgląd | do 34–50% jego pracy, czyli do ok. 0,05 do 0,1 rdzenia |
+| Okno bez podglądu | nic, ten kod wtedy nie działa |
+
+To szacunki z próbek, a nie pomiar po zmianie. Same klatki przy pracujących agentach zostają. Do sprawdzenia w Desk Dev: `ps -M -p <pid>` dwa razy w odstępie 60 s przy zamkniętych i otwartych Opcjach, `sample` okna z otwartym podglądem (nie powinno być `propertyValueForCamelCased` pod `updateAnimations`), a także menu, okienko i karta nad podglądem.

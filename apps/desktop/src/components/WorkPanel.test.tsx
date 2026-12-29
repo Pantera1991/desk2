@@ -31,7 +31,7 @@ const heat: ThermalStatus = {
 };
 const calm: WorkStatus = {
   on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, you: false, lowered: false, seesPerson: true, cpu: 28, memory: { used: 15, total: 32 },
-  shared: { state: "on", usedBytes: 12_000_000_000, limitGb: 40, templates: 2, reusedToday: 3 },
+  shared: { state: "on", limitGb: 40, reusedToday: 3 },
 };
 const busy: WorkStatus = {
   ...calm, cpu: 84,
@@ -63,7 +63,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setPrefs({ lang: "pl" });
   fake.layout = {};
-  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : name === "work_shared_clear" ? 12_000_000_000 : undefined));
+  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : name === "work_shared_usage" ? { usedBytes: 12_000_000_000, templates: 2, counting: false } : name === "work_shared_clear" ? 12_000_000_000 : undefined));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -287,11 +287,14 @@ describe("Options → Płynna praca", () => {
     await click(button("Wyczyść"));
     expect(fake.invoke).toHaveBeenCalledWith("work_shared_clear");
     expect(fake.toast).toHaveBeenLastCalledWith("Zwolniono 12 GB. Następne nowe kopie projektu skompilują się od nowa.");
+    const asked = fake.invoke.mock.calls.filter(([name]) => name === "work_shared_usage").length;
+    expect(asked).toBeGreaterThan(0);
     // Unplugged external disk hides space controls and explains why.
     await act(async () => root.unmount());
     root = createRoot(host);
-    await open({ ...calm, shared: { state: "disk", usedBytes: 0, limitGb: 40, templates: 0, reusedToday: 0 } });
+    await open({ ...calm, shared: { state: "disk", limitGb: 40, reusedToday: 0 } });
     expect(host.textContent).toContain("Dysk ze wspólnymi wynikami nie jest podłączony");
     expect(host.textContent).not.toContain("Zajęte:");
+    expect(fake.invoke.mock.calls.filter(([name]) => name === "work_shared_usage").length, "nothing is counted without the disk").toBe(asked);
   });
 });

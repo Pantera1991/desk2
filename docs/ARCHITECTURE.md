@@ -517,7 +517,8 @@ Sprawdza nieblokujący `flock(LOCK_SH | LOCK_NB)` na `.cargo-lock` i `.cargo-bui
 Magazyn wzorców (w `support_dir/shared-targets` oraz na podłączonym dysku worktree w `.desk-shared-targets`) pilnuje limitu miejsca (LRU, 20–100 GB) i daje się wyczyścić komendą `work_shared_clear` bez ruszania `target/` w projektach. Kompilacje działają normalnie bez Deska.
 Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: zmienna `DESK_CARGO_TEST_HOME`.
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
-Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`.
+Zajęte miejsce liczy tylko `work_shared_usage`, o które pytają otwarte Opcje: w osobnym wątku, najwyżej raz na minutę po zmianie i raz na 10 minut bez zmiany. `work_status` nie czyta dysku, bo pasek pyta o niego co 3 s, a w tym czasie stoi kolejka. Limitu pilnuje `prune_store`, które liczy samo.
+Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`, `work_shared_usage`.
 
 **`cloud/`** (`mod.rs`, `measure.rs`, `runner.rs`, `runs.rs`, `claude.rs`, `result.sh`) — Zgoda na chmurę, pomiar zużycia limitów, wybór miejsca dla sesji oraz cykl życia zadań w chmurze.
 Zgody i zasady leżą w `cloud.json`, osobno dla głównego folderu projektu (worktree używa zgody swojego projektu przez `discovery::project_of`) i usługi. Brak pliku albo uszkodzony plik to brak zgody.

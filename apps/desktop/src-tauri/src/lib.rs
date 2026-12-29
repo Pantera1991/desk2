@@ -2637,9 +2637,15 @@ fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -
 
 /// Clears Desk's saved Rust target templates (APFS CoW store). Returns freed bytes.
 #[tauri::command(async)]
-fn work_shared_clear(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<u64, String> {
+fn work_shared_clear(lock: State<lock::Lock>) -> Result<u64, String> {
     unlocked(&lock)?;
-    Ok(guard.clear_shared())
+    Ok(heavy::shared::clear())
+}
+
+/// How much space the shared compilation takes. Only the open Options ask: it may start counting.
+#[tauri::command(async)]
+fn work_shared_usage() -> heavy::shared::SharedUsage {
+    heavy::shared::usage()
 }
 
 /// Options → Płynna praca → Chmura. `paths`: the projects on the screen.
@@ -5976,7 +5982,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, work_status, work_power, work_shared_clear, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, work_shared_clear, work_shared_usage, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             chat_carry_session,
