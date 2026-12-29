@@ -1,6 +1,71 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
-## Ostatnia tura: Desk Dev 2.0.21 z `97763c2f`
+## Tura 3: Desk Dev 2.0.21 z `2ac757af`
+
+29.12.2026, od 08:50, ta sama maszyna. Suma paczki i podpis zgodne. Rozmowy Zeta, Eta, Teta, Jota, Kappa, Lambda (po 220 tur) nie były wcześniej otwierane.
+
+### A. Powtórka
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-1, kopiowanie zaraz po pierwszym otwarciu z Historii | DZIAŁA | Zeta: 220 z 220 pytań i odpowiedzi w schowku, dymek „Skopiowano całą rozmowę. Wiadomości: 440.” |
+| P-1, przewijanie po pierwszym otwarciu | DZIAŁA | Teta: do pytania 1 |
+| P-1, wiadomość zaraz po otwarciu | DZIAŁA | Jota, 0,5 s po kliknięciu: wiadomość dotarła raz, na dysku 221 pytań |
+| Szybkość otwarcia | DZIAŁA | Rozmowa jest na ekranie w pierwszym kadrze: 0,5 s i 1 s po kliknięciu; czujnik zacięć bez wpisu |
+| P-8 tuż po pierwszym otwarciu | DZIAŁA | 2 z 2: Kappa (zamknięta kilka sekund po otwarciu), Lambda (0,5 s). Na dysku po 220 pytań |
+| P-8 na pełnej rozmowie | DZIAŁA | 3 z 3: Lambda z „!”, potem Lambda i Kappa z restartem Deska między „×” a ⌘⇧T. Skrót treści przed i po ten sam |
+| P-10 | DZIAŁA | Po kliknięciu „Zezwól”, „Zawsze” i „Odrzuć” tekst pisany od razu trafia do pola. Dwie sesje obok siebie: prośba po lewej nie przerywa pisania po prawej, a po „Zezwól” i szybkim powrocie na prawo klawiatura tam zostaje |
+| P-9 | DZIAŁA | Okno 800 px: ⌘1, potem ⌘5 przewija pasek do wybranej karty; także karta otwarta z Historii |
+| „Co nowego” | DZIAŁA | 5 pozycji, pierwsza „Klikasz tu, pracuje drugi komputer”, „Pokaż” otwiera „Zdalnie i telefon” |
+
+### B. Praca na drugim komputerze (dwa Deski w jednej maszynie)
+
+**Jak zrobiono próbę.** Desk A (klikam) na dotychczasowym profilu, Desk B (pracuje) z osobnym katalogiem domowym `/Users/tester/domB`: własne dane, tmux, projekt `sklep-B` i zapisy agenta. Maszyna nie ma internetu: usługa sieci macOS 27 na Macu właściciela nie odpowiada, a OSMates podaje jako naprawę `sudo pfctl -E`, czego nie robiono. Połączenie szło więc przez oficjalny `iroh-relay` 1.7.0 uruchomiony w maszynie i wpisany w Desku jako „Własny przekaźnik iroh”. Droga przez publiczny przekaźnik i między dwiema fizycznymi maszynami nie jest tu sprawdzona.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Zły kod | DZIAŁA | „To nie jest kod z Deska”, nic nie zapisano |
+| Odmowa na drugim | DZIAŁA | A: „Na drugim komputerze odrzucono połączenie”; po żadnej stronie nie powstał zapis urządzenia |
+| Ten sam kod drugi raz | DZIAŁA | „Ten kod jest zużyty albo wygasł” |
+| Kod, znaki i zgoda | DZIAŁA | Te same znaki na obu ekranach (`VK LR GC`, potem `FK ZE VA`); połączenie dopiero po „Zezwól” na B |
+| Pasek i zawartość | DZIAŁA | A: „Pracujesz na: …, sieć domowa, 1 ms” i „Wróć na tego Maca”; w Sesjach tylko projekt i sesje z B. B: pasek „… pracuje na tym komputerze” |
+| Nowa sesja z pierwszym zadaniem | DZIAŁA | Agent to dziecko procesu Deska B, folder `domB/sklep-B`, zapis rozmowy w `domB/.claude` |
+| Prośba o zgodę | DZIAŁA | Na obu ekranach naraz; karta w A podaje komputer i folder. Odpowiedź z A dotarła do agenta, prośba zniknęła z B |
+| Zatrzymanie | DZIAŁA | Agent dostał `interrupt`, w rozmowie „Przerwano” |
+| Załącznik | DZIAŁA | 933 KB, na B ta sama suma SHA-256 |
+| Zmiana modelu | DZIAŁA | Agent na B wznowiony z `--model=sonnet` w tej samej rozmowie |
+| Zerwanie, wiadomość wysłana w przerwie | DZIAŁA | 33 s przerwy. A mówi „Brak połączenia” i „Wiadomość czeka… Pójdzie sama i tylko raz”; agent na B pisał dalej. Po powrocie wiadomość stanęła w kolejce i doszła raz, widok aktualny |
+| Zerwanie, zgubione samo potwierdzenie | DZIAŁA | B dostał wiadomość, odpowiedź do A nie doszła, A wysłał ponownie: u agenta 1 raz |
+| Zamknięcie i ponowne uruchomienie Deska B | DZIAŁA | A pokazał brak połączenia, po starcie B połączył się sam, bez nowego kodu |
+| Odebranie samego prawa do zgód | DZIAŁA od razu | Prośba stała już na ekranie A: „Zezwól” odrzucone, agent nie dostał odpowiedzi. Przełączenie agenta na YOLO z A też odrzucone, w zapisie zostało `ask` |
+| Odłączenie na B w trakcie pracy | DZIAŁA od razu | Po sekundzie A bez połączenia, po kilku „… odłączył ten komputer”; nic więcej nie doszło, agent na B pisał dalej. Powrót tylko z nowym kodem i zgodą |
+| Ekrany bez wersji zdalnej | DZIAŁA | Rozmowy: „jeszcze nie z …”, bez pokazywania danych z A |
+| Jeden komputer | DZIAŁA | Po odłączeniu wiersz „Ten Mac” bez wyboru komputera, 13 sesji jak wcześniej, wiadomość lokalna dochodzi |
+| Procesor przy bezczynnym połączeniu | DZIAŁA | Oba Deski razem z oknami 9,0% jednego rdzenia (60 s), bez połączenia 6,4% (28 s). Pojedyncze pomiary, na różnych ekranach |
+
+Drobne z części B:
+- Przycisk „Nowy projekt” na pustym ekranie drugiego komputera otwiera okno „Nowa sesja”.
+- Bez prawa do zgód przyciski w A wyglądają na czynne, a odmowa YOLO mówi tylko „Tej zmiany nie da się zrobić w tej rozmowie”.
+- „Praca tam idzie dalej” widać też wtedy, gdy Desk B jest zamknięty i agent czatu już nie działa.
+- Pasek „… pracuje na tym komputerze” został na B jeszcze co najmniej kilkanaście sekund po powrocie A na własny Mac, bo połączenie trwa.
+- B pokazuje zużyty kod z odliczaniem także po odmowie.
+
+Czujnik zacięć w części B: 4 wpisy, z tego 2 przy oknie wyboru pliku, a 2 w tej samej chwili w obu Deskach (952 i 796 ms), co wskazuje raczej na maszynę niż na Deska. Nowych raportów awarii nie ma.
+
+Zrzuty: `22` do `27` w folderze zrzutów.
+
+### Ocena tury 3
+
+- **A: WYDAĆ.** Wszystkie punkty działają, P-1 naprawione w każdym sprawdzonym wariancie.
+- **B: WYDAĆ dla Mac–Mac, pod warunkiem próby z Windowsem.** Nie znaleziono utraty danych, dziury w dostępie ani błędu blokującego. „Co nowego” i changelog mówią o pracy na PC, a tego ta próba nie obejmuje.
+
+**Nie sprawdzono:** Windowsa i Linuksa; dwóch fizycznych maszyn; publicznego przekaźnika i drogi przez internet; słabego łącza; blokady Deska po którejkolwiek stronie; różnych wersji Deska; odebrania prawa do załączników; obrazków z rozmów; pytań z odpowiedziami do wyboru i hamulca na drugim komputerze; osobnej gałęzi przy nowej sesji; długiej (220 tur) rozmowy na drugim komputerze; wiadomości czekającej ponad 10 minut; przerwy dłuższej niż pół minuty; prawdziwego konta Claude i innych agentów; telefonu (osobna sesja).
+
+**Stan maszyny:** włączona, oba Deski, przekaźnik i ich tmux zatrzymane, zapora maszyny wyłączona jak wcześniej. Sieć maszyny nadal nie działa (przyczyna na Macu właściciela, opis wyżej). W `/Applications` jest Desk Dev `2ac757af`, poprzedni w `/Users/Shared/proba-2021/Desk Dev 97763c2f.app`. Dom drugiego Deska: `/Users/tester/domB`, uruchamianie `/Users/Shared/proba-2021/drugi.sh start` (wymaga przekaźnika z `/Users/Shared/przekaznik`, `iroh-relay --dev`).
+
+Drobne, niesprawdzane w 2.0.20: po restarcie Deska rozmowa Gamma nazywa się w Sesjach „Claude Code”. Jej zapis nie ma metadanych, bo Desk odbudował ją z pliku Claude po usterce 2.0.20.
+
+## Tura 2: Desk Dev 2.0.21 z `97763c2f`
 
 29.12.2026, od 08:00, ta sama maszyna. Wersja 2.0.21 i podpis (Team A2DCXJLSYL) sprawdzone w maszynie. Agentem jest udawany `claude`. Dalsze części raportu opisują starsze paczki.
 
