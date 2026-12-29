@@ -1,6 +1,6 @@
 # Budowa: jedno wejście do ustawień, wariant „Jedne Ustawienia + czyste Ekrany”
 
-Makieta „Własny UI: jedno wejście do ustawień, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Pełna tabela przenosin 18 obecnych wejść: `TABELA.md` obok. Wspólny lewy pasek z makietą „Własny UI: ikony, które się rozumie, od Claude” (`../ikony`).
+Makieta „Własny UI: jedno wejście do ustawień, od Claude” (`wlasny-ui-jedno-wejscie-do-ustawien-od-c-2dacc9`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Jedne Ustawienia + czyste Ekrany”. Pełna tabela przenosin 18 obecnych wejść: `TABELA.md` obok. Wspólny lewy pasek z makietą „Własny UI: ikony, które się rozumie, od Claude” (`../ikony`).
 
 ## Gotowe, gdy
 

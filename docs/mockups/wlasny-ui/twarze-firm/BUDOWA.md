@@ -1,6 +1,6 @@
 # Budowa: twarze firm, wariant „Samo logo”
 
-Makieta „Własny UI: twarze firm, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Wygląd: `logos.css`, znaczniki: `logos.mjs`. Znaki pobiera `pobierz.sh`, nie leżą w repo.
+Makieta „Własny UI: twarze firm, od Claude” (`wlasny-ui-twarze-firm-od-claude-e6532a`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Samo logo”. Wygląd: `logos.css`, znaczniki: `logos.mjs`. Znaki pobiera `pobierz.sh`, nie leżą w repo.
 
 Zmienia przyjęty element „Własny UI 4” tylko dla firm: agent firmy przestaje mieć bryłę Stworka. **Boty i Desk zostają Stworkami bez żadnej zmiany.**
 
