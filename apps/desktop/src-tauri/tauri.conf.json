@@ -61,6 +61,11 @@
       "entitlements": "Entitlements.plist",
       "signingIdentity": "-"
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    },
     "linux": {
       "deb": {
         "recommends": [
