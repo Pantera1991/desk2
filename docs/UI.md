@@ -60,7 +60,7 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
 - Rusza się tylko `transform`, `scale`, `translate` i `opacity`. Nigdy `transition: all`.
 - Menu wychodzi z przycisku, który je otworzył. Róg bierze się ze stylu `right:` i `bottom:` menu; gdy miejsce ustawia klasa, dopisz ją przy `--from` w `kit-coss.css`. Okno pojawia się na środku.
 - **Rusza się ten, kto coś robi. W spoczynku nic nie rusza się w pętli** (właściciel 28.12.2026: „żywe buźki i płynne wejścia”). W pętli wolno ruszać się tylko:
-  - buźce agenta (`AgentAvatar`), i to różnie: gdy pracuje, rozgląda się; gdy czeka na odpowiedź, kiwa dwa razy i robi długą przerwę; gdy mówi, porusza się w rytm głosu. Po pracy mruga raz i stoi. Kto pokazuje buźkę agenta, który może pracować, podaje jej stan (`state`, `status`, `live`, `waitingForApproval`). Buźka autora, konta albo modelu na liście wyboru stoi, tak samo buźka agenta, który czeka na limit albo na innego agenta,
+  - buźce agenta (`AgentAvatar`), w każdym stanie inaczej (niżej, „Awatary”). Po pracy raz podskakuje albo mruga i stoi. Kto pokazuje buźkę agenta, który może pracować, podaje jej stan (`state`, `status`, `live`, `waitingForApproval`). Buźka autora, konta albo modelu na liście wyboru stoi, tak samo buźka agenta, który czeka na limit albo na innego agenta,
   - kółku stanu (`.se-state`): „pracuje” kręci się (1,1 s), „pracuje w tle” kręci się wolniej (2,6 s), tak samo kółko trwającego kroku w odpowiedzi. To jest informacja, nie ozdoba: nie usuwać przy porządkach. Czeka, gotowe i błąd stoją i mają inny kształt,
   - kropce stanu (`.dot`) tam, gdzie nie ma `.se-state`. Klasa daje jej kształt i ruch, a obok zawsze stoi podpis. Pilnuje tego `styles/stateMotion.test.ts`:
 
@@ -94,9 +94,17 @@ Wystarczy zwykły `title`: `components/kit/Tooltips.tsx` pokaże go w wyglądzie
 
 To jedyne miejsce, w którym wygląd wpływa na bezpieczeństwo.
 
+Trzeci element „Własny UI”: makieta „Własny UI 3: karta zgody”, wariant „Latarnia”, przyjęta 29.12.2026.
+
+- Bursztynowe światło pada z górnej krawędzi na pytanie. Raz rozbłyska, gdy karta przychodzi, potem stoi. Gdy zatrzymał hamulec, jest cieplejsze; czerwony zostaje dla błędu.
+- Znak po lewej mówi, o co chodzi: polecenie, plik, publikacja, usunięcie, płatność, wysłanie. Kto pyta i gdzie, stoi pod pytaniem.
+- Zmianę w pliku widać jako wiersze (`askedChange`), ale tylko wtedy, gdy są w nich wszystkie zmiany i nic poza nimi. W każdym innym przypadku stoi całe żądanie. Długie wiersze się łamią, bo koniec za krawędzią mógłby coś ukryć.
+- To samo światło ma prośba w prawym górnym rogu (`kw-lit`). Polecenie z rozmowy na żywo mówi tam najpierw, do której sesji pójdzie (`spokenOrder`), a potem pokazuje całą wiadomość.
+
 - Prośba stoi nad polem pisania, wszędzie tak samo: `ConsentCard` rysuje ją czat, także w kafelku Sesji. Po odpowiedzi zostaje w rozmowie jedna linia (`ConsentAnswer`).
 - Kolejność: pytanie, co dokładnie, odpowiedzi w jednym rzędzie.
 - Gdy hamulec coś zatrzymał, tytuł mówi co. Zwykłe pytanie nie może go zastąpić (`askTitle`).
+- Zapis całego pliku od nowa mówi przy jego nazwie „Zastąpi całą zawartość pliku”. Nowy plik nie. Gdy Desk nie może tego sprawdzić, mówi „Jeśli plik istnieje, zastąpi całą jego zawartość” (`ReplacesFile`).
 - Pełne żądanie wolno zwinąć tylko wtedy, gdy krótki tekst niczego nie pomija (`askNeedsRaw`).
 - Długie polecenie przewija się w środku, a przyciski zawsze widać. W niskim kafelku widać razem pytanie, początek polecenia i odpowiedzi; pole pisania jest niżej, po przewinięciu.
 
@@ -122,22 +130,48 @@ Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, war
 
 ## Kroki pracy agenta
 
-Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, wariant „Nić”, przyjęta 29.12.2026. Wygląd: `WorkTrail`, `PlanRail` i `HelperGroup` w `components/kit/work`. Z odpowiedzi agenta układa go `components/chat/WorkThread.tsx`.
+Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, wariant „Nić”, przyjęta 29.12.2026. Wygląd: `WorkTrail`, `HelperBranch` i `PlanRail` w `components/kit/work`. Z odpowiedzi agenta układa go `components/chat/WorkThread.tsx`.
 
-- **Wszystko, co agent zrobił między dwiema wypowiedziami, wisi na jednej nici**: myślenie, czytanie, szukanie, zmiany w plikach, polecenia. Nowy rodzaj kroku dostaje ikonę i odcień (`data-kind` w `kit-work.css`), nie własną kartę.
+- **Wszystko, co agent zrobił między dwiema wypowiedziami, wisi na jednej nici**: myślenie, czytanie, szukanie, zmiany w plikach, polecenia, wezwani pomocnicy. Nowy rodzaj kroku dostaje ikonę i odcień (`data-kind` w `kit-work.css`), nie własną kartę.
 - **Świeci tylko krok, który trwa.** Skończone cichną, nieudany ma krzyżyk i słowo „błąd”. Gdy agent czeka na odpowiedź właściciela, nić stoi i mówi „Czeka na Ciebie”.
 - **Po pracy nić zwija się w jedną linię**, która mówi, co zostało zrobione, i liczy błędy. Nie zwija się to, czego ktoś dotknął, ani nic w widokach „Z myśleniem” i „Pełny”.
+- **Pod zwiniętą linią zostaje to, co było widać przed Nicią**: zmienione wiersze pierwszych trzech plików odpowiedzi (`preview` w `lib/answerParts.ts`) i pomocnicy, gdy jest ich najwyżej czterech. Pierwsze kliknięcie linii otwiera wszystkie kroki, drugie chowa wszystko.
 - **Nic nie znika, tylko czeka pod plakietką.** Plakietka ze strzałką otwiera zmienione wiersze albo wynik polecenia. Dłuższa nić pokazuje pięć ostatnich kroków, a wcześniejsze są pod jednym przyciskiem.
-- Plan ma tę samą nić z numerami, a każdy pomocnik własną gałąź w kolorze swojego agenta. Skrócenie rozmowy (`CondensedBar`) to jeden krok na nici.
-- Zwiniętej nici nie ma w drzewie strony, więc historia nic nie kosztuje przy pisaniu i przewijaniu. Nie zmieniaj tego na samo ukrywanie.
+- Plan ma tę samą nić z numerami, a każdy pomocnik jest odgałęzieniem tej samej nici w kolorze swojego agenta: mówi, co robi albo co znalazł, i ile to trwało. Kliknięcie otwiera jego pracę. Skrócenie rozmowy (`CondensedBar`) to jeden krok na nici.
+- Schowanych kroków nie ma w drzewie strony, więc historia nic nie kosztuje przy pisaniu i przewijaniu. Nie zmieniaj tego na samo ukrywanie.
 - Czas kroku pokazujemy tylko tam, gdzie Desk go zna. Nie zgadujemy.
 - Ruszają się tylko `opacity` i `scale`. Napis trwającego kroku oddycha drugą warstwą (`.kw-now`), nie gradientem.
+
+## Awatary
+
+Czwarty element „Własny UI”: makieta „Własny UI 4: awatary i stany agenta (Claude)”, wariant „Stworki”, przyjęta 29.12.2026. Kod: `components/AgentAvatar.tsx`, `styles/avatars.css`, kształty w `lib/avatarForms.ts`, stany w `packages/protocol/src/avatar.ts`.
+
+Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy, agent znak swojej firmy w bieli. Nigdy odwrotnie.
+
+| Stan | Kształt | Znak w rogu | Ruch |
+| --- | --- | --- | --- |
+| `idle` | własny | brak | stoi; oczy bota patrzą za kursorem |
+| `thinking` | chmurka | brak | rozgląda się i zerka w górę |
+| `working` | osiem płatków | brak | przeskakuje o płatek, wzrok chodzi po wierszach |
+| `background` | osiem płatków | trzy kropki | to samo, wolno |
+| `waiting-for-approval` | dymek | wykrzyknik | dwa kiwnięcia i długa przerwa |
+| `listening` | własny, przechylony | brak | poświata zbiera się do środka |
+| `speaking` | własny | brak | poświata rozchodzi się z głosem |
+| `done` | własny, uśmiech | ptaszek | jeden podskok, potem stoi |
+| `error` | spłaszczony, szary | krzyżyk | stoi |
+| `asleep` | własny, zamknięte oczy | „z” | stoi |
+
+- Kształt i znak mówią stan bez koloru i bez ruchu. Nowy stan dostaje własny kształt albo znak, nie sam kolor.
+- Wszystkie kształty mają tyle samo punktów, więc jeden przechodzi w drugi. Nowy dopisz w `FORMS`, nie jako gotową ścieżkę.
+- Kolory liczą się z jednego (`--av-base`), także z koloru bota wybranego przez człowieka. Ciepłe idą tylko w stronę czerwieni, bo obok żółci leży brudna zieleń.
+- Do 28 px twarz jest prostsza: bez krawędzi, ziarna i cienia, a w spoczynku bez ruchomych świateł. Dzięki temu długa lista nic nie kosztuje.
+- Rozmiar podaje `size` albo `--av`. Ekran nie dodaje twarzy tła, ramki ani koloru.
 
 ## Czat
 
 - **Pole pisania mówi, co robi.** Uprawnienia, Wytrwały, Rój i kontekst mają słowa. Gdy brakuje miejsca, najpierw znikają słowa Wytrwałego i Roju, potem reszta. Przyciski zostają; tylko spinacz chowa się w wąskim kafelku, bo jest też w menu plusa.
 - **Akcje pod wiadomością widać od razu.** Ostatnia odpowiedź ma je słowami, starsze jako spokojniejsze ikony.
-- **Kroki jednego rodzaju to jeden wiersz** nici (niżej, „Kroki pracy agenta”), a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem są jedną grupą; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
+- **Kroki jednego rodzaju to jeden wiersz** nici (niżej, „Kroki pracy agenta”), a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem odchodzą od nici w jednym miejscu; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
 - **Pisanie nie rysuje historii.** To, od czego zależą wiadomości, jest w `from` w `renderVals` (`chat.logic.ts`). Stan jednego przycisku albo karty trzymaj w nim samym (`CopyButton`, `ConsentCard`). Pilnuje tego `typing.test.tsx`.
 - **Zwijany wiersz trzyma miejsce przy klikaniu**: jego przycisk musi być na liście w `onToggleDown` (`lib/chatScroll.ts`).
 - Wyniku testów nie pokazujemy pod poleceniem (właściciel 28.12.2026: bez kart z testami).

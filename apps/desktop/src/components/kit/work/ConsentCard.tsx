@@ -1,22 +1,30 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import type { BrakeHit } from "@desk2/protocol";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { DiffLine } from "@/components/chat/DiffLines";
 import { D, Icon } from "@/components/chat/icons";
 import { useTr } from "@/dc/useTr";
-import { Mark } from "./bits";
+import type { DiffRow } from "@/lib/answerParts";
+import "./kit-work.css";
 
 /**
- * An agent asks for a right: the question, exactly what will happen, the answers in one row. Long requests scroll inside, so the
- * answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
+ * An agent asks for a right (mockup "Własny UI 3", "Latarnia"): the question, exactly what will happen, the answers in one row.
+ * Long requests scroll inside, so the answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
  */
-export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, disabled, why, onAllow, onAlways, onDeny, onReview }: {
-  avatar: string;
+export function ConsentCard({ kind = "other", who, title, place, request, change, note, raw, rawOpen = false, brake = [], always, enter, disabled, why, onAllow, onAlways, onDeny, onReview }: {
+  /** What kind of thing is asked for, for the sign. What the brake stopped has its own. */
+  kind?: keyof typeof D;
+  /** Who asks: "Claude". */
+  who?: string;
   /** `askTitle`. */
   title: string;
   /** The folder it would happen in. */
   place?: string;
   /** What is asked for, `approvalSummary`. */
   request: string;
+  /** The same as lines of a file, all of them (`askedChange`). */
+  change?: { path: string; rows: DiffRow[] } | null;
+  /** What happens to the file besides, right at its name. */
+  note?: ReactNode;
   /** The request as the agent sent it, when `request` is not all of it. */
   raw?: string;
   /** It is open from the start, because `request` leaves something out (`askNeedsRaw`). */
@@ -38,26 +46,34 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
   onReview?: () => void;
 }) {
   const tr = useTr();
-  const [open, setOpen] = useState(rawOpen);
+  const [open, setOpen] = useState(rawOpen && !change);
   const more = raw && raw !== request;
+  const stopped = brake.length > 0;
   return (
-    <section className="kw-card kw-consent" aria-label={title} data-new={enter || undefined}>
+    <section className="kw-card kw-consent" aria-label={title} data-new={enter || undefined} data-brake={stopped || undefined}>
+      <div className="kw-lamp" aria-hidden="true"><i /><i /><i /></div>
       <header className="kw-ask">
-        <AgentAvatar id={avatar} size="sm" waitingForApproval />
+        <span className="kw-medal" aria-hidden="true"><Icon d={D[stopped ? brake[0].kind : kind]} size={20} /></span>
         <div className="kw-two">
           <b>{title}</b>
-          {place && <span className="kw-soft kw-code">{place}</span>}
+          {(who || place) && <span className="kw-soft kw-where">{[who, place].filter(Boolean).join(" · ")}</span>}
         </div>
-        {brake.length > 0 && <span className="badge badge--amber"><Icon d={D.denied} size={12} />{tr("Hamulec")}</span>}
+        {stopped && <span className="kw-brake"><Icon d={D.denied} size={13} />{tr("Hamulec")}</span>}
       </header>
       <div className="kw-what">
-        {brake.length > 0 && (
+        {stopped && (
           <>
             <h4>{tr("Co się stanie")}</h4>
-            <ul>{brake.map((hit, i) => <li key={i}><span>{hit.what}</span><span className="kw-code">{hit.target}</span></li>)}</ul>
+            <ul>{brake.map((hit, i) => <li key={i}><Icon d={D[hit.kind]} size={15} /><span>{hit.what}</span><span className="kw-code">{hit.target}</span></li>)}</ul>
           </>
         )}
-        <pre tabIndex={0} aria-label={tr("Czego dotyczy prośba")}>{request}</pre>
+        {change ? (
+          <div className="kw-lines" tabIndex={0} role="group" aria-label={tr("Czego dotyczy prośba")}>
+            <div className="kw-file kw-code">{change.path}{note}</div>
+            <div className="cx-lines">{change.rows.map((row, i) => <DiffLine key={i} row={row} path={change.path} numbers={[]} />)}</div>
+          </div>
+        ) : <pre tabIndex={0} aria-label={tr("Czego dotyczy prośba")}>{request}</pre>}
+        {!change && note}
         {more && open && <pre tabIndex={0} aria-label={tr("Pełne żądanie")}>{raw}</pre>}
         {always && onAlways && <p className="kw-soft">{always}</p>}
       </div>
@@ -79,5 +95,10 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
 
 /** What is left of it in the conversation: one line that says how it was answered. */
 export function ConsentAnswer({ allowed, text }: { allowed: boolean; text: string }) {
-  return <p className="kw-answered" role="status"><Mark is={allowed ? "done" : "bad"} /><span>{text}</span></p>;
+  return (
+    <p className="kw-answered" role="status" data-allowed={allowed}>
+      <span className="kw-knot" aria-hidden="true"><Icon d={allowed ? D.done : D.close} size={14} width={2.6} className="kw-drawn" /></span>
+      <span>{text}</span>
+    </p>
+  );
 }

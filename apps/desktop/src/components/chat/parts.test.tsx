@@ -49,30 +49,49 @@ describe("an answer", () => {
   it("shows a change with its lines, and what is behind a line of steps only when asked", async () => {
     await draw([{ kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/src/a.ts"}', status: "ok" }, edit("/p/src/queue.ts")]);
     expect(all(".kw-trail-head").map((el) => text(el))).toEqual(["Przeczytał a.ts, zmienił queue.ts"]);
-    expect(all(".kw-steps")).toHaveLength(0);
+    // Folded, only the changed lines stay.
+    const lines = [[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]];
+    const seen = () => all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)]);
+    expect(all(".kw-steps > li")).toHaveLength(1);
+    expect(seen()).toEqual(lines);
     await click(button("Przeczytał"));
     expect(all(".kw-said").map((el) => text(el))).toEqual(["Przeczytał a.ts", "Zmienił 1 plik"]);
     expect(all(".kw-chip").map((el) => text(el))[0]).toBe("src/a.ts");
-    expect(all(".cx-line")).toHaveLength(0);
-    await click(all("button.kw-item")[0]);
-    expect(all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)])).toEqual([[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]]);
+    expect(seen()).toEqual(lines);
+    // Closed by hand, nothing is left under the line.
+    await click(all(".kw-trail-head")[0]);
+    expect(seen()).toEqual([]);
+  });
+
+  it("has helpers on the thread, which stay in sight when it folds", async () => {
+    const read: Block = { kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "ok" };
+    const call = (status: ToolBlock["status"]): Block => ({ kind: "tool", id: "t", name: "Task", input: '{"description":"Testy filtra"}', status, output: "**Trzy** testy\nreszta" });
+    const helper = (more: object): Block => ({ kind: "subagent", id: "t", agent: "Codex", status: "running", children: [], from: 1_000, ...more });
+    await draw([read, call("running"), helper({})], { running: true });
+    expect(all(".kw-trail").map((el) => text(el.querySelector(".kw-title")))).toEqual(["Pracuje pomocnik"]);
+    expect(all(".kw-steps > li")).toHaveLength(2);
+    await draw([read, call("ok"), helper({ status: "done", to: 42_000 }), { kind: "text", text: "Gotowe." }]);
+    expect(text(host.querySelector(".kw-title"))).toBe("Przeczytał a.ts, wezwał pomocnika");
+    expect(all(".kw-steps > li").map((el) => text(el))).toEqual(["Codex Testy filtraTrzy testygotowe0:41"]);
+    await click(host.querySelector(".kw-branch .kw-row")!);
+    expect(text(document.querySelector("dialog"))).toContain("Trzy testy");
   });
 
   it("folds the steps when the work is done, but never what the person has opened", async () => {
     const steps = () => all(".kw-trail").map((el) => el.querySelectorAll(".kw-steps > li").length);
     const said = (text: string): Block => ({ kind: "text", text });
-    const [first, second] = [edit("/p/a.ts"), edit("/p/b.ts")];
+    const [first, second] = ["a", "b"].map((id): ToolBlock => ({ kind: "tool", id, name: "Bash", input: `{"command":"make ${id}"}`, status: "ok", output: `out ${id}` }));
     // While it works the steps are seen, and between two of them the agent thinks.
     await draw([first], { running: true, who: "Claude", since: Date.now() });
     expect(text(host.querySelector(".kw-title"))).toBe("Claude pracuje");
-    expect(all(".kw-said").map((el) => text(el))).toEqual(["Zmienił 1 plik", "Myśli… · w toku"]);
+    expect(all(".kw-said").map((el) => text(el))).toEqual(["Uruchomił polecenie", "Myśli… · w toku"]);
     await draw([first, said("Teraz drugi."), second], { running: true });
     expect(steps()).toEqual([0, 2]);
-    await click(button("b.ts"));
-    expect(all(".cx-line")).toHaveLength(3);
+    await click(button("make b"));
+    expect(all(".cx-out").map((el) => text(el))).toEqual(["out b"]);
     await draw([first, said("Teraz drugi."), second, said("Gotowe.")]);
     expect(steps()).toEqual([0, 1]);
-    expect(all(".cx-line")).toHaveLength(3);
+    expect(all(".cx-out").map((el) => text(el))).toEqual(["out b"]);
   });
 
   it("stands while the owner has to answer, and does not go on with a step of a stopped answer", async () => {

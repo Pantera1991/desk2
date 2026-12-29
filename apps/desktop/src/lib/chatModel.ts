@@ -22,7 +22,8 @@ export interface ToolBlock {
 }
 /** What another session wrote to this one. */
 export interface PeerBlock { kind: "peer"; from: string; address: string; text: string }
-export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
+/** `from` and `to`: when it began and ended, where Desk has seen it. */
+export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[]; from?: number; to?: number }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string; brake?: BrakeHit[] }
 /** `answers`: what the owner said to the agent's questions, by question, and when. */
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState; answers?: Record<string, string>; answeredAt?: number }
@@ -310,13 +311,13 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "subagent_text":
       return inCard(state, at, ev.parentToolId, (card) => ({ ...card, children: [...card.children, { kind: "text", text: ev.text }] }));
     case "subagent_start": {
-      const card: SubagentBlock = { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] };
+      const card: SubagentBlock = { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [], from: at };
       const call = (b: Block) => b.kind === "tool" && b.id === card.id;
       const next = change(state, at, call, (list) => list.flatMap((b) => (call(b) ? [b, card] : [b])));
       return next === state ? answer(state, at, (t) => [...t.blocks, card]) : next;
     }
     case "subagent_end":
-      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, status: "done", children: settle(card.children) }));
+      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, status: "done", children: settle(card.children), to: at }));
     case "permission_request": {
       const next = answer(state, at, (t) => [...t.blocks, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule, brake: ev.brake }]);
       return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule, brake: ev.brake } };

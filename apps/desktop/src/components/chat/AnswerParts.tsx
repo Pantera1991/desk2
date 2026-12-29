@@ -2,7 +2,6 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { AvatarState } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { CondensedBar } from "@/components/kit/work/CondensedBar";
-import { HelperGroup } from "@/components/kit/work/HelperGroup";
 import { PlanRail } from "@/components/kit/work/PlanRail";
 import { useTr } from "@/dc/useTr";
 import { answerParts, lasted, plural, totals, within, type AnswerPart, type ChatView, type WorkPart } from "@/lib/answerParts";
@@ -12,7 +11,6 @@ import { openChanges } from "@/lib/chatView";
 import { usePrefs } from "@/state/prefs";
 import { Counts, FileName } from "./DiffLines";
 import { Fold, linkedName, Toggle, useOpen } from "./fold";
-import { HelperWindow, HelperWork } from "./HelperDialog";
 import { Chevron, D, Icon } from "./icons";
 import { PictureCard } from "./PictureCard";
 import { RichMarkdown } from "./RichMarkdown";
@@ -287,35 +285,6 @@ function Peer({ part, root, tr, motionActive, enter }: { part: Extract<AnswerPar
   );
 }
 
-const brandOf = (agent: string) => (/gemini|antigravity|agy/i.test(agent) ? "antigravity" : /codex|gpt/i.test(agent) ? "codex" : "claude");
-
-/** Up to so many helpers are seen from the start; a longer row is opened by the person. */
-const HELPERS_OPEN = 4;
-
-/** Everyone the agent called to help at that moment. Their work opens in a window, and in the full view it is right there. */
-function Helpers({ parts, lead, leadAvatar, view, root, motionActive, ...ids }: { parts: HelperPart[]; lead: string; leadAvatar: string; motionActive: boolean } & Pick<AnswerProps, "chatId" | "turnId" | "root" | "view">) {
-  const [shown, show] = useState<string | null>(null);
-  const workOf = (id: string) => {
-    const part = parts.find((p) => p.card.id === id);
-    return part && { turnId: ids.turnId, children: part.children, card: part.card };
-  };
-  const full = view === "full";
-  return (
-    <>
-      <HelperGroup
-        lead={lead}
-        leadAvatar={leadAvatar}
-        helpers={parts.map(({ card }) => ({ id: card.id, avatar: brandOf(card.agent), name: card.agent, task: card.task, step: card.step, status: card.status }))}
-        defaultOpen={full || parts.length <= HELPERS_OPEN}
-        animate={motionActive}
-        onOpen={show}
-        detail={full ? (id) => <HelperWork chatId={ids.chatId} root={root} work={workOf(id)!} /> : undefined}
-      />
-      {shown && <HelperWindow chatId={ids.chatId} root={root} work={workOf(shown) ?? null} onClose={() => show(null)} />}
-    </>
-  );
-}
-
 function Changes({
   part,
   chatId,
@@ -351,20 +320,15 @@ function Changes({
   );
 }
 
-type HelperPart = Extract<AnswerPart, { kind: "agent" }>;
-type ShownPart = Exclude<AnswerPart, HelperPart | WorkPart> | { kind: "helpers"; key: string; parts: HelperPart[] } | { kind: "work"; key: string; parts: WorkPart[] };
+type ShownPart = Exclude<AnswerPart, WorkPart> | { kind: "work"; key: string; parts: WorkPart[] };
 
-/** Steps that came one after another are one thread and helpers one group, under the key of the first, so that it stays when one more comes. */
+/** Steps that came one after another, helpers among them, are one thread, under the key of the first, so that it stays when one more comes. */
 function together(parts: AnswerPart[]): ShownPart[] {
   const out: ShownPart[] = [];
   for (const part of parts) {
     const last = out.at(-1);
     switch (part.kind) {
-      case "agent":
-        if (last?.kind === "helpers") last.parts.push(part);
-        else out.push({ kind: "helpers", key: part.key, parts: [part] });
-        break;
-      case "thinking": case "quiet": case "file": case "command":
+      case "thinking": case "quiet": case "file": case "command": case "agent":
         if (last?.kind === "work") last.parts.push(part);
         else out.push({ kind: "work", key: part.key, parts: [part] });
         break;
@@ -381,13 +345,14 @@ function tookOf(parts: WorkPart[], blocks: Block[]): number {
     const keys = part.kind === "quiet" ? part.steps.map((step) => step.key) : [part.key.slice(part.key.indexOf("-") + 1)];
     return keys.map((key) => blocks[parseInt(key, 10)]).flatMap((b) => {
       if (b?.kind === "tool" && b.at !== undefined && b.ms !== undefined) return [b.at, b.at + b.ms];
+      if (b?.kind === "subagent" && b.from !== undefined && b.to !== undefined) return [b.from, b.to];
       return b?.kind === "thinking" && b.from !== undefined && b.to !== undefined ? [b.from, b.to] : [];
     });
   });
   return times.length ? Math.max(...times) - Math.min(...times) : 0;
 }
 
-const KIT = new Set<ShownPart["kind"]>(["work", "plan", "helpers", "compaction"]);
+const KIT = new Set<ShownPart["kind"]>(["work", "plan", "compaction"]);
 
 /** What the agent said and did, in the order in which it happened. */
 export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false, agent = "claude", agentName, who, since, waits }: AnswerProps) {
@@ -447,8 +412,6 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
         return <PictureCard part={part} tr={tr} enter={enter} label={<><span>{tr("Rysuje obrazek")}</span><StepStateIcon status="running" wasRunning /></>} />;
       case "plan":
         return <PlanRail steps={part.steps} live={running && !waits && part.steps.some((step) => step.status === "running")} agent={agent} />;
-      case "helpers":
-        return <Helpers parts={part.parts} lead={agentName || tr("Agent")} leadAvatar={agent} {...ids} root={root} view={view} motionActive={motionActive} />;
       case "peer":
         return <Peer part={part} root={root} tr={tr} motionActive={motionActive} enter={enter} />;
       case "compaction":

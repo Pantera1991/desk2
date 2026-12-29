@@ -32,11 +32,11 @@ export type AnswerPart = { key: string } & (
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; ms: number; running: boolean }
   | { kind: "quiet"; line: string; steps: QuietStep[]; running: boolean; failed: number }
-  /** `change` is null when nothing is known but the name. */
-  | { kind: "file"; path: string; change: FileChange | null; status: ToolStatus; output: string }
+  /** `change` is null when nothing is known but the name. `preview`: its first lines are open from the start. */
+  | { kind: "file"; path: string; change: FileChange | null; status: ToolStatus; output: string; preview: boolean }
   | { kind: "command"; command: string; status: ToolStatus; output: string; ms: number }
   | { kind: "plan"; steps: PlanBlock["steps"] }
-  | { kind: "agent"; card: SubagentCard; children: Block[] }
+  | { kind: "agent"; card: SubagentCard; children: Block[]; from?: number; to?: number }
   | { kind: "compaction"; block: CompactionBlock }
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string; status: ToolStatus; output: string }
@@ -46,6 +46,9 @@ export type AnswerPart = { key: string } & (
   /** What the owner answered to the agent's questions; an empty answer: none was given. */
   | { kind: "answers"; at: number; items: { label: string; answer: string }[] }
 );
+
+/** Files of an answer that show their first lines. */
+const PREVIEWS = 3;
 
 const fill = (text: string, vars: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (all, key: string) => String(vars[key] ?? all));
 /** 1 plik, 2 pliki, 5 plików, 22 pliki. */
@@ -174,7 +177,7 @@ export function quietLine(steps: QuietStep[], tr: Tr): string {
   return upper([...new Set(steps.map((s) => s.kind))].flatMap(phrase).join(", "));
 }
 
-export type WorkPart = Extract<AnswerPart, { kind: "thinking" | "quiet" | "file" | "command" }>;
+export type WorkPart = Extract<AnswerPart, { kind: "thinking" | "quiet" | "file" | "command" | "agent" }>;
 
 /** "Przeczytał 3 pliki, zmienił 2 pliki, uruchomił polecenie": what a whole thread of work was about, once it is done. */
 export function workLine(parts: WorkPart[], tr: Tr, lang: string): string {
@@ -182,6 +185,7 @@ export function workLine(parts: WorkPart[], tr: Tr, lang: string): string {
   const quiet = all("quiet").flatMap((p) => p.steps);
   const files = [...new Set(all("file").filter((p) => p.status !== "error").map((p) => p.path))];
   const commands = all("command");
+  const helpers = all("agent").length;
   const first = commands[0]?.command.trim().split("\n")[0] ?? "";
   const said = [
     quiet.length ? quietLine(quiet, tr) : "",
@@ -189,6 +193,7 @@ export function workLine(parts: WorkPart[], tr: Tr, lang: string): string {
       : files.length ? fill(tr("zmienił {n} {w}"), { n: files.length, w: plural(files.length, tr("plik"), tr("pliki"), tr("plików")) }) : "",
     commands.length === 1 ? fill(tr("uruchomił {what}"), { what: first.length > 80 ? `${first.slice(0, 80)}…` : first })
       : commands.length ? fill(tr("uruchomił polecenia: {n}"), { n: commands.length }) : "",
+    helpers === 1 ? tr("wezwał pomocnika") : helpers ? fill(tr("wezwał pomocników: {n}"), { n: helpers }) : "",
   ].filter(Boolean);
   if (said.length) return upper(said.join(", "));
   // An edit that failed is all there was.
@@ -252,6 +257,7 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
   const cards = subagentCards(blocks);
   const withCard = new Set(blocks.flatMap((b) => (b.kind === "subagent" ? [b.id] : [])));
   let quiet: QuietStep[] = [];
+  let previews = 0;
   /** What comes now is shown by itself: the quiet steps before it are a line above it. */
   const show = (part: AnswerPart | null) => {
     if (quiet.length) {
@@ -278,7 +284,8 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         return;
       }
     }
-    show({ key, kind: "file", path: change?.moved ?? path, change, status: b.status, output: b.status === "error" ? b.output ?? "" : "" });
+    const preview = b.status !== "error" && !!change?.hunks.length && change.kind !== "delete" && (view === "full" || (!nested && previews++ < PREVIEWS));
+    show({ key, kind: "file", path: change?.moved ?? path, change, status: b.status, output: b.status === "error" ? b.output ?? "" : "", preview });
   };
 
   blocks.forEach((b, i) => {
@@ -302,7 +309,7 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         show({ key, kind: "peer", sent: false, who: b.from, text: b.text, status: "ok", output: "" });
         return;
       case "subagent":
-        show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children });
+        show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children, from: b.from, to: b.to });
         return;
       case "permission": {
         const said = b.answers;
@@ -367,6 +374,34 @@ export function previewRows(change: FileChange, max = 8): { rows: DiffRow[]; mor
   const from = Math.max(0, rows.findIndex((row) => row.sign !== " ") - 1);
   const left = rows.slice(from + max);
   return { rows: rows.slice(from, from + max), more: !!change.cut || change.hunks.length > 1 || left.some((row) => row.sign !== " ") };
+}
+
+/**
+ * Every line that a request would change in a file, for the card that asks; null when the request holds anything else, so
+ * that nothing is ever left out of what the person sees. Null also when no line would show it, as when a file is emptied.
+ */
+export function askedChange(tool: string, summary: string): { path: string; rows: DiffRow[] } | null {
+  let input: Record<string, unknown>;
+  try {
+    input = JSON.parse(summary) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const { file_path: path, old_string: was, new_string: now, content, ...rest } = input ?? {};
+  if (typeof path !== "string" || !path) return null;
+  const only = Object.entries(rest).every(([key, value]) => key === "replace_all" && value === false);
+  const lines = (text: string, sign: DiffRow["sign"]) => (text === "" ? [] : text.split("\n").map((line): DiffRow => ({ old: null, now: null, sign, text: line })));
+  if (!only) return null;
+  if (tool === "Write" && typeof content === "string" && was === undefined && now === undefined) return content === "" ? null : { path, rows: lines(content, "+") };
+  if (tool !== "Edit" || typeof was !== "string" || typeof now !== "string" || content !== undefined) return null;
+  if (was === now) return null;
+  const [a, b] = [lines(was, "-"), lines(now, "+")];
+  let head = 0;
+  while (head < a.length && head < b.length && a[head].text === b[head].text) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail].text === b[b.length - 1 - tail].text) tail++;
+  const same = (rows: DiffRow[]) => rows.map((row): DiffRow => ({ ...row, sign: " " }));
+  return { path, rows: [...same(a.slice(0, head)), ...a.slice(head, a.length - tail), ...b.slice(head, b.length - tail), ...same(a.slice(a.length - tail))] };
 }
 
 /** "3,1 s", "45 s", "2 min 5 s"; nothing for a moment. */

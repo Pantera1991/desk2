@@ -1,245 +1,55 @@
-// Interakcja makiety „Własny UI 4: awatary i stany agenta”
-const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-const $ = (q, r = document) => r.querySelector(q);
-
-let curVariant = "a";
-let curState = "work";
-let curWho = "claude";
-let rest30 = false;
-
-const WHO_INFO = {
-  claude: ["Claude", "Agent · kształt: koniczyna · koral / brzoskwinia"],
-  codex: ["Codex", "Agent · kształt: poduszka · mięta / niebo / kobalt"],
-  antigravity: ["Antigravity", "Agent · kształt: iskra · cyjan / lawenda / szmaragd"],
-  vibe: ["Vibe", "Agent · kształt: gwiazda · szampan / miód / bursztyn"],
-  opencode: ["OpenCode", "Agent · kształt: kwiat · malina / róż / śliwka"],
-  "bot-morning": ["Bot Poranny", "Bot · kształt: dymek · brzoskwinia / róż"],
-  "bot-crm": ["Bot CRM", "Bot · kształt: kamyk · pistacja / szałwia"],
-  "bot-pr": ["Bot PR", "Bot · kształt: kopuła · lawenda / perła"],
-  session: ["Sesja", "Sesja · kształt: kula · łupek / srebro motywu"],
+const SAY = {
+  rest: "Spoczynek: własny kształt i nic się nie rusza. Oczy dużego awatara patrzą za kursorem.",
+  think: "Myśli: rozgląda się i zerka w górę, a kolory powoli się mienią.",
+  work: "Pracuje: wzrok chodzi po wierszach, a kształt przeskakuje jak tarcza zegara.",
+  wait: "Czeka na Ciebie: kiwa dwa razy, potem długo stoi. Wykrzyknik zostaje na widoku.",
+  bg: "Pracuje w tle: to samo co praca, tylko wolno, i trzy kropki. Nie odciąga wzroku.",
+  listen: "Słucha: przechyla głowę i szeroko otwiera oczy, a poświata zbiera się do środka z Twoim głosem.",
+  speak: "Mówi: poświata rozchodzi się na zewnątrz razem z głosem.",
+  sleep: "Uśpiony: zamknięte oczy i mniej światła. Nic się nie rusza.",
+  done: "Gotowe: jeden podskok, uśmiech i ptaszek. Potem stoi.",
+  err: "Błąd: kolor gaśnie, a znak mówi, że coś się nie udało.",
 };
-
-const STATE_SAY = {
-  rest: "Spoczynek: nic się nie rusza (0 animacji). Zostaje miękki kształt, perłowe przejście i białe oczy.",
-  work: "Pracuje: chmury barw płyną w środku (tylko transform i opacity), oczy się rozglądają, w rogu kręci się otwarty łuk.",
-  bg: "Pracuje w tle: wolniejsze, cichsze mienienie (5,6 s) i dwa przeciwległe łuki — odróżnisz bez koloru.",
-  think: "Myśli: fioletowe światło (ta sama rola co w Zorzy), oczy skierowane w górę i trzy kropki w rogu.",
-  speak: "Mówi: miękki rytm głosu na ciele i buźce, zielony błysk i trzy słupki fali w znaczku.",
-  listen: "Słucha: otwarte, skupione oczy, delikatna fala nasłuchu w akcencie motywu i symbol fal w rogu.",
-  ask: "Czeka na Ciebie: dwa skinienia i długa przerwa (rytm z UI.md), ciepły bursztyn i wykrzyknik w rogu.",
-  done: "Gotowe: jedno krótkie mrugnięcie na wejściu i cisza (zero pętli). Uśmiechnięte oczy i stały ptaszek.",
-  error: "Błąd: stoi bez ruchu, lekko przygaszony. Oczy stają się krzyżykami, a w rogu stoi różowy krzyżyk.",
-  sleep: "Uśpiony: wyciszony (60% krycia), zero ruchu. Zamknięte oczy w dwie kreski i półksiężyc w rogu.",
-};
-
-const TODAY_MAP = {
-  rest: "idle",
-  work: "thinking",
-  bg: "thinking",
-  think: "thinking",
-  speak: "speaking",
-  listen: "thinking",
-  ask: "waiting",
-  done: "idle",
-  error: "error",
-  sleep: "idle",
-};
-
-function setTheme(id) {
-  const light = ["light", "mgla", "sakura"].includes(id);
-  const r = document.documentElement;
-  r.dataset.theme = id;
-  r.classList.toggle("light", light);
-  $$(".sw button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === id)));
-  $$("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.mode === "light") === light)));
+const WORD = { rest: "Odpoczywa", think: "Myśli", work: "Pracuje", wait: "Czeka na Ciebie", speak: "Mówi", bg: "Pracuje w tle", listen: "Słucha", sleep: "Uśpiony", done: "Gotowe", err: "Coś się nie udało" };
+const OLD = { rest: "idle", think: "thinking", work: "thinking", wait: "waiting-for-approval", speak: "speaking", bg: "thinking", listen: "thinking", sleep: "idle", done: "idle", err: "error" };
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let state = "work", raf = 0, level = 0;
+function go(s) {
+  state = s;
+  $$(".states button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === s)));
+  $(".say0").textContent = SAY[s];
+  $$(".a:not([data-own])").forEach((a) => { a.dataset.s = s; a.dataset.moved = ""; look(a, 0, 0); });
+  $$(".old .desk-av").forEach((a) => { a.dataset.state = OLD[s]; });
+  $$("[data-word]").forEach((e) => { e.textContent = WORD[s]; });
+  if (!raf) raf = requestAnimationFrame(voice);
 }
-
-function setVariant(v) {
-  curVariant = v;
-  $$("[data-variant]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.variant === v)));
-  $$(".av4:not([data-fixed])").forEach((el) => {
-    el.dataset.v = v;
-  });
+function look(a, x, y) { a.style.setProperty("--ex", `${x.toFixed(1)}px`); a.style.setProperty("--ey", `${y.toFixed(1)}px`); }
+/** Udawany głos; w Desku jest tu prawdziwy poziom. Pętla żyje tylko, gdy ktoś mówi. */
+function voice(now) {
+  raf = 0;
+  const t = now / 1000, who = $$('.a:is([data-s="speak"], [data-s="listen"]),.old [data-state="speaking"]');
+  if (!who.length || document.hidden || calm.matches) { who.forEach((a) => a.style.setProperty("--lvl", "0")); return; }
+  const aim = Math.max(0, Math.sin(t * 1.3) * .6 + .55) * (.45 + .35 * Math.abs(Math.sin(t * 9.1)) + .3 * Math.abs(Math.sin(t * 5.3 + 1)));
+  level += (Math.min(1, aim) - level) * .22;
+  who.forEach((a) => { a.style.setProperty("--lvl", level.toFixed(3)); a.style.setProperty("--av-level", (level * .4).toFixed(3)); });
+  raf = requestAnimationFrame(voice);
 }
-
-function setState(st) {
-  const changed = curState !== st;
-  curState = st;
-  $$(".states [data-s]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === st)));
-  $$(".st-chip[data-s]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === st)));
-  $(".say0").textContent = STATE_SAY[st] || "";
-
-  // Scena główna: galeria 9 postaci + drabinka 5 rozmiarów
-  $$(".stage .av4").forEach((el) => {
-    el.dataset.st = st;
-    if (changed && st === "done") {
-      el.removeAttribute("data-changed");
-      void el.offsetWidth;
-      el.setAttribute("data-changed", "1");
-    } else {
-      el.removeAttribute("data-changed");
-    }
-  });
-
-  // „Dziś w Desku”
-  const mapped = TODAY_MAP[st] || "idle";
-  $$(".t-av").forEach((el) => {
-    el.dataset.st = mapped;
-  });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !raf) raf = requestAnimationFrame(voice); });
+document.addEventListener("pointermove", (e) => {
+  if (!["rest", "wait"].includes(state) || calm.matches) return;
+  const a = $(".hero .a"), r = a.getBoundingClientRect(), x = e.clientX - r.x - r.width / 2, y = e.clientY - r.y - r.height / 2, d = Math.hypot(x, y) || 1, m = Math.min(1, d / 220) * 8;
+  look(a, (x / d) * m, (y / d) * m);
+}, { passive: true });
+function who(id) {
+  const [name] = WHO[id];
+  $$(".pick button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.who === id)));
+  $(".hero .av0").innerHTML = face(id, 208, state);
+  $(".hero b").textContent = name;
+  $$(".sizes [data-px]").forEach((e) => { e.innerHTML = face(id, +e.dataset.px, state); });
 }
-
-function setWho(id) {
-  curWho = id;
-  const info = WHO_INFO[id] || WHO_INFO.claude;
-  $$(".roster-btn").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === id)));
-  $(".ladder-name").textContent = info[0];
-  $(".ladder-desc").textContent = info[1];
-  const shape = $(`.roster-btn[data-pick="${id}"] .av4`)?.dataset.shape || "clover";
-  $$(".ladder .av4").forEach((el) => {
-    el.dataset.who = id;
-    el.dataset.shape = shape;
-  });
-  $$(".all-states-grid .av4").forEach((el) => {
-    el.dataset.who = id;
-    el.dataset.shape = shape;
-  });
-}
-
-// Przełączniki paska górnego
-$$(".sw button").forEach((b) => { b.onclick = () => setTheme(b.dataset.id); });
-$$("[data-mode]").forEach((b) => { b.onclick = () => setTheme(b.dataset.mode === "light" ? "light" : "obsidian"); });
-$$("[data-variant]").forEach((b) => { b.onclick = () => setVariant(b.dataset.variant); });
-$$(".states [data-s], .st-chip[data-s]").forEach((b) => { b.onclick = () => setState(b.dataset.s); });
-$$(".roster-btn").forEach((b) => { b.onclick = () => setWho(b.dataset.pick); });
-
-// Przełącznik „Bez koloru i ruchu”
-const a11yBtn = $("[data-a11y]");
-if (a11yBtn) {
-  a11yBtn.onclick = () => {
-    const on = document.documentElement.classList.toggle("a11y-check");
-    a11yBtn.setAttribute("aria-pressed", String(on));
-  };
-}
-
-// Klikalna lista 12 sesji — aktualizuje nagłówek karty rozmowy
-$$(".se-row").forEach((row) => {
-  row.onclick = () => {
-    $$(".se-row").forEach((r) => r.setAttribute("aria-current", String(r === row)));
-    const title = $(".se-name", row)?.textContent || "";
-    const who = row.dataset.who || "claude";
-    const st = row.dataset.st || "work";
-    const shape = $(`.roster-btn[data-pick="${who}"] .av4`)?.dataset.shape || "clover";
-    $(".chat-hd-title").textContent = title;
-    const hdAv = $(".chat-hd-av .av4");
-    if (hdAv) {
-      hdAv.dataset.who = who;
-      hdAv.dataset.shape = shape;
-      hdAv.dataset.st = st;
-    }
-    const f = $(".chat-win .f");
-    if (f) {
-      f.dataset.s = st === "think" ? "think" : st === "speak" ? "speak" : st === "listen" ? "listen" : (st === "work" || st === "bg") ? "work" : "rest";
-    }
-  };
-});
-
-// Klikalny przycisk w karcie bota (spoczynek -> pracuje -> gotowe -> spoczynek)
-const botBtn = $(".bot-run-btn");
-if (botBtn) {
-  const seq = [
-    ["rest", "Spoczynek", "Uruchom teraz"],
-    ["work", "Pracuje…", "Zakończ bieg"],
-    ["done", "Gotowe · 14 s", "Wróć do spoczynku"],
-  ];
-  let bi = 0;
-  botBtn.onclick = () => {
-    bi = (bi + 1) % seq.length;
-    const [st, pill, label] = seq[bi];
-    const heroAv = $(".bot-hero-av .av4");
-    const pillEl = $(".bot-state-pill");
-    if (heroAv) {
-      heroAv.dataset.st = st;
-      if (st === "done") {
-        heroAv.removeAttribute("data-changed");
-        void heroAv.offsetWidth;
-        heroAv.setAttribute("data-changed", "1");
-      }
-    }
-    if (pillEl) {
-      pillEl.dataset.st = st;
-      pillEl.textContent = pill;
-    }
-    botBtn.textContent = label;
-  };
-}
-
-// Próba 30 awatarów naraz + pomiar klatek
-const toggle30 = $("[data-toggle-30]");
-if (toggle30) {
-  toggle30.onclick = () => {
-    rest30 = !rest30;
-    toggle30.setAttribute("aria-pressed", String(rest30));
-    toggle30.textContent = rest30 ? "Ożyw 30 awatarów" : "Uspokój wszystkie (0 animacji)";
-    $$(".st30-grid .av4").forEach((el) => {
-      if (rest30) {
-        el.dataset.prevSt = el.dataset.prevSt || el.dataset.st;
-        el.dataset.st = "rest";
-      } else {
-        el.dataset.st = el.dataset.prevSt || "work";
-      }
-    });
-    const out = $(".perf-out");
-    if (out && rest30) out.innerHTML = "Tryb spoczynku: <b>0</b> aktywnych animacji CSS (w spoczynku nic się nie rusza).";
-  };
-}
-
-const benchBtn = $("[data-bench-30]");
-if (benchBtn) {
-  benchBtn.onclick = () => {
-    if (rest30 && toggle30) toggle30.click();
-    const out = $(".perf-out");
-    if (!out) return;
-    benchBtn.disabled = true;
-    out.textContent = "Mierzę 120 klatek przy 30 aktywnych awatarach…";
-    const deltas = [];
-    let last = performance.now();
-    let count = 0;
-    function step(now) {
-      const dt = now - last;
-      last = now;
-      if (count > 0) deltas.push(dt);
-      count++;
-      if (count <= 120) {
-        requestAnimationFrame(step);
-      } else {
-        deltas.sort((a, b) => a - b);
-        const med = deltas[Math.floor(deltas.length * 0.5)] || 0;
-        const p95 = deltas[Math.floor(deltas.length * 0.95)] || 0;
-        const slow = deltas.filter((d) => d > 20).length;
-        const fps = med > 0 ? Math.round(1000 / med) : 60;
-        out.innerHTML = `30 aktywnych awatarów (120 klatek): mediana <b>${med.toFixed(1)} ms</b> (<b>${fps} FPS</b>) · p95 <b>${p95.toFixed(1)} ms</b> · klatki &gt; 20 ms: <b>${slow}</b> · tylko <code>transform</code> i <code>opacity</code>`;
-        benchBtn.disabled = false;
-      }
-    }
-    requestAnimationFrame(step);
-  };
-}
-
-// Zwijanie Nici w karcie rozmowy
-const wHd = $(".chat-win .w .hd");
-if (wHd) {
-  wHd.onclick = () => {
-    const w = wHd.closest(".w");
-    const open = w.dataset.open === "1";
-    w.dataset.open = open ? "0" : "1";
-    wHd.setAttribute("aria-expanded", String(!open));
-  };
-}
-
-document.addEventListener("visibilitychange", () => {
-  document.documentElement.classList.toggle("page-hidden", document.hidden);
-});
-
-setTheme("obsidian");
-setWho("claude");
-setState("work");
+$$(".pick button").forEach((b) => { b.onclick = () => who(b.dataset.who); });
+$$(".states button").forEach((b) => { b.onclick = () => go(b.dataset.s); });
+$$("[data-variant]").forEach((b) => { b.onclick = () => { $$("[data-variant]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); $$("[data-look]").forEach((z) => { z.dataset.v = b.dataset.variant; }); }; });
+for (const [q, t] of [[".st b", "Claude pracuje"], [".st .sub", "Zmienia pliki"], [".clock", "2:14"]]) $$(`.env .f ${q}`).forEach((e) => { e.textContent = t; });
+Object.assign(window, { face, WHO }); // do pomiaru
+who("ceny"); go("work");
