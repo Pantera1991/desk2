@@ -137,20 +137,34 @@ pub(super) fn take(support: &Path, home: &Path, agent: &str, source: &Source) ->
     Ok(())
 }
 
-/// After an update of a plugin its folder has another number, and a copy may be older than its source.
+/// The plugin that a skill comes from, without its version. A skill of the same name from anywhere else is another skill,
+/// and nobody agreed to give that one.
+fn plugin_of(home: &Path, dir: &Path) -> Option<PathBuf> {
+    let version = dir.parent()?.parent()?;
+    if !version.starts_with(home.join(".claude/plugins")) { return None; }
+    let name = version.file_name()?.to_str()?;
+    let synced = version.starts_with(home.join(".claude/plugins/synced"));
+    Some(version.parent()?.join(if synced { name.split("~g").next()? } else { "" }))
+}
+
+/// After an update of a plugin its folder has another number, and a copy may be older than its source. What is gone from
+/// Claude, or belongs to a plugin that is turned off, goes from the others too.
 pub(super) fn refresh(support: &Path, home: &Path) -> Result<(), String> {
-    let current = sources(support, home)?;
-    if current.is_empty() { return Ok(()); }
-    let plugins = home.join(".claude/plugins");
     let mut manifest = load_manifest(support)?;
+    if manifest.skill_targets.values().all(BTreeMap::is_empty) { return Ok(()); }
+    // A folder that cannot be read now is not a folder without skills.
+    std::fs::read_dir(home.join(".claude")).map_err(|_| "Nie można odczytać folderu Claude.".to_string())?;
+    let current = sources(support, home)?;
     let mut problems = Vec::new();
     for (dir, skills) in &mut manifest.skill_targets {
         for (folder, managed) in std::mem::take(skills) {
             let dst = Path::new(dir).join(&folder);
             if !untouched(&dst, &managed) { continue; }
             let was = PathBuf::from(&managed.source);
-            let now = current.iter().find(|source| source.folder == folder).map(|source| source.dir.clone())
-                .or_else(|| (was.join("SKILL.md").is_file() && !was.starts_with(&plugins)).then(|| was.clone()));
+            let now = match plugin_of(home, &was) {
+                Some(plugin) => current.iter().find(|source| source.folder == folder && plugin_of(home, &source.dir).as_ref() == Some(&plugin)).map(|source| source.dir.clone()),
+                None => was.join("SKILL.md").is_file().then(|| was.clone()),
+            };
             let done = match now {
                 Some(now) if normalize_key(&now) != normalize_key(&dst) => sync_skill_entry(&now, &dst, Some(&managed), cfg!(unix)),
                 Some(_) => Ok(Some(managed.clone())),

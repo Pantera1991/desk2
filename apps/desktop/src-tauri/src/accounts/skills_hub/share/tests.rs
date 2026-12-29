@@ -76,8 +76,17 @@ fn only_plugins_in_use_count_and_an_update_moves_the_link() {
     use_version("2");
     refresh(&s, &h).unwrap();
     assert!(std::fs::read_to_string(&given).unwrap().ends_with('2'));
-    // Taken out of Claude, so it goes from the others too.
+    // Another plugin with a skill of this name is on now, and this one is off. Nobody gave that skill to Codex.
+    std::fs::remove_dir_all(h.join(".claude/skills")).unwrap();
+    let other = h.join(".claude/plugins/cache/off/1");
+    skill(&other.join("skills/tool"), "other");
+    write_json(&h.join(".claude/settings.json"), &serde_json::json!({"enabledPlugins": {"kit@m": false, "off@m": true}})).unwrap();
+    refresh(&s, &h).unwrap();
+    assert!(given.symlink_metadata().is_err());
+    // Turned off, also when Claude has no other skill left.
+    give(&s, &h, &["codex".into()]).unwrap();
+    assert!(std::fs::read_to_string(&given).unwrap().ends_with("other"));
     write_json(&h.join(".claude/settings.json"), &serde_json::json!({"enabledPlugins": {}})).unwrap();
     refresh(&s, &h).unwrap();
-    assert!(!given.exists());
+    assert!(h.join(".codex/skills/tool").symlink_metadata().is_err());
 }
