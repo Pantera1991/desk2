@@ -5,13 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.23] - 2026-12-30
+
 ### Added
+- Desk's own visual language across the desktop app: the Start screen ("Nić dnia") puts what waits for you first in warm light and hangs ongoing work on one timeline; the Sessions sidebar and tabs ("Gałązka") keep threads continuous across nested sub-sessions and swarms without squishing tab titles; the Conversations sidebar ("Gałązka rozmów") puts waiting conversations on top, hides empty Saved groups, shows message previews, and groups "Live Screen" calls by day using your first spoken command; messages ("Poświata") glow in the color of the replying agent; notifications ("Latarenki") light up from the top edge by tone and pause short answers on hover or focus; buttons, menus, dialogs, and tooltips share one surface ("Tafla").
+- Stworki avatars for all agents and bots (replacing animal bot illustrations while keeping existing saved bot ids compatible): company agents wear their brand colors (coral Claude, graphite-silver Codex/Grok/Cursor/OpenCode, blue Gemini/Antigravity, orange Mistral) and drive row, message, and composer lights; bots keep their expressive Stworki faces.
+- One clear way into Settings (`⌘O` at the bottom of the left rail) with four grouped sections and search across individual settings, a clean "Screens" menu without pinned duplicates plus "Edit rail", and readable labels under icons in the left rail (collapsing to 56 px with keyboard-accessible tooltips in narrow/low windows), session top bar, composer (`+ Add`, `Live`), right panel, and view menus (`Session view`, `Chat view`, `Mockup view`, `Browser view`).
 - `send_task` now accepts `when`: `"now"` (default) for corrections, changes of course, or stops, and `"after"` for separate new work that should wait in the queue. On a working Claude session, `"now"` steers into the running turn without interrupting and reports `"delivered"` only once confirmed (otherwise an honest status such as `"steering"`). On agents without mid-turn steer (Antigravity, Codex, OpenCode, Mistral Vibe, Grok), `"now"` places the task at the front of the queue, safely stops the current turn unless an owner approval or another unsafe moment is in progress, and sends the instruction with a note to account for it and finish the interrupted work without losing the queue or conversation.
 - `stop_session_work` lets a Manager stop the running turn of a delegated session it opened (with the same ownership and approval checks as `send_task`) and reports whether the queue was kept paused (`held`) or cleared (`clearQueue: true`).
+- Live GPU load readout in the processor panel and sensible default voice settings out of the box.
 
 ### Changed
 - While an agent is working, pressing Enter in the composer sends right away (mid-turn steer on Claude, safe interrupt on other agents), with a labeled "When done" button beside it for work that should wait. Every waiting message in the queue shows that it is waiting and has a "Send now" button even while the agent works.
 - Manager mode instructions now tell the coordinator to send corrections and stops right away (`when: "now"` / `stop_session_work`), queue separate new work with `when: "after"`, and never tell the owner a task was delivered when it is still waiting.
+
+### Fixed
+- A hidden startup trust or bypass prompt in the terminal under an active chat no longer triggers a false "waiting for you" indicator.
+- A live voice call begins in Polish and no longer echoes Desk's own "Słucham." greeting back into the conversation; plain orders in a local conversation are carried out directly by Desk instead of being guessed by the small model.
+- Streaming an HTML or Mermaid code block in chat no longer crashes the message view.
 
 ## [2.0.22] - 2026-12-29
 
