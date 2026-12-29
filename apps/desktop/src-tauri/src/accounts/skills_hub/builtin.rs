@@ -567,11 +567,11 @@ mod tests {
             set_design(&support, &home, true, None, enabled).unwrap();
             for file in [&mine, &shared] { assert_eq!(std::fs::read_to_string(file).unwrap(), "mine"); }
         }
-        // OpenCode and Grok read the folder of Claude too, and the shared folder is read by three.
+        // OpenCode and Grok read the folder of Claude too, and the shared folder is read by all but Claude.
         let row = design_row(&support, &home, "apple-design");
         assert_eq!((row.taken, row.agents), (vec!["claude", "grok", "opencode"], vec!["codex", "gemini", "agy", "mistral-vibe"]));
         let row = design_row(&support, &home, "gestures");
-        assert_eq!((row.taken, row.agents), (vec!["codex", "gemini", "opencode"], vec!["claude", "agy", "grok", "mistral-vibe"]));
+        assert_eq!((row.taken, row.agents), (vec!["codex", "gemini", "agy", "grok", "opencode", "mistral-vibe"], vec!["claude"]));
         assert!(toggle(&support, &home, &[], "skill", "desk-builtin::apple-design", "opencode", true).is_err());
     }
 

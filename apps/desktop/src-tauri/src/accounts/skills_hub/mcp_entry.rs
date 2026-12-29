@@ -1,8 +1,13 @@
 //! One MCP server in the settings of one agent. What Desk wrote there it may change and take away; an entry of
 //! the person keeps its settings, and Desk only turns it on or off where the agent has a switch for that.
+//! Values of keys never leave this file: errors and rows carry names and addresses only.
 use super::*;
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table};
 
 const WRITTEN: &str = "hub-mcp.json";
+const COPIES: &str = "agent-settings-copies";
+/// Copies of one settings file that are kept.
+const KEPT: usize = 5;
 
 /// settings file -> server -> mark of the entry as Desk left it.
 type Written = BTreeMap<String, BTreeMap<String, String>>;
@@ -11,6 +16,10 @@ fn read_written(support: &Path) -> Result<Written, String> {
     let text = read_optional_text(&support.join(WRITTEN))?;
     if text.is_empty() { return Ok(Written::default()); }
     serde_json::from_str(&text).map_err(|_| "Nie można odczytać listy serwerów MCP dodanych przez Desk.".into())
+}
+
+fn write_written(support: &Path, written: &Written) -> Result<(), String> {
+    write_atomic(&support.join(WRITTEN), &serde_json::to_vec_pretty(written).map_err(|e| e.to_string())?)
 }
 
 /// The same for an entry that is only turned off. It holds none of the values.
@@ -24,107 +33,521 @@ fn is_on(entry: &Value) -> bool {
     entry["enabled"].as_bool() != Some(false) && entry["disabled"].as_bool() != Some(true)
 }
 
+fn damaged() -> String {
+    tr!("Plik ustawień agenta jest uszkodzony. Desk go nie ruszył, żeby niczego nie stracić.", "The settings file of the agent is damaged. Desk left it alone so that nothing is lost.").into()
+}
+
 fn section(agent: &str) -> &'static str {
-    match agent { "codex" => "mcp_servers", "opencode" => "mcp", _ => "mcpServers" }
+    match agent { "codex" | "grok" | "mistral-vibe" => "mcp_servers", "opencode" => "mcp", _ => "mcpServers" }
+}
+
+fn in_toml(agent: &str) -> bool { matches!(agent, "codex" | "grok" | "mistral-vibe") }
+
+pub(super) fn files(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, String> {
+    Ok(match agent {
+        "agy" => vec![home.join(".gemini/config/mcp_config.json")],
+        "mistral-vibe" => vec![share::vibe_dir(home).join("config.toml")],
+        "grok" => vec![grok::user_dir(home).join("config.toml")],
+        _ => config_paths(support, home, agent)?,
+    })
 }
 
 fn key(spec: &McpSpec, agent: &str) -> String {
-    if agent == "codex" { claude_import::codex_server_keys(std::slice::from_ref(spec)).remove(0) } else { spec.name.clone() }
+    if in_toml(agent) { claude_import::codex_server_keys(std::slice::from_ref(spec)).remove(0) } else { spec.name.clone() }
 }
 
-fn codex_root(text: &str) -> Result<Value, String> {
-    let root: toml::Value = toml::from_str(text).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-    serde_json::to_value(root).map_err(|_| "Niepoprawny plik konfiguracji Codex.".into())
+/// A settings file of an agent, changed in one place at a time.
+enum Settings { Toml(DocumentMut), Json(serde_json::Map<String, Value>) }
+
+fn toml_value(value: &Value) -> Option<toml_edit::Value> {
+    Some(match value {
+        Value::Null => return None,
+        Value::Bool(on) => (*on).into(),
+        Value::Number(n) => n.as_i64().map(toml_edit::Value::from).or_else(|| n.as_f64().map(toml_edit::Value::from))?,
+        Value::String(text) => text.as_str().into(),
+        Value::Array(items) => toml_edit::Value::Array(items.iter().filter_map(toml_value).collect()),
+        Value::Object(fields) => {
+            let mut table = InlineTable::new();
+            for (name, value) in fields { if let Some(value) = toml_value(value) { table.insert(name.as_str(), value); } }
+            toml_edit::Value::InlineTable(table)
+        }
+    })
 }
 
-fn current(path: &Path, agent: &str, key: &str) -> Result<Option<Value>, String> {
-    let root = if agent == "codex" { codex_root(&read_optional_text(path)?)? } else { Value::Object(read_json_object(path)?) };
-    Ok(root.get(section(agent)).and_then(|servers| servers.get(key)).cloned())
+fn toml_table(entry: &Value) -> Table {
+    let mut table = Table::new();
+    for (name, value) in entry.as_object().into_iter().flatten() {
+        if let Some(value) = toml_value(value) { table.insert(name, Item::Value(value)); }
+    }
+    table
 }
 
-/// The entry as Desk writes it for this agent.
-fn converted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
+impl Settings {
+    fn open(path: &Path, agent: &str) -> Result<Self, String> {
+        if in_toml(agent) {
+            return read_optional_text(path)?.parse().map(Self::Toml).map_err(|_| damaged());
+        }
+        read_json_object(path).map(Self::Json).map_err(|_| damaged())
+    }
+
+    fn text(&self) -> Result<String, String> {
+        match self {
+            Self::Toml(root) => Ok(root.to_string()),
+            Self::Json(root) => serde_json::to_string_pretty(root).map_err(|_| damaged()),
+        }
+    }
+
+    fn position(rules: &ArrayOfTables, key: &str) -> Option<usize> {
+        rules.iter().position(|table| table.get("name").and_then(Item::as_str) == Some(key))
+    }
+
+    fn get(&self, agent: &str, key: &str) -> Result<Option<Value>, String> {
+        let root = match self {
+            Self::Json(root) => return Ok(root.get(section(agent)).and_then(|servers| servers.get(key)).cloned()),
+            Self::Toml(root) => toml::from_str::<toml::Value>(&root.to_string()).map_err(|_| damaged())?,
+        };
+        let root = serde_json::to_value(root).map_err(|_| damaged())?;
+        Ok(match &root[section(agent)] {
+            Value::Array(servers) => servers.iter().find(|server| server["name"] == key).cloned(),
+            servers => servers.get(key).cloned(),
+        })
+    }
+
+    /// The entry as it stands there, with the comments of a TOML file, to put it back later.
+    fn piece(&self, agent: &str, key: &str) -> Option<String> {
+        match self {
+            Self::Json(root) => root.get(section(agent))?.get(key).map(Value::to_string),
+            Self::Toml(root) => {
+                let mut alone = DocumentMut::new();
+                let servers = root.get(section(agent))?;
+                if let Some(list) = servers.as_array_of_tables() {
+                    let mut one = ArrayOfTables::new();
+                    one.push(list.get(Self::position(list, key)?)?.clone());
+                    alone.insert(section(agent), Item::ArrayOfTables(one));
+                } else {
+                    let mut one = Table::new();
+                    one.set_implicit(true);
+                    one.insert(key, servers.as_table_like()?.get(key)?.clone());
+                    alone.insert(section(agent), Item::Table(one));
+                }
+                Some(alone.to_string())
+            }
+        }
+    }
+
+    fn put_item(&mut self, agent: &str, key: &str, item: Item) -> Result<(), String> {
+        let Self::Toml(root) = self else { return Err(damaged()) };
+        if agent == "mistral-vibe" {
+            let Item::Table(table) = item else { return Err(damaged()) };
+            let empty = root.get(section(agent)).is_none_or(|list| list.as_array().is_some_and(toml_edit::Array::is_empty));
+            if empty { root.insert(section(agent), Item::ArrayOfTables(ArrayOfTables::new())); }
+            let list = root.get_mut(section(agent)).and_then(Item::as_array_of_tables_mut).ok_or_else(damaged)?;
+            let at = Self::position(list, key);
+            if let Some(old) = at.and_then(|at| list.get_mut(at)) { *old = table; } else { list.push(table); }
+            return Ok(());
+        }
+        let mut servers = Table::new();
+        servers.set_implicit(true);
+        root.entry(section(agent)).or_insert(Item::Table(servers)).as_table_like_mut().ok_or_else(damaged)?.insert(key, item);
+        Ok(())
+    }
+
+    fn put(&mut self, agent: &str, key: &str, entry: &Value) -> Result<(), String> {
+        if let Self::Json(root) = self {
+            root.entry(section(agent)).or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or_else(damaged)?.insert(key.into(), entry.clone());
+            return Ok(());
+        }
+        self.put_item(agent, key, Item::Table(toml_table(entry)))
+    }
+
+    fn put_piece(&mut self, agent: &str, key: &str, piece: &str) -> Result<(), String> {
+        if let Self::Json(_) = self { return self.put(agent, key, &serde_json::from_str(piece).map_err(|_| damaged())?); }
+        let mut alone: DocumentMut = piece.parse().map_err(|_| damaged())?;
+        let servers = alone.get_mut(section(agent)).ok_or_else(damaged)?;
+        let item = match servers.as_array_of_tables() {
+            Some(list) => list.get(0).cloned().map(Item::Table),
+            None => servers.as_table_like_mut().and_then(|servers| servers.remove(key)),
+        };
+        self.put_item(agent, key, item.ok_or_else(damaged)?)
+    }
+
+    fn remove(&mut self, agent: &str, key: &str) {
+        match self {
+            Self::Json(root) => { if let Some(servers) = root.get_mut(section(agent)).and_then(Value::as_object_mut) { servers.remove(key); } }
+            Self::Toml(root) => {
+                let Some(servers) = root.get_mut(section(agent)) else { return };
+                if let Some(list) = servers.as_array_of_tables_mut() {
+                    if let Some(at) = Self::position(list, key) { list.remove(at); }
+                } else if let Some(servers) = servers.as_table_like_mut() { servers.remove(key); }
+            }
+        }
+    }
+
+    /// Only the switch of an entry. Gemini has none in this file.
+    fn switch(&mut self, agent: &str, key: &str, on: bool) -> Result<(), String> {
+        let (field, value) = if matches!(agent, "agy" | "mistral-vibe") { ("disabled", !on) } else { ("enabled", on) };
+        match self {
+            Self::Json(_) if agent == "gemini" => return Err(tr!("Ten serwer dodano w Gemini poza Deskiem. Desk go nie zmienił. Przełącz go w ustawieniach agenta.", "This server was added to Gemini outside Desk. Desk left it alone. Switch it in the settings of the agent.").into()),
+            Self::Json(root) => {
+                let entry = root.get_mut(section(agent)).and_then(|servers| servers.get_mut(key)).and_then(Value::as_object_mut).ok_or_else(damaged)?;
+                entry.remove("disabled"); entry.remove("enabled");
+                entry.insert(field.into(), value.into());
+            }
+            Self::Toml(root) => {
+                let servers = root.get_mut(section(agent)).ok_or_else(damaged)?;
+                if let Some(list) = servers.as_array_of_tables_mut() {
+                    let at = Self::position(list, key).ok_or_else(damaged)?;
+                    list.get_mut(at).ok_or_else(damaged)?.insert(field, toml_edit::value(value));
+                } else {
+                    servers.as_table_like_mut().and_then(|servers| servers.get_mut(key)).and_then(Item::as_table_like_mut).ok_or_else(damaged)?.insert(field, toml_edit::value(value));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the values of variables come from for an agent.
+#[derive(Clone, Copy, PartialEq)]
+enum Refs { Shell, OpenCode, None }
+
+/// `${NAME}` as the agent writes it. An agent without such a way gets the value that Desk sees now.
+fn fill(raw: &str, refs: Refs) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(at) = rest.find("${") {
+        let Some(end) = rest[at..].find('}') else { break };
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 2..at + end];
+        let (name, other) = inner.split_once(":-").map_or((inner, None), |(name, other)| (name, Some(other)));
+        match (refs, other) {
+            (Refs::Shell, None) => out.push_str(&rest[at..=at + end]),
+            (Refs::OpenCode, None) => out.push_str(&format!("{{env:{name}}}")),
+            _ => match std::env::var(name).ok().or_else(|| other.map(str::to_string)) {
+                Some(value) => out.push_str(&value),
+                None => return Err(tr!("Brakuje zmiennej {name}, z której Claude bierze klucz.", "The variable {name}, where Claude takes the key from, is missing.").replace("{name}", name)),
+            },
+        }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn whole_ref(value: &str) -> Option<&str> {
+    value.strip_prefix("${")?.strip_suffix('}').filter(|name| !name.is_empty() && !name.contains([':', '$', '{', '}']))
+}
+
+fn pairs(config: &Value, field: &str) -> Vec<(String, String)> {
+    config[field].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect()
+}
+
+/// The entry with everything that the server needs, in the form of the agent.
+fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
+    let config = &spec.config;
+    let kind = config["type"].as_str().unwrap_or("").to_ascii_lowercase();
+    let refs = match agent { "opencode" => Refs::OpenCode, "grok" | "gemini" => Refs::Shell, _ => Refs::None };
+    let plain = if refs == Refs::Shell && agent == "gemini" { Refs::None } else { refs };
+    let mut entry = serde_json::Map::new();
+    let filled = |field: &str| pairs(config, field).into_iter().map(|(name, value)| Ok((name, Value::from(fill(&value, refs)?)))).collect::<Result<serde_json::Map<String, Value>, String>>();
+    if let Some(url) = config["url"].as_str() {
+        if kind == "ws" || kind == "sse" && !matches!(agent, "gemini" | "opencode") {
+            return Err(tr!("Ten agent nie obsługuje takiego połączenia.", "This agent does not support such a connection.").into());
+        }
+        let field = match agent { "agy" => "serverUrl", "gemini" if kind != "sse" => "httpUrl", _ => "url" };
+        entry.insert(field.into(), fill(url, plain)?.into());
+        if agent == "codex" {
+            let (mut fixed, mut named) = (serde_json::Map::new(), serde_json::Map::new());
+            for (name, value) in pairs(config, "headers") {
+                if let Some(variable) = whole_ref(&value) { named.insert(name, variable.into()); }
+                else if let Some(variable) = value.strip_prefix("Bearer ").and_then(whole_ref).filter(|_| name.eq_ignore_ascii_case("authorization")) { entry.insert("bearer_token_env_var".into(), variable.into()); }
+                else { fixed.insert(name, fill(&value, Refs::None)?.into()); }
+            }
+            if !fixed.is_empty() { entry.insert("http_headers".into(), fixed.into()); }
+            if !named.is_empty() { entry.insert("env_http_headers".into(), named.into()); }
+        } else {
+            let headers = filled("headers")?;
+            if !headers.is_empty() {
+                if agent == "mistral-vibe" { entry.insert("auth".into(), serde_json::json!({"type": "static", "headers": headers})); }
+                else { entry.insert("headers".into(), headers.into()); }
+            }
+        }
+        match agent {
+            "opencode" => { entry.insert("type".into(), "remote".into()); }
+            "mistral-vibe" => { entry.insert("transport".into(), "streamable-http".into()); }
+            _ => {}
+        }
+    } else {
+        let command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain)?;
+        let args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain)).collect::<Result<Vec<_>, _>>()?;
+        if agent == "opencode" {
+            entry.insert("type".into(), "local".into());
+            entry.insert("command".into(), std::iter::once(command).chain(args).collect::<Vec<_>>().into());
+        } else {
+            entry.insert("command".into(), command.into());
+            entry.insert("args".into(), args.into());
+        }
+        if agent == "codex" {
+            let (mut fixed, mut named) = (serde_json::Map::new(), Vec::new());
+            for (name, value) in pairs(config, "env") {
+                if whole_ref(&value) == Some(name.as_str()) { named.push(name); } else { fixed.insert(name, fill(&value, Refs::None)?.into()); }
+            }
+            if !fixed.is_empty() { entry.insert("env".into(), fixed.into()); }
+            if !named.is_empty() { entry.insert("env_vars".into(), named.into()); }
+        } else {
+            let env = filled("env")?;
+            if !env.is_empty() { let field = if agent == "opencode" { "environment" } else { "env" }; entry.insert(field.into(), env.into()); }
+        }
+        if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), cwd.into()); }
+        if agent == "mistral-vibe" { entry.insert("transport".into(), "stdio".into()); }
+    }
+    match agent {
+        "opencode" => { entry.insert("enabled".into(), true.into()); }
+        "mistral-vibe" => { entry.insert("name".into(), key.into()); }
+        _ => {}
+    }
+    Ok(entry.into())
+}
+
+/// As an earlier Desk wrote it: without the values that stand in the settings of Claude itself.
+fn older(spec: &McpSpec, agent: &str, key: &str) -> Option<Value> {
     let one = std::slice::from_ref(spec);
-    let servers = match agent {
-        "codex" => codex_root(&claude_import::try_to_codex_toml(one)?)?[section(agent)].clone(),
-        "opencode" => claude_import::try_to_opencode_json(one)?,
-        _ => claude_import::try_to_gemini_json(one)?,
-    };
-    servers.get(key).cloned().ok_or_else(|| "Brak serwera MCP.".into())
+    match agent {
+        "codex" => {
+            let root: toml::Value = toml::from_str(&claude_import::try_to_codex_toml(one).ok()?).ok()?;
+            serde_json::to_value(root).ok()?.get(section(agent))?.get(key).cloned()
+        }
+        "opencode" => claude_import::try_to_opencode_json(one).ok()?.get(key).cloned(),
+        "gemini" => claude_import::try_to_gemini_json(one).ok()?.get(key).cloned(),
+        _ => None,
+    }
 }
 
-/// A value that stands in the settings of Claude itself: Desk does not hand it over, so the server would not work.
-fn left_out(spec: &McpSpec) -> Option<&str> {
-    claude_import::literal_value(&spec.config, |name| std::env::var_os(name).is_some())
+/// Address, or program with its arguments, of an entry of any agent.
+fn target(entry: &Value) -> (String, Vec<String>) {
+    if let Some(url) = ["url", "serverUrl", "httpUrl"].iter().find_map(|field| entry[*field].as_str()) {
+        return (url.trim_end_matches('/').to_string(), vec![]);
+    }
+    let mut words: Vec<String> = match &entry["command"] {
+        Value::Array(words) => words.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        word => word.as_str().map(str::to_string).into_iter().collect(),
+    };
+    words.extend(entry["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+    if words.is_empty() { return (String::new(), vec![]); }
+    let program = words.remove(0);
+    // The same program is the same with its folder and without it.
+    (Path::new(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(program), words)
+}
+
+/// What the person sees of a target: no path of the address, no name or password, no argument that may be a key.
+fn place_of(entry: &Value) -> String {
+    let (program, args) = target(entry);
+    if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) {
+        return url::Url::parse(&program).ok().and_then(|url| Some(match url.port() { Some(port) => format!("{}:{port}", url.host_str()?), None => url.host_str()?.to_string() })).unwrap_or_default();
+    }
+    let config = serde_json::json!({"command": program, "args": args});
+    let words = if claude_import::literal_credential_reason(&config).is_some() { vec![program] } else { std::iter::once(program).chain(args).collect() };
+    let text = words.join(" ");
+    if text.chars().count() > 120 { text.chars().take(119).chain(['…']).collect() } else { text }
+}
+
+pub(super) fn place(spec: &McpSpec) -> String { place_of(&spec.config) }
+
+/// Whether the entry stands for the same server as the one of Claude, whatever its form.
+fn same_target(spec: &McpSpec, entry: &Value) -> bool {
+    let mut own = spec.config.clone();
+    let plain = |value: &mut Value| if let Some(text) = value.as_str() && let Ok(filled) = fill(text, Refs::None) { *value = filled.into(); };
+    for field in ["url", "command"] { if own[field].is_string() { plain(&mut own[field]); } }
+    if let Some(args) = own.get_mut("args").and_then(Value::as_array_mut) { args.iter_mut().for_each(plain); }
+    target(&own) == target(entry) || target(&spec.config) == target(entry)
+}
+
+fn values(entry: &Value) -> BTreeMap<String, String> {
+    [&entry["headers"], &entry["http_headers"], &entry["auth"]["headers"], &entry["env"], &entry["environment"]].into_iter()
+        .filter_map(Value::as_object).flatten()
+        .filter_map(|(name, value)| Some((name.to_ascii_lowercase(), value.as_str().filter(|text| !text.contains("${") && !text.contains("{env:"))?.to_string())))
+        .collect()
+}
+
+/// The server works with a key, or with something that may be one. Everything that stands beside the address counts.
+pub(super) fn needs_key(spec: &McpSpec) -> bool {
+    !pairs(&spec.config, "headers").is_empty() || !pairs(&spec.config, "env").is_empty()
+        || claude_import::literal_credential_reason(&spec.config).is_some()
+        || target(&spec.config).1.iter().chain([&target(&spec.config).0]).any(|text| text.contains("${"))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Found {
+    Missing,
+    /// It works, also when the person wrote it another way.
+    Works,
+    /// The name is taken by something else: what it is, and whether only the key differs.
+    Differs { theirs: String, key: bool },
+    /// Desk wrote it once and Claude has something else now, or it lacks its key.
+    Old { key: bool },
+}
+
+struct Look { found: Found, on: bool, ours: bool }
+
+fn look(settings: &Settings, spec: &McpSpec, agent: &str, key: &str, written: Option<&String>) -> Result<Look, String> {
+    let Some(entry) = settings.get(agent, key)? else { return Ok(Look { found: Found::Missing, on: false, ours: false }) };
+    let on = is_on(&entry);
+    let now = mark(&entry);
+    let new = wanted(spec, agent, key).ok();
+    // An entry of the person that says the same is still theirs. Only Gemini has no switch, and there it can come back with one click.
+    let ours = written == Some(&now);
+    if new.as_ref().is_some_and(|new| mark(new) == now) { return Ok(Look { found: Found::Works, on, ours: ours || agent == "gemini" }); }
+    if older(spec, agent, key).is_some_and(|old| mark(&old) == now) {
+        let lacks = claude_import::literal_value(&spec.config, |name| std::env::var_os(name).is_some()).is_some();
+        return Ok(Look { found: if lacks { Found::Old { key: true } } else { Found::Works }, on, ours: ours || agent == "gemini" });
+    }
+    let same = same_target(spec, &entry);
+    let (theirs, mine) = (values(&entry), new.as_ref().map(values).unwrap_or_default());
+    let other_key = mine.iter().any(|(name, value)| theirs.get(name).is_some_and(|other| other != value));
+    let found = match (ours, same && !other_key) {
+        (false, true) => Found::Works,
+        (false, false) => Found::Differs { theirs: place_of(&entry), key: same },
+        (true, _) => Found::Old { key: same },
+    };
+    Ok(Look { found, on, ours })
+}
+
+/// What an agent has under the name of the server: in all its accounts, or as in the first that differs.
+pub(super) fn find(support: &Path, home: &Path, spec: &McpSpec, agent: &str) -> Result<(Found, bool), String> {
+    let key = key(spec, agent);
+    let written = read_written(support)?;
+    let mut all = None;
+    for path in files(support, home, agent)? {
+        let seen = look(&Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
+        if seen.found != Found::Works || !seen.on { return Ok((seen.found, seen.on)); }
+        all = Some((seen.found, seen.on));
+    }
+    Ok(all.unwrap_or((Found::Missing, false)))
 }
 
 pub(super) fn has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, String> {
-    let key = key(spec, agent);
-    let Some(entry) = current(path, agent, &key)? else { return Ok(false) };
-    if !is_on(&entry) { return Ok(false); }
-    // An earlier Desk wrote such entries without the key. They are there, but they do not work.
-    let without_key = left_out(spec).is_some() && converted(spec, agent, &key).is_ok_and(|own| mark(&own) == mark(&entry));
-    Ok(!without_key)
+    let seen = look(&Settings::open(path, agent)?, spec, agent, &key(spec, agent), None)?;
+    Ok(seen.on && matches!(seen.found, Found::Works | Found::Differs { .. }))
 }
 
-pub(super) fn set(support: &Path, paths: &[PathBuf], spec: &McpSpec, agent: &str, enabled: bool) -> Result<(), String> {
+/// Why the agent cannot have this server at all.
+pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(spec, agent, &key(spec, agent)).err() }
+
+/// One change of one file, with what stood there before.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Change {
+    file: String,
+    pub agent: String,
+    key: String,
+    before: Option<String>,
+    /// The entry before was of Desk too.
+    was_ours: bool,
+    after: String,
+}
+
+pub(super) struct Ask {
+    pub enabled: bool,
+    /// The person agreed to hand over the key of this server.
+    pub key: bool,
+    /// The person chose the settings of Claude over those of the agent.
+    pub replace: bool,
+}
+
+/// A link in the place of the file stays a link.
+fn save_settings(support: &Path, path: &Path, text: &str) -> Result<(), String> {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Ok(bytes) = std::fs::read(&real) {
+        let dir = support.join(COPIES);
+        let ending = format!("-{:016x}-{}", claude_import::fnv1a_64(normalize_key(path).as_bytes()), real.file_name().unwrap_or_default().to_string_lossy());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        write_atomic(&dir.join(format!("{now:024}{ending}")), &bytes).map_err(|_| tr!("Nie udało się zrobić kopii ustawień agenta.", "The settings of the agent could not be copied.").to_string())?;
+        let mut copies: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|copy| copy.to_string_lossy().ends_with(&ending)).collect();
+        copies.sort();
+        for old in copies.iter().rev().skip(KEPT) { let _ = std::fs::remove_file(old); }
+    }
+    write_atomic(&real, text.as_bytes()).map_err(|_| tr!("Nie udało się zapisać ustawień agenta.", "The settings of the agent could not be saved.").into())
+}
+
+/// Turn the server on or off for one agent, in all its accounts. Every change is added to `done` as soon as it is on the disk.
+pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask: &Ask, done: &mut Vec<Change>) -> Result<(), String> {
     let key = key(spec, agent);
     let mut written = read_written(support)?;
-    let mut edits = McpEdits::default();
-    let mut changed = Vec::new();
-    for path in paths {
-        let entry = current(path, agent, &key)?;
-        let file = normalize_key(path);
-        let foreign = match &entry {
-            None => false,
-            Some(entry) => written.get(&file).and_then(|servers| servers.get(&key)) != Some(&mark(entry))
-                && !converted(spec, agent, &key).is_ok_and(|own| mark(&own) == mark(entry)),
-        };
-        if foreign {
-            if entry.as_ref().is_some_and(|entry| is_on(entry) == enabled) { continue; }
-            match agent {
-                "codex" => {
-                    let mut root: toml_edit::DocumentMut = read_optional_text(path)?.parse().map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-                    root[section(agent)][key.as_str()]["enabled"] = toml_edit::value(enabled);
-                    edits.toml.push((path.clone(), root.to_string()));
+    for path in files(support, home, agent)? {
+        let mut settings = Settings::open(&path, agent)?;
+        let file = normalize_key(&path);
+        let seen = look(&settings, spec, agent, &key, written.get(&file).and_then(|servers| servers.get(&key)))?;
+        let before = settings.piece(agent, &key);
+        let mut ours = seen.ours;
+        match (&seen.found, ask.enabled) {
+            (Found::Missing, false) => continue,
+            (_, false) if seen.ours => { settings.remove(agent, &key); ours = false; }
+            (_, false) => { if !seen.on { continue; } settings.switch(agent, &key, false)?; }
+            (Found::Works, true) => { if seen.on { continue; } settings.switch(agent, &key, true)?; }
+            (Found::Differs { .. }, true) if !ask.replace => { if seen.on { continue; } settings.switch(agent, &key, true)?; }
+            _ => {
+                if needs_key(spec) && !ask.key {
+                    return Err(tr!("Połączenie {name} używa klucza. Desk nie da go innemu agentowi bez Twojej zgody.", "The connection {name} uses a key. Desk does not give it to another agent without your consent.").replace("{name}", &spec.name));
                 }
-                "opencode" => {
-                    let mut root = read_json_object(path)?;
-                    let fields = root.get_mut(section(agent)).and_then(|servers| servers.get_mut(&key)).and_then(Value::as_object_mut)
-                        .ok_or("Niepoprawna sekcja MCP w konfiguracji agenta.")?;
-                    fields.remove("disabled");
-                    fields.insert("enabled".into(), enabled.into());
-                    edits.json.push((path.clone(), Value::Object(root), BTreeSet::new()));
-                }
-                _ => return Err(format!("Serwer {} dodano w tym agencie poza Deskiem. Desk go nie zmienił. Przełącz go w ustawieniach agenta.", spec.name)),
+                settings.put(agent, &key, &wanted(spec, agent, &key)?)?;
+                ours = true;
             }
-            changed.push(path);
-            continue;
         }
-        if !enabled && entry.is_none() { continue; }
-        if enabled && left_out(spec).is_some() {
-            return Err(format!("Serwer {} ma w ustawieniach Claude wpisany klucz albo inną wartość, której Desk nie umie jeszcze przekazać. Bez niej by nie działał, więc niczego nie zapisano.", spec.name));
+        let after = settings.get(agent, &key)?.map(|entry| mark(&entry)).unwrap_or_default();
+        let last = written.clone();
+        let servers = written.entry(file.clone()).or_default();
+        if ours { servers.insert(key.clone(), after.clone()); } else { servers.remove(&key); }
+        // First the mark: after a break in between it fits nothing, and nobody's entry is taken for one of Desk.
+        write_written(support, &written)?;
+        if let Err(problem) = settings.text().and_then(|text| save_settings(support, &path, &text)) {
+            write_written(support, &last)?;
+            return Err(problem);
         }
-        if agent == "codex" {
-            let mut next = without_codex_table(&read_optional_text(path)?, &key)?;
-            if enabled {
-                next.push('\n');
-                next.push_str(&claude_import::try_to_codex_toml(std::slice::from_ref(spec))?);
-            }
-            codex_root(&next)?;
-            edits.toml.push((path.clone(), next));
-        } else {
-            let mut root = read_json_object(path)?;
-            let servers = root.entry(section(agent)).or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("Niepoprawna sekcja MCP w konfiguracji agenta.")?;
-            if enabled { servers.insert(key.clone(), converted(spec, agent, &key)?); } else { servers.remove(&key); }
-            edits.json.push((path.clone(), Value::Object(root), BTreeSet::new()));
-        }
-        let servers = written.entry(file).or_default();
-        if enabled { servers.insert(key.clone(), mark(&converted(spec, agent, &key)?)); } else { servers.remove(&key); }
-        changed.push(path);
+        done.push(Change { file, agent: agent.into(), key: key.clone(), before, was_ours: seen.ours, after });
     }
-    if changed.is_empty() { return Ok(()); }
-    for path in changed { backup(path)?; }
-    edits.commit(None)?;
-    write_atomic(&support.join(WRITTEN), &serde_json::to_vec_pretty(&written).map_err(|e| e.to_string())?)
+    Ok(())
+}
+
+/// Put back what stood there before, unless somebody has changed the entry since then.
+pub(super) fn undo(support: &Path, change: &Change) -> Result<(), String> {
+    let path = Path::new(&change.file);
+    let (agent, key) = (change.agent.as_str(), change.key.as_str());
+    let mut settings = Settings::open(path, agent)?;
+    let mut written = read_written(support)?;
+    let now = settings.get(agent, key)?.map(|entry| mark(&entry)).unwrap_or_default();
+    // A new key that Desk itself wrote since then is no change of the person.
+    if now != change.after && written.get(&change.file).and_then(|servers| servers.get(key)) != Some(&now) { return Ok(()); }
+    match &change.before { Some(piece) => settings.put_piece(agent, key, piece)?, None => settings.remove(agent, key) }
+    let servers = written.entry(change.file.clone()).or_default();
+    match settings.get(agent, key)?.filter(|_| change.was_ours) { Some(entry) => { servers.insert(key.into(), mark(&entry)); } None => { servers.remove(key); } }
+    save_settings(support, path, &settings.text()?)?;
+    write_written(support, &written)
+}
+
+/// Servers that Desk gave and that Claude no longer has: name, agent. They would stay without a switch.
+pub(super) fn left_behind(support: &Path, home: &Path, agent: &str, specs: &[&McpSpec]) -> Result<Vec<(String, String)>, String> {
+    let written = read_written(support)?;
+    let names: BTreeSet<String> = specs.iter().map(|spec| key(spec, agent)).collect();
+    let mut left = BTreeMap::new();
+    for path in files(support, home, agent)? {
+        let Some(servers) = written.get(&normalize_key(&path)) else { continue };
+        let settings = Settings::open(&path, agent)?;
+        for (name, was) in servers.iter().filter(|(name, _)| !names.contains(*name)) {
+            if let Some(entry) = settings.get(agent, name)?.filter(|entry| mark(entry) == *was) { left.insert(name.clone(), place_of(&entry)); }
+        }
+    }
+    Ok(left.into_iter().collect())
+}
+
+pub(super) fn drop_left(support: &Path, home: &Path, agent: &str, name: &str) -> Result<(), String> {
+    let mut written = read_written(support)?;
+    for path in files(support, home, agent)? {
+        let Some(was) = written.get_mut(&normalize_key(&path)).and_then(|servers| servers.remove(name)) else { continue };
+        let mut settings = Settings::open(&path, agent)?;
+        if settings.get(agent, name)?.is_some_and(|entry| mark(&entry) == was) {
+            settings.remove(agent, name);
+            save_settings(support, &path, &settings.text()?)?;
+        }
+        write_written(support, &written)?;
+    }
+    Ok(())
 }

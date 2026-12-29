@@ -159,31 +159,10 @@ fn backup(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Remove just one selected server table, preserving comments and unrelated config.
-fn without_codex_table(text: &str, key: &str) -> Result<String, String> {
-    let prefix = format!("mcp_servers.{key}");
-    let mut dropping = false;
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        let trim = line.trim();
-        if trim.starts_with('[') {
-            let header = trim.split('#').next().unwrap_or(trim).trim().trim_start_matches('[').trim_end_matches(']');
-            dropping = header == prefix || header.starts_with(&format!("{prefix}."));
-        }
-        if !dropping { out.push_str(line); }
-    }
-    let root: toml::Value = toml::from_str(&out).map_err(|_| "Nie można bezpiecznie zmienić konfiguracji Codex.".to_string())?;
-    if root.get("mcp_servers").and_then(|v| v.get(key)).is_some() {
-        return Err("Ten zapis serwera w TOML wymaga zmiany w edytorze konfiguracji.".into());
-    }
-    Ok(out)
-}
-
-fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool) -> Result<(), String> {
+fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool, key: bool) -> Result<(), String> {
     if !spec.is_global() { return Err("Serwer projektu pozostaje przypisany do projektu. Zmień jego plik .mcp.json.".into()); }
     if agent == "claude" { return set_claude_mcp(home,spec,enabled); }
-    if enabled { claude_import::validate_exportable(std::slice::from_ref(spec))?; }
-    mcp_entry::set(support, &config_paths(support, home, agent)?, spec, agent, enabled)
+    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false }, &mut vec![])
 }
 
 fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, String> {
@@ -325,7 +304,7 @@ pub fn toggle(support: &Path, home: &Path, projects: &[String], kind: &str, id: 
                     backup(&path)?;
                     return write_store(&path, &store);
                 }
-                set_mcp(support, home, &spec, agent, enabled)
+                set_mcp(support, home, &spec, agent, enabled, false)
             }
             "skill" => {
                 let skill = skills(support, home, projects, claude_import::discover_all(home, projects).skills)?
@@ -414,7 +393,7 @@ pub fn add(support: &Path, home: &Path, projects: &[String], input: AddInput) ->
         backup(&path)?;
         write_store(&path, &store)?;
         if input.agent != "claude"
-            && let Err(error) = set_mcp(support, home, &added_spec(&entry), &input.agent, true)
+            && let Err(error) = set_mcp(support, home, &added_spec(&entry), &input.agent, true, true)
         {
             write_store(&path, &previous)?;
             return Err(error);
@@ -515,7 +494,8 @@ pub fn load(support: &Path, home: &Path, projects: &[String]) -> Result<Inventor
 }
 
 pub fn test_config(support: &Path, home: &Path, projects: &[String], id: &str) -> Result<Value, String> {
-    specs(support, home, projects)?.into_iter().find(|s| s.id() == id).map(|s| s.config).ok_or_else(|| "Nie znaleziono serwera MCP. Odśwież listę.".into())
+    let shared = share::specs(support, home)?;
+    specs(support, home, projects)?.into_iter().chain(shared).find(|s| s.id() == id).map(|s| s.config).ok_or_else(|| "Nie znaleziono serwera MCP. Odśwież listę.".into())
 }
 
 #[cfg(test)]
@@ -590,7 +570,7 @@ url = "https://example.test/mcp"
         toggle(&s,&h,&[],"mcp","local::global","codex",true).unwrap();
         assert!(std::fs::read_to_string(&c).unwrap().contains("[mcp_servers.local]"));
         assert!(load(&s,&h,&[]).unwrap().summary.mcp_servers[0].synced_agents.contains(&"codex".into()));
-        assert!(std::fs::read_dir(c.parent().unwrap()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("desk-backup")));
+        assert_eq!(std::fs::read_dir(s.join("agent-settings-copies")).unwrap().count(), 1);
         toggle(&s,&h,&[],"mcp","local::global","codex",false).unwrap();
         let txt = std::fs::read_to_string(&c).unwrap(); assert!(!txt.contains("[mcp_servers.local]")); assert!(txt.contains("[mcp_servers.other]")); assert!(txt.contains("model = \"test\""));
         assert!(h.join(".claude.json").exists());
@@ -640,7 +620,7 @@ url = "https://example.test/mcp"
         let rows = load(&s,&h,&[]).unwrap().summary.mcp_servers;
         assert!(rows.iter().all(|row| row.synced_agents == ["claude"]));
         toggle(&s,&h,&[],"mcp","crm::global","codex",false).unwrap();
-        assert!(!std::fs::read_to_string(&c).unwrap().contains("crm.example"));
+        assert!(std::fs::read_to_string(&c).unwrap().contains("enabled = false"));
     }
     #[test]
     fn add_persists_reference_only_and_does_not_run_process() {
