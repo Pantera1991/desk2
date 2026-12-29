@@ -62,7 +62,7 @@
 .desk-auto .feed-row{padding:10px 0;gap:10px}
 .desk-auto .feed-row:last-child{padding-bottom:2px}
 .desk-auto .scrim{align-items:center;padding:12px 0}
-.desk-auto .dialog{width:540px;max-height:100%;padding:16px;gap:12px}
+.desk-auto .dialog{width:540px;max-height:100%;--dlg-pad:var(--space-4);gap:12px}
 .desk-auto .dialog .field{font-size:12px;padding:6px 8px}
 .desk-auto .dialog .field.mono{font:12px/18px var(--font-mono)}
 .desk-auto .dialog .seg button{padding:4px 12px;font-size:12px}

@@ -357,11 +357,9 @@
 .dc-talk .pane-bar .changes-btn { width:auto; gap:var(--space-1\.5); padding:0 var(--space-2); font-size:12px }
 @container conversations (max-width:700px) { .dc-talk .changes-btn .cut { display:none } }
 .dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-menu) }
-.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:270px; z-index:40; padding:6px }
-.dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:8px 10px 4px; font-size:12px; color:var(--fg-muted) }
-.dc-talk .gear-pop button { display:flex; align-items:center; gap:10px; width:100%; padding:var(--space-1\.5) var(--space-2\.5); text-align:left; position:relative }
-.dc-talk .gear-pop button:not(:has(svg)) { padding-left:var(--space-8) }
-.dc-talk .gear-pop button[aria-checked="true"]::before { content:""; position:absolute; left:14px; top:50%; width:7px; height:7px; transform:translateY(-50%); border-radius:50%; background:var(--fg) }
+.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:244px; z-index:40; padding:var(--space-1) }
+.dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:var(--space-1) var(--space-2); font-size:11px; line-height:16px; font-weight:500; color:var(--fg-muted) }
+.dc-talk .gear-pop button { display:flex; align-items:center; gap:var(--space-2); width:100%; padding:var(--space-1) var(--space-2); text-align:left; position:relative }
 .dc-talk .gear-pop .kbd { margin-left:auto }
 .dc-talk .turns { zoom:var(--chat-zoom, 1) }
 .dc-talk .content { width:min(calc(100% - 48px), var(--chat-w, 780px)) }
