@@ -26,6 +26,20 @@ Przerwał z braku sieci; wpisane z jego zapisu w rozmowie, nie powtarzane.
 | P-5, „Zawsze” słowami | DZIAŁA | „»Zawsze« zezwoli w tej sesji: polecenia zaczynające się od »ls«”; agent dostał regułę `ls:*` |
 | P-6, rozmowa tymczasowa | DZIAŁA | Przy „Pytaj o zgodę” karta zgody dla `rm` i `ls`. Odmowa i „Zawsze” są w dzienniku agenta |
 | P-7, polecenie po „!” | DZIAŁA | 2 z 2: `echo zrodlo bardoz jutor > zrodlo-jutor.txt` utworzyło plik o tej nazwie i z tą treścią |
+| P-2, „@not” i Enter | DZIAŁA | Wstawia `@notatka.txt`, dalszy tekst trafia za nazwę, nic się nie wysyła. Menu nadal zasłania pisany tekst |
+| P-1, rozmowa już wcześniej otwierana | DZIAŁA | 220 z 220 pytań w schowku i dymek „Skopiowano całą rozmowę. Wiadomości: 440.” (Gamma, Beta po powrocie) |
+| P-1, rozmowa pierwszy raz otwarta z Historii sesji | **NIE DZIAŁA** | 2 z 2 (Beta, Alfa), opis niżej |
+| „Czeka na Ciebie” | DZIAŁA | Pojawia się z pytaniem, projektem i czasem, także ze zwiniętego projektu; klik otwiera sesję; po „Zezwól” znika. W wąskim oknie liczba stoi na przycisku drzewa |
+| Przeciąganie | DZIAŁA | W drzewie i na pasku kart, po 1 razie; kolejność zapisana w `layout-desk2.json` |
+| ⌘1–9 | DZIAŁA | Sprawdzone ⌘1, ⌘3, ⌘4 i ⌘→; numery idą za nową kolejnością |
+| Kolory, jasny i ciemny motyw | DZIAŁA | „Mgła” i „Obsydian”: zielony tylko przy pracy, bursztynowy tylko przy czekaniu |
+| Wąskie okno (800 px) | DZIAŁA | Drzewo wysuwa się, zgoda i pole mieszczą się w całości. Wybrana karta spoza paska nie przewija się do widoku (P-9, drobne, w kodzie 2.0.20 też nie ma tego przewijania) |
+
+**P-1, co zostało.** Historia sesji → rozmowa z 220 turami, której Desk jeszcze nie ma → Cmd+A, Cmd+C. Jest 40 pytań (181–220), bez dymku i bez ostrzeżenia. Przewijanie też kończy się na 181, a nad nią stoi „Start w proba21-1”. W `chat-history` jest wtedy tylko 40 pytań, bez wpisu `recovered`. Przejście do innej sesji i powrót naprawia to: Beta miała potem 220 na dysku i w schowku. Plik Claude jest cały, więc nic nie ginie.
+
+Prawdopodobna przyczyna: `copyWhole` rusza tylko przy `hasMoreHistory` (`chat.logic.ts:695`), a po pierwszym otwarciu okno nie wie o starszych turach, bo `recoverIfNeeded` (`keptChats.ts`) jeszcze nie pobiegło. „Co nowego” obiecuje tu „wszystkie wiadomości”.
+
+**P-10, drobne.** Po kliknięciu „Zawsze” na karcie zgody pole nie dostaje klawiatury i pisany od razu tekst przepada (1 raz; w 2.0.20 nie sprawdzano).
 
 28/29.12.2026, 23:30–00:10, maszyna „Desk Mac” (macOS 27.3.1, 6 rdzeni, 12 GB). Desk Dev zbudowany z `93026b4b`, podpis Developer ID poprawny. Porównanie: wydane 2.0.20 z GitHuba. Agentem był udawany `claude`, prawdziwego konta nie użyto. Zrzuty: `/Volumes/agents/przeglad-zrzuty/mac-2021/`.
 
