@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { PEER_AWAY } from "@desk2/protocol";
 import type { AgentInfo, Layout, PeerAsk, PeerFault, Project, SessionInfo } from "@desk2/protocol";
 
 vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
@@ -50,13 +51,13 @@ function pc(disk = memory()) {
 }
 
 /** What `host.rs` makes of a request, over a cable that can be pulled out before or after the other side got it. */
-function wire(desk: { bridge: PhoneBridge }) {
+function wire(desk: { bridge: PhoneBridge }, node: string) {
   const cable = { state: "in" as "in" | "out" | "loses-answers", cut: [] as (() => void)[] };
   const offline: PeerFault = { code: "offline", message: "" };
   const kinds = { board: "peerBoard", chats: "peerChats", older: "peerOlder", say: "peerSay", answer: "peerAnswer", configure: "peerConfigure", catalog: "peerCatalog", interrupt: "interrupt", queue: "queue" } as Record<string, string>;
   const ask = async (_: string, what: PeerAsk) => {
     if (cable.state === "out") throw offline;
-    const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: "mac", kind: kinds[what.kind] } as unknown as PhoneAskAction;
+    const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: node, kind: kinds[what.kind] } as unknown as PhoneAskAction;
     const answer = await Promise.race([desk.bridge.answer(own), new Promise<never>((_, no) => cable.cut.push(() => no(offline)))]);
     if (cable.state !== "in") throw offline;
     if ((answer as { stale?: boolean } | null)?.stale) throw { code: "stale", message: "" } satisfies PeerFault;
@@ -73,9 +74,9 @@ function wire(desk: { bridge: PhoneBridge }) {
 
 const SLUG = "shop-claude-1";
 const links: PeerLink[] = [];
-async function together() {
+async function together(node = "mac") {
   const desk = pc();
-  const line = wire(desk);
+  const line = wire(desk, node);
   const disk = memory();
   const link = new PeerLink("pc", line.transport, disk);
   links.push(link);
@@ -169,23 +170,40 @@ describe("two Desks", () => {
     expect(two.backend.answer).toHaveBeenLastCalledWith("seschat:shop-claude-1", "r2", true, false);
   });
 
-  it("says that somebody works there only while their screen shows it, also when an old request ends late", async () => {
-    const two = await together();
-    expect([...lookers.getSnapshot()]).toEqual(["mac"]);
-    two.link.stop();
-    await vi.waitFor(() => expect(lookers.getSnapshot().size).toBe(0));
-
+  it("says that somebody works there while their screen shows it, and a goodbye hides nothing that goes on", async () => {
+    const two = await together("laptop");
+    expect(lookers.getSnapshot().has("laptop")).toBe(true);
     vi.useFakeTimers();
     try {
-      const late = lookers.asks("mac");
-      lookers.left("mac");
-      const now = lookers.asks("mac");
-      late();
-      vi.advanceTimersByTime(60_000);
-      expect(lookers.getSnapshot().has("mac")).toBe(true);
-      now();
-      vi.advanceTimersByTime(60_000);
-      expect(lookers.getSnapshot().has("mac")).toBe(false);
+      // Long before the requests that it holds would end by themselves.
+      two.link.stop();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(lookers.getSnapshot().has("laptop")).toBe(false);
+
+      // It reads a conversation and never asks for the list. A goodbye ends that request, and a new one shows it again.
+      const read = () => void two.bridge.answer({ kind: "peerChats", from: "laptop", wait: 25, want: [{ slug: SLUG }] });
+      const shown = () => lookers.getSnapshot().has("laptop");
+      read();
+      expect(shown()).toBe(true);
+      await two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      read();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(false);
+
+      // Something that takes long, and a goodbye in the middle of it and right after it.
+      const bye = () => two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      lookers.acted("laptop", true);
+      await bye();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(true);
+      lookers.acted("laptop", false);
+      await bye();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 

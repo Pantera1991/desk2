@@ -125,6 +125,18 @@ impl Ask {
         }
     }
 
+    /// Whether the core tells the window that somebody works here. Every kind has to be named, so a new one is not forgotten.
+    pub fn acts(&self) -> bool {
+        match self {
+            // The window answers these and shows it by itself for as long as they are held.
+            Self::Board { .. } | Self::Chats { .. } => false,
+            // Asked all the time by every paired computer, also by one that shows its own work.
+            Self::Notices { .. } => false,
+            Self::NoticeAnswer { .. } | Self::NoticeSeen { .. } | Self::Older { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Answer { .. }
+            | Self::Configure { .. } | Self::Queue { .. } | Self::Catalog | Self::Open { .. } | Self::Close { .. } | Self::Upload { .. } | Self::Picture { .. } => true,
+        }
+    }
+
     /// Refused before anything is done.
     pub fn check(&self) -> Result<(), &'static str> {
         let named = |s: &str| !s.is_empty() && s.len() <= MAX_NAME;

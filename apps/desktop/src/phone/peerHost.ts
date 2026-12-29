@@ -134,7 +134,9 @@ export class PeerHost {
   /** When the words of agents went out last to each computer, and how much that was. */
   private sent = new Map<string, { at: number; bytes: number }>();
   /** Ends the request that a computer has held here. */
-  private held = new Map<string, () => void>();
+  private held = new Map<string, (bye?: boolean) => void>();
+  /** The same for the list. */
+  private boards = new Map<string, (bye?: boolean) => void>();
   private quiet: () => Thread[];
   private board: { from: unknown[]; board: PeerBoard } | null = null;
 
@@ -160,10 +162,17 @@ export class PeerHost {
 
   private async showBoard({ from, after, wait = 0 }: Extract<PeerHostAsk, { kind: "peerBoard" }>) {
     if (after === PEER_AWAY) {
-      lookers.left(from);
+      this.boards.get(from)?.(true);
+      this.held.get(from)?.(true);
       return { rev: PEER_AWAY, same: true };
     }
+    this.boards.get(from)?.();
     const answered = lookers.asks(from);
+    let over = false;
+    let left = false;
+    let wake = () => {};
+    const end = (bye = false) => { over = true; left = bye; wake(); };
+    this.boards.set(from, end);
     try {
       const until = Date.now() + wait * 1000;
       for (;;) {
@@ -172,11 +181,12 @@ export class PeerHost {
         const rights = this.rightsOf(from);
         const rev = rights ? `${board.rev}-${[rights.sessions, rights.approvals, rights.files].map(Number).join("")}` : board.rev;
         if (rev !== after) return { ...board, rev, ...(rights && { rights }) };
-        if (Date.now() >= until) return { rev, same: true };
-        await later(Math.min(TICK_MS, Math.max(0, until - Date.now())));
+        if (over || Date.now() >= until) return { rev, same: true };
+        await Promise.race([later(Math.min(TICK_MS, Math.max(0, until - Date.now()))), new Promise<void>((done) => { wake = done; })]);
       }
     } finally {
-      answered();
+      if (this.boards.get(from) === end) this.boards.delete(from);
+      answered(left);
     }
   }
 
@@ -223,8 +233,10 @@ export class PeerHost {
     this.held.get(from)?.();
     let over = false;
     let wake = () => {};
-    const end = () => { over = true; wake(); };
+    let left = false;
+    const end = (bye = false) => { over = true; left = bye; wake(); };
     this.held.set(from, end);
+    const answered = lookers.asks(from);
     const until = Date.now() + wait * 1000;
     const ids = want.map((w) => ({ ...w, id: this.tools.tile(w.slug) }));
     let news = false;
@@ -251,14 +263,15 @@ export class PeerHost {
           this.sent.set(from, { at: Date.now(), bytes: fits.reduce((sum, c) => sum + c.bytes, 0) });
           return { chats: fits.map((c) => c.answer) };
         }
-        const left = until - Date.now();
-        if (left <= 0 || over) return { chats: [] };
-        if (changed.length) await later(Math.min(gap, left));
-        else if (!news) await pause(left);
+        const rest = until - Date.now();
+        if (rest <= 0 || over) return { chats: [] };
+        if (changed.length) await later(Math.min(gap, rest));
+        else if (!news) await pause(rest);
       }
     } finally {
       off.forEach((fn) => fn());
       if (this.held.get(from) === end) this.held.delete(from);
+      answered(left);
     }
   }
 

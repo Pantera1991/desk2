@@ -377,10 +377,10 @@ export function PeerSection() {
   const [code, setCode] = useState<{ payload: string; expiresAt: number } | null>(null);
   const [spent, setSpent] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
-  // A question of another computer comes only with the code that stands here, and the code works once.
+  // It works once, also when the other computer goes away before its question gets here.
   useEffect(() => {
     if (!isTauriRuntime() || !code) return;
-    const off = listen("remote://link", () => void peersApi.asked().then((ask) => { if (ask) { setCode(null); setSpent(true); } }).catch(() => {}), { target: "main" });
+    const off = listen("remote://link-code", () => { setCode(null); setSpent(true); }, { target: "main" });
     off.catch(() => {});
     return () => void off.then((fn) => fn()).catch(() => {});
   }, [code]);
