@@ -118,7 +118,7 @@
 <header class="se-bar row">
 <button class="icon-btn se-open-tree" data-hidden="{{showTree}}" data-waits="{{waitCount}}" title="{{openTree}}" aria-label="{{openTree}}" onClick="{{unhideTree}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
 <sc-if value="{{full}}" hint-placeholder-val="{{true}}">
-<div class="ftabs grow row">
+<div class="ftabs grow row" onWheel="{{wheelTabs}}">
 <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="5">
 <div class="ftab" data-drag="session" data-drag-id="{{tab.id}}" data-drag-name="{{tab.title}}" data-drag-scope="{{tab.projPath}}" data-drop="session" data-drop-id="{{tab.id}}" data-drop-scope="{{tab.projPath}}" data-drop-axis="x" data-on="{{tab.active}}" data-tab="{{tab.id}}" data-ctx-kind="session" data-ctx-id="{{tab.id}}" data-ctx-path="{{tab.path}}" data-ctx-project="{{tab.projPath}}" data-ctx-name="{{tab.title}}" data-ctx-slug="{{tab.slug}}">
 <sc-if value="{{tab.naming}}" hint-placeholder-val="{{false}}">

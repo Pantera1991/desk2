@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Right after a start, "Discard all" can no longer remove sessions that Desk was still bringing back, together with their drafts. The "Interrupted sessions" card now comes only when Desk has tried all of them, and lists only those that did not come back. Until then Sessions says "Bringing sessions back" instead of "No sessions here yet", also on a computer that works on another one whose Desk has just started. Locking and unlocking Desk during the start no longer leaves it unfinished.
+- Sessions: the tab of the chosen session is no longer cut off at the end of the strip when its name comes later (a session opened from History) or the window gets narrower, and an ordinary mouse wheel scrolls the strip.
+- The "More" menu fits a low window and scrolls when it does not.
+- Windows: an installer started by hand while Desk is open asks you to close Desk, waits, and goes on, instead of ending with "Insufficient permissions to close Desk 2".
+- The update window no longer says that terminals keep running where they do not (Windows, and a computer without tmux).
+- "Remote & phone", and the message about a computer that does not answer, now say that after a crash of a locked Desk the access comes back only when Desk there is unlocked or that screen is opened.
 
 ## [2.0.21] - 2026-12-29
 
