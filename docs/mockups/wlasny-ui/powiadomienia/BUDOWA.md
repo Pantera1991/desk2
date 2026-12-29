@@ -1,6 +1,6 @@
 # Budowa: powiadomienia, wariant „Latarenki”
 
-Makieta „Własny UI 8: powiadomienia, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Wygląd: `notices.css`, blok wspólny i `data-n="a"`. Przyciski, menu i tafla są z „Własny UI 7” (`../czesci`), światło z karty zgody.
+Makieta „Własny UI 8: powiadomienia, od Claude” (`wlasny-ui-8-powiadomienia-od-claude-43323e`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Latarenki”. Wygląd: `notices.css`, blok wspólny i `data-n="a"`. Przyciski, menu i tafla są z „Własny UI 7” (`../czesci`), światło z karty zgody.
 
 ## Gotowe, gdy
 
