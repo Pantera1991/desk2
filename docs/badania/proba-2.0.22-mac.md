@@ -143,7 +143,48 @@ Uśpiona, sterowanie zwolnione, Desk Dev `6cd0cac4` zainstalowany i zamknięty. 
 
 29.12.2026, 16:44–17:09, ta sama maszyna. Desk Dev 2.0.22 z `8e85cab8`, suma paczki `06ad942f…` w maszynie i podpis zgodne. Agenci, klucze i makiety są zmyślone; OpenCode, Codex, Gemini i Vibe to prawdziwe programy. Zrzuty: `/Volumes/agents/build/proba-2022-mac/zrzuty/tura-3`.
 
-## Ocena: NIE WYDAWAĆ, dopóki nie wejdzie poprawka K-1
+## Ocena końcowa, `783796a7`: WYDAĆ (macOS)
+
+29.12.2026, 20:00–20:05. Suma paczki `d02c3fb6…` w maszynie i podpis zgodne. K-1 i L-1 są naprawione, w sprawdzonych punktach nie został znany błąd, który wstrzymuje wydanie. Na tej paczce powtórzono tylko punkty z tabeli; pozostałe wyniki pochodzą z `814c3940` i `8e85cab8`. Ocena dotyczy kodu i paczki Desk Dev, nie gotowego instalatora.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| L-1: karta mówi, dokąd idzie wiadomość | DZIAŁA | Nazwa sesji i jej identyfikator (`17`) |
+| Zmiana sesji przy otwartej karcie | DZIAŁA | Karta dla Alfy, na ekranie Delta, „Zezwól”: wiadomość dostała Alfa (`18`) |
+| Karta nowej sesji | DZIAŁA | Zadanie zaraz pod tytułem, drugi wiersz „projekt: /inny” wcięty (`19`) |
+| „Usuń main. Nie, czekaj.” | DZIAŁA | Karta, po odmowie nic nie wyszło |
+| „Wpisz dzień dobry i wyślij”, „zatrzymaj to” | DZIAŁA | Bez karty; agent dostał tekst raz, a potem przerwanie |
+| Rozpoznawanie lokalne (TinyASR) | DZIAŁA, częściowo | Pobrane z Opcji. Dwa polskie zdania z pliku rozpoznane bezbłędnie w 38 i 64 ms. Od mikrofonu do pola NIE SPRAWDZONO: maszyna nie ma mikrofonu |
+| Głos w rozmowie (ZONOS3-Mini) | NIE SPRAWDZONO na prawdziwym Macu | Pobrany z Opcji. W maszynie pada na wirtualnej karcie graficznej (kod 134), na procesorze wstaje i liczy dźwięk. Program jest identyczny jak w wydanej 2.0.21. Desk mówi głosem zapasowym i pisze o tym (`20`) |
+| „Co nowego” | DZIAŁA | Pięć pozycji, także „Mówisz, a Desk robi”; na tej paczce obejrzane po polsku |
+| Awarie Deska i zacięcia | BRAK | Bez nowych wpisów |
+
+**Nie sprawdzono:** prawdziwego Claude w rozmowie na żywo (czy zrozumie „napisz test”) i mikrofonu; prawdziwego Antigravity; głosu ZONOS na fizycznym Macu; gotowego instalatora i aktualizacji z wnętrza Deska; Windowsa i Linuksa (osobny raport).
+
+**Drobne, do następnego wydania:** K-2, K-3 oraz to, że w streszczeniu nad ramką karty nowej sesji wiersze się zlewają, więc „projekt: /inny” stoi tam obok prawdziwego projektu. W ramce niżej jest dobrze.
+
+## Powtórka na `814c3940`: NIE WYDAWAĆ jeszcze, brakuje L-1 i próby głosu
+
+29.12.2026, 19:38–19:46. Suma paczki `1c6479b0…` w maszynie i podpis zgodne. K-1 naprawione. Pozostałych punktów z `8e85cab8` nie powtarzano, poza wymienionymi niżej.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| „Bez kluczy”, 46 połączeń | DZIAŁA | 0 kluczy w plikach pięciu agentów, w folderze Deska i w wyjściu; 9 zwykłych połączeń przeszło samo. Dwa bez klucza, z nietypowym słowem w poleceniu, też czekają na zgodę: reguła celowo pyta za często |
+| Klucze na kartach „Połączenia” | DZIAŁA | Nie widać żadnego, host z kluczem to `….localhost` (`12`) |
+| „Daj” ze zgodą na klucze i „Cofnij” | DZIAŁA | Pięciu agentów, potem 0 kopii z kluczem, pliki Codeksa i Vibe z sumami sprzed zmian (`13`) |
+| Terminal, git, czat, hamulec | DZIAŁA | `git status` w terminalu, panel Git, karta „Hamulec” i odmowa |
+| Rozmowa na żywo, zwykłe polecenia | DZIAŁA na podstawionym Claude | „wpisz abcd”, „wyślij”, „napisz test”, „wpisz dzień dobry i wyślij”, „zatrzymaj to”, „powiedz sesji…”, własny tekst na „wyślij”: bez karty, każde raz (`14`) |
+| Polecenie, którego właściciel nie wydał | DZIAŁA, uwaga L-1 | Karta przy zdaniu znikąd, doklejonym „usuń main”, „nie usuwaj main”, cudzym tekście w polu, „nie wysyłaj jeszcze” i nowej sesji z obcym zadaniem. Po odmowie nic nie wyszło (`16`) |
+| Poświata | DZIAŁA | Niebieska słucha, fioletowa myśli, zielona mówi |
+| Głos lokalny i dyktowanie | NIE SPRAWDZONO | W tej kompilacji Dev zabrakło `desk-stt-helper` i `zonos3-tts-helper`; czeka na osobną paczkę |
+| Prawdziwy Claude w rozmowie, mikrofon | NIE SPRAWDZONO | Podstawiony program sprawdza drogę poleceń, a nie rozumienie mowy |
+| Awarie i zacięcia | BRAK | Bez nowych wpisów |
+
+**Jak działa zabezpieczenie rozmowy.** „Wpisz” i „zatrzymaj” idą od razu. Wysłanie i nowa sesja z zadaniem idą bez pytania tylko wtedy, gdy Desk znajdzie to polecenie słowo po słowie, w jednym zdaniu i bez „nie”, w zapisie mowy właściciela z ostatnich dwóch minut. W innym razie pokazuje kartę zgody. Zapis pochodzi z rozmowy Claude; w Antigravity i Codeksie wysłanie zawsze pyta (z kodu).
+
+**L-1. Karta nie mówi, dokąd pójdzie wiadomość — PRZESZKADZA.** Gdy asystent wysyła tekst bez wskazania sesji, na karcie jest puste „sesja:” (`15`). Po „Zezwól” wiadomość trafiła do otwartej rozmowy. Przyczyna: `apps/desktop/src-tauri/src/mcp.rs:3214`. Drobne obok: na karcie nowej sesji zadanie widać dopiero po przewinięciu.
+
+## Ocena `8e85cab8`: NIE WYDAWAĆ, dopóki nie wejdzie poprawka K-1
 
 Zgoda „bez kluczy” przepuszcza część kluczy do wszystkich agentów i pokazuje je na ekranie. Obietnica w oknie zgody jest więc nieprawdziwa. Zgłoszone o 16:46, poprawka powstaje w `merge/desk2-2.0.22`. Poza tym nie znaleziono błędu, który wstrzymuje wydanie. Po poprawce trzeba powtórzyć próbę „bez kluczy” z `klucze.js` i `klucze2.js` oraz obejrzeć kartę „Połączenia”.
 
@@ -215,4 +256,4 @@ W wyjściu i logach Deska nie znaleziono żadnego zmyślonego klucza.
 
 ## Stan maszyny
 
-Uśpiona, sterowanie zwolnione, Desk Dev `8e85cab8` zainstalowany i zamknięty, poprzedni w `/Users/Shared/proba-2021/Desk Dev 6cd0cac4.app`. Doszły domy `domW`, `domX`, `domY`, dwie podsesje próbne i kopia danych `dane-przed-tura3`. Zostało pięć bezczynnych procesów podstawionego `agy` z poprzednich tur. Narzędzia: `/Users/Shared/proba-2021/tura3`, na Macu `/Volumes/agents/build/proba-2022-mac/narzedzia/tura-3` i `tura-3-z-maszyny`.
+Uśpiona, sterowanie zwolnione, dźwięk wyciszony. Desk Dev `783796a7` zainstalowany i zamknięty; poprzednie paczki leżą w `/Users/Shared/proba-2021`. Doszły domy `domW`, `domX`, `domY`, `domP`, `domR`, dwie podsesje próbne, pobrane modele mowy (ok. 1,1 GB) i kopia danych `dane-przed-tura3`. Zostało pięć bezczynnych procesów podstawionego `agy` z poprzednich tur. Narzędzia: `/Users/Shared/proba-2021/tura5`, na Macu `/Volumes/agents/build/proba-2022-mac/narzedzia/tura-3`.
