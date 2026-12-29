@@ -65,7 +65,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   const [, setFront] = useState<Record<string, HTMLElement>>({});
   const place = useMemo(() => tilePlaces({ term: setTerms, chat: setHosts, front: setFront }), []);
   const [fresh, setFresh] = useState<{ project: string } | null>(null);
-  const [opened, setOpened] = useState<string | null>(null);
+  const [ended, setEnded] = useState<string | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const shortcuts = useRef<((id: string) => boolean) | null>(null);
   const keys = useRef<((e: React.KeyboardEvent) => void) | null>(null);
@@ -110,7 +110,6 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   const fail = (e: unknown) => toast(faultText(e, name, tr));
   const open = async (project: string, agent: string, more: { branch?: string; account?: string; task?: string } = {}) => {
     const slug = await link.open({ project, agent, ...(more.branch && { branch: more.branch }), ...(more.account && { account: more.account }) });
-    setOpened(slug);
     setActive(slug);
     if (more.task) void link.send(slug, more.task, []);
   };
@@ -141,8 +140,9 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   // Until somebody chooses one, the screen shows the first.
   const shown = active && model.sessions.some((s) => s.slug === active) ? active : null;
   const openSlug = shown ?? Object.keys(hosts)[0] ?? null;
-  // A session just opened comes with the next list. Until then no other tile takes the keyboard: it would be chosen instead.
-  const coming = !!opened && opened === active && !shown;
+  // A session just opened comes with the next list, and after a start of Desk there the old ones come back one by one.
+  // Until then no other tile takes the keyboard: it would be chosen instead.
+  const coming = !!active && !shown && active !== ended;
   const activeChat = link.threads.idOf(openSlug ?? "");
   const changesOpen = useChangesPane(activeChat).open;
   const closed = closing ? model.sessions.find((s) => s.slug === closing) : undefined;
@@ -183,7 +183,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
         <Dialog label={tr("Zakończyć sesję")} onClose={() => setClosing(null)} className="pk-dialog">
           <h2>{fill(tr("Zakończyć „{title}” na {name}?"), { title: closed?.title ?? closing, name })}</h2>
           <AskFirst label={tr("Zakończyć sesję")} question={tr("Agent przestanie pracować. Rozmowa zostaje zapisana na tamtym komputerze.")} yes={tr("Zakończ sesję")} busy={!online} onNo={() => setClosing(null)}
-            onYes={() => { const slug = closing; setClosing(null); void link.ask({ kind: "close", slug }).catch(fail); }} />
+            onYes={() => { const slug = closing; setClosing(null); setEnded(slug); void link.ask({ kind: "close", slug }).catch(fail); }} />
         </Dialog>
       )}
     </DeskContext.Provider>

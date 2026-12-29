@@ -381,7 +381,8 @@ export class Component extends DCLogic {
     if (ended.length) storeFolds(ended, false);
     const requested = sessions.find((x) => x.slug === active);
     if (requested) this.appliedActiveSlug = active;
-    else if (!active) this.appliedActiveSlug = null;
+    // Desk on the other computer has just started and still brings its sessions back: the chosen one is chosen again when it comes.
+    else if (!active || this.props.peer) this.appliedActiveSlug = null;
     const wantRequested = (externalFocus || pendingActive) && requested;
     // A session that has just fallen asleep gives the focus to an awake one, so that the next ⌘Q has something to act on.
     const last = sessions.find((x) => x.id === this.state.focusedSess);

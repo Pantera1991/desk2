@@ -212,8 +212,8 @@ describe("autocorrect", () => {
   it("puts the caret back behind the word after an undo and a redo from the menu, or typing would replace the word", async () => {
     // What WebKit does with Cmd+Z of the menu: the page gets no key, and the word that came back is selected.
     const native = async (inputType: string, value: string, from: number, to: number) => {
+      field.addEventListener("input", () => field.setSelectionRange(from, to), { once: true });
       await set(value, inputType, null);
-      field.setSelectionRange(from, to);
       await tasks();
     };
     await type("robie wiec ");
