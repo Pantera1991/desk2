@@ -51,6 +51,7 @@ import {
   TTS_MODE_OPTIONS,
   ZONOS3_VOICE_OPTIONS,
   normalizeZonos3Voice,
+  rememberLocalClickModel,
   useVoiceDefaults,
   VOICE_AGENT_OPTIONS,
   LIVE_MODEL_OPTIONS,
@@ -211,6 +212,14 @@ function VoiceAndDictationSettings() {
     refetchInterval: 2500,
     retry: false,
   });
+  const { data: grounderStatus } = useQuery({
+    queryKey: ["local-grounder"],
+    queryFn: () => api.localGrounderStatus(),
+    staleTime: 12_000,
+    retry: false,
+    enabled: typeof api.localGrounderStatus === "function",
+  });
+  useEffect(() => rememberLocalClickModel(grounderStatus), [grounderStatus]);
   const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
   const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
   const selectedTinyModel = speechLang === "en" ? tinyEnModel : tinyPlModel;

@@ -17,6 +17,7 @@ import { waitingLine } from "@/lib/bar";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
   CLICK_MODEL_OPTIONS,
+  getClickApprovalMode,
   getClickSpeechMode,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
@@ -95,7 +96,7 @@ export class Component extends DCLogic {
       clickModel: getDefaultClickModelIdx(),
       clickSpeech: getClickSpeechMode(),
       liveWithScreen: getLiveScreen(),
-      liveAsk: true,
+      liveAsk: getClickApprovalMode() !== "free",
       liveTakeover: true,
       liveDraw: true,
       autoDl: true,
@@ -115,6 +116,7 @@ export class Component extends DCLogic {
         model: idx >= 0 ? idx : 3,
         clickModel: getDefaultClickModelIdx(),
         clickSpeech: getClickSpeechMode(),
+        liveAsk: getClickApprovalMode() !== "free",
       });
     };
     if (typeof window !== "undefined") {

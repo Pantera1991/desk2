@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { OnboardingWizard } from "./onboarding";
 import { Rail } from "@/components/Rail";
 import { emptyOnboarding, type OnboardingSnapshot } from "@/lib/onboarding";
-import { onboardingEn } from "@/i18n/onboarding";
+import { onboardingEn, onboardingPl } from "@/i18n/onboarding";
+import { setPrefs } from "@/state/prefs";
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 
 const fresh = (): OnboardingSnapshot => ({
@@ -76,12 +77,19 @@ describe("first-run view and real rail progress", () => {
     expect(html).not.toContain(onboardingEn["onboard.denied"]);
     expect(html).not.toContain(onboardingEn["onboard.requestAllPermissions"]);
   });
-  it("keeps capture choices off until explicitly confirmed and offers the current theme picker", () => {
+  it("keeps capture choices off until explicitly confirmed and explains default free clicking with Stop / Esc Esc in EN and PL", () => {
     const data = fresh();
     data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true };
     const features = render(data);
     expect(features.match(/role="switch"/g)).toHaveLength(2);
     expect(features.match(/aria-checked="false"/g)).toHaveLength(2);
+    expect(features).toContain(onboardingEn["onboard.clickFreeHint"]);
+    try {
+      setPrefs({ lang: "pl" });
+      expect(render(data)).toContain(onboardingPl["onboard.clickFreeHint"]);
+    } finally {
+      setPrefs({ lang: "en" });
+    }
     data.state.voiceEnabled = false; data.state.gesturesEnabled = false;
     const theme = render(data);
     expect(theme.match(/role="radio"/g)).toHaveLength(12);
