@@ -1501,7 +1501,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   hasFiles: files.length > 0,
                   images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
                   hasImages: t.attachments.some(previewOf),
-                  mid: !!t.mid,
+                  during: !!t.during,
                   time: hhmm(t.at),
                   copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
                   quote: () => this.quote(t.text),

@@ -79,10 +79,10 @@
   isolation:isolate;
   max-width:min(80%,36rem);
   padding:var(--space-3) var(--space-4);
-  border:0;
+  border:1px solid var(--hairline-strong);
   border-radius:16px 16px 4px 16px;
   background:linear-gradient(180deg,color-mix(in oklab,var(--fg) 6%,var(--elevated)),var(--elevated));
-  box-shadow:0 0 0 1px var(--hairline-strong),inset 0 1px 0 var(--m-edge,color-mix(in oklab,white 8%,transparent)),0 14px 32px -22px color-mix(in oklab,black var(--m-shade,60%),transparent);
+  box-shadow:inset 0 1px 0 var(--m-edge,color-mix(in oklab,white 8%,transparent)),0 14px 32px -22px color-mix(in oklab,black var(--m-shade,60%),transparent);
 }
 .dc-talk .bubble.say::before {
   content:"";
@@ -129,7 +129,7 @@
 .dc-talk .msg-icon-btn:hover { background:color-mix(in oklab,var(--fg) 8%,transparent); color:var(--fg) }
 .dc-talk :is(.user-turn, .agent-turn:not(:last-child)):not(:hover, :focus-within) .msg-icon-btn { opacity:.65 }
 .dc-talk .msg-word { display:none }
-@container thread (min-width:521px) {
+@container thread (min-width:620px) {
   .dc-talk .agent-turn:last-child .msg-icon-btn { padding:0 var(--space-2) }
   .dc-talk .agent-turn:last-child .msg-word { display:inline }
 }

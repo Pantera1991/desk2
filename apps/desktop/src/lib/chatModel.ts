@@ -33,7 +33,7 @@ export interface CompactionBlock { kind: "compaction"; state: "running" | "done"
 export interface PlanBlock { kind: "plan"; steps: (PlanStep & { id?: string })[] }
 export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock | PeerBlock;
 
-export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number; /** Sent while the agent was already working (`message_taken`). */ mid?: boolean }
+export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number; /** Sent while the agent was already working (`message_taken`). */ during?: true }
 export interface ShellTurn {
   id: string;
   role: "shell";
@@ -270,7 +270,7 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
       const turns = last?.running && !last.blocks.length ? state.turns.slice(0, -1)
         : last?.running ? withAgent(state, (t) => ({ ...t, running: false, endedAt: at, blocks: settleAnswer(t.blocks) })).turns
         : state.turns;
-      return { ...state, busy: true, turns: [...turns, { id: nextId("u"), role: "user", text: ev.text, attachments: ev.attachments, at, mid: true }] };
+      return { ...state, busy: true, turns: [...turns, { id: nextId("u"), role: "user", text: ev.text, attachments: ev.attachments, at, during: true }] };
     }
     case "peer_message":
       return answer(state, at, (t) => [...t.blocks, { kind: "peer", from: ev.from, address: ev.address, text: ev.text }]);

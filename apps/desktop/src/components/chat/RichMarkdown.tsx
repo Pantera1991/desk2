@@ -94,9 +94,9 @@ function CodeBlock({ children }: {children?: ReactNode}) {
           )}
         </button>
       </div>
-      <div className="rich-code-body" tabIndex={0}>
+      <div className="rich-code-body">
         <span className="rich-code-nums" aria-hidden="true">{nums}</span>
-        {children}
+        <div className="rich-code-scroll" tabIndex={0}>{children}</div>
       </div>
     </div>
   );
@@ -412,7 +412,7 @@ export const RichMarkdown = memo(function RichMarkdown({
   }), [root, short]);
   const showLiveTail = (live ?? streaming) && !cardUnclosed;
   return (
-    <div className="rich-markdown" data-live-tail={showLiveTail ? "true" : undefined}>
+    <div className="rich-markdown" data-live={showLiveTail ? "true" : undefined}>
       {blocks.map((block, i) => (
         <MarkdownBlock
           key={i}
