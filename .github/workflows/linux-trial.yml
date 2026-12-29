@@ -69,7 +69,9 @@ jobs:
         run: |
           if [ "$PACKAGE" = deb ]; then
             sudo apt-get install -y ./package/*.deb
-            echo "DESK_APP=/usr/bin/desk-2" >> "$GITHUB_ENV"
+            # /usr/bin/desk until 2.0.21, /usr/bin/desk-2 since then.
+            name="$(dpkg-deb -f package/*.deb Package)"
+            echo "DESK_APP=$(dpkg -L "$name" | grep -E '^/usr/bin/desk(-2)?$' | tail -1)" >> "$GITHUB_ENV"
           else
             sudo apt-get install -y libfuse2t64
             chmod +x package/*.AppImage
