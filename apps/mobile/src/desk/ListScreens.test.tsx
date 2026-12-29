@@ -12,7 +12,7 @@ vi.mock('react-native-svg', () => ({ default: 'Svg', ...env.names('Defs', 'Linea
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('./BotFace', () => env.names('BotFace'));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('Button', 'Count', 'Empty', 'Group', 'Icon', 'IconButton', 'Mark', 'NewsDot', 'Page', 'Row', 'Scroll', 'Spinner', 'T', 'Top') }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('Button', 'Count', 'Empty', 'Group', 'Icon', 'IconButton', 'Mark', 'NewsDot', 'Page', 'Row', 'Scroll', 'Spinner', 'T', 'Top') }));
 
 import { botLine, BotsScreen } from './ListScreens';
 import { words } from './words';

@@ -113,7 +113,7 @@ function useVoiceColors() {
     vbg: light ? C.p0 : C.stage,
     dockWell: light ? '#FFFFFF' : C.p2,
     askFg: light ? '#454754' : '#C6CAD6',
-    endBg: light ? 'rgba(197,48,48,0.11)' : 'rgba(224,122,118,0.16)',
+    endBg: light ? 'rgba(172,40,40,0.11)' : 'rgba(229,130,126,0.16)',
     endFg: light ? '#862526' : '#F0ABA8',
   };
 }
@@ -240,7 +240,7 @@ function IncomingBody({ w, ring, computer }: { w: Words; ring: PendingRing; comp
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={[s.ring, large && { gap: 10, paddingVertical: 14 }]}>
       {tight ? null : (
-        <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 20 }]}>
+        <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 16 }]}>
           {bot ? <Icon d={ICON.bot} size={large ? 30 : 38} color={C.accentText} /> : <AgentIcon agent={agent} size={large ? 30 : 38} />}
         </View>
       )}
@@ -657,32 +657,32 @@ export function CallScreen(props: Props) {
 const s = themed(() => StyleSheet.create({
   head: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2, paddingLeft: 20, paddingRight: 8 },
   headTitled: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 16 },
-  headEnd: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  iconTap: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  headEnd: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, paddingHorizontal: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  iconTap: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   list: { flexGrow: 1, justifyContent: 'flex-end', gap: 16, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
   welcome: { alignItems: 'center', justifyContent: 'center', gap: 18, paddingVertical: 16, paddingHorizontal: 28 },
   greetMain: { fontFamily: FONTS.sans, fontWeight: '600', letterSpacing: -0.7, textAlign: 'center' },
   greetSub: { fontFamily: FONTS.sans, fontWeight: '400', letterSpacing: -0.5, textAlign: 'center' },
   middle: { alignItems: 'center', gap: 12, paddingVertical: 16, paddingHorizontal: 24 },
-  sign: { width: 68, height: 68, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  mine: { alignSelf: 'flex-end', maxWidth: '84%', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, borderBottomRightRadius: 6, backgroundColor: C.said },
+  sign: { width: 68, height: 68, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  mine: { alignSelf: 'flex-end', maxWidth: '84%', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: C.said },
   mark: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -6 },
   toEnd: { position: 'absolute', bottom: 8, alignSelf: 'center', zIndex: 2 },
   dock: { gap: 10, paddingTop: 6, paddingHorizontal: 16, paddingBottom: 12 },
   dockWrap: { position: 'relative', gap: 8 },
   statusRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 4 },
   statusLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  stopBtn: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, borderRadius: 20, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.p2, borderWidth: 1, borderColor: C.edge },
-  bar: { minHeight: 64, borderRadius: 28, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
-  barType: { minHeight: 60, borderRadius: 28, padding: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
-  askBtn: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH, borderRadius: 20, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stopBtn: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, borderRadius: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.p2, borderWidth: 1, borderColor: C.edge },
+  bar: { minHeight: 64, borderRadius: 16, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
+  barType: { minHeight: 60, borderRadius: 16, padding: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
+  askBtn: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH, borderRadius: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   field: { flex: 1, maxHeight: 120, paddingVertical: 8, paddingHorizontal: 8, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
-  sendBtn: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cta },
-  big: { minHeight: 56, borderRadius: 24, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  sendBtn: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cta },
+  big: { minHeight: 56, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  caller: { width: 84, height: 84, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: C.p1, borderWidth: 1, borderColor: C.edge },
+  caller: { width: 84, height: 84, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.p1, borderWidth: 1, borderColor: C.edge },
   botBadge: { paddingVertical: 2, paddingHorizontal: 10, borderRadius: 999, backgroundColor: C.tint },
   ring: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
-  chip: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.p1 },
-  asks: { alignSelf: 'stretch', padding: 16, borderRadius: 16, backgroundColor: C.p1 },
+  chip: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 4, backgroundColor: C.p1 },
+  asks: { alignSelf: 'stretch', padding: 16, borderRadius: 12, backgroundColor: C.p1 },
 }));

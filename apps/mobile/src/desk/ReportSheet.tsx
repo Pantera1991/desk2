@@ -50,7 +50,7 @@ export function ReportSheet({ w, answer, send, onSent, onClose }: {
     return (
       <Sheet title={r.check} closeLabel={w.close} onClose={onClose}>
         <ScrollView nestedScrollEnabled style={s.text} contentContainerStyle={{ paddingVertical: 10, paddingHorizontal: 12 }}>
-          <T selectable mono style={{ fontSize: 13, lineHeight: 19 }}>{text}</T>
+          <T selectable mono style={{ fontSize: 14, lineHeight: 20 }}>{text}</T>
         </ScrollView>
         <T look="sm" muted style={{ marginTop: 10 }}>{r.checkNote}</T>
         {failed ? <T accessibilityRole="alert" color={C.minus} style={{ marginTop: 10, fontSize: 14, lineHeight: 19 }}>{r.failed}</T> : null}
@@ -80,5 +80,5 @@ export function ReportSheet({ w, answer, send, onSent, onClose }: {
 const s = themed(() => StyleSheet.create({
   wide: { marginTop: 14 },
   two: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  text: { maxHeight: 300, flexGrow: 0, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.canvas },
+  text: { maxHeight: 300, flexGrow: 0, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.canvas },
 }));

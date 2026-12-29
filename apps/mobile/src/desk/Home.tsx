@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { PhoneUsage } from '@desk2/protocol';
-import { FONTS } from '../theme';
 import { Limits } from './ListScreens';
 import { liveProjects, type Place, type SessionRow, type TalkRow, type Wait } from './logic';
 import { TalkLine } from './Talks';
-import { Badge, Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, Page, Row, Scroll, SearchField, STRONG, T, themed, Top, type Tone } from './ui';
+import { Badge, Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, NARROW, Page, Row, Scroll, SearchField, STRONG, T, themed, Top, type Tone } from './ui';
 import type { Words } from './words';
 
 /** The computer does not answer: what is shown is old, and here is how to wake it. */
@@ -14,7 +13,7 @@ export function Offline({ w, name, note, waking, canWake, onWake, flat }: { w: W
     <View accessibilityLiveRegion="polite" style={[s.offline, flat && { marginHorizontal: 0, marginTop: 0, marginBottom: 0 }]}>
       <Icon d={ICON.moon} color={C.muted} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <T style={{ fontSize: 14.5, lineHeight: 19, ...STRONG }}>{w.silent(name)}</T>
+        <T look="sm" style={STRONG}>{w.silent(name)}</T>
         <T look="sm" muted>{note}</T>
       </View>
       {canWake ? <Button kind="main" label={waking ? w.wakingShort : w.wake} disabled={waking} onPress={onWake} /> : null}
@@ -41,8 +40,8 @@ export function StoppedCard({ w, onResume, onLeave }: { w: Words; onResume: () =
 export const badgeOf = (row: SessionRow, w: Words): [string, Tone] =>
   (row.group === 'waiting' ? [w.badges.waiting, 'waiting'] : row.group === 'working' ? [w.badges.working, 'busy'] : [w.badges.ready, 'done']);
 
-/** One thing that only the user can move on. What is allowed here is shown here whole; anything longer opens its conversation. */
-function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait: Wait; busy: boolean; onAllow: () => void; onReject: () => void; onOpen: () => void }) {
+/** One row of the box of decisions: what only the user can move on. What is allowed here is shown here whole; anything longer opens its conversation. */
+function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait: Wait; busy: boolean; onAllow: () => void; onReject: () => void; onOpen: () => void }) {
   // It may have just taken the place of another one, under a finger already on its way.
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -51,14 +50,14 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
   }, []);
   return (
     <View style={s.wait}>
+      <T accessibilityRole="header" numberOfLines={2} style={STRONG}>{wait.title}</T>
       <T look="sm" color={C.waiting} style={MEDIUM}>{wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}</T>
-      <T accessibilityRole="header" style={{ marginTop: 3, fontSize: 16, letterSpacing: -0.24, ...STRONG }}>{wait.title}</T>
-      {wait.text ? <T muted numberOfLines={4} style={{ marginTop: 4, fontSize: 14, lineHeight: 19 }}>{wait.text}</T> : null}
-      {wait.code ? <View style={s.code}><T mono numberOfLines={wait.whole ? undefined : 4} style={{ fontSize: 13, lineHeight: 18 }}>{wait.code}</T></View> : null}
+      {wait.text ? <T look="sm" muted numberOfLines={wait.whole ? undefined : 4} style={{ marginTop: 4 }}>{wait.text}</T> : null}
+      {wait.code ? <View style={s.code}><T mono look="sm" numberOfLines={wait.whole ? undefined : 4}>{wait.code}</T></View> : null}
       <View style={s.buttons}>
         {wait.kind === 'approval' ? (
           <>
-            {wait.whole ? <Button kind="main" label={w.allow} disabled={busy || !ready} onPress={onAllow} /> : null}
+            {wait.whole ? <Button kind="main" label={w.allow} disabled={busy || !ready} onPress={onAllow} style={s.answer} /> : null}
             <Button label={w.reject} disabled={busy || !ready} onPress={onReject} />
             <Button kind={wait.whole ? 'quiet' : 'main'} label={w.openIt} onPress={onOpen} />
           </>
@@ -87,8 +86,11 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
   onNew: () => void; onTalks: () => void; onTalk: (id: string) => void; onVoice: () => void; onOpen: (slug: string) => void;
   onSessions: () => void; onAccounts: () => void; onMockups: () => void; onSearch: () => void;
 }) {
-  const live = liveProjects(places);
+  const live = liveProjects(places, !silent && waits.length > 0);
   const limits = usage.some((a) => a.windows.length);
+  const { width } = useWindowDimensions();
+  /** By day the silence is far from the finger; in the evening, and while it lasts, it comes first. */
+  const late = !!silent || new Date(now).getHours() >= 17 || new Date(now).getHours() < 5;
   const empty = !silent && !waits.length && !listed && !live.length && !talks.length && !limits && !toReview;
   return (
     <Page>
@@ -96,21 +98,20 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
         {banner}
         <Top title={greeting} note={empty && !message && !loading ? w.startNote : note}>{bell}<IconButton d={ICON.search} label={w.search} onPress={onSearch} /></Top>
         {stopped ? <View style={{ marginTop: -4, marginBottom: 14 }}>{stopped}</View> : null}
-        {evening}
-        <View style={s.actions}>
+        {late ? evening : null}
+        <View style={[s.actions, width < NARROW && { gap: 4 }]}>
           <Button kind="main" d={ICON.plus} label={w.newSession} disabled={!online} onPress={onNew} style={s.action} />
           <Button d={ICON.chat} label={w.talk1} onPress={onTalks} style={s.action} />
           <Button d={ICON.wave} label={w.speak} disabled={!online} onPress={onVoice} style={s.action} />
         </View>
         {waits.length && !silent ? (
           <Group plain name={w.isWaiting} right={<Count n={waits.length} waiting />}>
-            <View style={{ gap: 10 }}>
-              {waits.map((wait) => <WaitCard key={`${wait.id}:${wait.request ?? ''}`} w={w} wait={wait} busy={busy} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} />)}
+            <View style={s.box}>
+              {waits.map((wait, i) => <View key={`${wait.id}:${wait.request ?? ''}`} style={i ? s.ruled : null}><WaitRow w={w} wait={wait} busy={busy} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} /></View>)}
             </View>
           </Group>
         ) : null}
         {listed && !silent ? <Group><Row d={ICON.bell} title={w.isWaiting} label={`${w.isWaiting}: ${listed}`} right={<Count n={listed} waiting />} onPress={onList} /></Group> : null}
-        {toReview && !silent ? <Group><Row d={ICON.mockups} title={w.tabMockups} note={w.toReview(toReview)} onPress={onMockups} /></Group> : null}
         {live.length ? (
           <Group name={w.liveProjects} right={<Link label={w.allSessions} onPress={onSessions} />}>
             {live.map(({ place, branch, row }) => {
@@ -118,17 +119,19 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
               return (
                 <Row
                   key={place.path} left={<View style={{ width: 28, alignItems: 'center' }}><Icon d={ICON.folder} color={place.color} /></View>} title={place.name} label={[place.name, branch, row.title, text].filter(Boolean).join(', ')} onPress={() => onOpen(row.session.slug)}
-                  note={<T look="sm" one muted>{branch ? <><Text style={{ fontFamily: FONTS.mono }}>{branch}</Text>{' · '}</> : null}{row.title}</T>}
+                  note={<T look="sm" one muted>{[row.title, branch].filter(Boolean).join(' · ')}</T>}
                   right={online ? <Badge text={text} tone={tone} /> : undefined}
                 />
               );
             })}
           </Group>
         ) : null}
+        {toReview && !silent ? <Group><Row d={ICON.mockups} title={w.tabMockups} note={w.toReview(toReview)} onPress={onMockups} /></Group> : null}
         {limits ? <Group name={w.limits} right={<Link label={w.manageAccounts} onPress={onAccounts} />}><Limits short w={w} locale={locale} now={now} lost={!online || !!usageLost} accounts={usage} /></Group>
           // Without a word the lack of an answer would look like the lack of limits.
           : usageLost && !empty ? <Group name={w.limits}><T look="sm" muted style={{ paddingVertical: 12, paddingHorizontal: 14 }}>{usageLost}</T></Group> : null}
         {talks.length ? <Group name={w.recentTalks}>{talks.slice(0, 3).map((row) => <TalkLine key={row.talk.id} w={w} locale={locale} now={now} row={row} onPress={() => onTalk(row.talk.id)} />)}</Group> : null}
+        {late ? null : evening}
         {empty ? message || loading ? <Empty text={message ?? w.loading} /> : <Empty d={ICON.home} title={w.nothingWaitsTitle} text={w.nothingWaitsText} /> : null}
       </Scroll>
     </Page>
@@ -165,10 +168,13 @@ export function SearchScreen({ w, query, onQuery, sessions, places, talks, now, 
 }
 
 const s = themed(() => StyleSheet.create({
-  offline: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4, marginHorizontal: 12, marginBottom: 6, paddingVertical: 11, paddingHorizontal: 12, borderWidth: 1, borderColor: C.edge, borderRadius: 14, backgroundColor: C.card },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingTop: 4, paddingHorizontal: 16, paddingBottom: 6 },
-  action: { paddingHorizontal: 9, gap: 4 },
-  wait: { borderWidth: 1, borderColor: C.waitingLine, borderRadius: 14, backgroundColor: C.card, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 14 },
-  code: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: C.canvas },
+  offline: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4, marginHorizontal: 12, marginBottom: 8, paddingVertical: 12, paddingHorizontal: 12, borderWidth: 1, borderColor: C.edge, borderRadius: 12, backgroundColor: C.card },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 4, paddingHorizontal: 16 },
+  action: { flexGrow: 1, paddingHorizontal: 4, gap: 4 },
+  box: { borderWidth: 1, borderColor: C.waitingLine, borderRadius: 12, backgroundColor: C.card, overflow: 'hidden' },
+  ruled: { borderTopWidth: 1, borderTopColor: C.line },
+  wait: { padding: 12 },
+  answer: { flexGrow: 1 },
+  code: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: C.raised },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
 }));

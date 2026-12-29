@@ -11,7 +11,7 @@ export function FileChange({ file: f, start }: { file: PhoneTurn['files'][number
     <View style={s.file}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${f.path}, +${f.added} −${f.removed}`} onPress={() => setOpen(!open)} style={s.top}>
         <Icon d={ICON.file} size={16} color={C.subtle} />
-        <T mono one style={{ flex: 1, fontSize: 13.5, ...MEDIUM }}>{folderName(f.path)}</T>
+        <T mono one style={{ flex: 1, fontSize: 14, lineHeight: 20, ...MEDIUM }}>{folderName(f.path)}</T>
         <T mono look="sm" color={C.done}>{`+${f.added}`}</T>
         <T mono look="sm" color={C.minus}>{`−${f.removed}`}</T>
         <Icon d={open ? ICON.down : ICON.right} size={16} color={C.subtle} />
@@ -24,7 +24,7 @@ export function FileChange({ file: f, start }: { file: PhoneTurn['files'][number
               {f.lines.map((l, i) => (
                 <T
                   key={i} selectable mono color={l.startsWith('+') || l.startsWith('-') ? C.text : C.muted}
-                  style={{ fontSize: 12.5, lineHeight: 20, paddingHorizontal: 12, backgroundColor: l.startsWith('+') ? C.doneTint : l.startsWith('-') ? C.minusTint : undefined }}
+                  style={{ fontSize: 12, lineHeight: 20, paddingHorizontal: 12, backgroundColor: l.startsWith('+') ? C.doneTint : l.startsWith('-') ? C.minusTint : undefined }}
                 >{l || ' '}</T>
               ))}
             </View>

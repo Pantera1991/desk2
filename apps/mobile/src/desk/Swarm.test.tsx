@@ -13,16 +13,16 @@ vi.mock('./ui', () => {
   const Press = ({ label, title, note, right, children, ...rest }: any) => <P {...rest} accessibilityLabel={label ?? title}><X>{title}</X><X>{note}</X>{right}{children}</P>;
   const [P, X] = ['Pressable', 'Text'] as any[];
   return {
-    C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', AgentIcon: 'AgentIcon', Icon: 'Icon', StateIcon: 'StateIcon',
+    C: {}, ICON: {}, TOUCH: 48, Press: 'Pressable', STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', AgentIcon: 'AgentIcon', Icon: 'Icon', StateIcon: 'StateIcon',
     IconButton: Press, Send: Press, Row: Press, Option: Press, Page: Through, Scroll: Through, Keyboard: Through,
     Group: ({ name, children }: any) => [<X key="n">{name}</X>, children], Top: ({ title }: any) => <X>{title}</X>,
     Sheet: ({ title, children }: any) => [<X key="n">{title}</X>, children], Empty: ({ title, text }: any) => [<X key="a">{title}</X>, <X key="b">{text}</X>],
   };
 });
 
-import type { SessionRow } from './logic';
+import type { SessionRow, Wait } from './logic';
 import { SwarmsScreen, SwarmTreeRow } from './SwarmList';
-import { besideSwarms, groupsOf, swarmWords, usedOf, withSwarms } from './swarmLogic';
+import { besideSwarms, groupsOf, swarmWaits, swarmWords, usedOf, withSwarms } from './swarmLogic';
 import { SwarmPlanScreen } from './SwarmPlanScreen';
 import { SwarmScreen } from './SwarmScreen';
 import { words } from './words';
@@ -430,6 +430,20 @@ describe('what the phone knows about swarms', () => {
     const places = withSwarms([], [run, run]);
     expect(places).toMatchObject([{ path: run.project, branches: [] }]);
     expect(withSwarms(places, [run])).toBe(places);
+  });
+
+  it('tells the question of a swarm among what waits, unless its agent already asks in its own session', () => {
+    const run = swarmDemoRun('large', 'trouble', NOW);
+    const names = swarmWords('pl', w, usage);
+    const asker = swarmOf(run, names, NOW).agents.find((a) => a.asks)!;
+    const other = swarmOf(run, names, NOW).agents.find((a) => a.slug && a.slug !== asker.slug)!;
+    const told = (slug: string): Wait[] => [{ id: slug, slug, kind: 'approval', title: '', text: '', code: '', whole: false }];
+    const waits = (list: Wait[]) => swarmWaits([run], list, names, NOW).map((x) => [x.id, x.text]);
+    const question = [[`swarm:${run.id}`, run.questions.find((q) => q.answer == null)!.text]];
+    expect(waits([])).toEqual(question);
+    expect(waits(told(other.slug!))).toEqual(question);
+    expect(waits(told(asker.slug!))).toEqual([]);
+    expect(swarmWaits([swarmDemoRun('large', 'done', NOW), swarmDemoRun('large', 'work', NOW)], [], names, NOW)).toEqual([]);
   });
 
   it('takes the fullest limit of an account, and says nothing when it is not known', () => {

@@ -228,5 +228,5 @@ export function BotFormSheet({ w, id, start, act, explain, onSaved, onClose }: {
 }
 
 const s = themed(() => StyleSheet.create({
-  day: { minWidth: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  day: { minWidth: 44, height: 48, borderRadius: 8, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
 }));

@@ -1,6 +1,19 @@
 {
   "top": [
     {
+      "show": "zdalnie",
+      "pl": {
+        "title": "Klikasz tu, pracuje drugi komputer",
+        "text": "Połącz dwa komputery z Deskiem i wybierz drugi na górze Sesji. Agenci i testy działają tam, także gdy połączenie się urwie.",
+        "limit": "Oba komputery muszą mieć tę wersję. Na razie sesje w czacie, bez terminala."
+      },
+      "en": {
+        "title": "Click here, another computer works",
+        "text": "Connect two computers with Desk and choose the other one at the top of Sessions. Agents and tests run there, also when the connection breaks.",
+        "limit": "Both computers need this version. For now sessions in the chat, without the terminal."
+      }
+    },
+    {
       "show": "sesje",
       "pl": {
         "title": "Desk mniej się przycina",
@@ -94,6 +107,20 @@
     {
       "pl": "W układzie dla Windows i Linuksa znów widać nazwy sesji na kartach.",
       "en": "On Windows and Linux the session tabs show their names again."
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Nowy wygląd na telefonie",
+        "text": "Na górze stoi to, co czeka na Ciebie, a kolory znaczą to samo co na komputerze. Długiej prośby nie zatwierdzisz, zanim nie zobaczysz jej do końca.",
+        "limit": "Wymaga nowszej aplikacji."
+      },
+      "en": {
+        "title": "A new look on the phone",
+        "text": "What waits for you stands on top, and colours mean the same as on the computer. A long request cannot be allowed before you have seen all of it.",
+        "limit": "It needs a newer app."
+      }
     }
   ]
 }

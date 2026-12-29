@@ -8,7 +8,7 @@ import { FONTS } from '../theme';
 import { groupsOf, stateOf, swarmWords } from './swarmLogic';
 import { Block, Fact, Header, MainButton, Pill, Status, SwarmLogo, toneColor, Views } from './swarmParts';
 import { SwarmReplay, useReplay } from './SwarmReplay';
-import { C, Empty, Icon, ICON, IconButton, Keyboard, MEDIUM, Page, Send, STRONG, T, themed } from './ui';
+import { C, Empty, Icon, ICON, IconButton, Keyboard, MEDIUM, Page, Send, STRONG, T, themed, TOUCH } from './ui';
 import type { Words } from './words';
 
 type Tab = 'agents' | 'messages' | 'replay';
@@ -74,7 +74,7 @@ function Joined({ swarm, reason, words }: { swarm: Swarm; reason: string; words:
   const { tr } = words;
   return (
     <Block title={tr('Jedna zmiana')} count={swarm.total ? fill(tr('{n} z {m} w środku'), swarm.joined, swarm.total) : tr('części jeszcze nie ma')} style={{ gap: 12 }}>
-      {swarm.total ? <View style={{ flexDirection: 'row', gap: 4 }}>{swarm.parts.map((p) => <View key={p.id} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: p.joined ? C.done : p.tone === 'idle' ? C.edge : p.tone === 'done' ? C.accent : toneColor(p.tone) }} />)}</View> : null}
+      {swarm.total ? <View style={{ flexDirection: 'row', gap: 4 }}>{swarm.parts.map((p) => <View key={p.id} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: p.joined ? C.done : p.tone === 'idle' ? C.edge : p.tone === 'done' ? C.muted : toneColor(p.tone) }} />)}</View> : null}
       {swarm.change.tone === 'bad' || swarm.change.testing ? <Status tone={swarm.change.tone} text={swarm.change.text} /> : null}
       {reason ? <T look="xs" muted>{reason}</T> : null}
     </Block>
@@ -318,18 +318,18 @@ const s = themed(() => StyleSheet.create({
   who: { flex: 1, minWidth: 0, minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 12 },
   name: { fontSize: 14, lineHeight: 20, ...STRONG },
   text: { fontSize: 14, lineHeight: 20 },
-  question: { gap: 8, padding: 16, borderRadius: 20, borderWidth: 1, borderColor: C.waitingLine, backgroundColor: C.card },
+  question: { gap: 8, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: C.waitingLine, backgroundColor: C.card },
   asker: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   asked: { fontSize: 16, lineHeight: 24, ...MEDIUM },
   answers: { minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  answer: { minHeight: 44, minWidth: 0, flexShrink: 1, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 22, borderWidth: 1, borderColor: C.waitingLine },
+  answer: { minHeight: TOUCH, minWidth: 0, flexShrink: 1, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: C.raised, borderWidth: 1, borderColor: C.line },
   sentence: { fontSize: 14, lineHeight: 20, ...STRONG },
   file: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   post: { gap: 4, paddingVertical: 12 },
   sides: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   side: { flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  earlier: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  earlier: { minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   merged: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  field: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-end', paddingVertical: 2, paddingLeft: 16, paddingRight: 2, borderRadius: 24, backgroundColor: C.raised, borderWidth: 1, borderColor: C.line },
-  input: { flex: 1, minHeight: 44, maxHeight: 120, paddingTop: 11, paddingBottom: 11, color: C.text, fontFamily: FONTS.sans, fontSize: 16, lineHeight: 21 },
+  field: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-end', paddingVertical: 2, paddingLeft: 16, paddingRight: 4, borderRadius: 16, backgroundColor: C.field, borderWidth: 1, borderColor: C.edge },
+  input: { flex: 1, minHeight: TOUCH, maxHeight: 120, paddingTop: 11, paddingBottom: 11, color: C.text, fontFamily: FONTS.sans, fontSize: 16, lineHeight: 21 },
 }));

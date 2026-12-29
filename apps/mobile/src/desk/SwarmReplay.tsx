@@ -48,7 +48,7 @@ const share = (t: number, start: number, end: number) => ((t - start) / (end - s
 
 /** What each agent did, as pieces of a line from the start to the end. */
 const Track = memo(function Track({ agent, bars, start, end }: { agent: string; bars: SwarmBar[]; start: number; end: number }) {
-  const color = { work: C.accent, wait: C.edge, ask: C.waiting, test: C.minus };
+  const color = { work: C.done, wait: C.edge, ask: C.waiting, test: C.minus };
   return (
     <View style={s.track}>
       <SwarmLogo agent={agent} size={16} />

@@ -40,7 +40,7 @@ import {
   type UserSketchStroke,
   type WykresCard,
 } from '@desk2/protocol';
-import { CopyAct, NUMBERS, Txt } from './chatKit';
+import { CopyAct, NUMBERS, TOUCH, Txt } from './chatKit';
 import type { Pictures } from './Markdown';
 import { asImage } from './pictures';
 import { C, STRONG, themed } from './ui';
@@ -666,24 +666,26 @@ export function MobileChatCard({
 
 const s = themed(() => StyleSheet.create({
   card: {
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: C.p2,
+    borderColor: C.line,
     backgroundColor: C.p1,
     padding: 12,
-    gap: 10,
+    gap: 12,
   },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerActs: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  miniBtn: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: C.p2 },
+  miniBtn: { minHeight: TOUCH, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8 },
   stack: { gap: 8 },
   row: { gap: 6, paddingTop: 8 },
   divider: { borderTopWidth: 1, borderTopColor: C.p2 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: C.p3,
@@ -698,8 +700,8 @@ const s = themed(() => StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: C.p2,
   },
-  bars: { flexDirection: 'row', gap: 2, height: 6 },
-  barSeg: { flex: 1, borderRadius: 2, backgroundColor: C.p3 },
+  bars: { flexDirection: 'row', gap: 2, height: 4 },
+  barSeg: { flex: 1, borderRadius: 4, backgroundColor: C.p3 },
   osRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   osTrack: { flex: 1, height: 18, borderRadius: 4, backgroundColor: C.p2, position: 'relative', overflow: 'hidden' },
   osBar: { position: 'absolute', top: 0, bottom: 0, borderRadius: 4 },
@@ -708,7 +710,7 @@ const s = themed(() => StyleSheet.create({
   commentRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: {
     flex: 1,
-    minHeight: 36,
+    minHeight: TOUCH,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: C.p3,

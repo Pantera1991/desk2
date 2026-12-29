@@ -4,7 +4,7 @@ import type { PhoneRights } from '@desk2/protocol';
 import logo from '../../assets/logo.png';
 import { QrScanner } from '../components/QrScanner';
 import { RIGHT_NAMES } from './logic';
-import { Button, C, FIELD, Group, Keyboard, Page, Scroll, STRONG, SwitchRow, T, Top } from './ui';
+import { Button, C, FIELD, Group, Keyboard, Page, Scroll, SwitchRow, T, Top } from './ui';
 import type { Words } from './words';
 
 /** Before the first computer, and when another one is to be connected. */
@@ -34,7 +34,7 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
           {onBack ? <T muted style={{ lineHeight: 22 }}>{w.helloHint}</T> : (
             <View style={{ gap: 14 }}>
               <Image source={logo} accessibilityLabel="Desk" style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 6 }} />
-              <T accessibilityRole="header" maxFontSizeMultiplier={1.4} style={{ fontSize: 30, lineHeight: 36, letterSpacing: -1.05, ...STRONG }}>{w.helloTitle}</T>
+              <T accessibilityRole="header" look="h1" maxFontSizeMultiplier={1.4}>{w.helloTitle}</T>
               <T muted style={{ fontSize: 16, lineHeight: 24 }}>{w.helloText}</T>
             </View>
           )}

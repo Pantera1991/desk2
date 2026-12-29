@@ -195,10 +195,10 @@ export function ChangesSheet({ w, files, onClose }: { w: Words; files: PhoneTurn
 }
 
 const s = themed(() => StyleSheet.create({
-  tile: { flexGrow: 1, minHeight: 72, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 16, backgroundColor: C.p2, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  written: { paddingTop: 12, paddingRight: 4, paddingBottom: 4, paddingLeft: 16, borderRadius: 4, backgroundColor: C.p2 },
+  tile: { flexGrow: 1, minHeight: 72, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 12, backgroundColor: C.p2, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  written: { paddingTop: 12, paddingRight: 4, paddingBottom: 4, paddingLeft: 16, borderRadius: 8, backgroundColor: C.p2 },
   number: { lineHeight: 24, textAlign: 'right' },
   sums: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  diff: { borderRadius: 16, backgroundColor: C.p2, overflow: 'hidden' },
+  diff: { borderRadius: 12, backgroundColor: C.p2, overflow: 'hidden' },
   diffTop: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 16 },
 }));

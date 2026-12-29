@@ -158,10 +158,10 @@ export function RunCard({ w, locale, now, run, busy, onRun, onDiscuss, onCopy }:
 }
 
 const s = themed(() => StyleSheet.create({
-  card: { gap: 16, padding: 16, borderRadius: 24, backgroundColor: C.p1 },
+  card: { gap: 16, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.p1 },
   head: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   groupHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   case: { gap: 8, paddingTop: 12, paddingBottom: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.edge },
-  command: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderRadius: 16, backgroundColor: C.p3 },
+  command: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderRadius: 8, backgroundColor: C.p3 },
   foot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
 }));

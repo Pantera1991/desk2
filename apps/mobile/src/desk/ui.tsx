@@ -1,16 +1,37 @@
 import { Children, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
-  Animated, Easing, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
-  type StyleProp, type TextProps, type TextStyle, type ViewStyle,
+  Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  type PressableProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { FONTS, useTheme } from '../theme';
+import { FONTS, MOTION, useTheme } from '../theme';
 import { C, themed } from './colors';
 import { ICON } from './icons';
 
 export { C, TERMINAL, themed } from './colors';
 export { ICON } from './icons';
+
+/** The smallest thing that a finger hits: Material and Apple say different numbers. */
+export const TOUCH = Platform.OS === 'ios' ? 44 : 48;
+/** A small phone: more of its height may go to a sheet, less to a list in a card. */
+export const NARROW = 400;
+
+const Moving = Animated.createAnimatedComponent?.(Pressable) ?? Pressable;
+
+/** A button that answers the finger: it gets a little smaller, for 140 ms. A wide row answers with its surface instead. */
+export function Press({ look, onPressIn, onPressOut, ...rest }: Omit<PressableProps, 'style'> & { look: (pressed: boolean) => StyleProp<ViewStyle> }) {
+  const { reducedMotion } = useTheme();
+  const [pressed, setPressed] = useState(false);
+  const [size] = useState(() => new Animated.Value(1));
+  const to = (toValue: number) => { if (!reducedMotion) Animated.timing(size, { toValue, duration: MOTION.fast, easing: MOTION.easeOut, useNativeDriver: true }).start(); };
+  return (
+    <Moving
+      {...rest} style={[look(pressed), { transform: [{ scale: size }] }]}
+      onPressIn={(e) => { setPressed(true); to(0.97); onPressIn?.(e); }} onPressOut={(e) => { setPressed(false); to(1); onPressOut?.(e); }}
+    />
+  );
+}
 
 export function Icon({ d, size = 20, color = C.text, width = 1.75, fill }: { d: string; size?: number; color?: string; width?: number; fill?: boolean }) {
   return (
@@ -20,26 +41,26 @@ export function Icon({ d, size = 20, color = C.text, width = 1.75, fill }: { d: 
   );
 }
 
-/** 0 to 1 again and again while `on`; still where the phone asks for less movement or sits in the background. */
-function useLoop(on: boolean, duration: number, back?: boolean): Animated.Value {
+/** 0 to 1 again and again; still where the phone asks for less movement or sits in the background. */
+function useLoop(duration: number): Animated.Value {
   const { reducedMotion, appActive = true } = useTheme();
   const [value] = useState(() => new Animated.Value(0));
-  const runs = on && !reducedMotion && appActive;
+  const runs = !reducedMotion && appActive;
   useEffect(() => {
     if (!runs) return;
-    const to = (toValue: number, time: number) => Animated.timing(value, { toValue, duration: time, easing: back ? Easing.inOut(Easing.ease) : Easing.linear, useNativeDriver: true });
-    const loop = Animated.loop(back ? Animated.sequence([to(1, duration / 2), to(0, duration / 2)]) : to(1, duration));
+    const loop = Animated.loop(Animated.timing(value, { toValue: 1, duration, easing: Easing.linear, useNativeDriver: true }));
     loop.start();
     return () => { loop.stop(); value.setValue(0); };
-  }, [back, duration, runs, value]);
+  }, [duration, runs, value]);
   return value;
 }
 
+/** For something short: a page that loads, an answer that comes. A list of sessions has none, it uses `StateIcon`. */
 export function Spinner({ size = 18, color }: { size?: number; color?: string }) {
-  const turn = useLoop(true, 1100);
+  const turn = useLoop(1100);
   return (
     <Animated.View style={{ width: size, height: size, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
-      <Icon d={ICON.spin} size={size} color={color ?? C.waiting} />
+      <Icon d={ICON.spin} size={size} color={color ?? C.muted} />
     </Animated.View>
   );
 }
@@ -84,9 +105,9 @@ export function AgentIcon({ agent, size = 17 }: { agent: string; size?: number }
 const CROWN = 'M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294ZM5 21h14';
 
 /** Manager mode: this one gives work to others. */
-export const Crown = ({ size = 16 }: { size?: number }) => <Icon d={CROWN} size={size} color={C.waiting} width={2} />;
+export const Crown = ({ size = 16 }: { size?: number }) => <Icon d={CROWN} size={size} color={C.accent} width={2} />;
 
-/** The agent in its frame: the crown above it, and a ring that breathes while it works. */
+/** The agent in its frame: the crown above it, and a still ring while it works. */
 export function Mark({ agent, crown, busy, d }: { agent?: string; crown?: boolean; busy?: boolean; d?: string }) {
   const s = styles;
   return (
@@ -98,23 +119,20 @@ export function Mark({ agent, crown, busy, d }: { agent?: string; crown?: boolea
   );
 }
 
-function Ring() {
-  const breath = useLoop(true, 2200, true);
-  return <Animated.View pointerEvents="none" style={[styles.ring, { opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0.35] }) }]} />;
-}
+const Ring = () => <View pointerEvents="none" style={styles.ring} />;
 
 export const STRONG: TextStyle = { fontWeight: '600' };
 export const MEDIUM: TextStyle = { fontWeight: '500' };
 
 type Look = 'body' | 'sm' | 'xs' | 'h1' | 'h2' | 'h3' | 'big';
 const LOOKS: Record<Look, TextStyle> = {
-  body: { fontSize: 15, lineHeight: 21, letterSpacing: -0.08 },
-  sm: { fontSize: 13, lineHeight: 18 },
+  body: { fontSize: 16, lineHeight: 22, letterSpacing: -0.16 },
+  sm: { fontSize: 14, lineHeight: 20 },
   xs: { fontSize: 12, lineHeight: 16 },
-  h1: { fontSize: 24, lineHeight: 30, letterSpacing: -0.84, ...STRONG },
-  h2: { fontSize: 18, lineHeight: 24, letterSpacing: -0.45, ...STRONG },
-  h3: { fontSize: 15, lineHeight: 20, letterSpacing: -0.22, ...STRONG },
-  big: { fontSize: 22, lineHeight: 28, letterSpacing: -0.66, ...STRONG },
+  h1: { fontSize: 24, lineHeight: 32, letterSpacing: -0.48, ...STRONG },
+  h2: { fontSize: 20, lineHeight: 28, letterSpacing: -0.2, ...STRONG },
+  h3: { fontSize: 14, lineHeight: 20, ...STRONG },
+  big: { fontSize: 24, lineHeight: 32, letterSpacing: -0.48, ...STRONG },
 };
 
 export function T({ look = 'body', muted, bold, mono, one, color, style, ...rest }: TextProps & {
@@ -135,30 +153,30 @@ export function T({ look = 'body', muted, bold, mono, one, color, style, ...rest
   );
 }
 
-/** 44 px, only an icon. */
+/** Only an icon, in the room of a finger. */
 export function IconButton({ d, label, onPress, size, color, disabled, children }: {
   d?: string; label: string; onPress: () => void; size?: number; color?: string; disabled?: boolean; children?: ReactNode;
 }) {
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [styles.icon, pressed && { backgroundColor: C.raised }, disabled && { opacity: 0.42 }]}
+      look={(pressed) => [styles.icon, pressed && { backgroundColor: C.raised }, disabled && { opacity: 0.42 }]}
     >
       {children ?? <Icon d={d ?? ''} size={size} color={color ?? C.muted} />}
-    </Pressable>
+    </Press>
   );
 }
 
-/** 38 px and round, in the light of the main button: to send, to stop. */
+/** In the light of the main button: to send, to stop. */
 export function Send({ d = ICON.up, label, onPress, disabled }: { d?: string; label: string; onPress: () => void; disabled?: boolean }) {
   const stop = d === ICON.stop;
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} hitSlop={4}
-      style={({ pressed }) => [styles.send, { backgroundColor: disabled ? C.edge : C.cta, opacity: pressed ? 0.8 : 1 }]}
+      look={(pressed) => [styles.send, { backgroundColor: disabled ? C.p3 : C.cta, opacity: pressed ? 0.8 : 1 }]}
     >
       <Icon d={d} size={stop ? 14 : 18} width={2.2} fill={stop} color={disabled ? C.muted : C.ink} />
-    </Pressable>
+    </Press>
   );
 }
 
@@ -170,9 +188,9 @@ export function Button({ label, d, onPress, kind, color: own, disabled, wrap, st
 }) {
   const color = own ?? (kind === 'main' ? C.ink : kind === 'bad' ? C.minus : kind === 'quiet' ? C.muted : C.text);
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [
+      look={(pressed) => [
         styles.button,
         kind === 'main' && { backgroundColor: C.cta, borderColor: 'transparent' },
         kind === 'quiet' && { borderColor: 'transparent', paddingHorizontal: 8 },
@@ -183,7 +201,7 @@ export function Button({ label, d, onPress, kind, color: own, disabled, wrap, st
     >
       {d ? <Icon d={d} size={17} color={color} /> : null}
       <T one={!wrap} color={color} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, ...(wrap && { textAlign: 'center' }), ...(kind === 'main' ? STRONG : MEDIUM) }}>{label}</T>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -191,10 +209,10 @@ export type Tone = 'waiting' | 'busy' | 'done' | 'bad';
 /** A state in words; grey without a tone. */
 export function Badge({ text, tone }: { text: string; tone?: Tone }) {
   const [color, back, edge] = tone === 'waiting' ? [C.waiting, C.waitingTint, C.waitingEdge]
-    : tone === 'done' ? [C.done, C.doneTint, C.doneEdge] : tone === 'bad' ? [C.minus, C.minusTint, C.minusEdge] : [C.muted, 'transparent', C.edge];
+    : tone === 'busy' ? [C.done, C.doneTint, C.doneEdge] : tone === 'bad' ? [C.minus, C.minusTint, C.minusEdge] : [C.muted, 'transparent', C.edge];
   return (
     <View style={[styles.badge, { backgroundColor: back, borderColor: edge }]}>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone === 'busy' ? C.waiting : color }} />
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
       <T look="xs" one color={color} style={MEDIUM}>{text}</T>
     </View>
   );
@@ -209,11 +227,11 @@ export function Count({ n, waiting }: { n: number; waiting?: boolean }) {
   );
 }
 
-/** The state of a session at the end of its row, like in the tree on the computer. */
+/** The state of a session at the end of its row, like in the tree on the computer: green works, amber waits. Nothing turns. */
 export function StateIcon({ state, label }: { state: 'ready' | 'working' | 'waiting'; label: string }) {
   return (
     <View accessible accessibilityLabel={label} style={{ width: 20, alignItems: 'center' }}>
-      {state === 'ready' ? <Icon d={ICON.check} size={18} color={C.done} /> : state === 'working' ? <Spinner /> : (
+      {state === 'ready' ? <Icon d={ICON.check} size={18} color={C.subtle} /> : state === 'working' ? <Icon d={ICON.spin} size={18} width={2} color={C.done} /> : (
         <View style={styles.halo}><View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: C.waiting }} /></View>
       )}
     </View>
@@ -244,7 +262,7 @@ export function Row({ left, d, title, after, note, noteColor, bold, right, onPre
     >
       {left ?? (d ? <View style={styles.sign}><Icon d={d} color={C.muted} /></View> : null)}
       <View style={styles.rowText}>
-        {title ? <T one style={bold ? STRONG : MEDIUM}>{title}{after ? <After text={after} /> : null}</T> : null}
+        {title ? <T numberOfLines={2} style={bold ? STRONG : MEDIUM}>{title}{after ? <After text={after} /> : null}</T> : null}
         {typeof note === 'string' ? (note ? <T look="sm" one color={noteColor ?? C.muted}>{note}</T> : null) : note}
       </View>
       {right === undefined && onPress ? <Next /> : right}
@@ -265,7 +283,7 @@ export function SwitchRow({ left, d, title, note, on, onChange, disabled }: {
         <T style={MEDIUM}>{title}</T>
         {note ? <T look="sm" muted>{note}</T> : null}
       </View>
-      <View style={[styles.switch, { backgroundColor: on ? C.accent : C.edge, justifyContent: on ? 'flex-end' : 'flex-start' }]}><View style={styles.knob} /></View>
+      <View style={[styles.switch, { backgroundColor: on ? C.done : C.edge, justifyContent: on ? 'flex-end' : 'flex-start' }]}><View style={styles.knob} /></View>
     </Pressable>
   );
 }
@@ -291,7 +309,7 @@ export function Group({ name, right, children, plain }: { name?: string; right?:
 
 /** A way further, in the corner of a group. */
 export function Link({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><T look="sm" muted style={MEDIUM}>{label}</T></Pressable>;
+  return <Pressable accessibilityRole="button" hitSlop={14} onPress={onPress}><T look="sm" muted style={MEDIUM}>{label}</T></Pressable>;
 }
 
 /** The page under the status bar. `bottom` keeps the system bar free where there is no bar of tabs. `edge`: behind both system bars. */
@@ -317,13 +335,13 @@ export function Top({ title, count, waiting, note, mono, onBack, backLabel, chil
 }) {
   return (
     <View style={styles.top}>
-      {onBack ? <View style={{ marginLeft: -12 }}><IconButton d={ICON.back} label={backLabel ?? ''} onPress={onBack} /></View> : null}
+      {onBack ? <View style={{ marginLeft: -12 }}><IconButton d={ICON.back} color={C.text} label={backLabel ?? ''} onPress={onBack} /></View> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <T accessibilityRole="header" look="h1" numberOfLines={onBack ? 2 : 1} style={{ flexShrink: 1 }}>{title}</T>
+          <T accessibilityRole="header" look="h1" numberOfLines={onBack ? 2 : 1} maxFontSizeMultiplier={1.3} style={{ flexShrink: 1 }}>{title}</T>
           {count === undefined ? null : <Count n={count} waiting={waiting} />}
         </View>
-        {note ? <T muted mono={mono} numberOfLines={2} style={{ marginTop: 2, fontSize: mono ? 13 : 14, lineHeight: 19 }}>{note}</T> : null}
+        {note ? <T muted mono={mono} numberOfLines={3} style={{ marginTop: 2, fontSize: 14, lineHeight: 20 }}>{note}</T> : null}
       </View>
       {children}
     </View>
@@ -336,8 +354,8 @@ export function Empty({ text, title, d, children }: { text: string; title?: stri
   return (
     <View style={styles.empty}>
       {d ? <View style={styles.emptyIcon}><Icon d={d} size={24} color={C.muted} /></View> : null}
-      <T accessibilityRole="header" style={{ fontSize: 19, lineHeight: 25, letterSpacing: -0.48, textAlign: 'center', ...STRONG }}>{title}</T>
-      {text ? <T muted style={{ fontSize: 14.5, maxWidth: 300, textAlign: 'center' }}>{text}</T> : null}
+      <T accessibilityRole="header" style={{ fontSize: 20, lineHeight: 28, letterSpacing: -0.2, textAlign: 'center', ...STRONG }}>{title}</T>
+      {text ? <T muted style={{ fontSize: 14, lineHeight: 20, maxWidth: 300, textAlign: 'center' }}>{text}</T> : null}
       {children ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 12 }}>{children}</View> : null}
     </View>
   );
@@ -357,7 +375,7 @@ export function Choice({ label, say, on, onPress, left, count, tight, style }: {
       style={({ pressed }) => [styles.choice, { backgroundColor: on ? C.cta : pressed ? C.raised : 'transparent' }, style]}
     >
       {left}
-      <T one adjustsFontSizeToFit={tight} minimumFontScale={0.8} color={on ? C.ink : C.muted} style={{ fontSize: 13.5, lineHeight: 18, ...MEDIUM }}>{label}</T>
+      <T one adjustsFontSizeToFit={tight} minimumFontScale={0.8} color={on ? C.ink : C.muted} style={{ fontSize: 14, lineHeight: 20, ...MEDIUM }}>{label}</T>
       {count === undefined ? null : <T mono look="xs" color={on ? C.ink : C.muted} style={{ opacity: 0.7 }}>{String(count)}</T>}
     </Pressable>
   );
@@ -425,8 +443,8 @@ export function Sheet({ title, onClose, closeLabel, action, footer, children }: 
 
 /** The look of every field to write in. */
 export const FIELD = themed(() => StyleSheet.create({
-  one: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: C.edge, backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 12, paddingVertical: 11 },
-  bare: { flex: 1, paddingVertical: 0, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
+  one: { minHeight: 48, borderRadius: 8, borderWidth: 1, borderColor: C.edge, backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 12, paddingVertical: 11 },
+  bare: { flex: 1, minWidth: 0, alignSelf: 'stretch', paddingVertical: 0, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
 }));
 
 export function SearchField({ label, value, onChange, autoFocus }: { label: string; value: string; onChange: (text: string) => void; autoFocus?: boolean }) {
@@ -439,31 +457,31 @@ export function SearchField({ label, value, onChange, autoFocus }: { label: stri
 }
 
 const styles = themed(() => StyleSheet.create({
-  search: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 2, marginHorizontal: 16, paddingHorizontal: 13, borderWidth: 1, borderColor: C.edge, borderRadius: 11, backgroundColor: C.card },
+  search: { height: TOUCH + 2, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginHorizontal: 16, paddingHorizontal: 12, borderWidth: 1, borderColor: C.edge, borderRadius: 8, backgroundColor: C.card },
   mark: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: C.edge, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
   crown: { position: 'absolute', top: -15, left: 5 },
-  ring: { position: 'absolute', top: -5, left: -5, right: -5, bottom: -5, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent },
-  icon: { width: 44, height: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  send: { width: 38, height: 38, margin: 3, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  button: { minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 14, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
+  ring: { position: 'absolute', top: -5, left: -5, right: -5, bottom: -5, borderRadius: 12, borderWidth: 1.5, borderColor: C.doneEdge },
+  icon: { width: TOUCH, height: TOUCH, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  send: { width: 40, height: 40, margin: 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  button: { minHeight: TOUCH, borderRadius: 8, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
   badge: { height: 24, borderRadius: 12, borderWidth: 1, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
   count: { minWidth: 26, height: 22, borderRadius: 11, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center' },
   halo: { width: 19, height: 19, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: C.waitingRing },
-  row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 14 },
+  row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12 },
   rowText: { flex: 1, minWidth: 0 },
   sign: { width: 28, alignItems: 'center' },
   switch: { width: 46, height: 28, borderRadius: 14, padding: 3, flexDirection: 'row' },
   knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' },
-  card: { borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, overflow: 'hidden' },
-  groupTop: { minHeight: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 2, paddingBottom: 9 },
-  top: { minHeight: 60, flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingLeft: 18, paddingRight: 8 },
+  card: { borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, overflow: 'hidden' },
+  groupTop: { minHeight: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 8 },
+  top: { minHeight: 60, flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingLeft: 16, paddingRight: 4 },
   empty: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingTop: 56, paddingHorizontal: 30, paddingBottom: 40 },
-  emptyIcon: { width: 52, height: 52, borderRadius: 14, borderWidth: 1, borderColor: C.edge, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
-  choice: { minHeight: 44, borderRadius: 22, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  segment: { flexDirection: 'row', padding: 2, borderRadius: 23, borderWidth: 1, borderColor: C.line, backgroundColor: C.card },
-  part: { height: 40, borderRadius: 20, paddingHorizontal: 12, justifyContent: 'center' },
-  option: { minHeight: 52, borderRadius: 11, paddingVertical: 8, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sheet: { maxHeight: '86%', borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 1, borderColor: C.edge, backgroundColor: C.bg },
+  emptyIcon: { width: 52, height: 52, borderRadius: 12, borderWidth: 1, borderColor: C.edge, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  choice: { minHeight: TOUCH, borderRadius: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  segment: { flexDirection: 'row', padding: 2, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.card },
+  part: { height: TOUCH, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center' },
+  option: { minHeight: 56, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sheet: { maxHeight: '86%', borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: C.edge, backgroundColor: C.bg },
   sheetTop: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingLeft: 18, paddingRight: 6 },
   sheetEnd: { borderTopWidth: 1, borderTopColor: C.line, paddingHorizontal: 16, paddingTop: 12, gap: 10 },
   grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.edge, alignSelf: 'center', marginTop: 8 },

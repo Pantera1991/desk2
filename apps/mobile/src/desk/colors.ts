@@ -1,41 +1,44 @@
-/** The two themes of the phone, with the values that Desk has on the computer: Obsydian and Papier (`index.css`). */
+/**
+ * The two themes of the phone, Obsydian and Papier, with the values of the same roles on the computer (`desk-proto.css`).
+ * Green works, amber waits for the owner or is about to end, red is an error. Nothing else has these colours.
+ */
 export type LookId = 'obsidian' | 'light';
 
 const OBSIDIAN = {
-  /** Behind everything; the screen and its bars; the inside of a conversation. */
-  stage: '#0A0A0B', bg: '#121214', canvas: '#0E0E10',
-  card: '#17171A', raised: '#1E1E22',
-  line: 'rgba(255,255,255,0.07)', edge: 'rgba(255,255,255,0.12)',
-  text: '#ECECEE', muted: '#A1A1AA', subtle: '#82828C',
-  accent: '#8EA3C4', tint: 'rgba(142,163,196,0.17)', demo: 'rgba(142,163,196,0.12)',
+  /** Behind everything; the screen; the inside of a conversation and of a well in a card; the bar of tabs. */
+  stage: '#0A0A0B', bg: '#0E0E10', canvas: '#0E0E10', rail: '#121215',
+  card: '#17171B', raised: '#1F1F24',
+  line: 'rgba(255,255,255,0.08)', edge: 'rgba(255,255,255,0.15)',
+  text: '#F2F2F5', muted: '#B8B8C2', subtle: '#9A9AA6',
+  accent: '#8EA8CF', tint: 'rgba(142,168,207,0.13)', demo: 'rgba(142,168,207,0.13)',
   /** The one main thing to do on a screen. */
-  cta: '#ECECEE', ink: '#0A0A0B',
-  waiting: '#D6A54A', waitingTint: 'rgba(214,165,74,0.11)', waitingEdge: 'rgba(214,165,74,0.32)', waitingLine: 'rgba(214,165,74,0.55)', waitingRing: 'rgba(214,165,74,0.22)',
-  done: '#5BB98C', doneTint: 'rgba(91,185,140,0.13)', doneEdge: 'rgba(91,185,140,0.32)',
-  minus: '#E07A76', minusTint: 'rgba(224,122,118,0.13)', minusEdge: 'rgba(224,122,118,0.32)',
+  cta: '#F2F2F5', ink: '#0A0A0B',
+  waiting: '#DEB055', waitingTint: 'rgba(222,176,85,0.10)', waitingEdge: 'rgba(222,176,85,0.32)', waitingLine: 'rgba(222,176,85,0.50)', waitingRing: 'rgba(222,176,85,0.22)',
+  done: '#5CC292', doneTint: 'rgba(92,194,146,0.13)', doneEdge: 'rgba(92,194,146,0.32)',
+  minus: '#E5827E', minusTint: 'rgba(229,130,126,0.13)', minusEdge: 'rgba(229,130,126,0.32)',
   /** An empty part of a meter; what the user wrote; the field for writing. */
-  track: '#1E1E22', mine: '#1E1E22', field: '#1E1E22',
+  track: '#2A2A31', mine: '#1F1F24', field: '#17171B',
   scrim: 'rgba(0,0,0,0.55)',
-  /** The surfaces of a conversation, which has no frames: the page, a card, a thing inside of it, a second button; what the user wrote. */
-  p0: '#17171A', p1: '#242428', p2: '#2E2E32', p3: '#3D3D41', said: '#404653',
+  /** The surfaces of a conversation: the page, a card, a thing inside of it, a second button; what the user wrote. */
+  p0: '#0E0E10', p1: '#17171B', p2: '#1F1F24', p3: '#2A2A31', said: '#1F1F24',
   /** Green, red and the accent as small letters on those surfaces. */
-  plusText: '#8ECBAE', minusText: '#E4A2A0', accentText: '#AFBDD3',
+  plusText: '#5CC292', minusText: '#E5827E', accentText: '#8EA8CF',
 };
 
 const PAPER: typeof OBSIDIAN = {
-  stage: '#EDEDEF', bg: '#F1F1F3', canvas: '#F7F7F8',
-  card: '#FFFFFF', raised: '#F4F4F6',
-  line: 'rgba(0,0,0,0.08)', edge: 'rgba(0,0,0,0.15)',
-  text: '#111113', muted: '#55555F', subtle: '#6C6C76',
-  accent: '#3E5C9A', tint: 'rgba(62,92,154,0.17)', demo: 'rgba(62,92,154,0.12)',
-  cta: '#111113', ink: '#FFFFFF',
-  waiting: '#A16207', waitingTint: 'rgba(161,98,7,0.11)', waitingEdge: 'rgba(161,98,7,0.32)', waitingLine: 'rgba(161,98,7,0.55)', waitingRing: 'rgba(161,98,7,0.22)',
-  done: '#2F855A', doneTint: 'rgba(47,133,90,0.13)', doneEdge: 'rgba(47,133,90,0.32)',
-  minus: '#C53030', minusTint: 'rgba(197,48,48,0.13)', minusEdge: 'rgba(197,48,48,0.32)',
-  track: '#E2E2E6', mine: '#FFFFFF', field: '#FFFFFF',
+  stage: '#ECECEF', bg: '#F7F7F8', canvas: '#F7F7F8', rail: '#F1F1F4',
+  card: '#FFFFFF', raised: '#EFEFF3',
+  line: 'rgba(15,23,42,0.09)', edge: 'rgba(15,23,42,0.17)',
+  text: '#111114', muted: '#44444D', subtle: '#5E5E68',
+  accent: '#365694', tint: 'rgba(54,86,148,0.13)', demo: 'rgba(54,86,148,0.13)',
+  cta: '#111114', ink: '#FFFFFF',
+  waiting: '#7B4A04', waitingTint: 'rgba(123,74,4,0.08)', waitingEdge: 'rgba(123,74,4,0.32)', waitingLine: 'rgba(123,74,4,0.50)', waitingRing: 'rgba(123,74,4,0.20)',
+  done: '#226845', doneTint: 'rgba(34,104,69,0.13)', doneEdge: 'rgba(34,104,69,0.32)',
+  minus: '#AC2828', minusTint: 'rgba(172,40,40,0.13)', minusEdge: 'rgba(172,40,40,0.32)',
+  track: '#DFDFE6', mine: '#EFEFF3', field: '#FFFFFF',
   scrim: 'rgba(17,17,19,0.35)',
-  p0: '#FFFFFF', p1: '#F3F3F3', p2: '#E7E7E7', p3: '#DBDBDC', said: '#E0E5EF',
-  plusText: '#255C41', minusText: '#862526', accentText: '#2E426B',
+  p0: '#F7F7F8', p1: '#FFFFFF', p2: '#EFEFF3', p3: '#E2E2E9', said: '#E9E9EE',
+  plusText: '#226845', minusText: '#AC2828', accentText: '#365694',
 };
 
 export const LOOKS: Record<LookId, typeof OBSIDIAN> = { obsidian: OBSIDIAN, light: PAPER };

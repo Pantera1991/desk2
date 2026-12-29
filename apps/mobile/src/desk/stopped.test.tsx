@@ -8,7 +8,7 @@ vi.mock('../components/UpdateRow', () => ({ UpdateRow: 'UpdateRow' }));
 vi.mock('./ListScreens', () => ({ Limits: 'Limits' }));
 vi.mock('./Talks', () => ({ TalkLine: 'TalkLine' }));
 vi.mock('./ui', () => ({
-  C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(),
+  C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(),
   ...Object.fromEntries(['Badge', 'Button', 'Count', 'Empty', 'Group', 'Icon', 'IconButton', 'Link', 'Mark', 'Page', 'Row', 'Scroll', 'SearchField', 'SwitchRow', 'T', 'Top'].map((n) => [n, n])),
 }));
 

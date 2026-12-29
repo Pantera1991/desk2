@@ -123,7 +123,7 @@ const s = themed(() => StyleSheet.create({
   card: { gap: 12, padding: 16 },
   top: { flexDirection: 'row', gap: 12 },
   moon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
-  title: { fontSize: 17, lineHeight: 23, letterSpacing: -0.3, ...STRONG },
+  title: { fontSize: 16, lineHeight: 24, ...STRONG },
   note: { fontSize: 14, lineHeight: 20 },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   button: { flexGrow: 1 },

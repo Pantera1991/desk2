@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { swarmTr, swarmWords } from './swarmLogic';
 import { Status, SwarmLogo } from './swarmParts';
-import { AgentIcon, C, Empty, Group, Icon, ICON, IconButton, MEDIUM, Page, Row, Scroll, StateIcon, T, themed, Top } from './ui';
+import { AgentIcon, C, Empty, Group, Icon, ICON, IconButton, MEDIUM, Page, Row, Scroll, StateIcon, T, themed, Top, TOUCH } from './ui';
 import type { Words } from './words';
 
 /** The frame of a swarm: the signs of the agents in it, four at most. Two in a row: 9 + 1 + 9 fit in the 20 px inside. */
@@ -31,8 +31,8 @@ export function SwarmTreeRow({ w, locale, now, run, usage, online, sessions, onO
         <Pressable accessibilityRole="button" accessibilityLabel={[tr('Rój'), run.name, row.meta, online ? row.state : ''].filter(Boolean).join(', ')} onPress={onOpen} style={({ pressed }) => [s.row, pressed && { backgroundColor: C.raised }]}>
           <Signs agents={[...new Set(swarm.agents.map((a) => a.agent))]} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <T one style={{ lineHeight: 20, ...MEDIUM }}>{run.name}</T>
-            <T mono muted one style={{ fontSize: 12.5, lineHeight: 18 }}>{`${tr('Rój')} · ${row.meta}`}</T>
+            <T one style={MEDIUM}>{run.name}</T>
+            <T look="sm" muted one>{`${tr('Rój')} · ${row.meta}`}</T>
           </View>
           {online ? <End row={row} /> : null}
         </Pressable>
@@ -86,6 +86,6 @@ export function SwarmsScreen({ w, locale, now, data, usage, old, message, banner
 
 const s = themed(() => StyleSheet.create({
   signs: { width: 28, height: 28, padding: 3, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', justifyContent: 'center', gap: 1, borderRadius: 8, borderWidth: 1, borderColor: C.edge, backgroundColor: C.raised },
-  row: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10 },
-  agent: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 26, paddingRight: 12, borderRadius: 10 },
+  row: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8 },
+  agent: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 26, paddingRight: 12, borderRadius: 8 },
 }));

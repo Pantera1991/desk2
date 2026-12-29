@@ -507,7 +507,7 @@ export function ClipboardSheet({ w, act, explain, onCopy, onSend, onClose }: {
     <Sheet title={w.clipboard} closeLabel={w.close} onClose={onClose}>
       <View style={s.quote}>
         <T look="xs" color={C.subtle}>{w.onComputer}</T>
-        <T selectable numberOfLines={6} muted={!text} style={{ fontSize: 14.5 }}>{error || (text === null ? w.loading : text || w.emptyClipboard)}</T>
+        <T selectable numberOfLines={6} muted={!text} style={{ fontSize: 14, lineHeight: 20 }}>{error || (text === null ? w.loading : text || w.emptyClipboard)}</T>
       </View>
       <Option d={ICON.download} title={w.copyToPhone} note={w.copyToPhoneNote} onPress={text ? () => onCopy(text) : undefined} />
       <Option d={ICON.up} title={w.sendClipboard} note={w.sendClipboardNote} onPress={onSend} />
@@ -551,5 +551,5 @@ const s = themed(() => StyleSheet.create({
   note: { paddingVertical: 11, paddingHorizontal: 10 },
   two: { flexDirection: 'row', gap: 8, marginTop: 14 },
   label: { marginTop: 14, marginBottom: 7, fontSize: 14, fontWeight: '600' },
-  quote: { gap: 2, marginBottom: 6, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 11, backgroundColor: C.card },
+  quote: { gap: 2, marginBottom: 6, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: C.card },
 }));

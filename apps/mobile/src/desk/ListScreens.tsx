@@ -26,12 +26,11 @@ export function Tabs({ w, tab, waiting, toReview, onOpen }: { w: Words; tab: Tab
         const say = id === 'start' ? w.waitCount(count) : w.toReview(count);
         return (
           <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${name}, ${say}` : name} onPress={() => onOpen(id)} style={s.tab}>
-            {on ? <View style={s.line} /> : null}
-            <View style={[s.tabIcon, on && { backgroundColor: C.raised, borderColor: C.edge }]}>
+            <View style={[s.tabIcon, on && { backgroundColor: C.p3 }]}>
               <Icon d={icon} color={on ? C.text : C.muted} />
               {count ? <View style={[s.count, { backgroundColor: id === 'start' ? C.waiting : C.muted }]}><T color={C.bg} maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14, ...STRONG }}>{count > 99 ? '99+' : String(count)}</T></View> : null}
             </View>
-            <T one color={on ? C.text : C.muted} maxFontSizeMultiplier={1.2} style={{ fontSize: 11.5, lineHeight: 14, ...MEDIUM }}>{name}</T>
+            <T one color={on ? C.text : C.muted} maxFontSizeMultiplier={1.2} style={{ fontSize: 12, lineHeight: 16, ...MEDIUM }}>{name}</T>
           </Pressable>
         );
       })}
@@ -106,7 +105,7 @@ export function BotsScreen({ w, locale, now, data, news, banner, online, message
                     <Row
                       bold={!!unread} after={muted || undefined}
                       label={unread || report ? [bot.name, unread?.words.news, muted, ...said].filter(Boolean).join(', ') : undefined}
-                      tight right={null} left={<BotFace bot={bot} row busy={botWorks(bot)} dot={bot.paused ? C.subtle : bot.state === 'waiting' ? C.waiting : C.done} />} title={bot.name}
+                      tight right={null} left={<BotFace bot={bot} row busy={botWorks(bot)} dot={bot.paused ? C.subtle : bot.state === 'waiting' ? C.waiting : botWorks(bot) ? C.done : C.subtle} />} title={bot.name}
                       note={report ? <ReportNote last={report} when={when} /> : botLine(bot, w)}
                       noteColor={bot.state === 'waiting' ? C.waiting : !bot.paused && bot.last?.status === 'failed' ? C.minus : undefined} onPress={() => onOpen(bot)}
                     />
@@ -188,7 +187,7 @@ export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Wo
           <View key={`${a.agent}:${a.account}`} style={[s.limit, i > 0 && { borderTopWidth: 1, borderTopColor: C.line }]}>
             <Mark agent={a.agent} />
             <View style={{ flex: 1, minWidth: 0, gap: short ? 0 : 8 }}>
-              {short && all.length ? null : <T one style={{ lineHeight: 20, ...MEDIUM }}>{name}</T>}
+              {short && all.length ? null : <T one style={MEDIUM}>{name}</T>}
               {all.map((v) => {
                 const expired = v.resetsAt > 0 && v.resetsAt * 1000 <= now;
                 const used = expired ? 0 : Math.min(100, Math.max(0, Math.round(v.usedPercent)));
@@ -203,7 +202,7 @@ export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Wo
                       {short ? <T one style={{ flexShrink: 1, lineHeight: 20, ...MEDIUM }}>{name}</T> : <T look="sm" muted style={{ flexShrink: 1 }}>{label}</T>}
                       <T mono look="sm" style={{ lineHeight: 20, ...MEDIUM }}>{value}</T>
                     </View>
-                    <View style={s.track}><View style={{ height: 4, borderRadius: 2, width: `${used}%`, backgroundColor: used > 70 ? C.waiting : C.muted }} /></View>
+                    <View style={s.track}><View style={{ height: 4, borderRadius: 4, width: `${used}%`, backgroundColor: used > 70 ? C.waiting : C.muted }} /></View>
                     <T look="sm" muted>{short ? shortSub : resetLine}</T>
                   </View>
                 );
@@ -234,11 +233,10 @@ export function UsageScreen({ w, locale, now, accounts, banner, message, onBack 
 }
 
 const s = themed(() => StyleSheet.create({
-  tabs: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.bg },
-  tab: { flex: 1, height: 57, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  line: { position: 'absolute', top: -1, width: 26, height: 2, borderRadius: 2, backgroundColor: C.text },
-  tabIcon: { width: 52, height: 28, borderRadius: 9, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  tabs: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.rail },
+  tab: { flex: 1, height: 57, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tabIcon: { width: 52, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   count: { position: 'absolute', top: -4, right: 3, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
-  limit: { flexDirection: 'row', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
-  track: { height: 4, borderRadius: 2, marginTop: 6, marginBottom: 5, backgroundColor: C.track, overflow: 'hidden' },
+  limit: { flexDirection: 'row', gap: 12, paddingVertical: 12, paddingHorizontal: 12 },
+  track: { height: 4, borderRadius: 4, marginTop: 4, marginBottom: 4, backgroundColor: C.track, overflow: 'hidden' },
 }));

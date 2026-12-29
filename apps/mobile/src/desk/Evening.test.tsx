@@ -7,7 +7,7 @@ vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock)
 vi.mock('react-native', () => ({ View: 'View', StyleSheet: { create: (s: unknown) => s }, useWindowDimensions: () => ({ width: 412, height: 915, fontScale: 1 }) }));
 vi.mock('./BotFace', () => env.names('BotFace'));
 vi.mock('./ui', () => ({
-  C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', ...env.names('Button', 'Card', 'Group', 'Icon', 'Mark', 'Row', 'Segment', 'SwitchRow'),
+  C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', ...env.names('Button', 'Card', 'Group', 'Icon', 'Mark', 'Row', 'Segment', 'SwitchRow'),
   // The footer is a property: without this it would not be drawn.
   Sheet: ({ footer, children }: any) => [children, footer],
 }));
