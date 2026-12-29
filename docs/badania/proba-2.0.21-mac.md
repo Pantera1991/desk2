@@ -36,6 +36,32 @@
 | Zmiana modelu | DZIAŁA | Agent na B wznowiony z `--model=sonnet` w tej samej rozmowie |
 | Zerwanie, wiadomość wysłana w przerwie | DZIAŁA | 33 s przerwy. A mówi „Brak połączenia” i „Wiadomość czeka… Pójdzie sama i tylko raz”; agent na B pisał dalej. Po powrocie wiadomość stanęła w kolejce i doszła raz, widok aktualny |
 | Zerwanie, zgubione samo potwierdzenie | DZIAŁA | B dostał wiadomość, odpowiedź do A nie doszła, A wysłał ponownie: u agenta 1 raz |
+| Zamknięcie i ponowne uruchomienie Deska B | DZIAŁA | A pokazał brak połączenia, po starcie B połączył się sam, bez nowego kodu |
+| Odebranie samego prawa do zgód | DZIAŁA od razu | Prośba stała już na ekranie A: „Zezwól” odrzucone, agent nie dostał odpowiedzi. Przełączenie agenta na YOLO z A też odrzucone, w zapisie zostało `ask` |
+| Odłączenie na B w trakcie pracy | DZIAŁA od razu | Po sekundzie A bez połączenia, po kilku „… odłączył ten komputer”; nic więcej nie doszło, agent na B pisał dalej. Powrót tylko z nowym kodem i zgodą |
+| Ekrany bez wersji zdalnej | DZIAŁA | Rozmowy: „jeszcze nie z …”, bez pokazywania danych z A |
+| Jeden komputer | DZIAŁA | Po odłączeniu wiersz „Ten Mac” bez wyboru komputera, 13 sesji jak wcześniej, wiadomość lokalna dochodzi |
+| Procesor przy bezczynnym połączeniu | DZIAŁA | Oba Deski razem z oknami 9,0% jednego rdzenia (60 s), bez połączenia 6,4% (28 s). Pojedyncze pomiary, na różnych ekranach |
+
+Drobne z części B:
+- Przycisk „Nowy projekt” na pustym ekranie drugiego komputera otwiera okno „Nowa sesja”.
+- Bez prawa do zgód przyciski w A wyglądają na czynne, a odmowa YOLO mówi tylko „Tej zmiany nie da się zrobić w tej rozmowie”.
+- „Praca tam idzie dalej” widać też wtedy, gdy Desk B jest zamknięty i agent czatu już nie działa.
+- Pasek „… pracuje na tym komputerze” został na B jeszcze co najmniej kilkanaście sekund po powrocie A na własny Mac, bo połączenie trwa.
+- B pokazuje zużyty kod z odliczaniem także po odmowie.
+
+Czujnik zacięć w części B: 4 wpisy, z tego 2 przy oknie wyboru pliku, a 2 w tej samej chwili w obu Deskach (952 i 796 ms), co wskazuje raczej na maszynę niż na Deska. Nowych raportów awarii nie ma.
+
+Zrzuty: `22` do `27` w folderze zrzutów.
+
+### Ocena tury 3
+
+- **A: WYDAĆ.** Wszystkie punkty działają, P-1 naprawione w każdym sprawdzonym wariancie.
+- **B: WYDAĆ dla Mac–Mac, pod warunkiem próby z Windowsem.** Nie znaleziono utraty danych, dziury w dostępie ani błędu blokującego. „Co nowego” i changelog mówią o pracy na PC, a tego ta próba nie obejmuje.
+
+**Nie sprawdzono:** Windowsa i Linuksa; dwóch fizycznych maszyn; publicznego przekaźnika i drogi przez internet; słabego łącza; blokady Deska po którejkolwiek stronie; różnych wersji Deska; odebrania prawa do załączników; obrazków z rozmów; pytań z odpowiedziami do wyboru i hamulca na drugim komputerze; osobnej gałęzi przy nowej sesji; długiej (220 tur) rozmowy na drugim komputerze; wiadomości czekającej ponad 10 minut; przerwy dłuższej niż pół minuty; prawdziwego konta Claude i innych agentów; telefonu (osobna sesja).
+
+**Stan maszyny:** włączona, oba Deski, przekaźnik i ich tmux zatrzymane, zapora maszyny wyłączona jak wcześniej. Sieć maszyny nadal nie działa (przyczyna na Macu właściciela, opis wyżej). W `/Applications` jest Desk Dev `2ac757af`, poprzedni w `/Users/Shared/proba-2021/Desk Dev 97763c2f.app`. Dom drugiego Deska: `/Users/tester/domB`, uruchamianie `/Users/Shared/proba-2021/drugi.sh start` (wymaga przekaźnika z `/Users/Shared/przekaznik`, `iroh-relay --dev`).
 
 Drobne, niesprawdzane w 2.0.20: po restarcie Deska rozmowa Gamma nazywa się w Sesjach „Claude Code”. Jej zapis nie ma metadanych, bo Desk odbudował ją z pliku Claude po usterce 2.0.20.
 
