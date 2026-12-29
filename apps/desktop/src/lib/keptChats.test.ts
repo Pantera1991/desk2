@@ -440,6 +440,36 @@ describe("looseRows", () => {
       ["c3", "", true], ["c1", "Otwarta", true], ["session:s9", "Z terminala", false], ["c2", "Zamknięta", false],
     ]);
   });
+
+  it("persists preview/byMe and live screen command, duration and actions across close", async () => {
+    const { store, create, talk, kept, at } = mk();
+    create("c1");
+    await talk("c1", "Czym różni się faktura od paragonu", "Paragon bez NIP nie wystarczy.", "s1", 2_000);
+    await store.close("c1");
+
+    at(10_000);
+    create("live-1", { title: "Ekran na żywo", screen: true });
+    await store.send("live-1", "Zegar komputera: dziś.\n\nUżytkownik: Otwórz Brave i znajdź lot do Rzymu");
+    at(190_000);
+    for (const e of [
+      { type: "turn_start" },
+      { type: "text_delta", text: '{"actions":[{"type":"open","app":"Brave","why":"lot"},{"type":"click","x":10,"y":20,"why":"Szukaj"}],"done":true,"say":"Gotowe."}' },
+      { type: "turn_end", sessionId: "s-live", interrupted: false },
+    ]) store.handleEvent({ chatId: "live-1", ...e } as ChatEvent);
+    store.flush();
+    await store.close("live-1");
+
+    const rows = looseRows(store.getSnapshot(), kept.loose(), []);
+    expect(rows.find((r) => r.id === "c1")).toMatchObject({ preview: "Paragon bez NIP nie wystarczy.", byMe: false });
+    expect(rows.find((r) => r.id === "live-1")).toMatchObject({
+      screenLive: true,
+      liveCommand: "Otwórz Brave i znajdź lot do Rzymu",
+      liveDurationMs: 180_000,
+      liveActions: 2,
+      preview: "Gotowe.",
+      byMe: false,
+    });
+  });
 });
 
 describe("forgetTileChat", () => {

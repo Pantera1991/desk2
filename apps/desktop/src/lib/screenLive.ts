@@ -588,6 +588,67 @@ export const fnThreadOptions = (cwd: string, text: string): CreateOptions => ({
 });
 
 /** The chat of a live session: lowest effort, no thinking and the screen's own instructions (chat.rs). */
+export const LIVE_DEFAULT_TITLE = "Ekran na żywo";
+
 export const liveThreadOptions = (cwd: string): CreateOptions => ({
-  cwd, projectPath: null, projectName: "", modelIdx: SCREEN_MODEL, effort: 0, perm: LIVE_PERMISSION, title: "Ekran na żywo", screen: true,
+  cwd, projectPath: null, projectName: "", modelIdx: SCREEN_MODEL, effort: 0, perm: LIVE_PERMISSION, title: LIVE_DEFAULT_TITLE, screen: true,
 });
+
+export const isLiveConversation = (title: string | undefined, screen?: boolean): boolean =>
+  !!screen || (title ?? "").trim() === LIVE_DEFAULT_TITLE;
+
+const LIVE_USER_CMD = /^Użytkownik:\s*(.+)$/m;
+
+/** Extracts the first spoken/typed command from a live screen conversation's turns. */
+export function extractLiveCommand(turns: readonly Turn[]): string {
+  for (const turn of turns) {
+    if (turn.role !== "user") continue;
+    const match = LIVE_USER_CMD.exec(turn.text);
+    if (match?.[1]) {
+      const cmd = oneLine(match[1], MAX_LABEL_CHARS);
+      if (cmd) return cmd;
+    }
+  }
+  return "";
+}
+
+/** Extracts the agent's spoken "say" text from a completed live agent turn, if any. */
+export function extractLiveSay(turn: AgentTurn): string {
+  const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+  if (!text.trim()) return "";
+  const reader = new ReplyReader("actions");
+  reader.end(text);
+  if (reader.broken || typeof reader.fields.say !== "string") return "";
+  return oneLine(reader.fields.say, 120);
+}
+
+/** Counts how many screen actions the agent emitted across a live conversation. */
+export function countLiveActions(turns: readonly Turn[]): number {
+  let count = 0;
+  for (const turn of turns) {
+    if (turn.role !== "agent") continue;
+    const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+    if (!text.trim()) continue;
+    const reader = new ReplyReader("actions");
+    reader.end(text);
+    if (!reader.broken && reader.items.length) count += reader.items.length;
+  }
+  return count;
+}
+
+export interface LiveSummary {
+  command: string;
+  durationMs: number;
+  actions: number;
+}
+
+/** Computes command name, duration and action count for an "Ekran na żywo" conversation. */
+export function liveSummaryFromTurns(turns: readonly Turn[], createdAt: number): LiveSummary {
+  const command = extractLiveCommand(turns);
+  const firstAt = turns[0]?.at ?? createdAt;
+  const last = turns.at(-1);
+  const endAt = last?.role === "agent" && last.endedAt ? last.endedAt : (last?.at ?? firstAt);
+  const durationMs = Math.max(0, endAt - firstAt);
+  const actions = countLiveActions(turns);
+  return { command, durationMs, actions };
+}

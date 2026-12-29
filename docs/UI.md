@@ -200,6 +200,18 @@ Szósty element „Własny UI”: makieta „Własny UI 6: wiersz sesji i karty,
 - **Skrót ustępuje nazwie.** Na Windows i Linuksie skrót to „Ctrl+Shift+1”. Nazwa i skrót stoją razem w `.se-fit`: gdy nie mieszczą się oboje, znika skrót, a ma go podpowiedź (`withKey`). Nowy wiersz ze skrótem obejrzyj też w scenach „sesje: Windows”.
 - **Słowo agenta nie rysuje drzewa.** Rozmowy czyta się przez `useQuietChats`, sekundy liczy `EverySecond`, a znak w pętli ma `restOutOfView`. Nowy wiersz nie dostaje własnego zegara ani obserwatora.
 
+## Pasek Rozmów
+
+Dziewiąty element „Własny UI”: makieta „Własny UI 9: pasek Rozmów, od Claude”, wariant „Gałązka rozmów” (`docs/mockups/wlasny-ui/pasek-rozmow/BUDOWA.md`). Kod: `routes/rozmowa.tsx`, `routes/dc/rozmowa.tpl.html`, `routes/dc/rozmowa.logic.ts`, `styles/rozmowa.css`, `lib/conversationList.ts`, `lib/keptChats.ts`, `lib/screenLive.ts`.
+
+- **Jedna linia u góry (`46 px`)**: tytuł „Rozmowy”, przycisk dzielony „+ Nowa” ze strzałką (menu Tafli z „Nowa rozmowa” i „Tymczasowa”, z pełną obsługą strzałek i Escape) oraz przycisk ukrycia listy. Poniżej 250 px (`@container rozmowy`) tytuł maleje do 14 px, a z „+ Nowa” zostaje samo „+”.
+- **Ciche pole szukania (`32 px`)** świeci światłem Zorzy dopiero po skupieniu lub wpisaniu tekstu; szuka także w ostatnim zdaniu (`preview`) i poleceniach „Ekran na żywo”, podświetla trafienia `<mark>` i pokazuje licznik wyników.
+- **Kolejność grup**: na samej górze „Czeka na Ciebie” w świetle Latarni z pytaniem agenta w drugiej linii, niżej „Zapisane” (znika całkowicie, gdy puste), potem dni. Przy zwiniętym pasku przycisk otwierania przy kartach pokazuje bursztynową liczbę czekających.
+- **Wiersze (`44 px`)** mają twarz agenta (`24 px`, `AgentAvatar`, z obwódką znaku stanu dopasowaną do tła wiersza `--rail` / `--elevated`), dwie linie (tytuł + godzina `tabular-nums`, niżej projekt i ostatnie zdanie albo bieżąca czynność) i to samo światło otwartej rozmowy co karta u góry. Nieprzeczytane ma kropkę `--accent` (`8 px`) bez ptaszka „gotowe”; tymczasowa ma przerywaną obwódkę wokół twarzy i kursywę.
+- **Rozmowy „Ekran na żywo”** z jednego dnia zwijają się w jeden wiersz z licznikiem, a po rozwinięciu wiszą na nici `2 px` z łukiem `8 px`, nazwane pierwszym poleceniem użytkownika, z godziną, czasem trwania i liczbą czynności.
+- **Dymek karty u góry** pokazuje się tylko wtedy, gdy nazwa jest ucięta (`scrollWidth > clientWidth`), stoi pod kartą w najwyżej dwóch liniach i nie wystaje za pasek ani za okno.
+- **Pusta lista i brak wyników** pokazują Stworka Deska (`48 px`, `idle` / `asleep`), nigdy logo firmy.
+
 ## Skąd bierzemy elementy
 
 Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmiary i polskie słowa. Własny robimy tylko wtedy, gdy zamiana zabrałaby funkcję albo wygodę, i zapisujemy powód.
