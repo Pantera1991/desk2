@@ -7,9 +7,14 @@
 export const AVATAR_STATES = [
   "idle",
   "thinking",
+  "working",
+  "background",
+  "listening",
   "speaking",
-  "error",
   "waiting-for-approval",
+  "done",
+  "error",
+  "asleep",
 ] as const;
 
 export type AvatarState = (typeof AVATAR_STATES)[number];
@@ -150,27 +155,38 @@ const STATUS_TO_STATE: Record<string, AvatarState> = {
   ringing: "waiting-for-approval",
   consent: "waiting-for-approval",
 
-  // Thinking / working states
+  // Thinking: nothing to show yet
   thinking: "thinking",
-  working: "thinking",
-  running: "thinking",
   starting: "thinking",
   connecting: "thinking",
-  busy: "thinking",
-  streaming: "thinking",
-  listening: "thinking",
-  looking: "thinking",
-  acting: "thinking",
-  active: "thinking",
-  live: "thinking",
 
-  // Idle / completed states
+  // Working states
+  working: "working",
+  running: "working",
+  busy: "working",
+  streaming: "working",
+  looking: "working",
+  acting: "working",
+  active: "working",
+  live: "working",
+  background: "background",
+
+  listening: "listening",
+
+  // The work has ended well
+  completed: "done",
+  done: "done",
+  finished: "done",
+  ok: "done",
+
+  // Wakes by itself later
+  asleep: "asleep",
+  wakes: "asleep",
+
+  // Idle states
   idle: "idle",
   paused: "idle",
   ready: "idle",
-  completed: "idle",
-  done: "idle",
-  ok: "idle",
   skipped: "idle",
   queued: "idle",
   ended: "idle",
@@ -179,7 +195,7 @@ const STATUS_TO_STATE: Record<string, AvatarState> = {
 
 /**
  * Normalises heterogeneous desktop and mobile flags/statuses into one of the
- * five canonical avatar animation states.
+ * canonical avatar states.
  *
  * Precedence:
  * 1. Explicit valid `state`
@@ -218,7 +234,7 @@ export function mapAvatarState(input: AvatarStateInput | null | undefined): Avat
   }
 
   if (input.busy === true || input.working === true || input.live === true) {
-    return "thinking";
+    return "working";
   }
 
   return "idle";

@@ -27,9 +27,7 @@ export const CHATS = [
   { id: "czat: odpowiedź na zgodę", ...about, states: [
     { name: "zezwolono", steps: [say(CHAT, [reset, ...CHAT_STATES["zgoda na polecenie"]]), click("css:.kw-consent .btn-primary")] },
   ] },
-  { id: "czat: zgoda na cały plik", ...about, setup: { answers: { projectDir: ["src/filter.ts"] } }, states: [["istniejący", "filter.ts"], ["nowy", "new.ts"], ["poza folderem", "../../other/filter.ts"]].map(([name, file]) => ({
-    name, steps: [say(CHAT, [reset, asked("Napisz filtr od nowa."), start, { type: "permission_request", id: `w-${file}`, tool: "Write", summary: JSON.stringify({ file_path: `src/${file}`, content: "export const filter = 1;\n" }), cwd: "/Users/adam/Documents/projects/acme-crm" }])],
-  })) },
+  { id: "czat: zgoda na cały plik", ...about, states: [{ name: "zapis", steps: [say(CHAT, [reset, asked("Napisz filtr od nowa."), start, { type: "permission_request", id: "w1", tool: "Write", summary: JSON.stringify({ file_path: "src/filter.ts", content: "export const filter = 1;\n" }), cwd: "/Users/adam/Documents/projects/acme-crm" }])] }] },
   { id: "czat: widok pełny", ...about, storage: { "desk2.chat.view": "full" }, states: ["kroki zakończone", "kilku pomocników", "myśli"].map((name) => ({ name, steps: [say(CHAT, [reset, ...CHAT_STATES[name]])] })) },
   { id: "czat: rozwinięte", ...about, states: [
     { name: "skończone kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["zmiany w plikach"]]), click("css:.kw-trail-head")] },

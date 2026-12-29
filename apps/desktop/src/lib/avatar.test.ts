@@ -9,6 +9,7 @@ import {
   mapAvatarState,
   resolveAvatarSpec,
 } from "@desk2/protocol";
+import { outline, type AvatarForm } from "./avatarForms";
 import { BOT_AVATAR_SELECTOR } from "./botEyes";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
@@ -18,7 +19,6 @@ describe("mapAvatarState", () => {
     expect(mapAvatarState(undefined)).toBe("idle");
     expect(mapAvatarState(null)).toBe("idle");
     expect(mapAvatarState({})).toBe("idle");
-    expect(mapAvatarState({ status: "completed" })).toBe("idle");
     expect(mapAvatarState({ status: "paused" })).toBe("idle");
   });
 
@@ -69,15 +69,18 @@ describe("mapAvatarState", () => {
   });
 
   it("ignores blank error strings and falls through to active flags", () => {
-    expect(mapAvatarState({ error: "   ", working: true })).toBe("thinking");
+    expect(mapAvatarState({ error: "   ", working: true })).toBe("working");
     expect(mapAvatarState({ error: "", speaking: true })).toBe("speaking");
   });
 
   it("maps Desk status strings across sessions, workflows, bots, and calls", () => {
-    expect(mapAvatarState({ status: "working" })).toBe("thinking");
-    expect(mapAvatarState({ status: "running" })).toBe("thinking");
-    expect(mapAvatarState({ status: "streaming" })).toBe("thinking");
-    expect(mapAvatarState({ status: "listening" })).toBe("thinking");
+    expect(mapAvatarState({ status: "working" })).toBe("working");
+    expect(mapAvatarState({ status: "running" })).toBe("working");
+    expect(mapAvatarState({ status: "streaming" })).toBe("working");
+    expect(mapAvatarState({ status: "connecting", busy: true })).toBe("thinking");
+    expect(mapAvatarState({ status: "listening" })).toBe("listening");
+    expect(mapAvatarState({ status: "background" })).toBe("background");
+    expect(mapAvatarState({ status: "wakes" })).toBe("asleep");
 
     expect(mapAvatarState({ status: "waiting" })).toBe("waiting-for-approval");
     expect(mapAvatarState({ status: "ringing" })).toBe("waiting-for-approval");
@@ -91,15 +94,16 @@ describe("mapAvatarState", () => {
     expect(mapAvatarState({ status: "stopped" })).toBe("error");
     expect(mapAvatarState({ status: "rejected" })).toBe("error");
 
-    expect(mapAvatarState({ status: "done" })).toBe("idle");
+    expect(mapAvatarState({ status: "done" })).toBe("done");
+    expect(mapAvatarState({ status: "finished" })).toBe("done");
     expect(mapAvatarState({ status: "queued" })).toBe("idle");
     expect(mapAvatarState({ status: "unknown-status" })).toBe("idle");
   });
 
-  it("maps boolean activity indicators to thinking", () => {
-    expect(mapAvatarState({ busy: true })).toBe("thinking");
-    expect(mapAvatarState({ working: true })).toBe("thinking");
-    expect(mapAvatarState({ live: true })).toBe("thinking");
+  it("maps boolean activity indicators to working", () => {
+    expect(mapAvatarState({ busy: true })).toBe("working");
+    expect(mapAvatarState({ working: true })).toBe("working");
+    expect(mapAvatarState({ live: true })).toBe("working");
   });
 });
 
@@ -127,7 +131,6 @@ describe("audio level helpers", () => {
     expect(render(0)).toContain('data-has-level="true"');
     expect(render(0)).toContain("--av-level:0.000");
     expect(render(0.25)).toContain("--av-level:0.250");
-    expect(render(0.25)).toContain("desk-av__mouth");
     expect(render(null)).toContain('data-has-level="false"');
   });
 
@@ -205,8 +208,14 @@ describe("reduced avatar motion", () => {
     const reduced = avatarCss.split("@media (prefers-reduced-motion: reduce)")[1];
     expect(reduced).toContain("animation: none !important");
     expect(reduced).toContain("transition: none !important");
-    expect(reduced).toMatch(/\.desk-av__mouth\s*\{\s*display: none/);
-    expect(reduced).toMatch(/\.desk-av__body,\s*\.desk-av__ring,\s*\.desk-av__eyes\s*\{\s*transform: none !important/);
-    expect(avatarCss).not.toContain("deskAvSpeak");
+    expect(reduced).toMatch(/\.desk-av__body,\s*\.desk-av__eyes\s*\{\s*transform: none !important/);
+  });
+
+  it("draws every outline with the same steps, so that one turns into another instead of jumping", () => {
+    const names = [...readFileSync(new URL("../styles/avatars.css", import.meta.url), "utf8").matchAll(/--shape: var\(--form-(\w+)\)/g)].map((m) => m[1]);
+    const steps = [...new Set([...names, "star", "sprout", "pill"])].map((form) => outline(form as AvatarForm).replace(/[-\d.]+/g, "n"));
+    expect(names).toContain("bubble");
+    expect(new Set(steps).size).toBe(1);
+    expect(steps[0]).not.toContain("NaN");
   });
 });

@@ -376,6 +376,9 @@ export function previewRows(change: FileChange, max = 8): { rows: DiffRow[]; mor
   return { rows: rows.slice(from, from + max), more: !!change.cut || change.hunks.length > 1 || left.some((row) => row.sign !== " ") };
 }
 
+/** Such a request gives a file from its first line to the last: what is in it now would be gone. */
+export const writesWholeFile = (tool: string) => tool === "Write";
+
 /**
  * Every line that a request would change in a file, for the card that asks; null when the request holds anything else, so
  * that nothing is ever left out of what the person sees. Null also when no line would show it, as when a file is emptied.

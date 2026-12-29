@@ -1800,6 +1800,7 @@ export class Component extends DCLogic {
                   unread: !!en.unread,
                   muted: !!en.muted,
                   slept: !!en.slept,
+                  face: en.slept ? 'asleep' : undefined,
                   agent: en.agent,
                   working: tm.working,
                   title: en.title,
