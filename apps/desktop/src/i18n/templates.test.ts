@@ -20,6 +20,7 @@ const loadRaw = (patterns: string[]) =>
 const templates = loadRaw(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"]);
 const sources = loadRaw([
   "../components/chat/AnswerParts.tsx",
+  "../components/chat/WorkThread.tsx",
   "../components/chat/ChangesPane.tsx",
   "../components/chat/DiffLines.tsx",
   "../components/chat/RichMarkdown.tsx",

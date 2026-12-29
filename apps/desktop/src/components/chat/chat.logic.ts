@@ -1278,7 +1278,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   }
 
-  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, flowCards: Vals[]): Vals {
+  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, who: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
     const text = textOf(t.blocks);
@@ -1346,7 +1346,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view, root: thread.meta.cwd, running, noText: sameAsError,
             at: running ? undefined : t.endedAt ?? t.seen ?? t.at,
             stale: !last,
-            agent: turnAvatar, agentName: turnModel,
+            agent: turnAvatar, agentName: turnModel, who, since: t.at, waits: last && running && !!pend,
           })
         : null,
       copyButton: copyText ? createElement(CopyButton, { onCopy: () => this.copy(copyText) }) : null,
@@ -1435,7 +1435,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** The messages in the window of the conversation. All they depend on is in `from` in `renderVals`. */
-  private listTurns(lastAgent: Turn | undefined, avatar: string, modelName: string, thinkLabel: string): { turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } {
+  private listTurns(lastAgent: Turn | undefined, avatar: string, modelName: string, thinkLabel: string, who: string): { turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } {
     const { thread: { meta, chat }, actions } = this.props;
     const s = this.state;
     const flowCards = this.flowCards();
@@ -1488,7 +1488,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
                 quote: () => this.quote(t.text),
               }
-            : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, flowCards[i]),
+            : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, who, flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
@@ -1534,7 +1534,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const from = [this.props, chat.turns, s.visibleLimit, s.resolvedAsks, s.tick];
     if (!this.shownTurns || from.some((x, i) => x !== this.shownTurns!.from[i])) {
       const thinkLabel = this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) });
-      this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel) };
+      this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel, displayName) };
     }
     const { turns, hiddenTurns, changesPane } = this.shownTurns;
     const draft = this.draft;

@@ -32,8 +32,8 @@ export type AnswerPart = { key: string } & (
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; ms: number; running: boolean }
   | { kind: "quiet"; line: string; steps: QuietStep[]; running: boolean; failed: number }
-  /** `change` is null when nothing is known but the name. `preview`: its first lines are open from the start. */
-  | { kind: "file"; path: string; change: FileChange | null; status: ToolStatus; output: string; preview: boolean }
+  /** `change` is null when nothing is known but the name. */
+  | { kind: "file"; path: string; change: FileChange | null; status: ToolStatus; output: string }
   | { kind: "command"; command: string; status: ToolStatus; output: string; ms: number }
   | { kind: "plan"; steps: PlanBlock["steps"] }
   | { kind: "agent"; card: SubagentCard; children: Block[] }
@@ -46,9 +46,6 @@ export type AnswerPart = { key: string } & (
   /** What the owner answered to the agent's questions; an empty answer: none was given. */
   | { kind: "answers"; at: number; items: { label: string; answer: string }[] }
 );
-
-/** Cards of files that show their first lines. */
-const PREVIEWS = 3;
 
 const fill = (text: string, vars: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (all, key: string) => String(vars[key] ?? all));
 /** 1 plik, 2 pliki, 5 plików, 22 pliki. */
@@ -177,6 +174,29 @@ export function quietLine(steps: QuietStep[], tr: Tr): string {
   return upper([...new Set(steps.map((s) => s.kind))].flatMap(phrase).join(", "));
 }
 
+export type WorkPart = Extract<AnswerPart, { kind: "thinking" | "quiet" | "file" | "command" }>;
+
+/** "Przeczytał 3 pliki, zmienił 2 pliki, uruchomił polecenie": what a whole thread of work was about, once it is done. */
+export function workLine(parts: WorkPart[], tr: Tr, lang: string): string {
+  const all = <K extends WorkPart["kind"]>(kind: K) => parts.filter((p): p is Extract<WorkPart, { kind: K }> => p.kind === kind);
+  const quiet = all("quiet").flatMap((p) => p.steps);
+  const files = [...new Set(all("file").filter((p) => p.status !== "error").map((p) => p.path))];
+  const commands = all("command");
+  const first = commands[0]?.command.trim().split("\n")[0] ?? "";
+  const said = [
+    quiet.length ? quietLine(quiet, tr) : "",
+    files.length === 1 ? fill(tr("zmienił {what}"), { what: baseName(files[0]) })
+      : files.length ? fill(tr("zmienił {n} {w}"), { n: files.length, w: plural(files.length, tr("plik"), tr("pliki"), tr("plików")) }) : "",
+    commands.length === 1 ? fill(tr("uruchomił {what}"), { what: first.length > 80 ? `${first.slice(0, 80)}…` : first })
+      : commands.length ? fill(tr("uruchomił polecenia: {n}"), { n: commands.length }) : "",
+  ].filter(Boolean);
+  if (said.length) return upper(said.join(", "));
+  // An edit that failed is all there was.
+  if (all("file").length) return tr("Nie zmienił pliku");
+  const ms = all("thinking").reduce((n, p) => n + p.ms, 0);
+  return ms >= 1000 ? fill(tr("Myślał {t}"), { t: lasted(ms, lang) }) : tr("Myślał");
+}
+
 /** Two changes of one file, one after the other, as one; null when nothing is left of it. */
 function joined(a: FileChange, b: FileChange): FileChange | null {
   const moved = b.moved ?? a.moved;
@@ -232,7 +252,6 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
   const cards = subagentCards(blocks);
   const withCard = new Set(blocks.flatMap((b) => (b.kind === "subagent" ? [b.id] : [])));
   let quiet: QuietStep[] = [];
-  let previews = 0;
   /** What comes now is shown by itself: the quiet steps before it are a line above it. */
   const show = (part: AnswerPart | null) => {
     if (quiet.length) {
@@ -259,8 +278,7 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         return;
       }
     }
-    const preview = b.status !== "error" && !!change?.hunks.length && change.kind !== "delete" && (view === "full" || (!nested && previews++ < PREVIEWS));
-    show({ key, kind: "file", path: change?.moved ?? path, change, status: b.status, output: b.status === "error" ? b.output ?? "" : "", preview });
+    show({ key, kind: "file", path: change?.moved ?? path, change, status: b.status, output: b.status === "error" ? b.output ?? "" : "" });
   };
 
   blocks.forEach((b, i) => {

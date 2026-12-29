@@ -29,7 +29,8 @@ export const CHATS = [
   ] },
   { id: "czat: widok pełny", ...about, storage: { "desk2.chat.view": "full" }, states: ["kroki zakończone", "kilku pomocników", "myśli"].map((name) => ({ name, steps: [say(CHAT, [reset, ...CHAT_STATES[name]])] })) },
   { id: "czat: rozwinięte", ...about, states: [
-    { name: "kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["kroki w toku"]]), click("css:.kw-trail-head")] },
+    { name: "skończone kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["zmiany w plikach"]]), click("css:.kw-trail-head")] },
+    { name: "zmienione wiersze", steps: [click("css:button.kw-item")] },
     { name: "okno pomocnika", steps: [say(CHAT, [reset, ...CHAT_STATES["kilku pomocników"]]), click("css:.kw-branch .kw-row", { nth: 1 })] },
   ] },
   { id: "czat w sesjach: zgoda", screen: "sesje", group: "czat", at: "/sessions?notices=none&view=chat", states: [

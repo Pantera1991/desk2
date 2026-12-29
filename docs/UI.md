@@ -32,7 +32,7 @@ Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-pro
 - Przezroczystość stanu: `color-mix(in oklab, var(--amber) 12%, transparent)`, nie własne `rgba`.
 - Kolor nigdy nie jest jedyną wskazówką. Obok stoi kształt albo słowo.
 - Tekst ma kontrast co najmniej 4,5 : 1. Pilnuje tego `themeContrast.test.ts`.
-- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (na razie: pole pisania). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
+- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (na razie: pole pisania i kroki pracy agenta). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
 - `--violet` to światło „Desk myśli”. Nie jest kolorem tekstu.
 
 ## Rogi
@@ -75,6 +75,7 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
   - znakowi `.typing` przy słowach agenta, który właśnie pisze,
   - krótkiemu wczytywaniu: ikona z klasą `.is-loading-icon`. Praca agenta to nie wczytywanie,
   - światłu pola pisania, gdy ktoś mówi, Desk myśli albo agent pracuje (niżej, „Pole pisania”),
+  - znakowi z dziewięciu kropek (`Sign`) i krokowi, który trwa (niżej, „Kroki pracy agenta”),
   - głosowi, gdy ktoś mówi albo Desk słucha, i dzwonieniu, dopóki nikt nie odbierze.
 - Nie wracają: kropki pulsujące bez powodu (połączone, włączone, zapisane), połysk na napisach, iskry, świecące ramki poza elementami „Własny UI”.
 - **To, co przychodzi, wchodzi raz, krótko (najwyżej 240 ms), i niczego nie wstrzymuje:**
@@ -119,11 +120,23 @@ Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, war
 - Każdy stan ma też swój znak i słowo, więc kolor nie jest jedyną wskazówką.
 - JavaScript rusza światłem tylko wtedy, gdy ktoś mówi. Resztę robi CSS na `transform` i `opacity`.
 
+## Kroki pracy agenta
+
+Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, wariant „Nić”, przyjęta 29.12.2026. Wygląd: `WorkTrail`, `PlanRail` i `HelperGroup` w `components/kit/work`. Z odpowiedzi agenta układa go `components/chat/WorkThread.tsx`.
+
+- **Wszystko, co agent zrobił między dwiema wypowiedziami, wisi na jednej nici**: myślenie, czytanie, szukanie, zmiany w plikach, polecenia. Nowy rodzaj kroku dostaje ikonę i odcień (`data-kind` w `kit-work.css`), nie własną kartę.
+- **Świeci tylko krok, który trwa.** Skończone cichną, nieudany ma krzyżyk i słowo „błąd”. Gdy agent czeka na odpowiedź właściciela, nić stoi i mówi „Czeka na Ciebie”.
+- **Po pracy nić zwija się w jedną linię**, która mówi, co zostało zrobione, i liczy błędy. Nie zwija się to, czego ktoś dotknął, ani nic w widokach „Z myśleniem” i „Pełny”.
+- **Nic nie znika, tylko czeka pod plakietką.** Plakietka ze strzałką otwiera zmienione wiersze albo wynik polecenia. Dłuższa nić pokazuje pięć ostatnich kroków, a wcześniejsze są pod jednym przyciskiem.
+- Plan ma tę samą nić z numerami, a każdy pomocnik własną gałąź w kolorze swojego agenta.
+- Czas kroku pokazujemy tylko tam, gdzie Desk go zna. Nie zgadujemy.
+- Ruszają się tylko `opacity` i `scale`. Napis trwającego kroku oddycha drugą warstwą (`.kw-now`), nie gradientem.
+
 ## Czat
 
 - **Pole pisania mówi, co robi.** Uprawnienia, Wytrwały, Rój i kontekst mają słowa. Gdy brakuje miejsca, najpierw znikają słowa Wytrwałego i Roju, potem reszta. Przyciski zostają; tylko spinacz chowa się w wąskim kafelku, bo jest też w menu plusa.
 - **Akcje pod wiadomością widać od razu.** Ostatnia odpowiedź ma je słowami, starsze jako spokojniejsze ikony.
-- **Kroki jednego rodzaju to jeden wiersz** toku pracy, a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem są jedną grupą; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
+- **Kroki jednego rodzaju to jeden wiersz** nici (niżej, „Kroki pracy agenta”), a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem są jedną grupą; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
 - **Pisanie nie rysuje historii.** To, od czego zależą wiadomości, jest w `from` w `renderVals` (`chat.logic.ts`). Stan jednego przycisku albo karty trzymaj w nim samym (`CopyButton`, `ConsentCard`). Pilnuje tego `typing.test.tsx`.
 - **Zwijany wiersz trzyma miejsce przy klikaniu**: jego przycisk musi być na liście w `onToggleDown` (`lib/chatScroll.ts`).
 - Wyniku testów nie pokazujemy pod poleceniem (właściciel 28.12.2026: bez kart z testami).

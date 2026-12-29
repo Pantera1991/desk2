@@ -15,6 +15,17 @@ export function Mark({ is }: { is: MarkState }) {
   );
 }
 
+export type SignState = "work" | "think" | "wait" | "done" | "bad";
+
+/** The sign of a whole piece of work: nine dots. Light runs round their edge at work and across them in thought; waiting for the owner they stand. */
+export function Sign({ is }: { is: SignState }) {
+  return (
+    <span className="kw-sign" data-is={is} aria-hidden="true">
+      {is === "done" || is === "bad" ? <Icon d={is === "done" ? D.done : D.close} size={16} width={2.4} /> : Array.from({ length: 9 }, (_, i) => <i key={i} />)}
+    </span>
+  );
+}
+
 /** Which rows came after the first look, while things may move (`animate`). Only those come in with a motion: history is simply there. */
 export function useArrived(keys: string[], animate = true): (key: string) => true | undefined {
   const known = useRef<{ first: Set<string>; later: Set<string> } | null>(null);

@@ -48,20 +48,40 @@ describe("an answer", () => {
 
   it("shows a change with its lines, and what is behind a line of steps only when asked", async () => {
     await draw([{ kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/src/a.ts"}', status: "ok" }, edit("/p/src/queue.ts")]);
-    expect(text(all(".kw-trail-head")[0])).toBe("Przeczytał a.ts");
+    expect(all(".kw-trail-head").map((el) => text(el))).toEqual(["Przeczytał a.ts, zmienił queue.ts"]);
+    expect(all(".kw-steps")).toHaveLength(0);
     await click(button("Przeczytał"));
-    expect(text(host.querySelector(".kw-steps"))).toBe("Przeczytałsrc/a.ts");
-    expect(text(host.querySelector(".cx-card .cx-head"))).toContain("queue.ts");
+    expect(all(".kw-said").map((el) => text(el))).toEqual(["Przeczytał a.ts", "Zmienił 1 plik"]);
+    expect(all(".kw-chip").map((el) => text(el))[0]).toBe("src/a.ts");
+    expect(all(".cx-line")).toHaveLength(0);
+    await click(all("button.kw-item")[0]);
     expect(all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)])).toEqual([[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]]);
   });
 
-  it("keeps open what the person opened while the answer grows, and closes a card when they want", async () => {
-    const first = edit("/p/a.ts");
-    await draw([first], { running: true });
-    await click(button("a.ts"));
-    expect(all(".cx-line")).toHaveLength(0);
-    await draw([first, { kind: "text", text: "Gotowe." }], { running: true });
-    expect(all(".cx-line")).toHaveLength(0);
+  it("folds the steps when the work is done, but never what the person has opened", async () => {
+    const steps = () => all(".kw-trail").map((el) => el.querySelectorAll(".kw-steps > li").length);
+    const said = (text: string): Block => ({ kind: "text", text });
+    const [first, second] = [edit("/p/a.ts"), edit("/p/b.ts")];
+    // While it works the steps are seen, and between two of them the agent thinks.
+    await draw([first], { running: true, who: "Claude", since: Date.now() });
+    expect(text(host.querySelector(".kw-title"))).toBe("Claude pracuje");
+    expect(all(".kw-said").map((el) => text(el))).toEqual(["Zmienił 1 plik", "Myśli… · w toku"]);
+    await draw([first, said("Teraz drugi."), second], { running: true });
+    expect(steps()).toEqual([0, 2]);
+    await click(button("b.ts"));
+    expect(all(".cx-line")).toHaveLength(3);
+    await draw([first, said("Teraz drugi."), second, said("Gotowe.")]);
+    expect(steps()).toEqual([0, 1]);
+    expect(all(".cx-line")).toHaveLength(3);
+  });
+
+  it("stands while the owner has to answer, and does not go on with a step of a stopped answer", async () => {
+    const run: ToolBlock = { kind: "tool", id: "b", name: "Bash", input: '{"command":"pnpm test"}', status: "running" };
+    await draw([run], { running: true, waits: true });
+    expect(text(host.querySelector(".kw-title"))).toBe("Czeka na Ciebie");
+    expect(all(".kw-trail[data-live]")).toHaveLength(0);
+    await draw([run]);
+    expect(all('[data-live], [data-state="run"]')).toHaveLength(0);
   });
 
   it("opens the pane at the file that was clicked in the summary", async () => {
@@ -74,9 +94,14 @@ describe("an answer", () => {
 
   it("tells of a step that failed, with its output behind it", async () => {
     await draw([edit("/p/a.ts", {}, { status: "error", output: "File has not been read yet" }), { kind: "tool", id: "b", name: "Bash", input: '{"command":"pnpm test"}', status: "error", output: "1 failed", ms: 2_000 }]);
-    expect(all(".cx-bad").map((el) => text(el))).toEqual(["błąd", "błąd · 2,0 s"]);
+    // Seen on the closed line already.
+    expect(text(host.querySelector(".kw-trail-head .kw-bad"))).toBe("błędy: 2");
+    await click(button("błędy"));
+    expect(all(".kw-steps > li").map((el) => [el.getAttribute("data-state"), text(el.querySelector(".kw-said")), text(el.querySelector(".kw-took"))])).toEqual([
+      ["bad", "Nie zmienił pliku · błąd", ""], ["bad", "Uruchomił polecenie · błąd", "2,0 s"],
+    ]);
     expect(all(".cx-out")).toHaveLength(0);
-    await click(button("pnpm test"));
+    await click(all(".kw-item").at(-1)!);
     expect(text(host.querySelector(".cx-out"))).toBe("1 failed");
   });
 });

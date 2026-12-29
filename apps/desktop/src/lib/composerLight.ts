@@ -1,4 +1,5 @@
 // What the light of the message field says (docs/UI.md, "Pole pisania"), and the words about the agent at work.
+import type { QuietStep } from "./answerParts";
 import { describeTool, type Block } from "./chatModel";
 
 export type LightState = "rest" | "ready" | "listening" | "thinking" | "speaking" | "muted" | "dictating" | "improving" | "working";
@@ -14,6 +15,21 @@ export function lightState(now: { live?: LiveState | null; dictating: boolean; i
 }
 
 type Tr = (text: string) => string;
+
+/** A step that only looks, while it runs: its own words say what was done, not what is being done. */
+export function quietNow(kind: QuietStep["kind"], tr: Tr): string {
+  switch (kind) {
+    case "read": return tr("Czyta pliki");
+    case "search": case "list": return tr("Przeszukuje pliki");
+    case "git": return tr("Sprawdza repozytorium");
+    case "web": return tr("Szuka w sieci");
+    case "browser": return tr("Używa przeglądarki");
+    case "skill": return tr("Używa skilla");
+    case "task": return tr("Uruchamia pomocnika");
+    case "session": return tr("Pracuje z sesjami");
+    default: return tr("Używa narzędzia");
+  }
+}
 
 /** What the agent does right now, in a few words. */
 export function workStep(blocks: Block[], tr: Tr): string {

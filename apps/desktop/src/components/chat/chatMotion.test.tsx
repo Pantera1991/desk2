@@ -217,13 +217,13 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
 
   it("marks huge diffs (>24 rows) instant and unmounts folded content after collapse transition", async () => {
     await draw([makeEdit("/p/huge.ts", 30)], { view: "full", running: false });
-    const fold = host.querySelector(".cx-fold");
+    const fold = host.querySelector(".kw-steps .cx-fold");
     expect(fold?.getAttribute("data-instant")).toBe("true");
 
     // Small diff with active CSS transition stays mounted with inert while closing, then unmounts on transitionend.
     const spy = vi.spyOn(window, "getComputedStyle").mockReturnValue({ transitionDuration: "0.24s" } as CSSStyleDeclaration);
-    await draw([makeEdit("/p/small.ts", 3)], { running: false });
-    const headBtn = host.querySelector<HTMLButtonElement>(".cx-head")!;
+    await draw([makeEdit("/p/small.ts", 3)], { view: "full", running: false });
+    const headBtn = host.querySelector<HTMLButtonElement>(".kw-trail-head")!;
     await act(async () => headBtn.click());
     const closingFold = host.querySelector(".cx-fold");
     expect(closingFold?.getAttribute("data-open")).toBe("false");
@@ -263,19 +263,19 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     await draw([cmdRunning, { kind: "text", text: "Zobacz wynik" }], { chatId: cid, view: "normal", running: true });
     await draw([cmdRunning, { kind: "text", text: imgText }], { chatId: cid, view: "normal", running: true });
 
-    // User opens the remote image and expands the command card.
+    // User opens the remote image and the output of the command.
     const showImgBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Pokaż obraz"));
     expect(showImgBtn).toBeTruthy();
     await act(async () => showImgBtn!.click());
     const imgEl = host.querySelector("img");
     expect(imgEl).toBeTruthy();
 
-    const cardBtn = host.querySelector("button.cx-head") as HTMLButtonElement;
+    const cardBtn = host.querySelector("button.kw-item") as HTMLButtonElement;
     expect(cardBtn.getAttribute("aria-expanded")).toBe("false");
     await act(async () => cardBtn.click());
     expect(cardBtn.getAttribute("aria-expanded")).toBe("true");
     const outEl = host.querySelector(".cx-out");
-    const cardEl = host.querySelector(".cx-card");
+    const cardEl = host.querySelector(".kw-steps > li");
     expect(outEl).toBeTruthy();
     expect(cardEl).toBeTruthy();
 
@@ -289,7 +289,7 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     // While hidden, DOM nodes remain mounted and expanded.
     expect(host.querySelector("img")).toBe(imgEl);
     expect(host.querySelector(".cx-out")).toBe(outEl);
-    expect(host.querySelector(".cx-card")).toBe(cardEl);
+    expect(host.querySelector(".kw-steps > li")).toBe(cardEl);
 
     // Restore window and tile, then finish the response.
     if (hiddenDesc) Object.defineProperty(document, "hidden", hiddenDesc);
@@ -303,8 +303,8 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     // Exact same DOM elements: nothing remounted, image stays loaded, card stays expanded.
     expect(host.querySelector("img")).toBe(imgEl);
     expect(host.querySelector(".cx-out")).toBe(outEl);
-    expect(host.querySelector(".cx-card")).toBe(cardEl);
-    expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".kw-steps > li")).toBe(cardEl);
+    expect(host.querySelector("button.kw-item")?.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("animates only new messages, handles first-frame approval with focus recovery, and shows a living face and one mark for a working agent", async () => {

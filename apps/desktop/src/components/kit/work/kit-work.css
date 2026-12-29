@@ -15,7 +15,7 @@
 .kw-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kw-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 36px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); text-align: left; --press: 1; }
 .kw-row:hover { background: var(--elevated-2); }
-:is(.kw-row, button.kw-head, button.kw-trail-head, .kw-rest):active { background: color-mix(in oklab, var(--fg) 10%, transparent); }
+:is(.kw-row, button.kw-trail-head, .kw-rest):active { background: color-mix(in oklab, var(--fg) 10%, transparent); }
 :is(.kw-row, .kw-head):focus-visible { outline-offset: -2px; }
 
 /* The state of a row */
@@ -29,55 +29,98 @@
 [data-new="true"] { animation: kwIn var(--m-enter) var(--m-ease-out); }
 @keyframes kwIn { from { opacity: 0; transform: translateY(6px); } }
 
-/* ---- WorkTrail ---- */
-.kw-trail { font-size: 13px; line-height: 20px; color: var(--fg-muted); }
-.kw-trail-head { display: flex; align-items: center; gap: var(--space-2); width: fit-content; max-width: calc(100% + 16px); min-height: 28px; margin-inline: -8px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); text-align: left; --press: 1; }
-.kw-trail-head > svg { flex: none; }
-.kw-trail-head:is(button, .cx-linked):hover { background: var(--elevated-2); color: var(--fg); }
+/* ---- WorkTrail, PlanRail and HelperGroup: one thread ("Nić", owner accepted "Własny UI 2: kroki pracy agenta", 2026-12-29) ----
+   Every kind of step has a hue (`--k`), counted from a role; only the step that runs is lit. Only opacity and scale move. */
+.kw-trail { --lum: .72; --glow: var(--accent); --sign: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), .17) h); font-size: 13px; line-height: 20px; color: var(--fg-muted); }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .kw-trail { --lum: .52; }
+.kw-trail [data-kind], .kw-branch > li { --k: oklch(from var(--agent-grok) var(--lum) min(calc(c * 1.4), .14) h); }
+.kw-trail [data-kind="think"] { --k: oklch(from var(--violet) var(--lum) .15 h); }
+.kw-trail :is([data-kind="read"], [data-kind="list"], [data-kind="session"]) { --k: oklch(from var(--accent) var(--lum) min(calc(c * 2.2), .14) h); }
+.kw-trail :is([data-kind="search"], [data-kind="git"], [data-kind="web"], [data-kind="browser"]) { --k: oklch(from var(--accent) var(--lum) min(calc(c * 2.2), .12) calc(h - 52)); }
+.kw-trail [data-kind="edit"] { --k: oklch(from var(--emerald) var(--lum) .14 h); }
+.kw-trail [data-kind="shell"] { --k: oklch(from var(--agent-claude) var(--lum) .15 h); }
+.kw-trail [data-kind="denied"] { --k: var(--fg-subtle); }
+.kw-trail :is(li, .kw-row)[data-state="bad"], .kw-branch > li[data-state="bad"] { --k: var(--rose); }
+/* Not the light of the one who called them. */
+.kw-branch > li { --glow: var(--accent); }
+.kw-trail[data-agent="claude"], .kw-branch > li[data-agent="claude"] { --glow: var(--agent-claude); }
+.kw-trail[data-agent="codex"], .kw-branch > li[data-agent="codex"] { --glow: var(--agent-codex); }
+.kw-trail[data-agent="grok"], .kw-branch > li[data-agent="grok"] { --glow: var(--agent-grok); }
+.kw-branch > li:not([data-state="bad"]) { --k: oklch(from var(--glow) var(--lum) min(calc(c * 2.2), .15) h); }
+
+.kw-trail-head { position: relative; display: flex; align-items: center; gap: var(--space-2\.5); width: fit-content; max-width: calc(100% + 16px); min-height: 32px; margin-inline: -8px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); text-align: left; --press: 1; }
+.kw-trail-head > :is(svg, .kw-bad) { flex: none; }
+.kw-trail-head:is(button, .cx-linked):hover { background: color-mix(in oklab, var(--fg) 6%, transparent); }
+.kw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-size: 14px; font-weight: 600; }
+.kw-trail:not([data-live], [data-waits]) .kw-title { font-size: 13px; font-weight: 500; }
+.kw-kinds { display: inline-flex; flex: none; }
+.kw-kinds > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 9999px; background: color-mix(in oklab, var(--k) 24%, var(--elevated)); box-shadow: 0 0 0 2px var(--canvas); color: var(--k); }
+.kw-kinds > span + span { margin-left: -6px; }
+
+.kw-sign { display: grid; grid-template-columns: repeat(3, 4px); gap: 2px; flex: none; width: 16px; height: 16px; color: var(--emerald); }
+.kw-sign[data-is="bad"] { color: var(--rose); }
+.kw-sign > i { width: 4px; height: 4px; border-radius: 1px; background: var(--sign); opacity: .25; }
+.kw-sign[data-is="think"] { --glow: var(--violet); --sign: oklch(from var(--glow) var(--lum) .17 h); }
+.kw-sign[data-is="wait"] { --sign: var(--fg-subtle); }
+.kw-sign[data-is="wait"] > i { opacity: .8; }
+.kw-trail[data-waits] .kw-sign[data-is="wait"] { --sign: var(--amber); }
+.kw-sign[data-is="work"] > i { animation: kwDot 1.2s linear calc(var(--n) * .15s) infinite; }
+.kw-sign[data-is="think"] > i { animation: kwDot 1.5s ease-in-out calc(var(--n) * .2s) infinite; }
+.kw-sign[data-is="work"] > i:nth-child(5) { animation: none; opacity: .12; }
+/* Round the edge at work: 1 2 3 6 9 8 7 4. Column by column in thought. */
+.kw-sign > i { --n: 0; } .kw-sign > i:nth-child(2) { --n: 1; } .kw-sign > i:nth-child(3) { --n: 2; } .kw-sign > i:nth-child(6) { --n: 3; } .kw-sign > i:nth-child(9) { --n: 4; } .kw-sign > i:nth-child(8) { --n: 5; } .kw-sign > i:nth-child(7) { --n: 6; } .kw-sign > i:nth-child(4) { --n: 7; }
+.kw-sign[data-is="think"] > i:nth-child(3n + 1) { --n: 0; } .kw-sign[data-is="think"] > i:nth-child(3n + 2) { --n: 1; } .kw-sign[data-is="think"] > i:nth-child(3n) { --n: 2; }
+@keyframes kwDot { 0%, 100% { opacity: .22; } 30% { opacity: 1; } }
+
+/* 12 px on the left, so that the fold does not cut the light of the running step. */
+.kw-trail > .cx-fold { margin-left: -12px; }
+.kw-thread { padding-left: 12px; }
+.kw-steps { padding: 6px 0 4px !important; }
+.kw-steps > li { position: relative; display: flex; gap: var(--space-3); min-height: 36px; margin-left: -12px; padding: 4px 8px 6px 12px; border-radius: var(--radius-xl); }
+.kw-knot { position: relative; display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 9999px; background: color-mix(in oklab, var(--k) 16%, var(--canvas)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--k) 34%, transparent); color: var(--k); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.kw-steps > li:not(:last-child)::before { content: ""; position: absolute; left: 24px; top: 32px; bottom: -2px; width: 2px; border-radius: 1px; background: linear-gradient(180deg, color-mix(in oklab, var(--k) 60%, transparent), color-mix(in oklab, var(--k) 18%, transparent)); }
+.kw-steps > li[data-state="todo"] { --k: var(--fg-subtle); }
+.kw-steps > li[data-state="run"], .kw-branch > li[data-state="run"] > .kw-row { background: radial-gradient(340px 100% at 25px 18px, color-mix(in oklab, var(--k) 26%, transparent), transparent); }
+.kw-steps > li[data-state="run"] { color: var(--fg); }
+.kw-trail[data-live] > * .kw-steps > li[data-state="run"] > .kw-knot, .kw-plan[data-live] > .kw-steps > li[data-state="run"] > .kw-knot { background: var(--k); color: var(--canvas); box-shadow: inset 0 1px 0 color-mix(in oklab, white 40%, transparent), 0 0 18px color-mix(in oklab, var(--k) 65%, transparent); }
+.kw-trail[data-live] .kw-steps > li[data-state="run"] > .kw-knot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 2px var(--k); animation: kwRing 1.8s var(--m-ease-out) infinite; }
+@keyframes kwRing { from { scale: 1; opacity: .7; } to { scale: 1.75; opacity: 0; } }
+.kw-step { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; padding-top: 2px; overflow-wrap: anywhere; }
 /* What the agent said to itself keeps its paragraphs. */
 .kw-said { white-space: pre-wrap; }
-.kw-trail .cx-out { margin: var(--space-1) 0; border: 1px solid var(--hairline); border-radius: var(--radius-lg); }
-.kw-steps { padding-top: var(--space-1) !important; }
-.kw-steps > li { position: relative; display: flex; gap: var(--space-2); padding-bottom: var(--space-2); }
-.kw-steps > li:not(:last-child)::before { content: ""; position: absolute; left: 7px; top: 22px; bottom: 2px; width: 1px; background: var(--hairline-strong); }
-.kw-steps > li[data-state="run"] { color: var(--fg); }
-.kw-step { display: flex; flex-direction: column; gap: var(--space-1\.5); flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.kw-sources { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.kw-sources > li { min-width: 0; }
-.kw-chip { display: block; max-width: min(240px, 100%); padding: var(--space-0\.5) var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--elevated); color: var(--fg-muted); font: 11px/16px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words of the running step breathe in its colour: a second layer that only changes its opacity. */
+.kw-now { position: relative; display: inline-block; font-weight: 500; }
+.kw-trail[data-live] .kw-now::after { content: attr(data-text); position: absolute; inset: 0; color: color-mix(in oklab, var(--k) 72%, var(--fg)); opacity: 0; animation: kwBreath 1.5s var(--m-ease-sway) infinite alternate; }
+@keyframes kwBreath { to { opacity: 1; } }
+.kw-took { padding-top: 2px; line-height: 20px; }
+.kw-sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-sources > li { min-width: 0; max-width: 100%; }
+.kw-chip { display: block; max-width: min(320px, 100%); height: 26px; padding: 0 var(--space-2); border: 1px solid color-mix(in oklab, var(--k, var(--fg-subtle)) 24%, var(--hairline)); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--k, var(--fg-subtle)) 9%, var(--elevated)); color: var(--fg); font: 12px/24px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kw-item { display: flex; align-items: center; gap: 6px; max-width: min(520px, 100%); font-family: var(--font-sans); }
+.kw-item > :is(svg, .cx-tag) { flex: none; }
+.kw-item .cx-name { font-weight: 500; }
+.kw-item .cx-tag { line-height: 16px; }
 .kw-more { font-family: var(--font-sans); }
-.kw-more:hover { background: var(--elevated-2); color: var(--fg); }
-
-/* ---- PlanRail ---- */
-.kw-plan ol { padding: 0 var(--space-3); }
-.kw-plan li { position: relative; display: flex; gap: var(--space-2\.5); padding-bottom: var(--space-4); color: var(--fg-muted); }
-.kw-node { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 9999px; box-shadow: inset 0 0 0 1px var(--hairline-strong); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.kw-plan-text { min-width: 0; overflow-wrap: anywhere; }
-.kw-plan li[data-state="run"] { color: var(--fg); font-weight: 500; }
-.kw-plan li[data-state="run"] .kw-node { box-shadow: none; }
-.kw-plan li[data-state="done"] .kw-node { background: color-mix(in oklab, var(--emerald) 16%, transparent); box-shadow: none; }
-/* The line under a step, and the same line again in green once the step is done */
-.kw-plan li:not(:last-child)::before, .kw-plan li:not(:last-child)::after { content: ""; position: absolute; left: 9px; top: 22px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--hairline-strong); }
-.kw-plan li:not(:last-child)::after { background: var(--emerald); transform: scaleY(0); transform-origin: top; transition: transform var(--m-enter) var(--m-ease-out); }
-.kw-plan li[data-state="done"]:not(:last-child)::after { transform: none; }
+:is(.kw-more, button.kw-item):hover { background: color-mix(in oklab, var(--k, var(--fg-subtle)) 18%, var(--elevated)); }
+.kw-inside { border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--cx-card, var(--elevated)); overflow: hidden; }
+.kw-inside > :first-child { border-top: 0; }
+.kw-early { min-height: 28px; margin-top: var(--space-1); margin-left: -8px; padding: 0 var(--space-2); border-radius: var(--radius-lg); font-size: 12px; }
+.kw-early:hover { background: color-mix(in oklab, var(--fg) 6%, transparent); color: var(--fg); }
+/* The thread already says who works and for how long; the line under the answer would say it again. */
+.turn-body:has(.kw-trail[data-live]) .work-line { display: none; }
 
 /* ---- HelperGroup ---- */
-.kw-helpers > .kw-head { --press: 1; min-height: 44px; padding-block: var(--space-1\.5); }
-.kw-helpers > .kw-head:hover { background: var(--elevated-2); }
 .kw-faces { display: flex; flex: none; }
-.kw-faces > * + * { margin-left: -6px; box-shadow: 0 0 0 2px var(--elevated); }
-.kw-lead { display: flex; flex-wrap: wrap; column-gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.kw-lead > .kw-soft { white-space: nowrap; }
-.kw-sums { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: var(--space-3); }
-.kw-branch { padding: 0 var(--space-1) var(--space-2) var(--space-5) !important; }
-.kw-branch > li { position: relative; padding-left: var(--space-4); }
-/* Not see-through, because the trunk and a branch lie on each other. */
-.kw-branch { --line: color-mix(in oklab, var(--fg) 20%, var(--elevated)); }
-/* The trunk goes down to the last branch, each branch turns off it with a round corner */
-.kw-branch > li::before { content: ""; position: absolute; left: 2px; top: 0; width: 14px; height: 50%; border: solid var(--line); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; }
-/* With the work under it, the branch still turns to the row of the helper. */
-.kw-branch > li:has(> .kw-detail)::before { height: 20px; }
-.kw-branch > li:not(:last-child)::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.kw-faces > * + * { margin-left: -6px; box-shadow: 0 0 0 2px var(--canvas); }
+.kw-branch { padding: var(--space-1) 0 var(--space-1) 8px !important; }
+.kw-branch > li { position: relative; padding-left: 24px !important; }
+.kw-branch .kw-row { min-height: 48px; border-radius: var(--radius-xl); }
+.kw-branch .kw-row .kw-line > b { color: var(--fg); font-weight: 600; }
+/* Each helper has a branch of its own colour, which leaves the thread with a round corner. */
+.kw-branch > li::before { content: ""; position: absolute; left: 0; top: -24px; width: 26px; height: 48px; border: solid color-mix(in oklab, var(--k) 60%, transparent); border-width: 0 0 2px 2px; border-bottom-left-radius: 12px; pointer-events: none; }
+.kw-branch > li:first-child::before { top: 0; height: 24px; }
+/* With the work under it, the next branch starts at the row of the one before. */
+.kw-branch > li:has(> .kw-detail):not(:last-child)::after { content: ""; position: absolute; left: 0; top: 24px; bottom: 0; width: 2px; background: color-mix(in oklab, var(--k) 24%, transparent); }
 
 .kw-detail { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-1) var(--space-2) var(--space-3); }
 
@@ -144,4 +187,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   [data-new="true"], .kw-answered { animation: kitFade 140ms ease-out; }
+  .kw-sign > i, .kw-trail .kw-knot::after, .kw-trail .kw-now::after { animation: none !important; }
+  .kw-trail .kw-knot::after { display: none; }
 }

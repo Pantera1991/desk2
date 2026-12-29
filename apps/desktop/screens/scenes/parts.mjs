@@ -11,11 +11,12 @@ const STEPS = [
   { key: "b", kind: "read", state: "done", text: "Przeczytał 6 plików", sources: ["src/orders/filter.ts", "src/orders/list.tsx", "src/orders/url.ts", PATH, "src/lib/dates.ts", "src/lib/query.ts"] },
   { key: "c", kind: "think", state: "done", text: "Filtr ginie, bo lista czyta go tylko przy pierwszym otwarciu. Wystarczy trzymać go w adresie." },
 ];
-const RUN = { key: "d", kind: "read", state: "run", text: "Czyta testy listy" };
+const RUN = { key: "d", kind: "edit", state: "run", text: "Zmienia pliki", items: [{ key: "f", name: PATH, face: PATH }, { key: "g", name: "src/orders/list.tsx", face: "src/orders/list.tsx", detail: "Zmienione wiersze" }] };
+const LONG_TRAIL = Array.from({ length: 14 }, (_, i) => ({ ...STEPS[i % 2], key: `s${i}` }));
 
 const plan = one("PlanRail");
 const TODO = ["Znaleźć, gdzie ginie filtr", "Zapisać filtr w adresie strony", LONG, "Uruchomić testy listy"];
-const planAt = (n) => plan({ steps: TODO.map((text, i) => ({ text, status: i < n ? "done" : i === n ? "running" : "pending" })) });
+const planAt = (n) => plan({ live: n < TODO.length, agent: "claude", steps: TODO.map((text, i) => ({ text, status: i < n ? "done" : i === n ? "running" : "pending" })) });
 
 const group = one("HelperGroup", ["onOpen"]);
 const team = (helpers, more) => group({ lead: "Kierownik", leadAvatar: "claude", helpers, ...more });
@@ -58,12 +59,14 @@ const WAITS = [
 const scene = (id, screen, list, states) => ({ id: `element: ${id}`, group: "elementy", screen, setup: { parts: list }, states });
 
 export const PARTS = [
-  scene("tok pracy", "rozmowa", trail({ title: "Myśli…", end: "12 s", steps: STEPS, defaultOpen: true }), [
-    { name: "kroki i źródła" },
-    { name: "doszedł krok", steps: [parts(trail({ title: "Myśli…", end: "14 s", steps: [...STEPS, RUN], defaultOpen: true }))] },
-    { name: "krok z błędem", steps: [parts(trail({ title: "Myślał", end: "19 s", steps: [...STEPS, { ...RUN, state: "bad" }], defaultOpen: true }))] },
+  scene("tok pracy", "rozmowa", trail({ sign: "work", agent: "claude", title: "Claude pracuje", steps: [...STEPS, RUN] }), [
+    { name: "kroki w toku" },
     { name: "wszystkie źródła", steps: [click("css:.kw-more")] },
-    { name: "zwinięty", steps: [click("css:.kw-trail-head")] },
+    { name: "otwarty plik", steps: [click("css:button.kw-item")] },
+    { name: "krok z błędem", steps: [parts(trail({ sign: "work", agent: "codex", title: "Codex pracuje", steps: [...STEPS, { ...RUN, state: "bad" }] }))] },
+    { name: "czeka", steps: [parts(trail({ sign: "wait", agent: "claude", title: "Czeka na Ciebie", steps: [...STEPS, RUN] }))] },
+    { name: "długa praca", steps: [parts(trail({ sign: "work", agent: "claude", title: "Claude pracuje", steps: LONG_TRAIL }))] },
+    { name: "skończona", steps: [parts(trail({ sign: "done", title: LONG, steps: [...STEPS, { ...RUN, state: "done" }] }))] },
   ]),
   scene("plan", "rozmowa", planAt(1), [
     { name: "w trakcie" }, { name: "krok dalej", steps: [parts(planAt(2))] }, { name: "zrobiony", steps: [parts(planAt(4))] },
@@ -71,7 +74,7 @@ export const PARTS = [
   scene("pomocnicy", "rozmowa", team(HELPERS, { defaultOpen: true }), [
     { name: "rozwinięci" },
     { name: "doszedł z błędem", steps: [parts(team([...HELPERS, FAILED]))] },
-    { name: "zwinięci", steps: [click("css:.kw-head"), click("css:.kw-head", { nth: 1 })] },
+    { name: "zwinięci", steps: [click("css:.kw-trail-head"), click("css:.kw-trail-head", { nth: 1 })] },
     { name: "wszyscy gotowi", steps: [parts(team(HELPERS.map((h) => ({ ...h, status: "done" }))))] },
   ]),
   scene("zgoda", "rozmowa", consent({ ...PUSH, brake: undefined, title: "Zezwolić: polecenie?", request: "pnpm vitest run src/orders", always: "„Zawsze” zezwoli w tej sesji: Bash(pnpm vitest run:*)", raw: "{\"command\":\"pnpm vitest run src/orders\"}" }), [
