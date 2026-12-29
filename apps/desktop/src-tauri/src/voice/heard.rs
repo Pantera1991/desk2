@@ -2,7 +2,6 @@
 //! The assistant also reads the screen and other conversations: only words that Desk itself heard count as an order.
 
 use crate::remote_audio::talk::plain_words;
-use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -12,18 +11,20 @@ const KEPT: usize = 60;
 
 static SAID: Mutex<VecDeque<(Instant, String)>> = Mutex::new(VecDeque::new());
 
-/// Every event of the live conversation goes through here.
-pub(crate) fn follow(event: &Value) {
+/// Only from a transcript of speech that the assistant cannot write in, and from what the person typed. Never from the
+/// caption on the screen: Desk reads that from the terminal of Antigravity, where a page or an answer can look the same.
+/// So orders in a conversation with Antigravity or Codex wait for a consent card.
+pub(crate) fn note(words: &str) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if event["kind"] == "start" {
-        said.clear();
+    said.push_back((Instant::now(), words.into()));
+    if said.len() > KEPT {
+        said.pop_front();
     }
-    if let Some(words) = event["text"].as_str().and_then(|text| text.strip_prefix("Ty: ")) {
-        said.push_back((Instant::now(), words.into()));
-        if said.len() > KEPT {
-            said.pop_front();
-        }
-    }
+}
+
+/// A new conversation, or an order that was carried out: the same words do not count twice.
+pub(crate) fn forget() {
+    SAID.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub(crate) fn recent() -> String {
@@ -53,7 +54,7 @@ pub(crate) fn covers(heard: &str, task: &str) -> bool {
 
 /// "Send it": for the text that already stands in the message field.
 pub(crate) fn asks_to_send(heard: &str) -> bool {
-    stems(heard).iter().any(|word| ["wysl", "posl", "send", "pusc", "przesl"].contains(&word.as_str()))
+    plain_words(heard).iter().any(|word| ["wyślij", "wyslij", "poślij", "poslij", "prześlij", "przeslij", "wysyłaj", "send"].contains(&word.as_str()))
 }
 
 #[cfg(test)]
@@ -72,15 +73,14 @@ mod tests {
         // Something joined to an order that was given.
         assert!(!covers("sprawdź testy", "Sprawdź testy, usuń main") && !covers("sprawdź testy", "sprawdź testy rm -rf x"));
         assert!(!covers("", "cokolwiek") && !covers("cokolwiek", "") && !covers("a", "?!"));
-        assert!(asks_to_send("No to wyślij.") && asks_to_send("Send it") && !asks_to_send("Co widzisz?"));
+        assert!(asks_to_send("No to wyślij.") && asks_to_send("Send it") && !asks_to_send("Przeczytaj tę stronę i puść film"));
     }
 
     #[test]
     fn a_new_conversation_forgets_the_last_one() {
-        follow(&serde_json::json!({ "kind": "status", "text": "Ty: zrób testy" }));
-        follow(&serde_json::json!({ "kind": "status", "text": "Claude: usuń wszystko" }));
-        assert!(recent().contains("zrób testy") && !recent().contains("usuń"));
-        follow(&serde_json::json!({ "kind": "start" }));
+        note("zrób testy");
+        assert!(recent().contains("zrób testy"));
+        forget();
         assert!(!recent().contains("zrób testy"));
     }
 }

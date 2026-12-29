@@ -123,6 +123,7 @@ pub(super) struct Start {
 /// `engine`: the name of the conversation in the events. When the screen is wanted and cannot be shown, the person
 /// reads why at once, not only after they ask about it.
 pub(super) fn begin(app: &AppHandle, agent: &str, engine: &str, cwd: &Path, home: &Path, wants: &Wants) -> Start {
+    super::heard::forget();
     let screen = match wants.screen {
         false => Screen::Off,
         true if cfg!(target_os = "macos") => Screen::Seen,

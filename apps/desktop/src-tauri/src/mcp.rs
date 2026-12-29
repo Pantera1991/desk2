@@ -567,7 +567,7 @@ impl Spoken {
             return Err("text must not contain control or invisible formatting characters".into());
         }
         // A shell command, or an order to the agent's program: only the keyboard gives those, as in the message field.
-        if text.trim_start().starts_with('!') || act == "send" && text.trim_start().starts_with('/') {
+        if text.trim_start().starts_with(['!', '/']) {
             return Err("text must not begin with ! or /: the person types such commands".into());
         }
         match act.as_str() {
@@ -7181,7 +7181,7 @@ mod tests {
         assert_eq!(*host.said.lock().unwrap(), [order("write", None, "abcd"), order("send", None, ""), order("stop", Some("b"), "")]);
 
         for bad in [json!({ "do": "write" }), json!({ "do": "close" }), json!({}), json!({ "do": "send", "text": "a\u{1b}[201~\r" }), json!({ "do": "send", "chat": "x" }),
-            json!({ "do": "send", "text": " !rm -rf x" }), json!({ "do": "send", "text": "/clear" }), json!({ "do": "write", "text": "!ls" })] {
+            json!({ "do": "send", "text": " !rm -rf x" }), json!({ "do": "send", "text": "/clear" }), json!({ "do": "write", "text": "!ls" }), json!({ "do": "write", "text": "/clear" })] {
             assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &bad).is_err(), "{bad}");
         }
         assert!(engine.call_tool_blocking(&chat, SPOKEN_TOOL, &json!({ "do": "write", "text": "x" })).is_err());

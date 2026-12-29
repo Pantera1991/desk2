@@ -914,6 +914,8 @@ fn run_pty_voice(
                                 if let Some(spoken) = spoken {
                                     let caption = format!("Ty: {spoken}");
                                     if last_state != format!("listening:{caption}") {
+                                        // Dictated into the message field, where Claude cannot write.
+                                        super::heard::note(&spoken);
                                         last_state = format!("listening:{caption}");
                                         emit_live(
                                             &reader_app,
@@ -1425,7 +1427,6 @@ fn start_pty_voice(
 }
 
 pub(super) fn emit_live(app: &AppHandle, payload: Value) {
-    super::heard::follow(&payload);
     crate::remarks::follow(app, &payload);
     crate::freefall::emit_ui(app, "voice://live", payload);
 }
@@ -2098,6 +2099,9 @@ pub fn voice_live_text(app: AppHandle, text: String) -> Result<String, String> {
     let live = app.state::<LiveHub>();
     if !live.running.load(Ordering::Acquire) {
         return Err("live conversation is not running".into());
+    }
+    if text != "__MUTE__" {
+        super::heard::note(&text);
     }
     if let Some(tx) = live.pty_tx.lock().unwrap().as_ref() {
         tx.send(text)

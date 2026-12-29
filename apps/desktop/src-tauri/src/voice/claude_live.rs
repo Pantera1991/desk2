@@ -292,7 +292,10 @@ pub fn run(
         }
         for said in transcript.iter().flat_map(|path| words.read(path)) {
             match said {
-                Said::Person(text) => status(app, shown.mode(), &format!("Ty: {text}")),
+                Said::Person(text) => {
+                    super::heard::note(&text);
+                    status(app, shown.mode(), &format!("Ty: {text}"));
+                }
                 Said::Claude(text) => status(app, shown.mode(), &format!("Claude: {text}")),
                 // The last words of the turn are the answer, those before only accompany the work.
                 Said::Written(text) if typed => written = text,
