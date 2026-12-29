@@ -178,8 +178,9 @@ Zadzwoń teraz (test)
 </sc-if>
 
 <sc-if value="{{showLive}}" hint-placeholder-val="{{false}}">
-<section class="stack sl" style="gap: 16px">
+<section class="{{liveClass}}" style="gap: 16px">
 <section class="surface card stack dv-block">
+<sc-if value="{{showTalk}}" hint-placeholder-val="{{true}}">
 <div class="between wrap">
 <div class="row">
   <sc-if value="{{showVoiceAvatar}}" hint-placeholder-val="{{false}}"><desk-avatar id="{{cloudAvatarId}}" size="md" state="{{outputAvatarState}}" output-source="{{voiceAvatarSource}}"></desk-avatar></sc-if>
@@ -198,6 +199,7 @@ Zadzwoń teraz (test)
   </span>
   <button class="switch" role="switch" data-color="cyan" aria-label="Widzi ekran i proponuje kliknięcia" aria-checked="{{liveWithScreen}}" onClick="{{toggleLiveWithScreen}}"></button>
 </div>
+</sc-if>
 
 <sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}">
 <div class="sl-bar" data-on="{{liveOn}}" role="group" aria-label="Pasek sesji">
@@ -215,7 +217,7 @@ Zadzwoń teraz (test)
 </div>
 
 <sc-if value="{{liveWrites}}" hint-placeholder-val="{{false}}">
-<input class="field sl-order" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Napisz polecenie" placeholder="Napisz polecenie, na przykład: kliknij Zapisz" value="{{liveOrder}}" onChange="{{typeLiveOrder}}" onKeyDown="{{liveOrderKey}}">
+<input class="field sl-order" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Napisz polecenie" placeholder="Napisz polecenie, na przykład: kliknij Zapisz" value="{{liveOrder}}" onChange="{{typeLiveOrder}}" onKeyDown="{{liveOrderKey}}" autoFocus="{{true}}">
 </sc-if>
 
 <sc-if value="{{liveWaiting}}" hint-placeholder-val="{{false}}">
@@ -232,7 +234,7 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 
-<div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
+<sc-if value="{{showSeen}}" hint-placeholder-val="{{true}}"><div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
 <sc-if value="{{liveImage}}" hint-placeholder-val="{{false}}"><img class="sl-shot" src="{{liveImage}}" alt="Zrzut ekranu widziany przez agenta"></sc-if>
 <sc-for list="{{liveLabels}}" as="lb" hint-placeholder-count="1"><div class="sl-note" style="left: {{lb.left}}; top: {{lb.top}}"><span class="sl-arrow" aria-hidden="true"></span>{{lb.text}}</div></sc-for>
 <sc-if value="{{liveCursor}}" hint-placeholder-val="{{false}}"><span class="sl-cursor" aria-hidden="true" style="left: {{liveCursorLeft}}; top: {{liveCursorTop}}"></span></sc-if>
@@ -242,13 +244,14 @@ Zadzwoń teraz (test)
 <sc-if value="{{fnHold}}" hint-placeholder-val="{{false}}">
 <div class="sl-fn"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Słucham i widzę ekran · puść <span class="kbd">Fn</span>, żeby wysłać</span></div>
 </sc-if>
-</div>
+</div></sc-if>
 
 <div class="stack sl-log" role="log" aria-label="Transkrypt sesji">
 <sc-for list="{{liveLines}}" as="ll" hint-placeholder-count="3"><div class="{{ll.cls}}"><b>{{ll.who}}</b> {{ll.text}}</div></sc-for>
 </div>
 </sc-if>
 
+<sc-if value="{{showTalk}}" hint-placeholder-val="{{true}}">
 <div class="dv-models" role="group" aria-label="Agent w tle do rozmowy">
 <sc-for list="{{models}}" as="m" hint-placeholder-count="4">
 <button class="dv-model stack" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
@@ -269,6 +272,7 @@ Zadzwoń teraz (test)
 </div>
 <div class="row">Przerywanie w pół zdania <button class="switch" role="switch" data-color="cyan" aria-label="Przerywanie w pół zdania" aria-checked="{{barge}}" onClick="{{toggleBarge}}"></button></div>
 </div>
+</sc-if>
 </section>
 
 <div class="sl-grid">

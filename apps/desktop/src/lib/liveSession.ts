@@ -974,7 +974,8 @@ export class LiveSession {
     this.set({
       consent: {
         action,
-        text: consentText(action),
+        // Without a picture the place says nothing; the core has found it by this very name.
+        text: words && action.type === "click" ? `kliknąć „${oneLine(action.why, MAX_NAME_CHARS)}”` : consentText(action),
         frame: shot.path,
         display: words ? "" : `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
@@ -1061,7 +1062,15 @@ export class LiveSession {
           continue;
         }
 
-        if (fresh && unsent) {
+        // Without pictures no agent takes over, so words cut short by the person's hands are a command again after the pause.
+        const alone = (await this.deps.blind?.().catch(() => false)) === true;
+        if (!this.alive(id)) return;
+        if (!this.current(id, epoch)) {
+          if (!(await goOn())) return;
+          continue;
+        }
+        if (alone) continuing = false;
+        if ((fresh || alone) && unsent) {
           this.set({ labels: [] });
           const ran = await this.command(id, epoch, unsent, task);
           if (!this.alive(id)) return;
@@ -1073,15 +1082,14 @@ export class LiveSession {
             if (!(await goOn())) return;
             continue;
           }
-          // An agent would only fail without a picture, and that would end the session.
-          if (await this.deps.blind?.().catch(() => false)) {
-            if (!this.alive(id)) return;
-            const say = this.unable || NOT_ALONE;
-            unsent = null;
-            this.line("Desk", say, "ln-a");
-            this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, false, say, "trouble") }) });
-            continue;
-          }
+        }
+        // An agent would only fail without a picture, and that would end the session.
+        if (alone) {
+          const say = this.unable || NOT_ALONE;
+          unsent = null;
+          this.line("Desk", say, "ln-a");
+          this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, false, say, "trouble") }) });
+          continue;
         }
 
         this.set({ status: "looking", labels: [], consent: null, doing: null, source: null });

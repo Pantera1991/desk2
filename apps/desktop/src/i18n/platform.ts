@@ -54,6 +54,10 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
     pl: "Uruchom klikanie, a potem powiedz albo napisz: „kliknij Zapisz”. Desk klika w oknie na wierzchu, a gdy na wierzchu jest Desk, w oknie tuż pod nim.",
     en: "Start clicking, then say or write in Polish: “kliknij Zapisz” (click Save). Desk clicks in the window in front, or in the one right under it when Desk is in front.",
   }],
+  ["Agent słucha, widzi ekran i proponuje działania — klika dopiero, gdy pozwolisz albo mu każesz.", { pl: "Rozmawiasz z agentem głosem.", en: "You talk with an agent by voice." }],
+  ["Gdy włączone, agent widzi ekran i pyta zanim kliknie. Gdy wyłączone, działa sam głos w tle.", {
+    pl: "Na tym systemie Desk nie robi jeszcze zrzutów ekranu, więc agent w rozmowie go nie widzi.", en: "On this system Desk does not take pictures of the screen yet, so the agent does not see it in a conversation.",
+  }],
   // Saving in an editor, where ⌘S is not the shortcut of the side panel.
   ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
   ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],

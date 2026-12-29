@@ -219,6 +219,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     const deps: LiveDeps = {
       capture,
       blind: async () => {
+        if (isMac()) return false;
         const { platform = "macos", screenRecording } = await api.screenPermissions();
         return platform !== "macos" && !screenRecording;
       },

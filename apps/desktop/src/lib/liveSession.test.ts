@@ -470,6 +470,23 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it("goes back to a command cut short by the person's hands where no agent sees the screen", async () => {
+    let reads = 0;
+    const r = rules({ click: planned({ id: 7, asks: null }) });
+    const t = setup([], {
+      rules: { ...r.deps, plan: async (intent) => { if (++reads === 1) t.session.pause(); return r.deps.plan(intent); } },
+      blind: async () => true, capture: async () => { throw new Error("no pictures"); },
+    });
+    await t.session.start(opts);
+    t.session.say("kliknij Zapisz");
+    await until(() => t.session.getState().phase === "paused" && reads === 1);
+    t.session.resume();
+    await until(() => t.session.getState().outcome !== null);
+    expect(r.ran).toEqual([7]);
+    expect(t.session.getState()).toMatchObject({ phase: "running", error: null });
+    t.session.stop();
+  });
+
   it("asks before a press it found itself, and shows the place", async () => {
     const r = rules({ click: planned({ asks: "click", label: "Zapisz", x: 80, y: 120, app: "Notatki", window: "Lista" }) });
     const t = setup([], { rules: r.deps });

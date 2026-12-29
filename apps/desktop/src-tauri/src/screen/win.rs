@@ -24,7 +24,7 @@ use std::{
 };
 use tauri::AppHandle;
 use windows::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WPARAM},
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
@@ -62,7 +62,7 @@ use windows::Win32::{
             GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
             GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-            SetForegroundWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WindowFromPoint,
+            SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetForegroundWindow, WM_NULL, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WindowFromPoint,
         },
     },
 };
@@ -84,6 +84,9 @@ const FOCUS_LIMIT: Duration = Duration::from_millis(700);
 const PRESS_LIMIT: Duration = Duration::from_millis(1500);
 /// How long a window may take to come to the front, and its caret to come back.
 const FORWARD_LIMIT: Duration = Duration::from_millis(800);
+const BETWEEN_KEYS: Duration = Duration::from_millis(10);
+/// In milliseconds.
+const TAKES_KEYS: u32 = 300;
 const SETTLES: Duration = Duration::from_millis(150);
 
 fn taken() -> String {
@@ -447,6 +450,14 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: windows::Win32::UI::Input::Keybo
             },
         },
     }
+}
+
+fn tap(vk: VIRTUAL_KEY) -> [INPUT; 2] {
+    [key_input(vk, 0, Default::default()), key_input(vk, 0, KEYEVENTF_KEYUP)]
+}
+
+fn moved_on() -> String {
+    tr!("Aktywne okno się zmieniło. Nic więcej nie wpisano.", "The active window changed. Nothing more was typed.").into()
 }
 
 fn other(button: Button) -> Button {
@@ -955,36 +966,27 @@ impl ScreenPlatform for WindowsPlatform {
             check()?;
             let (now_hwnd, now_pid) = foreground_window()?;
             if now_hwnd != hwnd || now_pid != pid {
-                return Err(tr!(
-                    "Aktywne okno się zmieniło. Nic więcej nie wpisano.",
-                    "The active window changed. Nothing more was typed."
-                )
-                .into());
+                return Err(moved_on());
             }
-            let mut batch = Vec::with_capacity(part.len() * 2);
-            for unit in part.encode_utf16() {
-                match unit {
-                    0x000D | 0x000A => {
-                        let vk = VIRTUAL_KEY(0x0D);
-                        batch.push(key_input(vk, 0, Default::default()));
-                        batch.push(key_input(vk, 0, KEYEVENTF_KEYUP));
-                    }
-                    0x0009 => {
-                        let vk = VIRTUAL_KEY(0x09);
-                        batch.push(key_input(vk, 0, Default::default()));
-                        batch.push(key_input(vk, 0, KEYEVENTF_KEYUP));
-                    }
-                    code => {
-                        batch.push(key_input(VIRTUAL_KEY(0), code, KEYEVENTF_UNICODE));
-                        batch.push(key_input(
-                            VIRTUAL_KEY(0),
-                            code,
-                            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                        ));
+            // One character at a time: Notepad of Windows 11 writes the last character of a batch in place of all of them.
+            for character in part.chars() {
+                if unsafe { GetForegroundWindow() } != hwnd {
+                    return Err(moved_on());
+                }
+                let mut units = [0u16; 2];
+                let mut keys = Vec::with_capacity(4);
+                for &unit in character.encode_utf16(&mut units).iter() {
+                    match unit {
+                        0x000D | 0x000A => keys.extend(tap(VIRTUAL_KEY(0x0D))),
+                        0x0009 => keys.extend(tap(VIRTUAL_KEY(0x09))),
+                        code => keys.extend([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), code, flags))),
                     }
                 }
+                send_inputs(&keys)?;
+                sleep(BETWEEN_KEYS);
+                // Answers once the program has come to its messages; a busy one gets the next key later.
+                let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
             }
-            send_inputs(&batch)?;
             if part.ends_with(['\t', '\n', '\r']) {
                 sleep(MOVES_ON);
             }

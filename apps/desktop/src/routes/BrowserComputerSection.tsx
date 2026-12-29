@@ -185,8 +185,14 @@ export function BrowserComputerSection() {
   const words = canControl && !pc.isMac && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
   const openLive = () => {
     if (words) sessionStorage.setItem("desk.openLiveTab", "1");
-    void navigate({ to: SCREEN_ROUTE.glos });
+    void navigate({ to: SCREEN_ROUTE.glos }).then(() => { if (words) window.dispatchEvent(new Event("desk-open-live")); });
   };
+  const giveCommand = (
+    <div className="between">
+      <div><span className="section">{t(words ? "opt.live.wordsTitle" : "opt.live.title")}</span><span className="opt-hint">{t(words ? "opt.live.wordsHint" : "opt.live.hint")}</span></div>
+      <Btn main={words} about={t(words ? "opt.live.wordsTitle" : "opt.live.title")} onClick={openLive}>{t("opt.live.open")}</Btn>
+    </div>
+  );
 
   return (
     <section className="opt-panel opt-browser" aria-label={t("opt.t.browser")}>
@@ -207,13 +213,14 @@ export function BrowserComputerSection() {
                 [t("opt.computer.can"), t("opt.computer.canText")], [t("opt.computer.cannot"), t("opt.computer.cannotText")], [t("opt.computer.dictate"), t("opt.computer.dictateText")],
               ] as [string, ReactNode][] : []),
               ...(mac ? [[t("opt.computer.perms"), pc.permissions]] as [string, ReactNode][] : []),
-              ...(!mac && canControl ? [[t("opt.computer.systemStatus"), pc.permissions]] as [string, ReactNode][] : []),
+              ...(!mac && canControl && !words ? [[t("opt.computer.systemStatus"), pc.permissions]] as [string, ReactNode][] : []),
               [t("opt.browser.access"), pc.access],
               ...(pc.on ? [[t("opt.computer.stop"), <><span className="kbd">Esc</span> <span className="kbd">Esc</span> {t("opt.computer.stopHint")}</>]] as [string, ReactNode][] : []),
             ]}
           >
             {pc.on && (
               <div className="can-opts">
+                {words && giveCommand}
                 {/* About agents, which do not act here. */}
                 {!words && <div className="between"><span>{t("opt.computer.ask")}</span><Switch label={t("opt.computer.ask")} checked={layout.computerAsk !== false} onChange={(v) => void patch({ computerAsk: v })} /></div>}
                 <div className="between"><span>{t("opt.computer.pause")}</span><Switch label={t("opt.computer.pause")} checked={layout.computerPause !== false} onChange={(v) => void patch({ computerPause: v })} /></div>
@@ -289,12 +296,7 @@ export function BrowserComputerSection() {
                 <Switch label={t("opt.fn.label")} checked={fnOn} disabled={!fn.data} onChange={() => void toggleFn()} />
               </div>
             )}
-            {canControl && (
-              <div className="between">
-                <div><span className="section">{t(words ? "opt.live.wordsTitle" : "opt.live.title")}</span><span className="opt-hint">{t(words ? "opt.live.wordsHint" : "opt.live.hint")}</span></div>
-                <Btn about={t(words ? "opt.live.wordsTitle" : "opt.live.title")} onClick={openLive}>{t("opt.live.open")}</Btn>
-              </div>
-            )}
+            {canControl && !words && giveCommand}
             <Fold title={t("opt.browser.limitsTitle")}>
               <ul>
                 <li>{t("opt.browser.limitCopy")}</li>

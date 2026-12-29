@@ -353,7 +353,6 @@ describe("other systems and languages", () => {
       },
     );
     expect(state(1)).toBe("Działa");
-    expect(fact(1, "Co działa na tym systemie")).toBe("UI Automation i SendInput działają");
     expect(fact(1, "Nie działa")).toContain("Agent, który sam patrzy na ekran");
     expect(host.textContent).not.toContain("uruchomieniem aplikacji i zrzutem");
     expect(fold("Zgody macOS")).toBeUndefined();
@@ -404,7 +403,7 @@ describe("other systems and languages", () => {
       },
     );
     expect(state(1)).toBe("Works");
-    expect(fact(1, "What works on this system")).toBe("X11 session · Core control works");
+    expect(fact(1, "Does not work")).toContain("looks at the screen");
     expect(fold("What works on this system")!.textContent).toContain("Clicking and typing (X11 XTest)");
     expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
   });

@@ -24,6 +24,7 @@ const READ_LIMIT: Duration = Duration::from_millis(1500);
 const SOON: Duration = Duration::from_millis(1200);
 const PAGE: Duration = Duration::from_millis(2500);
 const TICK: Duration = Duration::from_millis(60);
+const ANOTHER_LOOK: Duration = Duration::from_millis(350);
 
 #[derive(Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -190,7 +191,17 @@ pub fn plan(app: &AppHandle, intent: &Intent) -> Result<Json, String> {
         Ok(None) => return Ok(Json::Null),
         Err(why) => return Ok(refused(why)),
     };
-    let target = match judge::choose(&read.view, &effective) {
+    let mut read = read;
+    let mut choice = judge::choose(&read.view, &effective);
+    if choice.is_none() {
+        // A browser builds the list of its page only after somebody has asked for it.
+        std::thread::sleep(ANOTHER_LOOK);
+        if let Ok(Some(again)) = backend.read_front_window(READ_LIMIT, None) {
+            choice = judge::choose(&again.view, &effective);
+            read = again;
+        }
+    }
+    let target = match choice {
         None => return Ok(Json::Null),
         Some(Choice::Refuse(Refusal::Password)) => {
             return Ok(json!({
@@ -389,6 +400,11 @@ fn again(plan: &Plan, view: &View) -> Again {
     }
 }
 
+/// The value of a field with this text, as both systems tell it.
+fn holding(text: &str) -> Value {
+    Value::Field { hash: crate::screen::win_logic::hash_text(text), len: text.encode_utf16().count() }
+}
+
 fn report(state: &str, text: impl Into<String>) -> Json {
     json!({ "state": state, "text": text.into() })
 }
@@ -491,6 +507,12 @@ pub fn run(app: &AppHandle, id: u64, check: Check) -> Result<Json, String> {
         }
         backend.type_text(text, check)?;
         let typed = effect(&before, target, SOON, |view| of(view).is_some_and(|now| now != thing.value));
+        // An empty field should hold these very words now: some programs lose keys that come too fast.
+        let was_empty = matches!(thing.value, Value::Field { len: 0, .. });
+        let exact = |view: &View| of(view).is_some_and(|now| ["", "\r", "\n", "\r\n"].iter().any(|end| now == holding(&format!("{text}{end}"))));
+        if typed && was_empty && !effect(&before, target, SOON, exact) {
+            return Ok(report("unsure", tr!(format!("Sprawdź tekst w polu {label}: jest inny niż w poleceniu."), format!("Check the text in the field {label}: it differs from the command."))));
+        }
         return Ok(if typed {
             report("done", tr!("Wpisano", "Typed"))
         } else {

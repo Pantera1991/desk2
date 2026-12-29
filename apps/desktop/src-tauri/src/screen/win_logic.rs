@@ -67,7 +67,8 @@ pub(crate) fn map_uia_role(control_type: i32) -> Option<&'static str> {
     }
 }
 
-fn hash_text(text: &str) -> u64 {
+/// How `build_view` marks the text of a field.
+pub(crate) fn hash_text(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
