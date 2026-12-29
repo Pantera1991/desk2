@@ -18,6 +18,17 @@
 | P-9 | DZIAŁA | Okno 800 px: ⌘1, potem ⌘5 przewija pasek do wybranej karty; także karta otwarta z Historii |
 | „Co nowego” | DZIAŁA | 5 pozycji, pierwsza „Klikasz tu, pracuje drugi komputer”, „Pokaż” otwiera „Zdalnie i telefon” |
 
+### B. Praca na drugim komputerze (dwa Deski w jednej maszynie)
+
+**Jak zrobiono próbę.** Desk A (klikam) na dotychczasowym profilu, Desk B (pracuje) z osobnym katalogiem domowym `/Users/tester/domB`: własne dane, tmux, projekt `sklep-B` i zapisy agenta. Maszyna nie ma internetu: usługa sieci macOS 27 na Macu właściciela nie odpowiada, a OSMates podaje jako naprawę `sudo pfctl -E`, czego nie robiono. Połączenie szło więc przez oficjalny `iroh-relay` 1.7.0 uruchomiony w maszynie i wpisany w Desku jako „Własny przekaźnik iroh”. Droga przez publiczny przekaźnik i między dwiema fizycznymi maszynami nie jest tu sprawdzona.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Zły kod | DZIAŁA | „To nie jest kod z Deska”, nic nie zapisano |
+| Odmowa na drugim | DZIAŁA | A: „Na drugim komputerze odrzucono połączenie”; po żadnej stronie nie powstał zapis urządzenia |
+| Ten sam kod drugi raz | DZIAŁA | „Ten kod jest zużyty albo wygasł” |
+| Kod, znaki i zgoda | DZIAŁA | Te same znaki na obu ekranach (`VK LR GC`, potem `FK ZE VA`); połączenie dopiero po „Zezwól” na B |
+
 Drobne, niesprawdzane w 2.0.20: po restarcie Deska rozmowa Gamma nazywa się w Sesjach „Claude Code”. Jej zapis nie ma metadanych, bo Desk odbudował ją z pliku Claude po usterce 2.0.20.
 
 ## Tura 2: Desk Dev 2.0.21 z `97763c2f`
