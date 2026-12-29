@@ -557,7 +557,7 @@ Endpoint: `https://github.com/knehrybecki/desk2/releases/latest/download/latest.
 Porównanie wersji to pełny SemVer 2.0.0 z obsługą prerelease (`2.0.0-alpha.1 < 2.0.0-alpha.2 < 2.0.0-alpha.10 < 2.0.0-beta.1 < 2.0.0`; wydanie stabilne nigdy nie przeskakuje do prerelease).
 Buildy prerelease odkrywają nowsze wydania prerelease przez publiczne API GitHub Releases (`select_prerelease_manifest`), a sam manifest i paczka są zawsze weryfikowane podpisem przez `tauri-plugin-updater` (`pubkey`).
 Gdy w buildzie zabrakło sekretu `TAURI_SIGNING_PRIVATE_KEY` (`DESK_UPDATER_SIGNING_MISSING=1` z `build.rs`) albo `plugins.updater.pubkey` jest placeholderem, `update_check` zwraca `unavailable` z czytelnym powodem (nigdy nie udaje `upToDate` i nie inicjalizuje wtyczki z błędnym kluczem).
-Na Linuxie poza AppImage (np. `.deb`) oraz w buildzie deweloperskim `installable` wynosi `false` i UI pokazuje link do GitHub Releases.
+Na Linuxie poza AppImage (np. `.deb`) oraz w buildzie deweloperskim `installable` wynosi `false`. Dla `.deb` UI prowadzi prosto do nowego pakietu na procesor tego komputera, w pozostałych przypadkach do GitHub Releases.
 Funkcje: `check`, `install`, `parse_version`, `is_newer_version`, `updater_availability`, `select_prerelease_manifest`, `install_support`.
 Komendy Tauri: `update_check` i `update_install` (wymaga odblokowanego Deska).
 Podczas pobierania `install` wysyła zdarzenie `update://progress` (`downloaded`, `total`, `finished`), najwyżej raz na procent; pokazują je Opcje i okno nowej wersji.
@@ -926,9 +926,9 @@ Wszystkie 6 manifestów (`package.json`, `apps/desktop/package.json`, `apps/mobi
 
 Workflow `release.yml` uruchamia się na push tagów `v*.*.*` i `v*.*.*-*` albo ręcznie przez `workflow_dispatch`.
 Aplikacje na telefony wydaje osobno `mobile-release.yml` (tagi `mobile-v*.*.*` albo ręcznie), zawsze jako prerelease, żeby aktualizator na komputerze ich nie brał pod uwagę.
-Buduje na macOS (`macos-latest`, `aarch64-apple-darwin`, `.dmg`), Linux (`ubuntu-22.04`, `.deb` i `.AppImage`) i Windows (`windows-latest`, NSIS `-setup.exe` oraz MSI `.msi`).
-Akcja `tauri-apps/tauri-action@v0.6.2` tworzy szkic wydania (`releaseDraft: true`, `updaterJsonPreferNsis: true`) z treścią wyciętą przez `scripts/release-meta.mjs` z `CHANGELOG.md`; każda wersja zawierająca `-` (również przy `workflow_dispatch`) dostaje `prerelease: true`.
-Gdy ustawiony jest sekret `TAURI_SIGNING_PRIVATE_KEY` (i opcjonalnie `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), workflow włącza `bundle.createUpdaterArtifacts: true`, ustawia `DESK_UPDATER_SIGNING_MISSING=0`, podpisuje paczki i wysyła `latest.json` (`includeUpdaterJson: true`).
+Buduje na macOS (`macos-latest`, `aarch64-apple-darwin`, `.dmg`), Linux (`ubuntu-22.04` dla Intel/AMD i `ubuntu-22.04-arm` dla ARM, `.deb` i `.AppImage`) i Windows (`windows-latest`, NSIS `-setup.exe` oraz MSI `.msi`).
+Zadanie `draft` tworzy jeden szkic wydania z treścią wyciętą przez `scripts/release-meta.mjs` z `CHANGELOG.md`; każda wersja zawierająca `-` (również przy `workflow_dispatch`) dostaje `prerelease: true`.
+Gdy ustawiony jest sekret `TAURI_SIGNING_PRIVATE_KEY` (i opcjonalnie `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), workflow włącza `bundle.createUpdaterArtifacts: true`, ustawia `DESK_UPDATER_SIGNING_MISSING=0`, podpisuje paczki, a zadanie `latest_json` zapisuje na końcu `latest.json` z ich podpisów (`scripts/release-latest.mjs`).
 Bez tego sekretu (oraz domyślnie w lokalnych buildach — `build.rs` działa fail-closed) `DESK_UPDATER_SIGNING_MISSING` wynosi `1`, a aplikacja pokazuje w Opcjach stan `unavailable` z czytelnym powodem zamiast udawać aktualność.
 Endpoint aktualizatora jest w runtime przypięty do `https://github.com/knehrybecki/desk2/`, a sprawdzanie prerelease działa niezależnie od cechy `voice` i nigdy nie spada po cichu do `/releases/latest`.
 Sprawdzanie aktualizacji w aplikacji jest wyłącznie ręczne (Opcje → Aktualizacje), nigdy nie uruchamia się samo przy starcie i przed instalacją przy działających sesjach agentów (również ukrytych) wymaga potwierdzenia z ich pełną listą.

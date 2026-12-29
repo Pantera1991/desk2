@@ -12,6 +12,8 @@ function thisSystem() {
   return /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "win" : /Linux/.test(ua) ? "linux" : null;
 }
 const mine = thisSystem();
+/** Linux has a file for each processor. Chrome says Intel also on ARM, so the page asks it below and the visitor can choose. */
+let arm = /aarch64|arm/i.test(navigator.userAgent);
 /** A phone gets no file: it joins a test. */
 const phone = mine === "ios" || mine === "android";
 
@@ -24,7 +26,11 @@ function offer(url) {
   get.textContent = (url ? text.getFor : text.soonFor)[mine];
 }
 
-function show({ version, found }) {
+/** What the page shows now, and whether the visitor already said which processor they have. */
+let shown, asked = false;
+function show(release) {
+  shown = release;
+  const { version, found } = release;
   for (const row of document.querySelectorAll("[data-system]:not([data-system=ios], [data-system=android])")) {
     const file = found[row.dataset.system], item = document.createElement(file ? "a" : "span");
     if (file) {
@@ -36,9 +42,25 @@ function show({ version, found }) {
       item.textContent = text.soon;
     }
     row.lastElementChild.replaceWith(item);
+    if (row.dataset.system.endsWith("Arm")) row.hidden = !file;
   }
   $("#version").textContent = version ? text.version.replace("{v}", version) : "";
-  if (mine && !phone) offer(found[mine]?.url);
+  // A release without a file for ARM has nothing to choose from.
+  const choice = mine === "linux" && found.linux && found.linuxArm;
+  const file = choice && arm ? "linuxArm" : mine;
+  $("#chip").hidden = !choice;
+  if (choice) {
+    const other = arm ? "linux" : "linuxArm", link = $("#chip a");
+    [$("#chip span").textContent, link.textContent] = text.chip[file];
+    link.href = found[other].url;
+    link.onclick = (e) => {
+      e.preventDefault();
+      arm = !arm;
+      asked = true;
+      show(shown);
+    };
+  }
+  if (mine && !phone) offer(found[file]?.url);
 }
 
 // A phone does not wait for GitHub: it joins by the link the page was built with, the one in its row of the list.
@@ -59,6 +81,13 @@ $("#files").addEventListener("click", (e) => { if (e.target === e.currentTarget)
 
 // First the files known when the page was built: GitHub answers one network only 60 times an hour.
 show(text.files);
+if (mine === "linux") {
+  navigator.userAgentData?.getHighEntropyValues(["architecture"]).then(({ architecture }) => {
+    if (asked || !architecture) return;
+    arm = architecture === "arm";
+    show(shown);
+  }).catch(() => {});
+}
 fetch(`https://api.github.com/${RELEASES}`)
   .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
   .then((releases) => show(pick(releases)))

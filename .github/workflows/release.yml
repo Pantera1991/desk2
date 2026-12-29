@@ -45,14 +45,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # One draft for all the machines: each of them used to look for it and make its own when there was none yet.
+  draft:
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      body: ${{ steps.meta.outputs.body }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Resolve release metadata and changelog
+        id: meta
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: node scripts/release-meta.mjs
+      - name: Find or create the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.meta.outputs.version) }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          BODY: ${{ steps.meta.outputs.body }}
+        run: |
+          found="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.id) \(.draft)\"" | head -n 1)"
+          if [ -z "$found" ]; then
+            id="$(gh api -X POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="desk $TAG" -f body="$BODY" -F draft=true -F prerelease="$PRERELEASE" --jq .id)"
+          elif [ "${found#* }" = true ]; then
+            id="${found% *}"
+          else
+            echo "::error::$TAG is already published: its files stay as they are."
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   release:
-    needs: serve
+    needs: [serve, draft]
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.macos && '["macos-latest", "ubuntu-22.04", "windows-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
+        os: ${{ fromJSON(inputs.macos && '["macos-latest", "ubuntu-22.04", "ubuntu-22.04-arm", "windows-latest"]' || '["ubuntu-22.04", "ubuntu-22.04-arm", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     environment: release
     env:
@@ -70,13 +113,6 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
-      - name: Resolve release metadata and changelog
-        id: meta
-        shell: bash
-        env:
-          GITHUB_REF: ${{ github.ref }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: node scripts/release-meta.mjs
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri
@@ -102,7 +138,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev xdg-utils
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:versions
       - name: Check Tauri updater signing secret (optional)
@@ -114,7 +150,7 @@ jobs:
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "signing_missing=0" >> "$GITHUB_OUTPUT"
-            echo "Tauri updater signing enabled; latest.json will be uploaded."
+            echo "Tauri updater signing enabled; the signatures will be uploaded."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "signing_missing=1" >> "$GITHUB_OUTPUT"
@@ -208,7 +244,7 @@ jobs:
         shell: bash
         env:
           BASE_ARGS: ${{ matrix.os == 'macos-latest' && '--target aarch64-apple-darwin' || '' }}
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_VERSION: ${{ needs.draft.outputs.version }}
           UPDATER_ENABLED: ${{ steps.updater_sign.outputs.enabled }}
           WIN_THUMBPRINT: ${{ steps.win_sign.outputs.thumbprint }}
         run: |
@@ -225,13 +261,9 @@ jobs:
           DESK_UPDATER_SIGNING_MISSING: ${{ steps.updater_sign.outputs.signing_missing }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v__VERSION__' }}
-          releaseName: desk ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v__VERSION__' }}
-          releaseBody: ${{ steps.meta.outputs.body }}
-          releaseDraft: true
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          includeUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
-          updaterJsonPreferNsis: true
+          releaseId: ${{ needs.draft.outputs.id }}
+          # The job latest_json writes it once, for all the systems.
+          includeUpdaterJson: false
           tauriScript: ${{ runner.os != 'macOS' && 'node ../../scripts/release-tauri.mjs' || '' }}
           args: ${{ steps.release_cfg.outputs.args }}
 
@@ -251,13 +283,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v__VERSION__' }}
-          releaseName: desk ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v__VERSION__' }}
-          releaseBody: ${{ steps.meta.outputs.body }}
-          releaseDraft: true
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          includeUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
-          updaterJsonPreferNsis: true
+          releaseId: ${{ needs.draft.outputs.id }}
+          # The job latest_json writes it once, for all the systems.
+          includeUpdaterJson: false
           args: ${{ steps.release_cfg.outputs.args }}
 
       - name: Remove imported Windows certificate
@@ -281,3 +309,33 @@ jobs:
           } else {
             Write-Host "No imported Windows certificate thumbprint found; nothing to remove."
           }
+
+  # Alone and last: machines that write the same file at once lose each other's entries. It also runs when one of them
+  # failed, for the systems that are there; running the failed job again runs this one again.
+  latest_json:
+    needs: [draft, release]
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Write latest.json from the signatures in the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.draft.outputs.tag }}
+          NOTES: ${{ needs.draft.outputs.body }}
+        run: |
+          mkdir signatures
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -q '\.sig$'; then
+            echo "::warning::No signatures in $TAG: no latest.json, so Desk will not offer this version by itself."
+            exit 0
+          fi
+          gh release download "$TAG" -p '*.sig' -D signatures
+          node scripts/release-latest.mjs "$TAG" signatures latest.json
+          gh release upload "$TAG" latest.json --clobber

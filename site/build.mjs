@@ -37,6 +37,8 @@ const action = (system, t) => {
 };
 /** The sentence about the test, with its link to the group in place of {group}. */
 const note = (text, t) => text.replace("{group}", `<a href="${testGroup}" target="_blank" rel="noopener">${t.testGroup}</a>`);
+/** A row for ARM is shown only when the release has that file. */
+const later = (system) => (system.endsWith("Arm") && !files.found[system] ? " hidden" : "");
 /** What joining needs: under the button in the list. */
 const tip = (system, t) => tests[system]?.url ? `<p class="note">${note(t[tests[system].tip], t)}</p>` : "";
 
@@ -83,7 +85,7 @@ const page = (lang, t) => `<!doctype html>
 <link rel="modulepreload" href="/releases.mjs">
 <script type="module" src="/app.js"></script>
 </head>
-<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: { ...t.soonFor, ...(testflight && { ios: undefined }), ...(androidTest && { android: undefined }) }, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
+<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: { ...t.soonFor, ...(testflight && { ios: undefined }), ...(androidTest && { android: undefined }) }, iosNote: t.iosNote, chip: t.chip, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
 <main>
   <div class="film" aria-hidden="true">
     <div class="plate"></div>
@@ -106,6 +108,7 @@ const page = (lang, t) => `<!doctype html>
     <h1>${t.name}</h1>
     <p class="lead">${t.lead}</p>
     <a class="get" id="get" href="${repo}/releases">${t.get}</a>${androidTest ? `\n    <p class="note" id="test" hidden>${note(t.testNote, t)}</p>` : ""}
+    <p class="note" id="chip" hidden><span></span> <a></a></p>
     <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
     <p class="note" id="note">${t.note}</p>
   </div>
@@ -116,7 +119,7 @@ const page = (lang, t) => `<!doctype html>
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
   <p id="version" role="status"></p>
   <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${tip(k, t)}</li>`).join("\n")}
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"${later(k)}><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${tip(k, t)}</li>`).join("\n")}
   </ul>
 </dialog>
 </body>
