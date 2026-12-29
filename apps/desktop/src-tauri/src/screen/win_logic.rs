@@ -199,13 +199,13 @@ pub(crate) fn logical_to_physical(
     )
 }
 
-/// Checks Windows UIPI (User Interface Privilege Isolation): a standard Desk
-/// process cannot send input to an elevated (Administrator) window.
-pub(crate) fn check_uipi(desk_elevated: bool, target_elevated: bool) -> Result<(), String> {
-    if target_elevated && !desk_elevated {
+/// Desk never touches a window of an administrator, also when it runs as one itself. Otherwise Windows would let it
+/// through there, and a mistake could change the whole computer.
+pub(crate) fn refuse_elevated(target_elevated: bool) -> Result<(), String> {
+    if target_elevated {
         return Err(tr!(
-            "To okno działa jako administrator. Windows nie pozwala Desk w nie klikać — kliknij samodzielnie.",
-            "This window runs as administrator. Windows blocks Desk from clicking it — click it yourself."
+            "To okno działa jako administrator. Desk go nie dotyka, zrób to samodzielnie.",
+            "This window runs as administrator. Desk does not touch it, do it yourself."
         )
         .into());
     }
@@ -365,10 +365,8 @@ mod tests {
 
     #[test]
     fn uipi_and_password_guards_return_clear_errors() {
-        assert!(check_uipi(false, false).is_ok());
-        assert!(check_uipi(true, true).is_ok());
-        assert!(check_uipi(true, false).is_ok());
-        let err = check_uipi(false, true).unwrap_err();
+        assert!(refuse_elevated(false).is_ok());
+        let err = refuse_elevated(true).unwrap_err();
         assert!(err.contains("administrator") || err.contains("Administrator"), "{err}");
 
         assert!(check_password(false).is_ok());

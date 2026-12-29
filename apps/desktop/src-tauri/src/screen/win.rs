@@ -9,7 +9,7 @@ use super::{
     platform::{Check, ScreenPlatform, WindowRead},
     programs,
     win_logic::{
-        RawUiaNode, allowed_win_pid, build_view, check_password, check_uipi, map_uia_role,
+        RawUiaNode, allowed_win_pid, build_view, check_password, map_uia_role, refuse_elevated,
         to_virtual_abs, win_vk,
     },
 };
@@ -33,7 +33,7 @@ use windows::Win32::{
         StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop},
         SystemInformation::GetTickCount,
         Threading::{
-            AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+            AttachThreadInput, GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
         },
     },
@@ -198,10 +198,6 @@ fn is_handle_elevated(process: HANDLE) -> Option<bool> {
     ok.then_some(elev.TokenIsElevated != 0)
 }
 
-fn desk_is_elevated() -> bool {
-    is_handle_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false)
-}
-
 fn target_is_elevated(pid: u32) -> bool {
     let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         // Access denied when opening a running process token indicates an elevated/protected target.
@@ -256,7 +252,7 @@ fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
     require_own_desktop()?;
     let pid = allowed_win_pid(std::process::id(), window_pid(hwnd))?;
     let program = program_pid(hwnd);
-    check_uipi(desk_is_elevated(), target_is_elevated(program))?;
+    refuse_elevated(target_is_elevated(program))?;
     let name = process_name(program);
     programs::may_touch(&name)?;
     Ok((pid, name))
@@ -857,7 +853,7 @@ impl ScreenPlatform for WindowsPlatform {
             return Ok(None);
         }
         let program = program_pid(hwnd);
-        check_uipi(desk_is_elevated(), target_is_elevated(program))?;
+        refuse_elevated(target_is_elevated(program))?;
         let app_name = process_name(program);
         if programs::closed(&app_name) {
             return Ok(None);

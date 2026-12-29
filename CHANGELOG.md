@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- Windows: control of the computer on your command. Turn it on under "Browser and computer" in Options (off by default), start clicking under "Live" in Voice, and say or write in Polish "kliknij Zapisz" or "wpisz dzień dobry". Desk clicks and types in the program in front, or in the one right under it when you write the command in Desk. It asks before it clicks or types, and always before it sends, buys or deletes, by the name of the button and of the window. It stays out of password fields, password managers, the questions of the system about passwords and administrator rights, the lock screen and its own windows. Esc Esc stops it at once. What does not work there yet: an agent that looks at the screen by itself. Options say both.
+- Windows: control of the computer on your command. Turn it on under "Browser and computer" in Options (off by default), start clicking under "Live" in Voice, and say or write in Polish "kliknij Zapisz" or "wpisz dzień dobry". Desk clicks and types in the program in front, or in the one right under it when you write the command in Desk. It asks before it clicks or types, and always before it sends, buys or deletes, by the name of the button and of the window. It stays out of password fields, password managers, windows of an administrator, the questions of the system about passwords and administrator rights, the lock screen and its own windows. Esc Esc stops it at once. What does not work there yet: an agent that looks at the screen by itself. Options say both.
 
 ### Fixed
 - When dictation into another program is refused on Windows or Linux, Desk says why instead of pointing to the settings of macOS.
