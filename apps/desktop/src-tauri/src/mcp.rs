@@ -568,7 +568,7 @@ pub struct Spoken {
 }
 
 impl Spoken {
-    fn read(args: &Value) -> Result<Self, String> {
+    pub(crate) fn read(args: &Value) -> Result<Self, String> {
         let obj = args.as_object().ok_or("Arguments must be an object")?;
         reject_unknown_keys(obj, &["do", "text", "slug"])?;
         let act = required_str(obj, "do", 8)?;

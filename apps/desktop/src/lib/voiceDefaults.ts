@@ -259,6 +259,9 @@ export function getDefaultVoiceAgent(): DefaultVoiceAgent {
   return raw === "gemini" || raw === "codex" || raw === "claude" || raw === "local" ? raw : startSet().config.voiceAgent;
 }
 
+/** The small model leads the conversation although this computer has an agent that understands more. */
+export const hasSmarterVoiceAgent = (): boolean => startSet().id !== "local";
+
 export function setDefaultVoiceAgent(agent: DefaultVoiceAgent): void {
   writeStorage(VOICE_AGENT_STORAGE_KEY, agent);
 }

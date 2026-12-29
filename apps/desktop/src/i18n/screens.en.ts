@@ -2036,6 +2036,7 @@ export const screensEn: Record<string, string> = {
   "Ta rozmowa działa w terminalu. Uprawnienia zmienisz w nim.": "This conversation runs in a terminal. Change the permissions there.",
   "Agent dostał już tę wiadomość.": "The agent already has this message.",
   "Na to nie da się zezwolić na stałe.": "This cannot be always allowed.",
+  "Rozmawiasz z małym modelem na tym komputerze. Claude rozumie więcej i widzi ekran: ekran Głos, Rozmowa.": "You are talking to the small model on this computer. Claude understands more and sees the screen: the Voice screen, Conversation.",
   "Nie ma otwartej rozmowy, w której można pisać.": "There is no open conversation to write in.",
   "Tekst nie trafił do pola wiadomości.": "The text did not get into the message field.",
   "W polu wiadomości nie ma nic do wysłania.": "There is nothing to send in the message field.",

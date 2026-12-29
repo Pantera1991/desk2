@@ -3,6 +3,7 @@
 pub(crate) mod claude_live;
 pub mod engine;
 pub(crate) mod heard;
+pub(crate) mod orders;
 pub mod keys;
 pub mod live;
 mod live_start;

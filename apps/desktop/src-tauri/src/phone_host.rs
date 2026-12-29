@@ -532,6 +532,32 @@ pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, S
     }
 }
 
+/// An order that Desk read from the words of the person themselves (`voice/orders.rs`), so nobody is asked again. The
+/// answer is what to say.
+pub(crate) fn carry_out(app: &AppHandle, usual: Option<&str>, order: crate::voice::orders::Order) -> Result<String, String> {
+    use crate::voice::orders::{Order, named};
+    let run = |act: &str, slug: Option<&str>, text: &str| {
+        let mut order = json!({ "do": act });
+        if let Some(slug) = slug { order["slug"] = slug.into(); }
+        if !text.is_empty() { order["text"] = text.into(); }
+        spoken(app, usual, &crate::mcp::Spoken::read(&order)?)
+    };
+    match order {
+        Order::Write(text) => run("write", None, &text).map(|_| tr!("Wpisane.", "Written.").into()),
+        Order::Send(text) => run("send", None, &text).map(|_| tr!("Wysłane.", "Sent.").into()),
+        Order::Stop => run("stop", None, "").map(|_| tr!("Zatrzymane.", "Stopped.").into()),
+        Order::Tell { session: None, text } => run("send", None, &text).map(|_| tr!("Wysłane.", "Sent.").into()),
+        Order::Tell { session: Some(name), text } => {
+            let all = conversations(app)?;
+            let rows = all.as_array().into_iter().flatten().filter_map(|row| Some((row["id"].as_str()?, row["title"].as_str().unwrap_or_default())));
+            let Some(slug) = named(&name, rows).map(str::to_string) else {
+                return Err(tr!(format!("Nie wiem, o którą sesję chodzi: {name}."), format!("I do not know which session you mean: {name}.")));
+            };
+            run("send", Some(&slug), &text).map(|_| tr!(format!("Wysłane do sesji {name}."), format!("Sent to session {name}.")))
+        }
+    }
+}
+
 /// Said in the live conversation. A session that shows its terminal gets it there, as from the phone.
 pub(crate) fn spoken(app: &AppHandle, usual: Option<&str>, said: &crate::mcp::Spoken) -> Result<Value, String> {
     crate::unlocked(&app.state::<lock::Lock>())?;

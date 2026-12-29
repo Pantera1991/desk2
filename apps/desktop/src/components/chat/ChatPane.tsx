@@ -28,7 +28,7 @@ import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
-import { getDefaultVoiceAgent, getLiveScreen } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, hasSmarterVoiceAgent, getLiveScreen } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
@@ -427,6 +427,8 @@ export function ChatPane({
             return;
           }
           // Only runs when the user explicitly selected `Lokalny` in Settings (never as silent fallback).
+          touchComposer(id);
+          if (hasSmarterVoiceAgent()) toast(tr("Rozmawiasz z małym modelem na tym komputerze. Claude rozumie więcej i widzi ekran: ekran Głos, Rozmowa."));
           const m = threadModel(thread.meta);
           const callId = `live-${Date.now().toString(36)}`;
           setLocalCallId(callId);
