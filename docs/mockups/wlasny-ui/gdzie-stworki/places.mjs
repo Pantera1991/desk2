@@ -92,7 +92,7 @@ function placeSwarm(withStworek) {
     <div class="d-hd"><b>Zwroty biletów</b><span class="muted">4 agenci · 2 z 4 części</span><span class="sw-dashes" aria-hidden="true"><i data-tone="done"></i><i data-tone="work"></i><i data-tone="work"></i><i data-tone="wait"></i></span></div>
     <div class="sw-grid">
       <div class="sw-col">
-        ${node("claude", "Koordynator", "Podzielił zadania", "done", "idle", "done", 14, true)}
+        ${node("claude", "Kierownik", "Podzielił zadania", "done", "idle", "done", 14, true)}
       </div>
       <div class="sw-links" aria-hidden="true">
         <svg viewBox="0 0 48 164" fill="none">
@@ -146,7 +146,7 @@ function placeNotices(withStworek) {
     <div class="nz-card is-lit">
       <div class="nz-lamp" aria-hidden="true"><i></i><i></i></div>
       <div class="nz-top">
-        ${withStworek ? face("claude", 28, "wait", true) : `<span class="old-ic">${oldAv("claude", 24, "waiting-for-approval")}</span>`}
+        ${withStworek ? face("claude", 28, "wait", true) : oldAv("claude", 28, "waiting-for-approval")}
         <div class="nz-who"><b>Lista zamówień</b><span class="muted">sklep-demo</span></div>
         <span class="nz-age muted">2 min</span>
       </div>
@@ -169,7 +169,7 @@ function placeEveningMorning(withStworek) {
   return `<div class="cut cut-day" data-subroot="day">
     <div class="day-pane" data-pane="evening">
       <div class="day-hd">
-        ${withStworek ? face("claude", 52, "sleep", true) : `<span class="kd-moon">${ic(I.moon, 18)}</span>`}
+        ${withStworek ? face("raporty", 52, "sleep", true) : `<span class="kd-moon">${ic(I.moon, 18)}</span>`}
         <div><b>Kończę na dziś</b><span class="muted">Cisza do 7:00 · komputer nie uśnie, dopóki praca trwa</span></div>
       </div>
       <div class="day-rows">
@@ -223,7 +223,7 @@ function placeError(withStworek) {
           <p class="muted">Serwer IMAP odrzucił hasło (kod 535). Żadna wiadomość nie została wysłana ani usunięta.</p>
         </div>
       </div>
-      <div class="d-acts"><span class="d-btn pri sm">Popraw hasło</span><span class="d-btn sm">Spróbuj ponownie</span><span class="d-btn ghost sm">Pokaż dziennik</span></div>
+      <div class="d-acts"><span class="d-btn pri sm">Popraw hasło</span><span class="d-btn sm">Ponów</span><span class="d-btn ghost sm">Dziennik</span></div>
     </div>
     <div class="err-mini">
       ${withStworek ? face("claude", 28, "err", true) : `<span class="d-dot is-bad" aria-hidden="true"></span>`}
@@ -319,7 +319,7 @@ function placeWhatsNew(withStworek) {
 function placeSystemBar(withStworek) {
   return `<div class="cut cut-sysbar">
     <div class="mac-desk">
-      <div class="mac-menu"><span>Finder</span><span>Plik</span><span>Edycja</span><span class="mac-r">Pn 21:46</span></div>
+      <div class="mac-menu"><span>Finder</span><span class="mac-r">21:46</span></div>
       <div class="pk-mock">
         <div class="pk-top">
           ${withStworek ? `<span class="pk-av">${face("claude", 24, "work", true)}</span>` : `<span class="pk-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`}
