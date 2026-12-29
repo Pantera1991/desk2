@@ -17,6 +17,7 @@ import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelB
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
 import { modelTitle } from "@/lib/modelPrice";
+import { addToDraft, currentComposer, submitComposer } from "@/lib/composerDrafts";
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
@@ -95,7 +96,9 @@ export type PhoneAskAction = Picked<PhoneAction>
   /** Said while the bot still works on `botCallSay`. `note`: the same words with an explanation, for a bot that has the
    *  request already. After `until` (ms) nobody waits for the answer, and the words go out in another way. */
   | { kind: "botCallAdd"; call: string; text: string; note: string; until: number }
-  | { kind: "botCallStop"; call: string };
+  | { kind: "botCallStop"; call: string }
+  /** Said in the live conversation. No `slug`: the message field that the person uses, else the one of `usual`. */
+  | { kind: "spoken"; do: "write" | "send" | "stop"; slug?: string | null; usual?: string | null; text?: string | null };
 
 /** One request in the call of a bot, as long as it runs. */
 interface BotTurn {
@@ -194,6 +197,7 @@ export class PhoneBridge {
       case "fit": return this.fit(ask);
       case "assign": return this.assign(ask.slug, ask.text);
       case "decision": return this.decision(ask);
+      case "spoken": return this.spoken(ask);
       case "tune": return this.tune(ask);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "botCallAdd": return { how: await this.botCallAdd(ask) };
@@ -774,6 +778,26 @@ ${said}` : said;
     await Promise.resolve();
     const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
     return { waiting: waits.findIndex((m) => m.id === task) + 1 };
+  }
+
+  /** Answers with the conversation it was done in. Null: that session shows its terminal. */
+  private async spoken({ do: act, slug, usual, text }: Extract<PhoneAskAction, { kind: "spoken" }>) {
+    const { tr } = this.p.desk();
+    const id = slug ? await this.thread(slug) : currentComposer(usual);
+    if (!id) {
+      if (slug) return null;
+      throw new Error(tr("Nie ma otwartej rozmowy, w której można pisać."));
+    }
+    const tile = tileChatId("");
+    const place = id.startsWith(tile) ? id.slice(tile.length) : id.startsWith("bot:") ? id : `talk:${id}`;
+    const words = text?.trim() ?? "";
+    if (act === "stop") void this.p.store.interrupt(id);
+    else if (act === "write") {
+      if (!addToDraft(id, words, " ")) throw new Error(tr("Tekst nie trafił do pola wiadomości."));
+    } else if (!words) {
+      if (!submitComposer(id)) throw new Error(tr("W polu wiadomości nie ma nic do wysłania."));
+    } else if (await this.say(place, words) === null) return null;
+    return { slug: place };
   }
 
   /** Goes the way of `assign`, also to Rozmowy and bots. Asked again when the first answer came too late: it is one message. */

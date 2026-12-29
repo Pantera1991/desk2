@@ -161,10 +161,21 @@ pub const LOOK_TOOL: &str = "look_at_screen";
 /// Keeps a remark for the session that the live conversation was started from. It sends nothing.
 pub const NOTE_TOOL: &str = "note_for_session";
 
-/// What a live conversation may do without a question. A session with a task starts an agent that works by itself:
-/// words heard by the microphone are not enough for that.
-fn spoken_for(tool: &str, args: &Value) -> bool {
-    matches!(tool, "add_plan_item" | "notify_owner") || (tool == "open_session" && args.get("task").is_none_or(Value::is_null))
+/// Does what the person says about the conversations of Desk: writes in a message field, sends, stops an agent.
+/// Desk's own window is closed to `computer_control`, so without this nothing said could be written there.
+pub const SPOKEN_TOOL: &str = "desk_message";
+/// What a live conversation calls all the time: a question of the agent's own program would wait in a terminal nobody sees.
+pub(crate) const LIVE_TOOLS: &[&str] =
+    &[SPOKEN_TOOL, "open_session", "focus_session", "open_screen", "desk_state", "list_projects", "list_sessions", "list_conversations", "read_conversation"];
+
+/// What a live conversation may do without a question. The person started it and says what to do, so that they need not
+/// touch the computer (owner, 2026-12-29): also a session with a task.
+fn spoken_for(tool: &str) -> bool {
+    matches!(tool, "add_plan_item" | "notify_owner" | "open_session")
+}
+
+fn in_live_voice(session: &ActiveSession) -> bool {
+    session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
 }
 
 /// The tile a session is shown as in Desk's tree. A conversation outside the
@@ -535,6 +546,36 @@ pub struct SessionRegistration {
     pub args: Vec<String>,
 }
 
+/// One order said in a live conversation (`SPOKEN_TOOL`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spoken {
+    /// `write`, `send` or `stop`.
+    pub act: String,
+    pub slug: Option<String>,
+    /// Empty only for `stop`, and for `send` of what the field holds.
+    pub text: String,
+}
+
+impl Spoken {
+    fn read(args: &Value) -> Result<Self, String> {
+        let obj = args.as_object().ok_or("Arguments must be an object")?;
+        reject_unknown_keys(obj, &["do", "text", "slug"])?;
+        let act = required_str(obj, "do", 8)?;
+        let text = optional_str(obj, "text", MAX_TASK_CHARS)?.unwrap_or_default().replace("\r\n", "\n");
+        // It may be pasted into a terminal: see `send_task`.
+        if text.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || unseen(c)) {
+            return Err("text must not contain control or invisible formatting characters".into());
+        }
+        match act.as_str() {
+            "write" if text.trim().is_empty() => return Err("text is required to write".into()),
+            "write" | "send" | "stop" => {}
+            _ => return Err("do must be one of: write, send, stop".into()),
+        }
+        let slug = optional_str(obj, "slug", 200)?.filter(|s| !s.trim().is_empty());
+        Ok(Self { act, slug, text })
+    }
+}
+
 /// Host boundary so `McpEngine` is testable without Tauri.
 pub trait McpHost: Send + Sync + 'static {
     fn computer_control(&self, _actor: &str, _action: crate::computer::Action, _alive: &dyn Fn() -> bool) -> Result<Value, String> {
@@ -544,6 +585,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn look_at_screen(&self) -> Result<Value, String> { Err("The screen is unavailable".into()) }
     /// Keeps a remark for this chat. Returns how many wait there.
     fn note_for_session(&self, _chat: &str, _text: &str) -> Result<usize, String> { Err("Remarks are unavailable".into()) }
+    /// `usual`: the chat that the live conversation was started from. Returns the `slug` of the conversation it was done in.
+    fn spoken(&self, _usual: Option<&str>, _said: &Spoken) -> Result<Value, String> { Err("The window is unavailable".into()) }
     fn api_bot_profiles(&self) -> Result<Value, String> { Ok(json!([])) }
     fn ask_web_chat(&self, _requester: &str, _provider: &str, _prompt: &str) -> Result<Value, String> { Err("Czaty w przeglądarce są niedostępne.".into()) }
     fn web_chat_result(&self, _requester: &str, _id: &str) -> Result<Value, String> { Err("Nie ma takiego zgłoszenia.".into()) }
@@ -1218,6 +1261,7 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 pub fn is_own_tool(tool: &str) -> bool {
     tool == LOOK_TOOL
         || tool == NOTE_TOOL
+        || tool == SPOKEN_TOOL
         || tool == crate::pictures::TOOL
         || tool == crate::check_changed::TOOL
         || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
@@ -1915,6 +1959,23 @@ fn session_tools(session: &ActiveSession) -> Value {
                     "_meta": { "anthropic/alwaysLoad": true }
                 }));
             }
+            if in_live_voice(session) {
+                list.push(json!({
+                    "name": SPOKEN_TOOL,
+                    "description": "Works in the conversations of Desk for the person who speaks, without a question. do=write puts the text in the message field and does not send it. do=send sends the text to the agent of that conversation; without text it sends what is in the field. do=stop stops the agent that works there. Without slug: the conversation the person has in front of them. With slug (from list_sessions or list_conversations): that one. The answer names the conversation it was done in.",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["do"],
+                        "properties": {
+                            "do": { "type": "string", "enum": ["write", "send", "stop"] },
+                            "text": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Exactly what the person dictated, without your own words" },
+                            "slug": { "type": "string", "maxLength": 200 }
+                        },
+                        "additionalProperties": false
+                    },
+                    "_meta": { "anthropic/alwaysLoad": true }
+                }));
+            }
             if notes_for(session).is_some() {
                 list.push(json!({
                     "name": NOTE_TOOL,
@@ -2493,7 +2554,8 @@ impl McpEngine {
                     vec![crate::flow::tools::REPORT]
                 } else {
                     let own = |tool, has: fn(&ChatIdentity) -> bool| chat.as_ref().filter(|c| has(c)).map(|_| tool);
-                    [own(LOOK_TOOL, |c| c.sees_screen), own(NOTE_TOOL, |c| c.notes_for.is_some())].into_iter().flatten().collect()
+                    let live = chat.as_ref().filter(|c| c.id.starts_with("voice-live-")).map_or(&[][..], |_| LIVE_TOOLS);
+                    [own(LOOK_TOOL, |c| c.sees_screen), own(NOTE_TOOL, |c| c.notes_for.is_some())].into_iter().flatten().chain(live.iter().copied()).collect()
                 };
                 args = codex_launch_args(&codex_account_config(home, account_env), url.as_deref(), browser_servers, &approved)?;
                 if args.is_empty() {
@@ -3084,6 +3146,19 @@ impl McpEngine {
             return kept.map(|n| json!({ "kept": true, "waiting": n, "next": "Say at most one short word, or nothing." }));
         }
 
+        if tool == SPOKEN_TOOL {
+            if !in_live_voice(session) {
+                return Err("Only a live conversation has this tool".into());
+            }
+            let spoken = Spoken::read(args)?;
+            let done = self.host.spoken(notes_for(session), &spoken);
+            // Without the words, as with a remark.
+            let logged = json!({ "do": spoken.act, "slug": spoken.slug });
+            let result = done.as_ref().map_or_else(Clone::clone, |v| v["slug"].as_str().unwrap_or("-").to_string());
+            self.log_action(session, tool, &logged, ActionDecision::Approved, Some("voice-live".into()), done.is_ok(), &result);
+            return done.map(|v| json!({ "done": spoken.act, "slug": v["slug"], "next": "Say at most a few words." }));
+        }
+
         if tool == "computer_control" {
             self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
             let action = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid computer action: {e}"))?;
@@ -3155,11 +3230,7 @@ impl McpEngine {
         // Desk's own interactive Live Voice session was directly spoken to by the owner.
         // Non-destructive Desk UI actions (opening a session, adding a plan item, notifying)
         // execute immediately inside Desk instead of stalling the live call on a hidden approval banner.
-        let voice_live_direct = session
-            .chat
-            .as_ref()
-            .is_some_and(|c| c.id.starts_with("voice-live-"))
-            && spoken_for(tool, args);
+        let voice_live_direct = in_live_voice(session) && spoken_for(tool);
 
         let decision = if voice_live_direct {
             ApprovalDecision {
@@ -5872,6 +5943,7 @@ mod tests {
         pub(in crate::mcp) spoke: Mutex<Option<String>>,
         /// Remarks and the chats they were kept for.
         notes: Mutex<Vec<(String, String)>>,
+        said: Mutex<Vec<(Option<String>, Spoken)>>,
         /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
         pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
         /// Manager, project and id.
@@ -5990,6 +6062,7 @@ mod tests {
                 handoff_prompts: Mutex::new(vec![]),
                 spoke: Mutex::default(),
                 notes: Mutex::default(),
+                said: Mutex::default(),
                 drafted: Mutex::default(),
                 swarms: Mutex::default(),
             })
@@ -6012,6 +6085,10 @@ mod tests {
             let mut notes = self.notes.lock().unwrap();
             notes.push((chat.into(), text.into()));
             Ok(notes.len())
+        }
+        fn spoken(&self, usual: Option<&str>, said: &Spoken) -> Result<Value, String> {
+            self.said.lock().unwrap().push((usual.map(Into::into), said.clone()));
+            Ok(json!({ "slug": said.slug.as_deref().unwrap_or("a") }))
         }
         fn look_at_screen(&self) -> Result<Value, String> {
             Ok(json!({"app":"Brave","window":"Google Play","image":"cG5n","mimeType":"image/png"}))
@@ -6701,7 +6778,7 @@ mod tests {
         for token in &tokens {
             assert_eq!(names(token), with_pictures(ALL));
             assert!(ask(token, "initialize")["result"].get("instructions").is_none(), "no words about a browser it does not have");
-            for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).chain([&LOOK_TOOL, &NOTE_TOOL]) {
+            for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).chain([&LOOK_TOOL, &NOTE_TOOL, &SPOKEN_TOOL]) {
                 assert_eq!(rpc_call(port, token, 2, tool, json!({}))["result"]["isError"], true, "{tool}");
             }
             assert_eq!(rpc_call(port, token, 3, "save_artifact", json!({}))["result"]["isError"], false);
@@ -6998,8 +7075,9 @@ mod tests {
         let auth = |mcp: &ChatMcp| mcp.env.iter().find(|(k, _)| k == "DESK_MCP_AUTH").unwrap().1.clone();
 
         let (codex, lease) = engine.register_live_voice("codex", &cwd, &home, true, Some("seschat:a"), "").unwrap().unwrap();
-        let consent = "tools = { look_at_screen = { approval_mode = \"approve\" }, note_for_session = { approval_mode = \"approve\" } }";
-        assert!(codex.args.join(" ").contains(consent), "{:?}", codex.args);
+        for tool in [LOOK_TOOL, NOTE_TOOL].iter().chain(LIVE_TOOLS) {
+            assert!(codex.args.join(" ").contains(&format!("{tool} = {{ approval_mode = \"approve\" }}")), "{:?}", codex.args);
+        }
         assert!(listed(&auth(&codex)) && note(&auth(&codex)));
         assert_eq!(*host.notes.lock().unwrap(), [("seschat:a".to_string(), "To jest za małe".to_string())]);
 
@@ -7017,6 +7095,39 @@ mod tests {
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
         assert!(log.contains(NOTE_TOOL) && !log.contains("za małe"), "{log}");
         server.abort();
+    }
+
+    #[test]
+    fn only_a_live_conversation_writes_sends_and_stops_for_the_person_who_speaks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_millis(50));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _on = rt.enter();
+        let _listener = engine.bind_loopback().unwrap();
+        let cwd = tmp.path().display().to_string();
+        let session = |slug: &str| engine.inner.lock().unwrap().sessions[slug].clone();
+        let (_mcp, live) = engine.register_live_voice("claude", &cwd, &home, true, Some("seschat:a"), "").unwrap().unwrap();
+        let (_own, chat) = engine.register_chat_session("seschat:a", "claude", &cwd, &home, &[], crate::chat::Permission::Yolo).unwrap().unwrap();
+        let (live, chat) = (session(live.slug()), session(chat.slug()));
+        let has = |s: &ActiveSession| session_tools(s).as_array().unwrap().iter().any(|t| t["name"] == SPOKEN_TOOL);
+        assert!(has(&live) && !has(&chat));
+
+        let done = engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "write", "text": "abcd" })).unwrap();
+        assert_eq!((&done["done"], &done["slug"]), (&json!("write"), &json!("a")));
+        engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).unwrap();
+        engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "stop", "slug": "b" })).unwrap();
+        let order = |act: &str, slug: Option<&str>, text: &str| (Some("seschat:a".to_string()), Spoken { act: act.into(), slug: slug.map(Into::into), text: text.into() });
+        assert_eq!(*host.said.lock().unwrap(), [order("write", None, "abcd"), order("send", None, ""), order("stop", Some("b"), "")]);
+
+        for bad in [json!({ "do": "write" }), json!({ "do": "close" }), json!({}), json!({ "do": "send", "text": "a\u{1b}[201~\r" }), json!({ "do": "send", "chat": "x" })] {
+            assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &bad).is_err(), "{bad}");
+        }
+        assert!(engine.call_tool_blocking(&chat, SPOKEN_TOOL, &json!({ "do": "write", "text": "x" })).is_err());
+        assert_eq!(host.said.lock().unwrap().len(), 3);
+        // A session with a task opens at once too: nobody has to click.
+        engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy" })).unwrap();
+        let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
+        assert!(log.contains(SPOKEN_TOOL) && !log.contains("abcd"), "{log}");
     }
 
     #[test]
@@ -7053,9 +7164,8 @@ mod tests {
                     env(&mcp, "DESK_MCP_AUTH")
                 };
                 if agent == "codex" {
-                    let consent = "tools = { look_at_screen = { approval_mode = \"approve\" } }";
-                    assert_eq!(args.contains(consent), sees, "{args}");
-                    assert_eq!(args.matches("approval_mode").count(), usize::from(sees), "consent to this one tool only: {args}");
+                    assert_eq!(args.contains("look_at_screen = { approval_mode = \"approve\" }"), sees, "{args}");
+                    assert_eq!(args.matches("approval_mode").count(), LIVE_TOOLS.len() + usize::from(sees), "consent to these tools only: {args}");
                 }
                 assert_eq!(listed(&auth), sees, "{agent} {sees}");
                 let seen = look(&auth);
@@ -8606,8 +8716,7 @@ mod tests {
         assert_eq!(open(&session, args).unwrap().parent, None);
         let secret = json!({"projectPath": host.project_path(), "agent": "codex", "task": format!("use {}", session.token)});
         assert!(!engine.prepare_write_tool(&session, "open_session", &secret).unwrap().details.contains(&session.token));
-        assert!(spoken_for("open_session", &json!({})) && spoken_for("open_session", &json!({"task": null})) && spoken_for("notify_owner", &json!({})));
-        assert!(!spoken_for("open_session", &secret) && !spoken_for("close_session", &json!({"slug": "x"})));
+        assert!(spoken_for("open_session") && spoken_for("notify_owner") && !spoken_for("close_session"));
         // Without a task nothing is delegated; the parent is never an argument.
         let plain = open(&session, json!({"projectPath": host.project_path()})).unwrap();
         assert_eq!((plain.parent, plain.account), (None, None));
@@ -8733,10 +8842,9 @@ mod tests {
         assert!(send(&session, args.clone()).is_err());
         session.nesting_depth = 0;
 
-        // The person sees the task without the key of the session. Words heard by the microphone are not enough.
+        // The person sees the task without the key of the session.
         let details = send(&session, json!({ "slug": "kid", "task": format!("use {}", session.token) })).unwrap().details;
         assert!(details.contains("kid") && details.contains("use ") && !details.contains(&session.token), "{details}");
-        assert!(!spoken_for("send_task", &args));
 
         let run = |waiting: usize| {
             *host.waiting.lock().unwrap() = waiting;

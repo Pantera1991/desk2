@@ -1,4 +1,5 @@
 import { isNaming } from "@/lib/naming";
+import { touchComposer } from "@/lib/composerDrafts";
 import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
 import { configureChat } from "@/lib/botThread";
@@ -394,6 +395,8 @@ export function ChatPane({
             const targetEngine =
               defaultAgent === "gemini" ? "gemini" : defaultAgent === "claude" ? "claude" : "openai";
             nativeOwnedHereRef.current = true;
+            // "Write here" said in the conversation means this field.
+            touchComposer(id);
             window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: true }));
             setNativeLive({
               engine: targetEngine,

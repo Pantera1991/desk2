@@ -19,9 +19,10 @@ import { CALL_HINT } from "@/lib/callHint";
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats, moveTileChat } from "@/lib/keptChats";
+import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
-import { setAcpAgents } from "@/lib/tileChat";
+import { setAcpAgents, tileChatId } from "@/lib/tileChat";
 import { switchClaudeAccount } from "@/state/accountSwitch";
 import { buildSesModel } from "@/routes/sessionsModel";
 import { PhoneBridge, type PhoneDesk } from "./bridge";
@@ -84,6 +85,35 @@ describe("sessions", () => {
     expect(bridge.working()).toBe(2);
     now.model = () => null;
     expect(bridge.working()).toBe(0);
+  });
+
+  it("writes, sends and stops what is said in the live conversation", async () => {
+    const { bridge, store, backend } = setup();
+    sessionTileViews.set("a", "chat");
+    const id = tileChatId("a");
+    let field = "Najpierw";
+    const submit = vi.fn();
+    await expect(bridge.answer({ kind: "spoken", do: "write", text: "abcd" })).rejects.toThrow("Nie ma otwartej rozmowy");
+    const off = registerComposer(id, (edit) => { field = edit(field); keepDraft(id, { text: field, attachments: [] }); }, submit);
+    // Without a name: the field in front of the person.
+    expect(await bridge.answer({ kind: "spoken", do: "write", text: "abcd" })).toEqual({ slug: "a" });
+    expect(field).toBe("Najpierw abcd");
+    expect(backend.start).not.toHaveBeenCalled();
+    await bridge.answer({ kind: "spoken", do: "send" });
+    expect(submit).toHaveBeenCalledOnce();
+    keepDraft(id, { text: "", attachments: [] });
+    await expect(bridge.answer({ kind: "spoken", do: "send" })).rejects.toThrow("nie ma nic do wysłania");
+    off();
+    // The composer is not drawn: the text waits in its draft.
+    expect(await bridge.answer({ kind: "spoken", do: "write", text: "potem", usual: id })).toEqual({ slug: "a" });
+    expect(readDraft(id).text).toBe("potem");
+    expect(await bridge.answer({ kind: "spoken", do: "send", slug: "a", text: "Zrób testy" })).toEqual({ slug: "a" });
+    expect(store.get(id)?.chat.turns[0]).toMatchObject({ role: "user", text: "Zrób testy" });
+    const stop = vi.spyOn(store, "interrupt");
+    expect(await bridge.answer({ kind: "spoken", do: "stop", slug: "a" })).toEqual({ slug: "a" });
+    expect(stop).toHaveBeenCalledWith(id);
+    sessionTileViews.set("t", "term");
+    expect(await bridge.answer({ kind: "spoken", do: "send", slug: "t", text: "x" })).toBeNull();
   });
 
   it("writes and reads in the conversation that the tile shows", async () => {
