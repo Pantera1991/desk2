@@ -104,7 +104,7 @@ Trzeci element „Własny UI”: makieta „Własny UI 3: karta zgody”, warian
 - Prośba stoi nad polem pisania, wszędzie tak samo: `ConsentCard` rysuje ją czat, także w kafelku Sesji. Po odpowiedzi zostaje w rozmowie jedna linia (`ConsentAnswer`).
 - Kolejność: pytanie, co dokładnie, odpowiedzi w jednym rzędzie.
 - Gdy hamulec coś zatrzymał, tytuł mówi co. Zwykłe pytanie nie może go zastąpić (`askTitle`).
-- Zapis całego pliku od nowa mówi przy jego nazwie „Zastąpi całą zawartość pliku”. Nowy plik nie. Gdy Desk nie może tego sprawdzić, mówi „Jeśli plik istnieje, zastąpi całą jego zawartość” (`ReplacesFile`).
+- Zapis całego pliku mówi przy jego nazwie „Może zastąpić cały plik”, także przy nowym pliku. Desk nie sprawdza, czy plik istnieje: ścieżkę podał agent, a zgody jeszcze nie ma. Na Windowsie samo zajrzenie pod `\\serwer\…`, także przez dowiązanie w projekcie, połączyłoby komputer z obcym serwerem.
 - Pełne żądanie wolno zwinąć tylko wtedy, gdy krótki tekst niczego nie pomija (`askNeedsRaw`).
 - Długie polecenie przewija się w środku, a przyciski zawsze widać. W niskim kafelku widać razem pytanie, początek polecenia i odpowiedzi; pole pisania jest niżej, po przewinięciu.
 

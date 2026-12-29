@@ -29,8 +29,7 @@ import { isQuestionTool } from "@/lib/attention";
 import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { wholeFile } from "@/lib/fileThere";
-import { askedChange, changedFiles, type ChatView } from "@/lib/answerParts";
+import { askedChange, writesWholeFile, changedFiles, type ChatView } from "@/lib/answerParts";
 import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, describeTool, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
@@ -50,7 +49,6 @@ import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
 import { flowKey } from "@/routes/flow/flowModel";
 import { artifactsOf } from "@/routes/artifacts/found";
 import { fitMenu, roomOver } from "./fitMenu";
-import { ReplacesFile } from "./ReplacesFile";
 import { QuestionBar } from "./QuestionBar";
 import { QueueBar } from "./QueueBar";
 
@@ -1391,9 +1389,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       // field where somebody writes counts as taken. A press of a key (no `detail`) leaves the keyboard where it is.
       if (click.detail && !document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")) this.field?.focus();
     };
-    const whole = wholeFile(pend.tool, pend.summary);
     const card = createElement(ConsentCard, {
-      note: whole && createElement(ReplacesFile, { path: whole, cwd: pend.cwd, away: !!this.props.peer }),
+      // Whether the file is there already is not looked up: the agent chose the path and nobody has agreed yet. On Windows
+      // a look at `\\host\share`, also through a link in the project, would already connect to that computer.
+      note: writesWholeFile(pend.tool) && createElement("span", { className: "kw-replaces" }, tr("Może zastąpić cały plik")),
       key: pend.id, who, kind: pend.tool === "commandExecution" ? "shell" : pend.tool === "fileChange" ? "edit" : kindOf(pend.tool, pend.summary), change: brake.length ? null : askedChange(pend.tool, pend.summary), title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
       onAllow: (e) => answer(true, false, e), onAlways: (e) => answer(true, true, e), onDeny: (e) => answer(false, false, e), onReview: actions.openReview,
