@@ -225,6 +225,8 @@ it("names a removed folder and offers to close just that worktree", async () => 
 describe("folding", () => {
   it("one click folds a branch and a project, and the events of working agents do not open them again", async () => {
     expect(shown()).toEqual(["lead", "kid", "grandkid", "other", "two"]);
+    // Nothing follows kid's subtree on this branch: rail 0 ends on kid, while kid starts rail 1 for grandkid.
+    expect([item("kid").dataset.rails, item("kid").dataset.kids, item("grandkid").dataset.rails]).toEqual(["", "true", ""]);
     await click($(".se-work"));
     expect($(".se-work").getAttribute("aria-expanded")).toBe("false");
     expect($(".se-work .se-sum")?.textContent).toBe("3");
@@ -234,6 +236,11 @@ describe("folding", () => {
     await click($(".se-work"));
     expect(shown()).toHaveLength(5);
     expect($(".se-work .se-sum")).toBeNull();
+
+    // When another top-level session sits below kid's subtree on the same branch, rail 0 runs beside kid and grandkid.
+    desk.sessions = [...desk.sessions, { slug: "after", path: "/p/one", agent: "claude", instance: 0, view: "chat" }];
+    await render();
+    expect([item("kid").dataset.rails, item("grandkid").dataset.rails]).toEqual(["0", "0"]);
 
     await click($(".se-project"));
     await agentEvent();

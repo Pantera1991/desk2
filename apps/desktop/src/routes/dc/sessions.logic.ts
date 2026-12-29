@@ -1738,9 +1738,16 @@ export class Component extends DCLogic {
           // One that a Manager started stands under it, like its sessions; when that one is closed, above the rest.
           const leads = new Set(pSess.map((x) => x.slug));
           const swarmsFor = (of) => pSwarms.map((x, i) => ({ x, i })).filter(({ x }) => (leads.has(x.manager) ? x.manager : null) === of);
-          const swarmRows = (of, depth, hasMoreAfter = false) => {
+          const swarmRows = (of, depth, tailRails: number[] = []) => {
             const list = swarmsFor(of);
-            const rows = list.map(({ x, i }, idx) => this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth, hasMoreAfter || idx < list.length - 1));
+            const ownRail = Math.max(0, depth - 1);
+            const rows = list.map(({ x, i }, idx) => {
+              const moreInList = idx < list.length - 1;
+              const rowRails = moreInList && !tailRails.includes(ownRail)
+                ? [...tailRails, ownRail].sort((a, b) => a - b)
+                : tailRails;
+              return this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth, rowRails);
+            });
             return rows.length ? createElement(Fragment, null, rows) : null;
           };
           const here = swarm?.projId === p.id;
@@ -1761,7 +1768,10 @@ export class Component extends DCLogic {
             const shut = keys.some((key) => s.folds.has(key));
             const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), at);
             const summaryMarks = ['waiting', 'error', 'working']
-              .map((st) => ({ status: st, count: wSess.filter((x) => x.status === st).length }))
+              .map((st) => ({
+                status: st,
+                count: wLooks.filter((look) => st === 'working' ? (look === 'working' || look === 'background') : look === st).length,
+              }))
               .filter((m) => m.count > 0)
               .map((m) => {
                 const tm = treeStatusMeta(m.status);
@@ -1782,7 +1792,7 @@ export class Component extends DCLogic {
               summaryCount: wSess.length,
               summaryMarks,
               // A swarm works in copies of its own and brings its change here.
-              swarms: ids.has(p.id) ? swarmRows(null, 0, shown.length > 0) : null,
+              swarms: ids.has(p.id) ? swarmRows(null, 0, shown.length > 0 ? [0] : []) : null,
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }, idx) => {
                 const queue = this.queueOf(en);
@@ -1793,24 +1803,33 @@ export class Component extends DCLogic {
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
                 const d = Math.min(depth, 3);
                 const entrySwarmList = swarmsFor(en.slug);
-                const hasMoreSibling = d <= 1
-                  ? idx < shown.length - 1
-                  : (() => {
-                      for (let k = idx + 1; k < shown.length; k++) {
-                        const kd = Math.min(shown[k].depth, 3);
-                        if (kd < d) return false;
-                        if (kd === d) return true;
-                      }
-                      return false;
-                    })();
-                const afterSubs = d === 0 ? idx < shown.length - 1 : (shown[idx + 1] ? Math.min(shown[idx + 1].depth, 3) > d : false);
+                const hasRail = (k: number) => {
+                  for (let j = idx + 1; j < shown.length; j++) {
+                    const jd = Math.min(shown[j].depth, 3);
+                    if (k === 0) {
+                      if (jd <= 1) return true;
+                    } else {
+                      if (jd <= k) return false;
+                      if (jd === k + 1) return true;
+                    }
+                  }
+                  return false;
+                };
+                const ancestorRails: number[] = [];
+                for (let k = 0; k < d; k++) {
+                  if (hasRail(k)) ancestorRails.push(k);
+                }
+                const hasChildSession = hasRail(d);
                 const rawHelpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] }));
                 const hasSwarms = entrySwarmList.length > 0;
-                const hasAfterQueue = !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
-                const hasAfterBg = !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
-                const hasAfterCloud = closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
-                const hasAfterUnder = rawHelpers.length > 0 || hasSwarms || afterSubs;
                 const hasSubRows = !!queue || !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms;
+                const railsStr = (list: number[]) => (list.length ? list.join(' ') : '');
+                const subRails = (moreUnder: boolean) => railsStr(moreUnder ? [...ancestorRails, d] : ancestorRails);
+                const hasAfterQueue = !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterBg = !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterCloud = closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterUnder = rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const swarmTailRails = hasChildSession ? [...ancestorRails, d] : ancestorRails;
                 const helpers = rawHelpers.map((h, hIdx) => ({
                   name: h.name,
                   task: [h.model && modelTitle(h.model), h.task].filter(Boolean).join(' · '),
@@ -1818,19 +1837,21 @@ export class Component extends DCLogic {
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: this.tr(h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony'),
-                  more: hIdx < rawHelpers.length - 1 || hasSwarms || afterSubs,
+                  rails: subRails(hIdx < rawHelpers.length - 1 || hasSwarms || hasChildSession),
                 }));
                 const word = en.slept ? '' : status === 'waiting' ? this.tr('czeka') : status === 'error' ? this.tr('błąd') : '';
                 return {
                   depth: d,
-                  more: d === 0 ? (hasSubRows || hasMoreSibling) : hasMoreSibling,
+                  more: d === 0 ? (hasSubRows || hasChildSession) : false,
+                  rails: d > 0 ? railsStr(ancestorRails) : '',
+                  kids: d > 0 && (hasSubRows || hasChildSession),
                   tone: avatarToneStyle(en.agent),
                   word,
                   hasWord: !!word,
-                  queueMore: hasAfterQueue,
-                  bgMore: hasAfterBg,
-                  cloudHintMore: hasAfterCloud,
-                  underMore: hasAfterUnder,
+                  queueRails: subRails(hasAfterQueue),
+                  bgRails: subRails(hasAfterBg),
+                  cloudHintRails: subRails(hasAfterCloud),
+                  underRails: subRails(hasAfterUnder),
                   child: depth > 0,
                   manager: !!en.manager,
                   lead: depth === 0 && !en.manager && under.count > 0,
@@ -1838,7 +1859,7 @@ export class Component extends DCLogic {
                   hasUnder: under.count > 0,
                   fold: this.foldButton(under, closed, holds, 'session:' + en.id),
                   helperDepth: Math.min(depth + 1, 4),
-                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3), afterSubs),
+                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3), swarmTailRails),
                   id: en.id,
                   slug: en.slug,
                   path: en.wtId,
@@ -1883,7 +1904,7 @@ export class Component extends DCLogic {
                   frontRow: !this.props.peer && depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
                     projectPath: p.path,
                     depth: Math.min(depth + 1, 4),
-                    more: idx < shown.length - 1,
+                    more: hasChildSession,
                     active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[p.path]),
                     onOpen: () => {
                       this.focusSession(en.id);
