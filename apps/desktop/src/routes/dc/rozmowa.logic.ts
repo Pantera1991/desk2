@@ -1,4 +1,5 @@
 import { mapAvatarState } from "@desk2/protocol";
+import { avatarToneStyle } from "@/components/AgentAvatar";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
@@ -95,46 +96,61 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     // Saved conversations have their own place above. Temporary ones stay out of the search.
     const shown = rows.filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName));
     const list = shown
-      .map((r) => ({
-        ...state(r),
-        id: r.id,
-        group: r.group,
-        title: r.title || this.tr("Nowa rozmowa"),
-        time: r.time,
-        project: r.projectName,
-        temporary: r.temporary,
-        active: r.id === activeId,
-        canSave: !!r.sessionId && !r.temporary,
-        // A conversation from the terminal belongs to Claude Code: Desk does not delete its file.
-        canRemove: !r.id.startsWith(TRANSCRIPT_ROW) && !r.temporary,
-        pick: () => actions.open(r.id),
-        save: () => actions.save(r.id),
-        remove: () => actions.remove(r.id),
-      }));
+      .map((r) => {
+        const av = r.agent || "claude";
+        return {
+          ...state(r),
+          av,
+          tone: avatarToneStyle(av),
+          id: r.id,
+          group: r.group,
+          title: r.title || this.tr("Nowa rozmowa"),
+          time: r.time,
+          project: r.projectName,
+          temporary: r.temporary,
+          active: r.id === activeId,
+          canSave: !!r.sessionId && !r.temporary,
+          // A conversation from the terminal belongs to Claude Code: Desk does not delete its file.
+          canRemove: !r.id.startsWith(TRANSCRIPT_ROW) && !r.temporary,
+          pick: () => actions.open(r.id),
+          save: () => actions.save(r.id),
+          remove: () => actions.remove(r.id),
+        };
+      });
     const pins = saved.filter((p) => match(p.name, p.description)).map((p) => {
       const commit = () => {
         if (!s.newName.trim()) { this.props.toast(this.tr("Wpisz nazwę rozmowy")); return; }
         actions.renameSaved(p.id, s.newName.trim());
         this.setState({ editing: "", newName: "" });
       };
+      const matchRow = rows.find((r) => r.sessionId === p.id);
+      const av = matchRow?.agent || "claude";
       return {
-        ...state(rows.find((r) => r.sessionId === p.id)),
+        ...state(matchRow),
+        av,
+        tone: avatarToneStyle(av),
         id: `saved:${p.id}`, name: p.name, description: p.description, editing: s.editing === p.id, named: s.editing !== p.id, active: !!active && active.chat.sessionId === p.id,
         pick: () => actions.openSaved(p.id), rename: () => this.setState({ editing: p.id, newName: p.name }), remove: () => actions.removeSaved(p.id), save: commit,
         key: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") this.setState({ editing: "", newName: "" }); },
       };
     });
-    const tabs = threads.map((t) => ({
-      title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
-      av: threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled),
-      state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
-      // The face alone shows it on the card, so it is also said in words.
-      says: t.chat.error ? this.tr("błąd") : t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.busy ? this.tr("pracuje") : "",
-      on: t.meta.id === activeId,
-      canClose: true,
-      pick: () => actions.pick(t.meta.id),
-      close: () => actions.closeTab(t.meta.id),
-    }));
+    const tabs = threads.map((t) => {
+      const av = threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled);
+      const status = t.chat.pending ? "waiting" : t.chat.error ? "error" : t.chat.busy ? "working" : "";
+      return {
+        title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
+        av,
+        tone: avatarToneStyle(av),
+        status,
+        state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
+        // The face alone shows it on the card, so it is also said in words.
+        says: t.chat.error ? this.tr("błąd") : t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.busy ? this.tr("pracuje") : "",
+        on: t.meta.id === activeId,
+        canClose: true,
+        pick: () => actions.pick(t.meta.id),
+        close: () => actions.closeTab(t.meta.id),
+      };
+    });
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
     const setFs = (n: number) => this.setState({ fs: Math.max(12, Math.min(20, n)) });
     return {

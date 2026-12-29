@@ -1,4 +1,4 @@
-import { hasAntigravity } from "@/lib/sessionOverrides";
+import { hasAntigravity, threadBrand } from "@/lib/sessionOverrides";
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useSideList } from "@/components/SideListToggle";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -153,13 +153,21 @@ export function ConversationsView() {
     const goingOn = new Set(queued.split("\n"));
     const works = workingIn(background ?? []);
     const wakes = wakesIn(background ?? []);
-    const list: RzConversation[] = rows.map((r) => ({
-      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices, works.has(r.id), wakes[r.id]), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
-    }));
+    const list: RzConversation[] = rows.map((r) => {
+      const thread = byId.get(r.id);
+      const agent = thread ? threadBrand(thread.meta, threadModel(thread.meta).agent, agyInstalled) : r.agent;
+      return {
+        ...r,
+        ...(agent ? { agent } : {}),
+        ...conversationState(r.id, thread, goingOn.has(r.id), notices, works.has(r.id), wakes[r.id]),
+        time: conversationTime(r.at, now),
+        group: dayGroup(r.at, now),
+      };
+    });
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
     // `today`: after midnight the same conversations fall into other days.
-  }, [rows, savedNames, threads, queued, notices, today, background]));
+  }, [rows, savedNames, threads, queued, notices, today, background, agyInstalled]));
   const shownCards = useUnchanged(useMemo(() => tabs.map(cardOf), [tabs]));
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
