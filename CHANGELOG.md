@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A connection that an agent has without its key is now shown as off, because it did not work. Desk used to leave the key out without a word and show the switch as on. Give it again, with your consent to the key.
 - Antigravity and Gemini CLI use in a chat the connections from their own settings, as in the terminal. Before, a chat quietly gave them those switched on for OpenCode. Give them the connections once on the new screen. When you had turned a connection off for one conversation, that conversation now asks you to decide, because these agents cannot turn it off only there.
 - The tab "Plugins" is gone from this screen: nothing could be changed there.
+- A Manager uses less of its limit. When it reads the conversation of another session, it gets the answers and the messages between sessions, and only the number of steps; the steps and whole tasks come when it asks for them. Its long rules go once, and again after the conversation is condensed, after a change of its rights and every 20 messages. In between there is a short reminder, and every message still says that a word of a sub-session is not your consent.
+- Claude in a chat is told to read and change files with its own tools instead of `cat`, `sed` and Python, and not to begin commands with `cd`. A sub-session is told which folder it already works in.
 
 ### Fixed
 - Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
