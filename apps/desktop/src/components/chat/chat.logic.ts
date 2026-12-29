@@ -1307,8 +1307,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const turnAvatar = this.props.botAvatar || (t.agent ? brandAvatarId(t.agent, turnProg) : fallbackAvatar);
     const turnModel = this.props.botName || t.model || fallbackModel;
     const view = this.props.view ?? "normal";
-    const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, working: running });
     const thinking = live && (!lastBlock || lastBlock.kind === "thinking");
+    const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, status: thinking ? "thinking" : undefined, working: running });
     const working = live && !!lastBlock && lastBlock.kind !== "thinking";
     const workStatus = thinking
       ? createElement(WorkStatusLine, {
