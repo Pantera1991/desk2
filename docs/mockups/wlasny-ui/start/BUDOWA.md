@@ -1,6 +1,6 @@
 # Budowa: Start, wariant „Nić dnia”
 
-Makieta „Własny UI 9: Start, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Wygląd: `start.css`, blok wspólny i `data-n="a"`. Budowa znaczników: `start.mjs`. Przyciski i okno są z „Własny UI 7” (`../czesci`), twarze z „Własny UI 4” (`../awatary`).
+Makieta „Własny UI 9: Start, od Claude” (`wlasny-ui-9-start-od-claude-016a0a`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Nić dnia”. Wygląd: `start.css`, blok wspólny i `data-n="a"`. Budowa znaczników: `start.mjs`. Przyciski i okno są z „Własny UI 7” (`../czesci`), twarze z „Własny UI 4” (`../awatary`).
 
 ## Gotowe, gdy
 
