@@ -369,39 +369,64 @@ fn target(entry: &Value) -> (String, Vec<String>) {
     (Path::new(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(program), words)
 }
 
-/// Letters and digits without a word in them, as keys are made. Better to ask once too often than to hand one over unasked.
-fn opaque(text: &str) -> bool {
-    let bare: String = text.chars().filter(|c| *c != '-').collect();
-    let hex = bare.len() == 32 && bare.chars().all(|c| c.is_ascii_hexdigit());
-    hex || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| {
-        let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
-        run.len() >= if mixed { 16 } else { 28 }
+/// Made of words and small numbers, as names are ("server-files", "v2", "node22"), and not of mixed letters and digits, as keys are.
+fn named(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).all(|run| {
+        let letters = run.trim_end_matches(|c: char| c.is_ascii_digit());
+        letters.len() <= 16 && run.len() - letters.len() <= if letters.is_empty() { 5 } else { 3 } && letters.chars().all(|c| c.is_ascii_alphabetic())
     })
 }
 
-/// A word of a command with what may be a key in it, also inside the address of a database.
-fn opaque_word(word: &str) -> bool { opaque(word) || word.contains("://") && word.contains(['@', '?']) }
+/// Values of switches that say how a server runs. Any other lone word after a switch could be a password.
+const SETTINGS: &[&str] = &["stdio", "sse", "http", "https", "streamable-http", "true", "false", "on", "off", "yes", "no", "debug", "info", "warn", "error", "chrome", "chromium", "firefox", "webkit", "headless", "localhost", "mcp", "serve", "server", "start", "run", "exec", "dlx", "x", "tool"];
 
-/// A key can stand in the address or in the command itself, where nothing calls it a key.
+/// Programs that take a whole script as one argument: anything can stand in it.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "cmd", "powershell", "pwsh", "env", "osascript"];
+
+fn is_path(word: &str) -> bool {
+    word.starts_with(['/', '~', '.']) || word.as_bytes().get(1) == Some(&b':') && word.as_bytes()[0].is_ascii_alphabetic()
+}
+
+/// One word of a command that surely holds no key. `name` is for the first one without a dash: the package or the script.
+fn plain_word(word: &str, name: bool) -> bool {
+    let switch = word.starts_with('-');
+    !word.contains(['=', '?', '%', '#', ' ', '\t', '\n', '\'', '"', '$', '`', ';', '&', '|'])
+        && !word.contains("://") && word.is_ascii() && named(word)
+        && (switch || name || is_path(word) || SETTINGS.contains(&word.to_ascii_lowercase().as_str()) || word.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// A key can stand in the address or in the command itself, where nothing calls it a key. A list of what keys look like
+/// always lets some through, so it is the other way round: only what is surely plain passes, and about the rest Desk asks.
 fn may_hide_key(config: &Value) -> bool {
     if claude_import::literal_credential_reason(config).is_some() { return true; }
     if let Some(raw) = config["url"].as_str() {
         return url::Url::parse(raw).map_or(true, |url| {
-            !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() || url.path().split('/').any(opaque)
+            let extra = !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some();
+            let parts: Vec<&str> = url.path().split('/').filter(|part| !part.is_empty()).collect();
+            extra || !url.host_str().is_some_and(named) || parts.len() > 3 || !parts.iter().all(|part| part.is_ascii() && !part.contains(['%', '=', ':', '@']) && named(part))
         });
     }
     let (program, args) = target(config);
-    args.iter().chain([&program]).any(|word| opaque_word(word))
+    let stem = program.rsplit(['/', '\\']).next().unwrap_or(&program).to_ascii_lowercase();
+    if SHELLS.contains(&stem.trim_end_matches(".exe")) || !plain_word(&program, true) { return true; }
+    // What these start is a package or a script. A lone word for any other program could be a password.
+    let starts = ["node", "npx", "bun", "bunx", "deno", "pnpm", "yarn", "python", "python3", "uv", "uvx", "pipx"].contains(&stem.trim_end_matches(".exe").trim_end_matches(".cmd"));
+    let first = args.iter().position(|word| !word.starts_with('-') && !SETTINGS.contains(&word.as_str())).filter(|_| starts);
+    args.iter().enumerate().any(|(at, word)| !plain_word(word, Some(at) == first))
 }
 
-/// What the person sees of a target: no path of the address, no name or password, no argument that may be a key.
+/// What the person sees of a target: no path of the address, no name or password, nothing that may be a key.
 fn place_of(entry: &Value) -> String {
     let (program, args) = target(entry);
     if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) {
-        return url::Url::parse(&program).ok().and_then(|url| Some(match url.port() { Some(port) => format!("{}:{port}", url.host_str()?), None => url.host_str()?.to_string() })).unwrap_or_default();
+        return url::Url::parse(&program).ok().and_then(|url| {
+            // The name of the host itself can be the key; the rest of the address still says where it leads.
+            let host = url.host_str()?.split('.').map(|part| if named(part) { part } else { "…" }).collect::<Vec<_>>().join(".");
+            Some(match url.port() { Some(port) => format!("{host}:{port}"), None => host })
+        }).unwrap_or_default();
     }
     let config = serde_json::json!({"command": program, "args": args});
-    let words = if may_hide_key(&config) { vec![program] } else { std::iter::once(program).chain(args).collect() };
+    let words = if may_hide_key(&config) { vec![if plain_word(&program, true) { program } else { "…".into() }] } else { std::iter::once(program).chain(args).collect() };
     let text = words.join(" ");
     if text.chars().count() > 120 { text.chars().take(119).chain(['…']).collect() } else { text }
 }
