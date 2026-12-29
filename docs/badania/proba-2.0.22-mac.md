@@ -1,6 +1,6 @@
 # Próba na żywo przed wydaniem 2.0.22 (macOS): „Skille i połączenia”
 
-**Aktualna ocena jest na końcu, w „Tura 2”.** Poniżej pierwsza próba, na kodzie sprzed napraw.
+**Aktualna ocena jest na końcu, w „Tura 3”.** Poniżej pierwsza próba, na kodzie sprzed napraw.
 
 29.12.2026, 13:23–13:53, maszyna OSMates „Desk Mac” (macOS 27.3.1). Desk Dev z `a8983680`, suma paczki `4102a85f…` w maszynie i podpis zgodne. Wszystkie skille, serwery i klucze są zmyślone.
 
@@ -136,3 +136,83 @@ S-1 do S-4 są naprawione. Z S-5 została jedna rzecz: karta rozmowy z Antigravi
 ## Stan maszyny
 
 Uśpiona, sterowanie zwolnione, Desk Dev `6cd0cac4` zainstalowany i zamknięty. Poprzedni leży w `/Users/Shared/proba-2021/Desk Dev a8983680.app`. Zostały domy `domU` i `domV` oraz cztery bezczynne procesy podstawionego `agy`, które same się nie kończą. O 14:33 kliknięcie w oknie maszyny wstrzymało próbę na ok. 9 minut; wznowił ją właściciel. Nowe narzędzia (`stan.js`, `dodaj.js`) są też w `/Volumes/agents/build/proba-2022-mac/narzedzia`.
+
+---
+
+# Tura 3: próba końcowa
+
+29.12.2026, 16:44–17:09, ta sama maszyna. Desk Dev 2.0.22 z `8e85cab8`, suma paczki `06ad942f…` w maszynie i podpis zgodne. Agenci, klucze i makiety są zmyślone; OpenCode, Codex, Gemini i Vibe to prawdziwe programy. Zrzuty: `/Volumes/agents/build/proba-2022-mac/zrzuty/tura-3`.
+
+## Ocena: NIE WYDAWAĆ, dopóki nie wejdzie poprawka K-1
+
+Zgoda „bez kluczy” przepuszcza część kluczy do wszystkich agentów i pokazuje je na ekranie. Obietnica w oknie zgody jest więc nieprawdziwa. Zgłoszone o 16:46, poprawka powstaje w `merge/desk2-2.0.22`. Poza tym nie znaleziono błędu, który wstrzymuje wydanie. Po poprawce trzeba powtórzyć próbę „bez kluczy” z `klucze.js` i `klucze2.js` oraz obejrzeć kartę „Połączenia”.
+
+## K-1. „Tak, bez kluczy” przenosi klucze — BLOKUJE
+
+Świeży dom → „Tak, bez kluczy”. Bez pytania trafiły do Codeksa, Antigravity, OpenCode, Vibe i Gemini:
+
+| Gdzie stoi klucz | Bez kluczy |
+| --- | --- |
+| `bash -lc "export EXA_API_KEY=<UUID>; …"` | **PRZESZEDŁ** |
+| `bash -lc "… --api-key <UUID>"` | **PRZESZEDŁ** |
+| `bash -lc "cd … && DB_PASSWORD=<hasło ze słów> …"` | **PRZESZEDŁ** |
+| `sh -c "… --token <krótki klucz>"` | **PRZESZEDŁ** |
+| adres `…/mcp/u-<UUID>` | **PRZESZEDŁ** |
+| adres z kluczem w nazwie hosta | **PRZESZEDŁ** |
+| `--id=<nietypowy identyfikator>` | przeszedł; sporne, czy to klucz |
+| `env`, nagłówek, `?token=`, `jan:hasło@`, długi klucz w ścieżce, `--api-key` i `--token` jako osobne argumenty, `--header`, `-e KLUCZ=…`, UUID jako osobny argument, `sh -c "API_TOKEN=…"`, `bash -lc "DB_PASSWORD=…"`, długi klucz w poleceniu powłoki | zatrzymany |
+
+Na karcie „Połączenia” widać przy tym początek UUID, całe hasło i klucz z nazwy hosta (`01`).
+
+Przyczyna, od `apps/desktop/src-tauri/src/`: `opaque` (`accounts/skills_hub/mcp_entry.rs:372`) poznaje UUID tylko jako całe słowo, a polecenie po `sh -c` jest jednym słowem; `may_hide_key` (`:386`) nie sprawdza hosta; `sanitize_args_list` (`claude_import.rs:871`) nie dzieli polecenia powłoki na słowa; `place_of` (`mcp_entry.rs:398`) ukrywa tylko to, co rozpoznano.
+
+## Skille i połączenia: 12 kroków
+
+| Krok | Wynik | Dowód |
+| --- | --- | --- |
+| 1. „Nie teraz”, restart | DZIAŁA | Przed odpowiedzią i po restarcie te same sumy ustawień, pytanie nie wróciło. Doszedł tylko pusty `.codex/skills`, razem z bazami programu Codex. Skill dodany później nigdzie nie poszedł |
+| 2. „Tak, razem z kluczami” | DZIAŁA | Czterej agenci mają 3 skille i 3 połączenia, dymek z „Cofnij” |
+| 3. Dodanie, zmiana i usunięcie w Claude | DZIAŁA | Skill i połączenia u innych po 6 s, dymek wymienia wszystkie zmiany (`04`) |
+| 4. Rzeczy projektu | DZIAŁA | `.mcp.json`, sekcja projektu w `~/.claude.json` i `.claude/skills`: nic u agentów, przełączniki zablokowane |
+| 5. Wyłączone na ekranie i usunięte w pliku | DZIAŁA | „kalendarz” u Codeksa i `company-crm` u Vibe nie wróciły po kolejnych zmianach w Claude |
+| 6. „Cofnij” z dymka i u góry | DZIAŁA, uwaga K-2 | Z dymka zniknęło tylko to i nie wróciło. Po cofnięciu zgody klucz jest tylko w `~/.claude.json`, kopii z kluczem 0, pliki Codeksa i Vibe mają sumy sprzed zgody (prawa zostają 600) |
+| 7. „Bez kluczy” | **NIE DZIAŁA** | K-1. Zwykłe nowe połączenie z kluczem w `env` czeka na pasku (`02`); samego dymka nie widziano |
+| 8. Zepsuty plik jednego agenta | DZIAŁA | Plik Antigravity nietknięty, reszta dostała swoje, komunikat po 29 s, po naprawie doszło samo w 26 s. Widziano komunikat na karcie, dymka nie |
+| 9. Doinstalowany agent | DZIAŁA | Gemini dostał skille sam po 260 s; połączenia dostał w drugim domu, przy wejściu na ekran |
+| 10. Zepsute `~/.claude/settings.json` przy otwartym „Daj” | DZIAŁA | Zdanie po polsku, na czerwono także na karcie (T-2 i T-4 naprawione), zero zmian w plikach (`06`). Po angielsku NIE SPRAWDZONO |
+| 11. Koszt w spoczynku | DZIAŁA | 342 s: ze zgodą 1,48 s procesora, po „Nie teraz” 1,51 s. Pomiar krótszy niż planowane 10 minut |
+| 12. Windows | NIE SPRAWDZONO | Inna maszyna |
+
+W wyjściu i logach Deska nie znaleziono żadnego zmyślonego klucza.
+
+## Pozostałe punkty
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Makiety: projekt sesji, przełączanie, „w innych projektach: N” | DZIAŁA | Dwa projekty, 3 makiety; stara makieta z 2.0.21 jest na miejscu (`08`). „Bez projektu” NIE SPRAWDZONO |
+| Makiety: powiadomienie i ocena | DZIAŁA | „Oceń” otwiera makietę z drugiego projektu, zgoda dotarła do agenta, licznik zmalał |
+| Szerokość listy | DZIAŁA | Sesje: ta sama bez panelu, ze zmianami, plikami i przeglądarką. Rozmowy: bez panelu i z przeglądarką. Przeglądarka i pliki naraz chowają listę w tym oknie, to tryb wąski |
+| Kierownik | DZIAŁA | Zasady raz (4862 znaki), potem 278; po kondensacji znów całe. Po wyłączeniu jedna wiadomość, następna już bez dopisku. Powtórki po 20 wiadomościach i po zmianie uprawnień NIE SPRAWDZONO |
+| Zdanie, że podsesja nie daje zgody | DZIAŁA | Było w przypomnieniach i w jedynej w tej próbie wiadomości o podsesji |
+| `read_conversation` | DZIAŁA | Krótko: odpowiedź i `steps: 4`, zadanie ucięte. `full: true`: cztery kroki i całe zadanie |
+| Podsesje bez rust-analyzer | DZIAŁA | Podsesja: `claude-queue.light.json`, sesja człowieka: `claude-queue.json`; poza wtyczką treść ta sama. Po wyłączeniu w Opcjach nowa podsesja dostała pełny plik. Prawdziwego Claude z rust-analyzer NIE SPRAWDZONO |
+| Hamulec w obu | DZIAŁA | `git push --force origin main`: hook z obu plików pyta tak samo, w podsesji karta „Hamulec”, odmowa dotarła (`07`) |
+| Znak karty | DZIAŁA | Antigravity i OpenCode mają swoje znaki (`11`), T-1 naprawione. Antigravity to podstawiony program |
+| Start z sesjami | DZIAŁA, uwaga K-3 | Po zabiciu tmux „Wznawiam sesje”, potem 18 z 18, bez karty „Przerwane sesje”. Skróty rozmów te same, szkic otwartej sesji cały (`09`); pozostałych szkiców po tym starcie nie otwierano |
+| Aktualizacja z 2.0.21 | DZIAŁA | Dane otwarte najpierw w wydanej 2.0.21 (`9a9a2ca8`): 16 sesji, ta sama wybrana, oba szkice całe, zmieniona tylko rozmowa, w której pisano. Podmieniono program, instalatora nie używano |
+| Czat, zgoda, zmiana sesji ze szkicem, ⌘Z | DZIAŁA | „pozniej” → „później” → ⌘Z → „pozniej albo wcale” |
+| Przeglądarka obok rozmowy | DZIAŁA | Strona wczytana, rozszerzenie działa |
+| Praca z Deskiem B | DZIAŁA | Parowanie z 2.0.21 wróciło bez kodu; wiadomość i zgoda dotarły raz. Oba Deski w jednej maszynie |
+| „Co nowego” | DZIAŁA | Po polsku i angielsku, 4 pozycje |
+| Awarie | BRAK | Bez nowych raportów. Czujnik zacięć: 1 wpis, 520 ms |
+
+## Drobne
+
+- **K-2, do decyzji.** Rzecz cofnięta u obecnych agentów trafia do agenta zainstalowanego później, razem z kluczem (`05`). „Cofnij” zapamiętuje pary rzecz–agent (`accounts/skills_hub/share.rs:533`), a dymek mówi „Desk sam już tego nie powtórzy”.
+- **K-3.** Po starcie sesja, która zleciła pracę, ma koronę Kierownika, dopóki się jej nie otworzy, także gdy tryb jest wyłączony (`10`). Dane są dobre. Przyczyna: `apps/desktop/src/routes/sessionsModel.ts:422`.
+- Dymek z „Cofnij” znika po kilkunastu sekundach; to samo cofnięcie jest na ekranie w „Ostatnio Desk sam”.
+- macOS zamienia w polu czatu `--` na `—` i proste cudzysłowy na „ ”, więc polecenie wpisane ręcznie może się zmienić. Kod autokorekty Deska w tym wydaniu się nie zmienił.
+
+## Stan maszyny
+
+Uśpiona, sterowanie zwolnione, Desk Dev `8e85cab8` zainstalowany i zamknięty, poprzedni w `/Users/Shared/proba-2021/Desk Dev 6cd0cac4.app`. Doszły domy `domW`, `domX`, `domY`, dwie podsesje próbne i kopia danych `dane-przed-tura3`. Zostało pięć bezczynnych procesów podstawionego `agy` z poprzednich tur. Narzędzia: `/Users/Shared/proba-2021/tura3`, na Macu `/Volumes/agents/build/proba-2022-mac/narzedzia/tura-3` i `tura-3-z-maszyny`.
