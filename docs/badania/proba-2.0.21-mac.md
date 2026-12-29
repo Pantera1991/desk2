@@ -1,5 +1,111 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 5: Desk Dev 2.0.21 z `8a83d68f`
+
+29.12.2026, od 10:21, ta sama maszyna i te same dwa Deski (A: klikam, B: pracuje). Suma paczki i podpis zgodne. Agent udawany, bez internetu.
+
+### Ocena części 1 (Mac): WYDAĆ, z dwoma znanymi błędami do decyzji
+
+Wszystkie poprawki tej paczki działają: P-12, P-11, prawo do plików i wybór nowej sesji. Nie znaleziono błędu blokującego ani utraty danych. Zostają dwa błędy PRZESZKADZA:
+
+- **P-13**: ⌘Z po poprawce literówki cofa cały wpisany tekst. Jest też w 2.0.20, ⌘⇧Z oddaje tekst. Changelog 2.0.21 mówi, że cofanie poprawki działa, a tak nie jest.
+- **P-14**: po restarcie Deska B sesje w widoku z A nazywają się „Claude Code #n”, dopóki się ich nie otworzy. Dotyczy nowej funkcji tego wydania.
+
+Przy ścisłym „tylko w 100% działające” trzeba je najpierw poprawić albo świadomie dopuścić; to decyzja właściciela lub Kierownika. Ocena nie obejmuje Windowsa.
+
+**Nie sprawdzono:** Windowsa i Linuksa, dwóch fizycznych maszyn, publicznego przekaźnika i internetu, różnych wersji Deska, odblokowania po blokadzie (nie znam hasła maszyny), restartu całego systemu B, prawdziwego konta Claude, innych agentów, telefonu, zgody („Zezwól”) na hamulcu, wiadomości czekającej ponad 10 minut.
+
+### P-12, kopiowanie długiej rozmowy z drugiego komputera
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Cmd+A, Cmd+C w A | DZIAŁA | 2 z 2: Sigma i Tau (Tau zaraz po pierwszym otwarciu na B i w A): w schowku pytania i odpowiedzi 1–220, dymek „Skopiowano całą rozmowę” |
+| To samo przy wolnym łączu (560 ms) | DZIAŁA | 220 z 220, dymek przyszedł między 2. a 8. sekundą. Do tego czasu nic nie mówi, że kopiowanie trwa |
+| Połączenie zerwane w trakcie | DZIAŁA | 2 z 2 niepełne kopie: 131–220 (dymek przegapiony między zrzutami) i 161–220 z dymkiem „Skopiowano tylko część rozmowy. Wiadomości: 120. Wcześniejszych nie udało się wczytać.” Liczba zgadza się ze schowkiem |
+
+### P-11, klik w następne pole po słowie z literówką
+
+Za każdym razem: literówka jako ostatnie słowo, 2 s przerwy, jeden klik i od razu pisanie. Systemowy dymek pod słowem już się nie pojawia.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| „Nowa sesja na …”, klik w „Osobna gałąź” | DZIAŁA | „galezi” → „gałęzi”, nazwa gałęzi trafiła do swojego pola |
+| To samo Tabem | DZIAŁA | Poprawka i przejście do pola gałęzi |
+| To samo, od razu „Zacznij” | DZIAŁA | Jeden klik, agent dostał „Trzecie jest już.” |
+| Dwa lokalne kafelki czatu | DZIAŁA | Lewy → prawy i z powrotem, poprawione „gałęzi” i „już” |
+| Wyślij w czacie | DZIAŁA | Jeden klik, agent dostał „wyślij to już.” |
+| Zwykłe okno nowej sesji („Nowy worktree”, „Z opisu”) | DZIAŁA | Klik w „Gałąź bazowa” działa za pierwszym razem. To pole jednowierszowe, więc Desk celowo go nie poprawia |
+| Z wyłączoną opcją „Poprawiaj literówki” | DZIAŁA | Kafelki, Wyślij i okno „Nowa sesja na …”: klik działa, nic nie jest poprawiane. Tab w tym oknie też działa |
+| ⌘Z zaraz po poprawce | **NIE DZIAŁA** | P-13, tak samo w wydanym 2.0.20 |
+
+**P-13. ⌘Z po poprawce cofa cały wpisany tekst, a nie samą poprawkę — PRZESZKADZA, stare.** Puste pole czatu → „mam juz ” → Desk zmienia na „już” → ⌘Z: pole jest puste. Miało być „mam juz ”; tak mówi podpowiedź w Opcjach („⌘Z cofa”), changelog 2.0.21 („takes a correction back as before”) i komentarz w `autocorrect.ts`. 3 z 3 w tej paczce, 1 z 1 w 2.0.20. ⌘⇧Z oddaje tekst, więc nic nie ginie na stałe. Prawdopodobna przyczyna (hipoteza z kodu, niesprawdzona): ⌘Z przejmuje menu „Edit → Undo”, więc obsługa w `onKey` nie dostaje klawisza; test udaje klawisz w stronie i tego nie widzi. Przy dwóch kafelkach kolejne ⌘Z cofa też zmianę w sąsiednim polu i przenosi tam klawiaturę (1 raz).
+
+### Nowa sesja z A
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Na osobnej gałęzi | DZIAŁA | 3 z 3 (`tura5-galaz`, `tura5-tab`, `tura5-bez`): nowa sesja wybrana na ekranie, folder agenta na B to worktree tej gałęzi |
+| Na `main` | DZIAŁA | Z okna 1 z 1, z „+” na pasku kart 1 z 1; od razu wybrana |
+
+### Prawo do plików odebrane na B („Załączniki i obrazki z rozmów”)
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Spinacz | DZIAŁA | Od razu wyszarzony, klik nic nie robi, podpowiedź: „Ten komputer nie ma prawa wysyłać plików. Zmienisz to na …: „Zdalnie i telefon”, „Twoje komputery”.” |
+| Wklejenie pliku i upuszczenie z Findera | DZIAŁA | To samo zdanie w dymku w ciągu sekundy, nic nie trafia do pola |
+| Po oddaniu prawa | DZIAŁA | Bez ponownego łączenia: upuszczony plik 700 KB i wklejony `.txt` dotarły do agenta, na B te same sumy SHA-256 |
+
+### Zdalny dostęp po ponownym uruchomieniu Deska B
+
+Za każdym razem B stał przed końcem na ekranie Sesji i po starcie nikt nie otwierał „Zdalnie i telefon”.
+
+| Jak skończył się Desk B | Czy A łączy się sam | Dowód |
+| --- | --- | --- |
+| Zwykłe zamknięcie („Quit desk”) | TAK | 2 z 2 (raz przy podmianie paczki, z ponownym uruchomieniem A): połączony kilka sekund po starcie B |
+| `kill -9`, Desk odblokowany, agent w trakcie pracy | TAK | Połączony najpóźniej 11 s po starcie B |
+| `kill -9`, Desk zablokowany | **NIE** | Ok. 70 s bez połączenia, także po „Połącz teraz” w A i po wiadomości napisanej na B. Kolejny zwykły restart B też nie pomógł (obserwacja tylko 25 s, ale pliku `desk-open` nadal nie było) |
+| Po otwarciu „Zdalnie i telefon” na B, potem `kill -9` bez blokady | TAK, ale późno | Połączony między 60. a 80. sekundą od startu B; po dłuższej przerwie A próbuje co 60 s (`TRIES_MS` w `peerLink.ts`) |
+
+**Dokładny warunek:** zdalny dostęp wraca sam, gdy w danych Deska B jest plik `desk-open`. Blokada go usuwa, a przywracają go według kodu tylko odblokowanie i otwarcie „Zdalnie i telefon” (albo kod parowania). Desk zakończony siłą podczas blokady wstaje odblokowany, więc celowo nie wpuszcza nikogo z zewnątrz. To świadoma decyzja z 22.12 (`cbc5407b`, jest w changelogu), nie nowy błąd. Odblokowania nie sprawdzono, hasła maszyny nie znam.
+
+Czego brakuje: ani B, ani A nie mówi, że dostęp czeka na właściciela. A pokazuje zwykłe „Brak połączenia… Łączę ponownie”. Kto zostawi zablokowany komputer i Desk tam padnie, nie połączy się z daleka i nie dowie się dlaczego.
+
+**P-14. Po restarcie Deska B sesje w A tracą nazwy — PRZESZKADZA.** Przed restartem w A „Tau pytanie 1…”, „Rozmowa próbna”; po nim „Claude Code #4”, „Claude Code #3”, „Claude Code”. Na samym B nazwy są dobre. W A nazwa wraca dopiero po otwarciu danej sesji, a po kolejnym restarcie znowu znika. 2 z 2 (zwykłe zamknięcie i `kill -9`), treść rozmów jest cała. Przy kilku sesjach nie wiadomo, która jest która. Zrzuty `29` i `30`.
+
+Drobne: po `kill -9` w trakcie odpowiedzi A pisze „agenci skończyli 1 pracę”, choć została przerwana.
+
+Drobne, w 2.0.20 niesprawdzane: podwójny klik w „×” karty zamyka sesję i pokazuje też błąd „Nie udało się zakończyć … can't find session”; ⌘⇧T oddało rozmowę z tym samym skrótem treści. Po wejściu w Opcje i powrocie podział na dwa kafelki był złożony (1 raz). W „Nowy worktree” po zmianie zakładki na „Z opisu” pole nie ma klawiatury. Szukanie „liter” w Opcjach nie znajduje „Poprawiaj literówki”.
+
+### Krótko: reszta aplikacji
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Start, Sesje, czat | DZIAŁA | Oba Deski wstały na danych z poprzedniej paczki, wiadomość lokalna dochodzi |
+| Historia | DZIAŁA | Delta otwarta z Historii i od razu skopiowana: 220 z 220 i dymek |
+| Dane | CAŁE | Skróty treści wszystkich rozmów bez zmian, poza tymi, w których pisano |
+| Awarie | BRAK | Nowych raportów nie ma |
+| Zacięcia | 1 WPIS | A, 352 ms (`window`, `keyup`); B bez wpisu |
+
+**Stan maszyny:** włączona, sterowanie zwolnione. Działają A (`8a83d68f`, na „Ten Mac”), B (ekran Sesji, zdalny dostęp włączony), przekaźnik i `caffeinate`. A jest sparowany z B, wszystkie prawa oddane, zapora wyłączona. Poprzednia paczka: `/Users/Shared/proba-2021/Desk Dev 335cbf9a.app`. Doszły narzędzia `schowek.sh` (liczy tury w schowku) i `wolno.sh` (spowalnia łącze). Zrzuty `28` do `31`.
+
+### Część 2, Windows: plan, nic jeszcze nie zrobiono
+
+**Najpierw do wyjaśnienia: sieć.** „Desk Mac” ma tylko adres 169.254.x.x i żadnej trasy, a przekaźnik działa w nim. Punkty 5–12 wymagają, żeby Windows doszedł do `Desk Mac:3340`. Pierwszy krok na Windowsie to sprawdzenie tego jednym połączeniem. Jeśli się nie uda, praca z Maca na Windowsie zostanie NIESPRAWDZONA, dopóki właściciel nie naprawi sieci maszyn.
+
+1. Przed aktualizacją: wersja 2.0.20, lista sesji i rozmów, skróty treści `chat-history`, układ, szkic w polu, kopia danych.
+2. Suma SHA-256 i podpis instalatora, instalacja na działającą 2.0.20, wersja 2.0.21, „Co nowego”.
+3. Dane po aktualizacji: te same skróty, sesje, układ i szkic.
+4. Podstawy: Start, Sesje, czat, Historia, zgoda, terminal, kopiowanie długiej rozmowy (Ctrl+A, Ctrl+C), „×” i Ctrl+Shift+T, klik po słowie z literówką. Nazwy sesji na kartach, w drzewie i na kafelkach, w szerokim i wąskim oknie, także po restarcie.
+5. Połączenie z przekaźnikiem na „Desk Mac”, ten sam własny przekaźnik wpisany w Desku na Windowsie.
+6. Parowanie: zły kod, odmowa, dobry kod, te same znaki na obu ekranach.
+7. Nowa sesja w czacie z Maca, na `main` i na osobnej gałęzi; proces i folder na Windowsie, ścieżki z `\`.
+8. Plik z Maca (spacja i polskie litery w nazwie), ta sama suma na Windowsie.
+9. Zgoda: „Zezwól” i „Odrzuć” z Maca docierają do agenta.
+10. Zerwanie w trakcie pracy i przy czekającej wiadomości: dochodzi raz.
+11. Zamknięcie i ponowne uruchomienie Deska na Windowsie: powrót połączenia i nazwy sesji (P-14).
+12. Cofnięcie samych praw, potem „Odłącz”: Mac traci dostęp od razu, powrót tylko z nowym kodem.
+13. Nowe awarie i zacięcia, ocena WYDAĆ albo NIE WYDAWAĆ.
+
 ## Tura 4: Desk Dev 2.0.21 z `335cbf9a`
 
 29.12.2026, od 09:46, ta sama maszyna, nadal bez internetu; dwa Deski i przekaźnik w maszynie jak w Turze 3. Suma paczki i podpis zgodne.
