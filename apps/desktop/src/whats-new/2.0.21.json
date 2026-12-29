@@ -39,22 +39,11 @@
       "show": "rozmowa",
       "pl": {
         "title": "Nowy wygląd czatu",
-        "text": "Przyciski przy polu wiadomości mają podpisy, a pod wiadomościami od razu widać kopiowanie i cytowanie. Plan, kroki i pomocnicy agenta są czytelniejsi."
+        "text": "Przyciski mają podpisy, a plan i kroki agenta są czytelniejsze. Prośba o zgodę zawsze stoi nad polem wiadomości i pyta prostymi słowami."
       },
       "en": {
         "title": "A new look for the chat",
-        "text": "The buttons beside the message field have labels, and copy and quote are always visible under messages. An agent's plan, steps and helpers are easier to read."
-      }
-    },
-    {
-      "show": "rozmowa",
-      "pl": {
-        "title": "Prośba o zgodę nad polem wiadomości",
-        "text": "Zgoda stoi teraz wszędzie w tym samym miejscu i pyta prostymi słowami. Polecenie widać razem z odpowiedziami: Zezwól, Zawsze, Odrzuć."
-      },
-      "en": {
-        "title": "Permission requests above the message field",
-        "text": "A request now stands in the same place everywhere and asks in plain words. You see the command together with the answers: Allow, Always, Reject."
+        "text": "Buttons have labels, and an agent's plan and steps are easier to read. A permission request always stands above the message field and asks in plain words."
       }
     },
     {
