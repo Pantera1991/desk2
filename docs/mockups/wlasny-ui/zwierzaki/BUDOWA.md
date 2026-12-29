@@ -1,6 +1,6 @@
 # Budowa: postacie botów-zwierząt, wariant „Zwierzaki”
 
-Makieta „Własny UI: postacie botów-zwierząt, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Rysunki: `pets.mjs`, kolory i stany: `pets.css`.
+Makieta „Własny UI: postacie botów-zwierząt, od Claude”. **ANULOWANA przez właściciela 29.12.2026: nie buduj.** Rysunki: `pets.mjs`, kolory i stany: `pets.css`.
 
 ## Gotowe, gdy
 
