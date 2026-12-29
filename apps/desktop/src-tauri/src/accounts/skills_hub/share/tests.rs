@@ -12,6 +12,11 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, support, home)
 }
 
+fn back(support: &Path, home: &Path) {
+    let last = overview(support, home, &[], &AGENTS).unwrap().undo.unwrap();
+    undo(support, home, last.id).unwrap();
+}
+
 fn all() -> Vec<String> { AGENTS.map(String::from).to_vec() }
 
 fn on(support: &Path, home: &Path, id: &str) -> Vec<String> {
@@ -23,21 +28,21 @@ fn one_click_gives_and_undo_leaves_what_the_person_did_in_the_meantime() {
     let (_t, s, h) = fixture();
     skill(&h.join(".codex/skills/one"), "mine");
     write_atomic(&h.join(".vibe/config.toml"), b"# mine\ndisabled_skills = [\"one\"]\n[tools]\nx = 1\n").unwrap();
-    assert!(give(&s, &h, &all(), &[]).unwrap().iter().all(|row| row.error.is_none()));
+    assert!(give(&s, &h, &all(), &[]).unwrap().rows.iter().all(|row| row.error.is_none()));
     assert_eq!(on(&s, &h, "skill::one"), AGENTS);
     assert_eq!(on(&s, &h, "skill::one-more"), AGENTS);
     // Somebody replaces one link with a skill of their own.
     let theirs = h.join(".vibe/skills/one-more");
     std::fs::remove_file(&theirs).or_else(|_| std::fs::remove_dir_all(&theirs)).unwrap();
     skill(&theirs, "theirs");
-    undo(&s, &h).unwrap();
+    back(&s, &h);
     assert!(std::fs::read_to_string(theirs.join("SKILL.md")).unwrap().ends_with("theirs"));
     assert!(std::fs::read_to_string(h.join(".codex/skills/one/SKILL.md")).unwrap().ends_with("mine"));
     assert!(!h.join(".gemini/config/skills/one").exists() && !h.join(".vibe/skills/one").exists());
     let vibe = std::fs::read_to_string(h.join(".vibe/config.toml")).unwrap();
     assert!(vibe.starts_with("# mine") && vibe.contains("\"one\"") && vibe.contains("x = 1"));
     assert!(h.join(".claude/skills/one/SKILL.md").is_file());
-    assert!(!overview(&s, &h, &[], &AGENTS).unwrap().can_undo);
+    assert!(!overview(&s, &h, &[], &AGENTS).unwrap().undo.is_some());
 }
 
 #[test]
@@ -118,7 +123,7 @@ fn a_key_goes_nowhere_without_consent_and_never_to_the_window() {
     let (_t, s, h) = fixture();
     servers(&h, "https://crm.example/mcp", KEY);
     let given = give(&s, &h, &all(), &choices(false)).unwrap();
-    assert!(given.iter().filter(|row| row.agent != "grok").all(|row| row.error.is_some() && row.links == 0));
+    assert!(given.rows.iter().filter(|row| row.agent != "grok").all(|row| row.error.is_some() && row.links == 0));
     let rows = overview(&s, &h, &[], &AGENTS).unwrap();
     assert!(!format!("{given:?}{}", serde_json::to_string(&rows).unwrap()).contains(KEY));
     assert!(settings(&h).iter().all(|(_, text)| !text.contains(KEY)) && !read_optional_text(&opencode_file(&s)).unwrap().contains(KEY));
@@ -176,7 +181,7 @@ fn every_agent_gets_the_connections_and_undo_brings_back_each_file() {
     write_json(&h.join(".gemini/config/mcp_config.json"), &serde_json::json!({"mcpServers": {"other": {"command": "other"}}})).unwrap();
     let before = settings(&h);
     let given = give(&s, &h, &all(), &choices(true)).unwrap();
-    assert!(given.iter().all(|row| row.error.is_none()), "{given:?}");
+    assert!(given.rows.iter().all(|row| row.error.is_none()), "{given:?}");
     for id in ["crm::global", "local::global"] {
         let row = link(&s, &h, id);
         assert_eq!(row.on, AGENTS, "{id}");
@@ -192,7 +197,7 @@ fn every_agent_gets_the_connections_and_undo_brings_back_each_file() {
     let codex = h.join(".codex/config.toml");
     let added = format!("{}\n[mcp_servers.later]\ncommand = \"later\"\n", std::fs::read_to_string(&codex).unwrap());
     write_atomic(&codex, added.as_bytes()).unwrap();
-    undo(&s, &h).unwrap();
+    back(&s, &h);
     let text = std::fs::read_to_string(&codex).unwrap();
     assert!(text.starts_with(&before[0].1) && text.contains("mcp_servers.later") && !text.contains("fixture-key"), "{text}");
     for (file, was) in &before[1..3] {
@@ -222,13 +227,123 @@ fn another_server_under_the_same_name_stays_until_the_person_chooses_and_comes_b
     chosen[0].replace = vec!["codex".into()];
     give(&s, &h, &["codex".into()], &chosen[..1]).unwrap();
     assert!(std::fs::read_to_string(&codex).unwrap().contains("https://crm.example/mcp"));
-    undo(&s, &h).unwrap();
+    back(&s, &h);
     assert_eq!(std::fs::read_to_string(&codex).unwrap(), own);
     // A damaged file of one agent stays as it is, and the others get theirs.
     let agy = h.join(".gemini/config/mcp_config.json");
     write_atomic(&agy, b"{ damaged").unwrap();
-    let given = give(&s, &h, &["agy".into(), "mistral-vibe".into()], &choices(true)).unwrap();
+    let given = give(&s, &h, &["agy".into(), "mistral-vibe".into()], &choices(true)).unwrap().rows;
     assert!(given[0].error.is_some() && given[1].error.is_none() && given[1].links == 2);
     assert_eq!(std::fs::read(&agy).unwrap(), b"{ damaged");
     assert_eq!(overview(&s, &h, &[], &AGENTS).unwrap().damaged.len(), 1);
+}
+
+/// Every file in the folder of Desk that holds this text.
+fn holding(support: &Path, text: &str) -> Vec<PathBuf> {
+    let copies = std::fs::read_dir(support.join("agent-settings-copies")).into_iter().flatten().flatten().map(|entry| entry.path());
+    copies.chain([support.join(STATE)]).filter(|file| std::fs::read_to_string(file).is_ok_and(|now| now.contains(text))).collect()
+}
+
+#[test]
+fn undo_takes_back_the_last_thing_the_person_did_and_only_that() {
+    let (_t, s, h) = fixture();
+    servers(&h, "https://crm.example/mcp", KEY);
+    let vibe = ["mistral-vibe".to_string()];
+    let first = give(&s, &h, &vibe, &choices(true)).unwrap().undo.unwrap();
+    let has = |id: &str| link(&s, &h, id).on.contains(&vibe[0]);
+
+    // The strip about a new connection.
+    let mut root = read_json_object(&h.join(".claude.json")).unwrap();
+    root["mcpServers"]["calendar"] = serde_json::json!({"url": "https://calendar.example/mcp"});
+    write_json(&h.join(".claude.json"), &Value::Object(root)).unwrap();
+    let calendar = Choice { id: "calendar::global".into(), place: "calendar.example".into(), key: false, replace: vec![] };
+    set_link(&s, &h, &[], &calendar, &vibe, true).unwrap();
+    assert!(undo(&s, &h, first).is_err() && has("calendar::global"), "a window that is behind undoes nothing");
+    back(&s, &h);
+    assert!(!has("calendar::global") && has("crm::global"));
+
+    // Single switches, also turning off, and a skill that Desk hands out by itself in between.
+    set_skill(&s, &h, &[], "skill::one", &vibe, false).unwrap();
+    set_link(&s, &h, &[], &choices(false)[0], &vibe, false).unwrap();
+    skill(&h.join(".claude/skills/new"), "");
+    refresh(&s, &h).unwrap();
+    back(&s, &h);
+    assert!(has("crm::global") && !on(&s, &h, "skill::one").contains(&vibe[0]) && on(&s, &h, "skill::new").contains(&vibe[0]));
+    back(&s, &h);
+    assert!(on(&s, &h, "skill::one").contains(&vibe[0]));
+    set_skill(&s, &h, &[], "skill::one", &["claude".into()], false).unwrap();
+    back(&s, &h);
+    assert!(overview(&s, &h, &[], &AGENTS).unwrap().skills.iter().find(|row| row.id == "skill::one").unwrap().claude);
+
+    // Saving failed: there is nothing of it to undo, and the click before it stays the last one.
+    let agy = h.join(".gemini/config/mcp_config.json");
+    write_atomic(&agy, b"{ damaged").unwrap();
+    assert!(give(&s, &h, &["agy".into()], &choices(true)).unwrap().undo.is_none());
+    assert_eq!(overview(&s, &h, &[], &AGENTS).unwrap().undo.unwrap().id, first);
+
+    // The big click goes back with what Desk handed out because of it, and the key leaves the folder of Desk.
+    assert!(!holding(&s, KEY).is_empty() && !holding(&s, "crm::global").is_empty());
+    back(&s, &h);
+    assert!(!has("crm::global") && !on(&s, &h, "skill::new").contains(&vibe[0]));
+    assert!(State::read(&s).unwrap().consents.is_empty());
+    assert_eq!(holding(&s, KEY), Vec::<PathBuf>::new());
+    skill(&h.join(".claude/skills/newer"), "");
+    refresh(&s, &h).unwrap();
+    assert!(!on(&s, &h, "skill::newer").contains(&vibe[0]), "nothing is kept the same any more");
+}
+
+#[test]
+fn a_damaged_file_of_any_agent_leaves_the_screen_and_the_others_alone() {
+    let (_t, s, h) = fixture();
+    servers(&h, "https://crm.example/mcp", KEY);
+    let places = [("codex", h.join(".codex/config.toml")), ("agy", h.join(".gemini/config/mcp_config.json")), ("opencode", opencode_file(&s)),
+        ("mistral-vibe", h.join(".vibe/config.toml")), ("grok", h.join(".grok/config.toml")), ("gemini", h.join(".gemini/settings.json"))];
+    for (agent, file) in places {
+        let other = if agent == "codex" { "mistral-vibe" } else { "codex" };
+        write_atomic(&file, b"{ [ damaged").unwrap();
+        let all = overview(&s, &h, &[], &AGENTS).unwrap();
+        assert_eq!(all.damaged.iter().map(|bad| (bad.agent.as_str(), Path::new(&bad.file))).collect::<Vec<_>>(), [(agent, file.as_path())]);
+        assert!(all.damaged[0].why.starts_with(files::label(agent)));
+        let done = give(&s, &h, &[agent.into(), other.into()], &choices(true)).unwrap().rows;
+        assert!(done[0].error.is_some() && done[0].skills == 0 && done[0].file.is_some() && done[1].error.is_none(), "{done:?}");
+        assert!(on(&s, &h, "skill::one").contains(&other.to_string()));
+        assert_eq!(std::fs::read(&file).unwrap(), b"{ [ damaged");
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_read_only_stays_as_it_is_and_the_message_says_whose_it_is_and_where() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, s, h) = fixture();
+    let mode = |path: &Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    servers(&h, "https://crm.example/mcp", KEY);
+    let (vibe, text) = (h.join(".vibe/config.toml"), "disabled_skills = [\"one\"]\n");
+    write_atomic(&vibe, text.as_bytes()).unwrap();
+    mode(&vibe, 0o444);
+    for problem in [set_skill(&s, &h, &[], "skill::one", &["mistral-vibe".into()], true).unwrap_err(), set_link(&s, &h, &[], &choices(true)[0], &["mistral-vibe".into()], true).unwrap_err()] {
+        assert!(problem.starts_with("Vibe") && problem.contains(".vibe/config.toml"), "{problem}");
+    }
+    assert_eq!((std::fs::read_to_string(&vibe).unwrap().as_str(), std::fs::metadata(&vibe).unwrap().permissions().mode() & 0o777), (text, 0o444));
+
+    let folder = h.join(".gemini/config/skills");
+    std::fs::create_dir_all(&folder).unwrap();
+    mode(&folder, 0o555);
+    let given = give(&s, &h, &["agy".into(), "codex".into()], &[]).unwrap().rows;
+    mode(&folder, 0o755);
+    let problem = given[0].error.as_deref().unwrap();
+    assert!(problem.starts_with("Antigravity") && problem.contains(".gemini/config/skills") && !problem.contains("os error"), "{problem}");
+    assert!(given[1].error.is_none() && given[1].skills == 2);
+}
+
+#[test]
+fn a_skill_of_a_plugin_is_listed_once_after_it_was_given() {
+    let (_t, s, h) = fixture();
+    let kit = h.join(".claude/plugins/cache/kit/1");
+    skill(&kit.join("skills/tool"), "");
+    write_json(&h.join(".claude/plugins/installed_plugins.json"), &serde_json::json!({"plugins": {"kit@m": [{"scope": "user", "installPath": kit}]}})).unwrap();
+    write_json(&h.join(".claude/settings.json"), &serde_json::json!({"enabledPlugins": {"kit@m": true}})).unwrap();
+    give(&s, &h, &["grok".into()], &[]).unwrap();
+    assert_eq!(overview(&s, &h, &[], &AGENTS).unwrap().skills.iter().filter(|row| row.name == "tool").count(), 1);
 }

@@ -5,9 +5,6 @@ use super::*;
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table};
 
 const WRITTEN: &str = "hub-mcp.json";
-const COPIES: &str = "agent-settings-copies";
-/// Copies of one settings file that are kept.
-const KEPT: usize = 5;
 
 /// settings file -> server -> mark of the entry as Desk left it.
 type Written = BTreeMap<String, BTreeMap<String, String>>;
@@ -51,6 +48,9 @@ pub(super) fn files(support: &Path, home: &Path, agent: &str) -> Result<Vec<Path
         _ => config_paths(support, home, agent)?,
     })
 }
+
+/// Whether the settings file can be read as what it should be.
+pub(super) fn opens(path: &Path, agent: &str) -> bool { Settings::open(path, agent).is_ok() }
 
 fn key(spec: &McpSpec, agent: &str) -> String {
     if in_toml(agent) { claude_import::codex_server_keys(std::slice::from_ref(spec)).remove(0) } else { spec.name.clone() }
@@ -489,7 +489,7 @@ pub(super) fn reachable<'a>(support: &Path, home: &Path, cwd: &Path, agent: &str
 pub(super) struct Change {
     file: String,
     pub agent: String,
-    key: String,
+    pub key: String,
     before: Option<String>,
     /// The entry before was of Desk too.
     was_ours: bool,
@@ -502,21 +502,6 @@ pub(super) struct Ask {
     pub key: bool,
     /// The person chose the settings of Claude over those of the agent.
     pub replace: bool,
-}
-
-/// A link in the place of the file stays a link.
-fn save_settings(support: &Path, path: &Path, text: &str) -> Result<(), String> {
-    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if let Ok(bytes) = std::fs::read(&real) {
-        let dir = support.join(COPIES);
-        let ending = format!("-{:016x}-{}", claude_import::fnv1a_64(normalize_key(path).as_bytes()), real.file_name().unwrap_or_default().to_string_lossy());
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        write_atomic(&dir.join(format!("{now:024}{ending}")), &bytes).map_err(|_| tr!("Nie udało się zrobić kopii ustawień agenta.", "The settings of the agent could not be copied.").to_string())?;
-        let mut copies: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|copy| copy.to_string_lossy().ends_with(&ending)).collect();
-        copies.sort();
-        for old in copies.iter().rev().skip(KEPT) { let _ = std::fs::remove_file(old); }
-    }
-    write_atomic(&real, text.as_bytes()).map_err(|_| tr!("Nie udało się zapisać ustawień agenta.", "The settings of the agent could not be saved.").into())
 }
 
 /// Turn the server on or off for one agent, in all its accounts. Every change is added to `done` as soon as it is on the disk.
@@ -549,7 +534,7 @@ pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask:
         if ours { servers.insert(key.clone(), after.clone()); } else { servers.remove(&key); }
         // First the mark: after a break in between it fits nothing, and nobody's entry is taken for one of Desk.
         write_written(support, &written)?;
-        if let Err(problem) = settings.text().and_then(|text| save_settings(support, &path, &text)) {
+        if let Err(problem) = settings.text().and_then(|text| files::save(support, agent, &path, &text)) {
             write_written(support, &last)?;
             return Err(problem);
         }
@@ -566,12 +551,32 @@ pub(super) fn undo(support: &Path, change: &Change) -> Result<(), String> {
     let mut written = read_written(support)?;
     let now = settings.get(agent, key)?.map(|entry| mark(&entry)).unwrap_or_default();
     // A new key that Desk itself wrote since then is no change of the person.
-    if now != change.after && written.get(&change.file).and_then(|servers| servers.get(key)) != Some(&now) { return Ok(()); }
-    match &change.before { Some(piece) => settings.put_piece(agent, key, piece)?, None => settings.remove(agent, key) }
-    let servers = written.entry(change.file.clone()).or_default();
-    match settings.get(agent, key)?.filter(|_| change.was_ours) { Some(entry) => { servers.insert(key.into(), mark(&entry)); } None => { servers.remove(key); } }
-    save_settings(support, path, &settings.text()?)?;
-    write_written(support, &written)
+    if now == change.after || written.get(&change.file).and_then(|servers| servers.get(key)) == Some(&now) {
+        match &change.before { Some(piece) => settings.put_piece(agent, key, piece)?, None => settings.remove(agent, key) }
+        let servers = written.entry(change.file.clone()).or_default();
+        match settings.get(agent, key)?.filter(|_| change.was_ours) { Some(entry) => { servers.insert(key.into(), mark(&entry)); } None => { servers.remove(key); } }
+        files::save(support, agent, path, &settings.text()?)?;
+        write_written(support, &written)?;
+    }
+    forget_copies(support, path, agent, key, settings.get(agent, key)?.as_ref());
+    Ok(())
+}
+
+/// After „Undo” no copy keeps a key of this server that the file itself does not have any more. Undoing further needs no
+/// copies: every step carries what stood there before it.
+fn forget_copies(support: &Path, path: &Path, agent: &str, key: &str, now: Option<&Value>) {
+    let secrets = |entry: &Value| {
+        let (program, args) = target(entry);
+        let config = if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) { serde_json::json!({"url": program}) } else { serde_json::json!({"command": program, "args": args}) };
+        let inside = claude_import::literal_credential_reason(&config).map(|_| config.to_string());
+        (values(entry), inside)
+    };
+    let left = now.map(&secrets).unwrap_or_default();
+    for copy in files::copies_of(support, path) {
+        let Ok(Some(entry)) = Settings::open(&copy, agent).and_then(|settings| settings.get(agent, key)) else { continue };
+        let held = secrets(&entry);
+        if (!held.0.is_empty() || held.1.is_some()) && held != left { let _ = std::fs::remove_file(copy); }
+    }
 }
 
 /// Servers that Desk gave and that Claude no longer has: name, agent. They would stay without a switch.
@@ -589,14 +594,17 @@ pub(super) fn left_behind(support: &Path, home: &Path, agent: &str, specs: &[&Mc
     Ok(left.into_iter().collect())
 }
 
-pub(super) fn drop_left(support: &Path, home: &Path, agent: &str, name: &str) -> Result<(), String> {
+pub(super) fn drop_left(support: &Path, home: &Path, agent: &str, name: &str, done: &mut Vec<Change>) -> Result<(), String> {
     let mut written = read_written(support)?;
     for path in files(support, home, agent)? {
-        let Some(was) = written.get_mut(&normalize_key(&path)).and_then(|servers| servers.remove(name)) else { continue };
+        let file = normalize_key(&path);
+        let Some(was) = written.get_mut(&file).and_then(|servers| servers.remove(name)) else { continue };
         let mut settings = Settings::open(&path, agent)?;
         if settings.get(agent, name)?.is_some_and(|entry| mark(&entry) == was) {
+            let before = settings.piece(agent, name);
             settings.remove(agent, name);
-            save_settings(support, &path, &settings.text()?)?;
+            files::save(support, agent, &path, &settings.text()?)?;
+            done.push(Change { file, agent: agent.into(), key: name.into(), before, was_ours: true, after: String::new() });
         }
         write_written(support, &written)?;
     }

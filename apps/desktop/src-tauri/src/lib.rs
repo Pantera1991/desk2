@@ -2864,16 +2864,16 @@ async fn skills_share_load(lock: State<'_, lock::Lock>, extra_projects: Vec<Stri
 }
 
 #[tauri::command(async)]
-async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>) -> Result<Vec<accounts::skills_hub::share::Given>, String> {
+async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>) -> Result<accounts::skills_hub::share::Done, String> {
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links))
         .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
 }
 
 #[tauri::command(async)]
-async fn skills_share_undo(lock: State<'_, lock::Lock>) -> Result<(), String> {
+async fn skills_share_undo(lock: State<'_, lock::Lock>, id: u64) -> Result<(), String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(|| accounts::skills_hub::share::undo(&env::support_dir(), &env::home()))
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::undo(&env::support_dir(), &env::home(), id))
         .await.map_err(|_| "Nie udało się cofnąć zmiany.".to_string())?
 }
 

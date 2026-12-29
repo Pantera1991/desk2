@@ -12,6 +12,14 @@ const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
 const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
 const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [], sessionHistoryListing: { sessions: [], botSessions: [] } };
+const crmLink = (id, more) => ({ id: `${id}::global`, name: id, kind: "claude", project: null, program: false, place: `${id}.example.com`, key: false, claude: true, on: [], conflicts: [], cannot: [], onlyClaude: false, ...more });
+/** One agent with a damaged file, one that lacks only a connection with a key, and one that cannot have a connection. */
+const SKILLS_TROUBLE = {
+  agents: ["codex", "agy", "mistral-vibe", "grok"], missing: [], connectors: [], plugins: [], keep: true, waiting: [], undo: { id: 1, names: ["kalendarz"] },
+  damaged: [{ agent: "agy", why: "Antigravity: plik ustawień jest uszkodzony. Desk go nie ruszył, żeby niczego nie stracić: /Users/adam/.gemini/config/mcp_config.json.", file: "/Users/adam/.gemini/config/mcp_config.json" }],
+  skills: [{ id: "skill::faktury", name: "faktury", about: "Odczytuje kwoty z faktur", path: "~/.claude/skills/faktury/SKILL.md", scripts: false, kind: "claude", project: null, claude: true, on: ["mistral-vibe", "grok"], locked: ["agy"], content: null }],
+  links: [crmLink("company-crm", { key: true, on: ["grok"] }), crmLink("magazyn", { on: ["grok"], cannot: [{ agent: "mistral-vibe", why: "Ten agent nie obsługuje takiego połączenia." }] })],
+};
 const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
@@ -88,7 +96,13 @@ export const SCREENS = [
   tabs("głos", "glos", "/glos", [["głos", "Głos"], ["agent dzwoni", "Agent dzwoni do Ciebie"], ["na żywo", "Na żywo"], ["transkrypcja", "Transkrypcja"], ["tryb nasłuch", "Nasłuch"], ["tryb desk", "Tryb desk"]], { noFirst: true }),
 
   tabs("skille", "skille", "/skills", [["treść skilla", "css:.sk-name"], ["podgląd", "Zamknij", "Daj innym to samo co Claude"], ["połączenia", "Anuluj", "Połączenia (MCP)"]]),
-  empty("skille: pusto", "skille", "/skills", { skillsShareLoad: { agents: ["codex", "agy"], missing: ["opencode"], skills: [], links: [], damaged: [], connectors: [], plugins: [], canUndo: false, keep: true, waiting: [] } }),
+  { id: "skille: kłopoty", screen: "skille", at: `/skills${QUIET}`, tall: true, weight: 4, setup: { answers: { skillsShareLoad: SKILLS_TROUBLE, skillsShareGive: { rows: [{ agent: "codex", skills: 1, links: 1, error: null, file: null }, { agent: "mistral-vibe", skills: 0, links: 0, error: "Vibe: Desk nie może tu nic zapisać ani usunąć: /Users/adam/.vibe/config.toml. Sprawdź prawa zapisu i wolne miejsce na dysku.", file: "/Users/adam/.vibe/config.toml" }], undo: 1 } } }, states: [
+    { name: "uszkodzony plik" },
+    { name: "podgląd bez zgody na klucz", steps: [click("Daj innym to samo co Claude")] },
+    { name: "nie zapisano", steps: [click("Daj 1 skill i 1 połączenie")] },
+    { name: "góra po błędzie", steps: [key("Escape")] },
+  ] },
+  empty("skille: pusto", "skille", "/skills", { skillsShareLoad: { agents: ["codex", "agy"], missing: ["opencode"], skills: [], links: [], damaged: [], connectors: [], plugins: [], undo: null, keep: true, waiting: [] } }),
 
   tabs("konta", "konta", "/accounts", [["menu konta", "Opcje konta Claude"]]),
   tabs("konta: boty API", "konta", "/accounts", [["boty API i czaty", "Boty API i czaty"]], { noFirst: true }),

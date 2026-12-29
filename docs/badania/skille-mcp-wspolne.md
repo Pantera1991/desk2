@@ -114,6 +114,14 @@ Nie potwierdzono w dokumentacji: Cursor, Copilot, Kimi, Qwen i reszta listy Desk
 - Przed zmianą jedna kopia plików z danej operacji, w folderze Deska. Trzymamy pięć ostatnich, starsze Desk kasuje. Dotychczasowych `*.desk-backup-…` nie rusza.
 - „Cofnij” zdejmuje tylko to, co Desk dodał, i przywraca wpis zastąpiony przy konflikcie. Nie wgrywa całej starej kopii, bo skasowałby zmiany zrobione później.
 
+**Co cofa „Cofnij” (reguła po próbie 2.0.22).** Ostatnią zmianę człowieka na tym ekranie w tym, co mają agenci: duży przycisk, pasek o nowym połączeniu, pojedynczy przełącznik (też wyłączenie i Claude), dodane połączenie. Trzymamy pięć ostatnich.
+
+- Kliknięcie, po którym nic się nie zapisało, nie jest zmianą. Okno z błędem nie ma wtedy „Cofnij”.
+- Okno wskazuje zmianę numerem. Gdy jest już nowsza, Desk nic nie cofa i mówi o tym.
+- To, co Desk rozda sam przez „Trzymaj takie same”, dopisuje się do dużego kliknięcia, które to włączyło, i cofa się razem z nim.
+- „Tylko dla Claude” i sam przełącznik „Trzymaj takie same” nie zmieniają ustawień agentów, więc „Cofnij” ich nie dotyczy.
+- Razem z kluczem znika zgoda w `share.json` i kopie pliku, w których był. „Cofnij” kopii nie czyta: każda zmiana pamięta, co było przed nią.
+
 ### „Trzymaj takie same”
 
 - Desk porównuje przy starcie i po wejściu na ekran. Nowy skill daje innym sam.

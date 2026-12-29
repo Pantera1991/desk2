@@ -7,7 +7,8 @@ export const givenLinks = (all: SharedOverview): SharedLink[] => all.links.filte
 export const cannot = (link: SharedLink, agent: string) => link.cannot.find((c) => c.agent === agent);
 export const lacksSkills = (all: SharedOverview, agent: string) => givenSkills(all).filter((s) => !s.on.includes(agent));
 /** Without what the agent cannot have at all: nobody can help that with a click. */
-export const lacksLinks = (all: SharedOverview, agent: string) => givenLinks(all).filter((l) => !l.on.includes(agent) && !cannot(l, agent));
+export const possibleLinks = (all: SharedOverview, agent: string) => givenLinks(all).filter((l) => l.on.includes(agent) || !cannot(l, agent));
+export const lacksLinks = (all: SharedOverview, agent: string) => possibleLinks(all, agent).filter((l) => !l.on.includes(agent));
 export const conflicts = (all: SharedOverview) => givenLinks(all).flatMap((link) => link.conflicts.map((c) => ({ ...c, link })));
 export const everybodyHas = (all: SharedOverview) => all.damaged.length === 0 && all.agents.every((a) => !lacksSkills(all, a).length && !lacksLinks(all, a).length);
 
@@ -38,6 +39,10 @@ export function gets(all: SharedOverview, picks: Picks, agent: string): { skills
   const sent = choices(all, picks).map((c) => c.id);
   return { skills: lacksSkills(all, agent).length, links: givenLinks(all).filter((l) => sent.includes(l.id) && receivers(one, l).length).length };
 }
+
+/** Connections that this agent would get if the person agreed to their keys. */
+export const heldBack = (all: SharedOverview, picks: Picks, agent: string): SharedLink[] =>
+  picks.keys ? [] : givenLinks(all).filter((l) => l.key && !picks.skipped.includes(l.id) && receivers({ ...picks, agents: [agent] }, l).length);
 
 /** Folder and name of a file, on Windows too. */
 export function split(path: string): [folder: string, file: string] {

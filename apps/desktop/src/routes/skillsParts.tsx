@@ -6,8 +6,13 @@ import { agentName } from "@/lib/projectView";
 import type { SharedLink } from "@/lib/skillsShareApi";
 import { useT } from "@/state/prefs";
 
-const NAMES: Record<string, string> = { claude: "Claude", agy: "Antigravity", "mistral-vibe": "Vibe", opencode: "OpenCode" };
+const NAMES: Record<string, string> = { claude: "Claude", agy: "Antigravity", "mistral-vibe": "Vibe", opencode: "OpenCode", grok: "Grok", gemini: "Gemini" };
 export const nameOf = (agent: string) => NAMES[agent] ?? agentName(agent);
+/** A message of Desk begins with the name of the agent; under that name it is not said again. */
+export function underName(agent: string, why: string): string {
+  const start = `${nameOf(agent)}: `;
+  return why.startsWith(start) ? why.charAt(start.length).toUpperCase() + why.slice(start.length + 1) : why;
+}
 export const namesOf = (agents: string[]) => agents.map(nameOf).join(", ");
 
 /** A number with its word. English has the same word for `few` and `many`. */
