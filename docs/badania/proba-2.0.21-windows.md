@@ -1,12 +1,12 @@
 # Próba na żywo Deska 2.0.21 na Windowsie
 
-29.12.2026, od 10:41. Maszyna OSMates „Desk Windows” (Windows 11 Pro 26H2, ARM, 4 rdzenie, 8 GB, bez internetu). Instalatory x64 z `8a83d68f`, sumy SHA-256 zgodne ze zleceniem. Desk działa przez emulację, więc liczby służą tylko do porównania 2.0.20 z 2.0.21. Agentem był udawany `claude.exe`, żadnego konta nie użyto.
+29.12.2026, od 10:41. Maszyna OSMates „Desk Windows” (Windows 11 Pro 26H2, ARM, 4 rdzenie, 8 GB, do 11:19 bez internetu). Instalatory x64 z `8a83d68f`, sumy SHA-256 zgodne ze zleceniem. Desk działa przez emulację, więc liczby służą tylko do porównania 2.0.20 z 2.0.21. Agentem był udawany `claude.exe`, żadnego konta nie użyto.
 
 ## Ocena: WYDAĆ dla Windowsa, pod warunkiem próby Mac → Windows
 
-Nie znaleziono błędu blokującego, utraty danych ani pogorszenia wobec 2.0.20. Aktualizacja zachowuje dane, a wszystkie sprawdzone punkty Sesji, czatu, terminala i zamykania działają. Warunek: pierwsza pozycja „Co nowego” obiecuje pracę na drugim komputerze, a tego na Windowsie nikt jeszcze nie sprawdził, bo maszyna nie ma sieci.
+Nie znaleziono błędu blokującego, utraty danych ani pogorszenia wobec 2.0.20. Aktualizacja zachowuje dane, a wszystkie sprawdzone punkty Sesji, czatu, terminala i zamykania działają. Warunek: pierwsza pozycja „Co nowego” obiecuje pracę na drugim komputerze, a tej drogi na Windowsie ta próba nie obejmuje. Sprawdza ją sesja `proba-koncowa-79`.
 
-**Nie sprawdzono:** pracy z Maca na Windowsie, telefonu, internetu i przekaźnika, aktualizacji z wnętrza Deska, „Run Desk 2” w instalatorze, komputera z procesorem x64 (tu emulacja na ARM), prawdziwego konta Claude i innych agentów, głosu, Ctrl+Shift+7–9, hamulca i pytań z odpowiedziami, „Czeka na Ciebie” ze zwiniętego projektu, powrotu zdalnego dostępu po restarcie Deska, pakietu MSI.
+**Nie sprawdzono:** pracy z Maca na Windowsie, telefonu, przekaźnika, aktualizacji z wnętrza Deska, „Run Desk 2” w instalatorze, komputera z procesorem x64 (tu emulacja na ARM), prawdziwego konta Claude i innych agentów, głosu, Ctrl+Shift+7–9, hamulca i pytań z odpowiedziami, „Czeka na Ciebie” ze zwiniętego projektu, powrotu zdalnego dostępu po restarcie, gdy Desk otwiera się na innym ekranie niż „Zdalnie i telefon”, pakietu MSI.
 
 ## Wyniki
 
@@ -55,6 +55,7 @@ Nie znaleziono błędu blokującego, utraty danych ani pogorszenia wobec 2.0.20.
 | Terminal (ConPTY) | DZIAŁA | Polecenia, polskie znaki, kolory, 200 wierszy, Ctrl+C przerywa `ping -t`; tak samo jak w 2.0.20 |
 | Zamknięcie Deska | DZIAŁA | Przy działającym `ping -t` i dwóch pracujących agentach: po 4 s nie ma `desk`, `claude`, `ping`, `git` ani okien Deska. Jeden `conhost.exe` zniknął chwilę później |
 | Powrót po zamknięciu w trakcie pracy | DZIAŁA | Przerwany agent dostał polecenie dokończenia, jest powiadomienie „Po restarcie Deska”. Druga przerwana sesja nie została wznowiona, bo pomiar startu zabijał Deska chwilę po uruchomieniu; Desk podał ten powód |
+| Ponowne uruchomienie Windowsa | DZIAŁA | 6 sesji, oba szkice, rozmowa Alfa 220 z 220, zdalny dostęp włączony (Desk otworzył się na „Zdalnie i telefon”) |
 
 ### 5. Zdalnie i telefon, „Twoje komputery”
 
@@ -63,7 +64,7 @@ Nie znaleziono błędu blokującego, utraty danych ani pogorszenia wobec 2.0.20.
 | „Pokaż kod” | DZIAŁA | Kod `desk://pair/…` po paru sekundach, „Kopiuj” wkłada go do schowka, zdalny dostęp włącza się („P2P działa”) |
 | Wygaśnięcie kodu | DZIAŁA | Po 5 minutach kod znika, stoi „Kod wygasł.” i przycisk „Pokaż nowy kod”. Użycia wygasłego kodu z drugiego komputera nie sprawdzano |
 | Błędny kod w „Połącz komputer” | DZIAŁA | „To nie jest kod z Deska. Skopiuj go jeszcze raz.” |
-| Praca z Maca na Windowsie | NIE SPRAWDZONE | Należy do drugiej sesji. O 11:09 Windows (192.168.68.3) nie widział „Desk Mac” (192.168.64.7) ani internetu, więc bez naprawy sieci parowanie się nie uda |
+| Praca z Maca na Windowsie | NIE SPRAWDZONE | Należy do drugiej sesji. O 11:09 Windows (192.168.68.3) nie widział „Desk Mac” (192.168.64.7) ani internetu, po restarcie maszyny o 11:19 internet działa (`curl https://example.com`: 200), bezpośrednio maszyny nadal się nie widzą |
 
 ### 6. Porównanie z 2.0.20
 
@@ -91,6 +92,6 @@ Start i zmiana sesji są takie same, przyspieszenia zmiany sesji na tej maszynie
 
 ## Stan maszyny
 
-Włączona, bez restartu i cofania. Desk 2.0.21 działa, z włączonym zdalnym dostępem, projektem `sklep` (`C:\build\proba-2021\sklep`) i 6 sesjami. Folderów i programów spoza Deska nie ruszano.
+Włączona. O 11:18, za zgodą właściciela, raz wyłączona normalnie i włączona, żeby wróciła sieć; bez cofania. Adres 192.168.65.3. Desk 2.0.21 działa, z włączonym zdalnym dostępem, projektem `sklep` (`C:\build\proba-2021\sklep`) i 6 sesjami. Folderów i programów spoza Deska nie ruszano.
 
 Odłożone, nie skasowane, w `C:\build\proba-2021\odlozone`: stary profil Deska (2.0.16), `.claude`, `.claude.json` i prawdziwy `claude.exe`. W ich miejscu stoją dane próby i udawany agent. Po obu próbach przywraca je `C:\build\proba-2021\narzedzia\przywroc.ps1` (najpierw zamknąć Deska; skrypt nie był uruchamiany). Kopia danych z 2.0.20: `C:\build\proba-2021\dane-2020`. Poprzednio zainstalowany Desk 2.0.16 został zastąpiony.
