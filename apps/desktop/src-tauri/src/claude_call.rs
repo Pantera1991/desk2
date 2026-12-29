@@ -15,6 +15,9 @@ pub const HANG_UP_KEYS: [&str; 2] = ["C-x", "h"];
 pub const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 /// Said by Desk once Claude listens: a call begins in silence, so nobody would know that they can speak.
 pub const READY: &str = "Słucham.";
+/// Typed into the session as the call begins. The model that speaks takes the language from what it hears first, and one
+/// short word ("Siemano") made it answer in English; Claude Code has no setting for that.
+pub const IN_POLISH: &str = "Rozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy powiem coś krótkiego albo niewyraźnego. Na to nie odpowiadaj głosem, napisz tylko: OK";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {

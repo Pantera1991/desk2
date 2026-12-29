@@ -15,6 +15,8 @@ use tauri::{AppHandle, Manager};
 
 const ROWS: u16 = 40;
 const COLS: u16 = 120;
+/// Ctrl+X, then M.
+const MUTE: &[u8] = b"\x18m";
 const BOOT_LIMIT: Duration = Duration::from_secs(20);
 
 pub enum Failed {
@@ -122,6 +124,30 @@ fn speak(app: &AppHandle, text: &str) {
     if let Some(tts) = app.try_state::<super::tts::Tts>() {
         let _ = tts.speak_with_preference(app, text.into(), true);
     }
+}
+
+/// The first moment of a call. Claude listens already, and took Desk's own "Słucham." from the loudspeaker for the first
+/// words of the person: it heard them as Chinese or English and answered so (2026-12-29). So it is deaf for that moment.
+fn begin(app: &AppHandle, term: &Terminal, stop: &AtomicBool) {
+    let muted = |on: bool| {
+        // Pressed again only when the first time did nothing: the key turns the microphone on and off.
+        for _ in 0..2 {
+            if (call::phase(&term.screen()) == Some(Phase::Muted)) == on {
+                return;
+            }
+            term.press(MUTE);
+            let _ = wait_for(stop, Duration::from_millis(900), || Ok((call::phase(&term.screen()) == Some(Phase::Muted)) == on));
+        }
+    };
+    muted(true);
+    term.submit(call::IN_POLISH);
+    speak(app, call::READY);
+    let speaking = || app.try_state::<super::tts::Tts>().is_some_and(|tts| tts.is_speaking());
+    let _ = wait_for(stop, Duration::from_millis(1200), || Ok(speaking()));
+    let _ = wait_for(stop, Duration::from_secs(4), || Ok(!speaking()));
+    // The room still sounds for a moment.
+    std::thread::sleep(Duration::from_millis(250));
+    muted(false);
 }
 
 /// Sleeps, unless the conversation is over.
@@ -245,16 +271,16 @@ pub fn run(
     // A typed question gets a written answer, which Claude does not read aloud.
     let mut typed = false;
     let mut written = String::new();
-    status(app, "listening", note(Phase::Listening));
     // A question asked together with "Hej Desk" is the beginning already.
     let mut next = input.try_recv().ok();
     if next.is_none() {
-        speak(app, call::READY);
+        begin(app, &term, stop);
     }
+    status(app, "listening", note(Phase::Listening));
     let mut missing: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         match next.take() {
-            Some(text) if text == "__MUTE__" => term.press(b"\x18m"),
+            Some(text) if text == "__MUTE__" => term.press(MUTE),
             Some(text) if !text.trim().is_empty() => {
                 let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 status(app, "thinking", &format!("Ty: {line}"));
