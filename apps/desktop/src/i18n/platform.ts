@@ -49,6 +49,7 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   // Off macOS Desk takes no pictures of the screen, so it clicks on a command and no agent looks.
   ["Klikanie i ekran (wymaga zgód macOS)", { pl: "Klikanie i pisanie na polecenie", en: "Clicking and typing on your command" }],
   ["Agent proponuje:", { pl: "Czy zrobić to?", en: "Do this?" }],
+  ["Kliknij (Zezwól)", { pl: "Zezwól", en: "Allow" }],
   ["Kto klika (gdy mu każesz)", { pl: "Klikanie na polecenie", en: "Clicking on your command" }],
   ["Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:", {
     pl: "Uruchom klikanie, a potem powiedz albo napisz: „kliknij Zapisz”. Desk klika w oknie na wierzchu, a gdy na wierzchu jest Desk, w oknie tuż pod nim.",

@@ -4,7 +4,7 @@
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
 import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
-import { parseQuick, webAddress, type QuickIntent } from "./quickCommands";
+import { LONGEST, parseQuick, webAddress, type QuickIntent } from "./quickCommands";
 import { spokenKind } from "./liveWords";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
@@ -299,6 +299,8 @@ const noPicture = (plan: QuickPlan): ScreenCapture => ({
 
 /** What Desk says where no agent can take over a command that Desk cannot do itself. */
 const NOT_ALONE = "Nie widzę tego w oknie na wierzchu albo nie umiem tego zrobić. Nic nie wykonano. Działa na przykład „kliknij Zapisz” i „wpisz dzień dobry”.";
+
+const TOO_LONG = "To za długie na krótkie polecenie. Nic nie wykonano. Dłuższy tekst podyktuj prosto do programu.";
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
@@ -1085,7 +1087,7 @@ export class LiveSession {
         }
         // An agent would only fail without a picture, and that would end the session.
         if (alone) {
-          const say = this.unable || NOT_ALONE;
+          const say = this.unable || (unsent && unsent.length > LONGEST ? TOO_LONG : NOT_ALONE);
           unsent = null;
           this.line("Desk", say, "ln-a");
           this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, false, say, "trouble") }) });
