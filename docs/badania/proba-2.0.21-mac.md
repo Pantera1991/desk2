@@ -13,6 +13,12 @@
 | Zdanie o powiadomieniach | DZIAŁA | „Dostaje też powiadomienia z fragmentami rozmów.” przy połączonym komputerze |
 | Pasek na B przy oglądaniu i po powrocie A | DZIAŁA | Samo połączenie go nie pokazuje; świeci, gdy A ogląda Sesje B; po „Wróć na tego Maca” zniknął w ciągu 1 s |
 | Pasek przy odpowiedzi na kartę z A | DZIAŁA | Widać po 1 s i po 4 s, po 6,5 s już nie. Zgoda dotarła do agenta |
+| Prawo do zgód odebrane i oddane, gdy prośba stoi na ekranie A | DZIAŁA | Przyciski nieczynne z powodem („Ten komputer nie ma prawa odpowiadać na prośby. Zmienisz to na …”), po oddaniu czynne bez ponownego łączenia; „Zezwól” dotarło |
+| Odmowa YOLO | DZIAŁA | Ten sam powód; agent został w trybie pytania |
+| Pytanie z odpowiedziami | DZIAŁA | Bez prawa nie da się wybrać ani wpisać odpowiedzi, powód ten sam. Po oddaniu „Niebieski” dotarł do agenta |
+| Hamulec bezpieczeństwa | DZIAŁA | `git push origin v9.9.9`: karta „Hamulec” w A, z komputerem i folderem, bez „Zawsze”; odmowa dotarła. „Zezwól” nie sprawdzano |
+| Prawo do plików odebrane | DZIAŁA, z drobną usterką | Plik nie przeszedł, po oddaniu prawa „Wyślij teraz” dostarczyło go raz. Powód jest po angielsku („this computer does not have the right to do this”), a spinacz wygląda na czynny |
+| „Nowa sesja” zamiast „Nowy projekt” | DZIAŁA | Pusty ekran, „+” nad drzewem, paleta (⌘N) |
 
 ## Tura 3: Desk Dev 2.0.21 z `2ac757af`
 
