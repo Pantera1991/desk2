@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BellOff, Check, CircleAlert, HardDrive, MoreHorizontal, ShieldCheck } from "lucide-react";
+import { BellOff, Check, CircleAlert, HardDrive, MessageSquare, MoreHorizontal, ShieldCheck } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf } from "@/lib/notices";
+import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
 import { AgentAvatar } from "../AgentAvatar";
 import { useToast } from "../ui/toast";
 import { IconMockup, IconWorkflow } from "../icons";
+import "../kit/work/kit-work.css";
 import "./notices.css";
 
 /** The age of a notice, renewed while it is on the screen. */
@@ -110,12 +111,19 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
   const tr = useTr();
   const buttons = useNoticeButtons(n, ready);
   const cut = useCutText(n);
+  const order = spokenOrder(n);
   const primary = (b: NoticeButton) => b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question");
   return (
     <>
       <KindLine n={n} />
       <p>{n.text}</p>
-      {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
+      {order && (
+        <>
+          <p className="muted">{tr("Desk nie usłyszał od Ciebie tego polecenia.")}</p>
+          <p className="nz-to"><MessageSquare size={14} aria-hidden="true" /><span>{tr("Do sesji")}</span><strong>{order.session}</strong></p>
+        </>
+      )}
+      {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{order ? order.text : n.command}</pre>}
       {cut && <p className="t-amber" role="note">{cut}</p>}
       {actions && (
         <div className="row nz-acts">

@@ -1,10 +1,11 @@
-import { useId, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useId, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { installAvatarForms, type AvatarForm } from "@/lib/avatarForms";
 import { restOutOfView } from "@/lib/restOutOfView";
 import {
-  AVATAR_PATHS,
   clampAudioLevel,
   mapAvatarState,
   resolveAvatarSpec,
+  type AvatarShape,
   type AvatarState,
 } from "@desk2/protocol";
 
@@ -29,18 +30,43 @@ export interface AgentAvatarProps {
   style?: CSSProperties;
 }
 
-type BrandAgent =
-  | "auto"
-  | "claude"
-  | "codex"
-  | "gemini"
-  | "antigravity"
-  | "grok"
-  | "opencode"
-  | "cursor"
-  | "aider"
-  | "mistral"
-  | "shell";
+if (typeof document !== "undefined") installAvatarForms(document.documentElement);
+
+const line = (width: number, children: ReactNode) => (
+  <g stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">{children}</g>
+);
+const TURNS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+
+/** A maker's agent: the outline of its body, its colour and its mark, drawn in one colour. */
+const BRANDS = {
+  auto: { form: "star", color: "#A78BFA", mark: (
+    <path fill="currentColor" d="M12 2.5C12.5 7.4 16.6 11.5 21.5 12 16.6 12.5 12.5 16.6 12 21.5 11.5 16.6 7.4 12.5 2.5 12 7.4 11.5 11.5 7.4 12 2.5Z" />
+  ) },
+  claude: { form: "sun", color: "#D97757", mark: line(2.2, TURNS.map((turn) => (
+    <path key={turn} d={`M12 12V${turn % 60 ? 4.4 : 2.4}`} transform={`rotate(${turn} 12 12)`} />
+  ))) },
+  codex: { form: "bloom", color: "#22B8D9", mark: line(1.55, [0, 60, 120, 180, 240, 300].map((turn) => (
+    <rect key={turn} x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform={`rotate(${turn} 12 12)`} />
+  ))) },
+  gemini: { form: "clover", color: "#60A5FA", mark: (
+    <path fill="currentColor" d="M12 1.5C12.6 7 17 11.4 22.5 12 17 12.6 12.6 17 12 22.5 11.4 17 7 12.6 1.5 12 7 11.4 11.4 7 12 1.5Z" />
+  ) },
+  antigravity: { form: "tri", color: "#2DB5A0", mark: (
+    <path fill="currentColor" d="M5.5 19.5C8 14.5 10 5 12 5C14 5 16 14.5 18.5 19.5C16.2 16.8 14.2 15.2 12 15.2C9.8 15.2 7.8 16.8 5.5 19.5Z" />
+  ) },
+  grok: { form: "round", color: "#818CF8", mark: line(2.1, <path d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />) },
+  opencode: { form: "square", color: "#E07AA8", mark: (
+    <>{line(2, <rect x="4" y="4" width="16" height="16" rx="2.5" />)}<rect x="9" y="9" width="6" height="6" rx="0.8" fill="currentColor" /></>
+  ) },
+  cursor: { form: "hex", color: "#8FA6BF", mark: line(1.7, <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4ZM12 12.2v9.3M12 12.2l8.5-4.8M12 12.2 3.5 7.4" />) },
+  aider: { form: "drop", color: "#E6B44C", mark: line(2.2, <path d="M5 18 12 5l7 13M8 13h8" />) },
+  mistral: { form: "square", color: "#F28A2E", mark: (
+    <path fill="currentColor" d="M2 3h4v4H2zM18 3h4v4h-4zM2 7h8v3.5H2zM14 7h8v3.5h-8zM2 10.5h20V14H2zM2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4zM2 17.5h4V21H2zM18 17.5h4V21h-4z" />
+  ) },
+  shell: { form: "pill", color: "#9AA0AB", mark: line(2.2, <path d="m5 7 5 5-5 5M13 17h6" />) },
+} satisfies Record<string, { form: AvatarForm; color: string; mark: ReactNode }>;
+
+type BrandAgent = keyof typeof BRANDS;
 
 const BRAND_AGENT_MAP: Record<string, BrandAgent> = {
   auto: "auto",
@@ -71,143 +97,30 @@ function resolveBrandAgent(id: string): BrandAgent | null {
     : null;
 }
 
-function BrandMark({ brand, uid }: { brand: BrandAgent; uid: string }) {
-  switch (brand) {
-    case "auto":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <defs>
-            <linearGradient id={`dav-auto-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#60A5FA" />
-              <stop offset="55%" stopColor="#A78BFA" />
-              <stop offset="100%" stopColor="#F472B6" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M12 2.5C12.5 7.4 16.6 11.5 21.5 12 16.6 12.5 12.5 16.6 12 21.5 11.5 16.6 7.4 12.5 2.5 12 7.4 11.5 11.5 7.4 12 2.5Z"
-            fill={`url(#dav-auto-${uid})`}
-          />
-          <circle cx="19" cy="5" r="1.4" fill="#A78BFA" />
-        </svg>
-      );
-    case "claude":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <g stroke="#D97757" strokeWidth="2.2" strokeLinecap="round">
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(0 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(30 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(60 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(90 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(120 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(150 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(180 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(210 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(240 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(270 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="2.4" transform="rotate(300 12 12)" />
-            <line x1="12" y1="12" x2="12" y2="4.4" transform="rotate(330 12 12)" />
-          </g>
-        </svg>
-      );
-    case "codex":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <g stroke="currentColor" strokeWidth="1.55">
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(0 12 12)" />
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(60 12 12)" />
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(120 12 12)" />
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(180 12 12)" />
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(240 12 12)" />
-            <rect x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform="rotate(300 12 12)" />
-          </g>
-        </svg>
-      );
-    case "gemini":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <defs>
-            <linearGradient id={`dav-gem-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#4F8CF7" />
-              <stop offset="60%" stopColor="#9B72F2" />
-              <stop offset="100%" stopColor="#D96570" />
-            </linearGradient>
-          </defs>
-          <path
-            fill={`url(#dav-gem-${uid})`}
-            d="M12 1.5C12.6 7 17 11.4 22.5 12 17 12.6 12.6 17 12 22.5 11.4 17 7 12.6 1.5 12 7 11.4 11.4 7 12 1.5Z"
-          />
-        </svg>
-      );
-    case "antigravity":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <defs>
-            <linearGradient id={`dav-agy-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#38BDF8" />
-              <stop offset="55%" stopColor="#818CF8" />
-              <stop offset="100%" stopColor="#34D399" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M5.5 19.5C8 14.5 10 5 12 5C14 5 16 14.5 18.5 19.5C16.2 16.8 14.2 15.2 12 15.2C9.8 15.2 7.8 16.8 5.5 19.5Z"
-            fill={`url(#dav-agy-${uid})`}
-          />
-        </svg>
-      );
-    case "grok":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-            <path d="M17.5 6.2A8 8 0 1 0 19.6 15" />
-            <path d="M5 19 19.5 4.5" />
-          </g>
-        </svg>
-      );
-    case "opencode":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" strokeWidth="2" />
-          <rect x="9" y="9" width="6" height="6" rx="0.8" fill="currentColor" />
-        </svg>
-      );
-    case "cursor":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4L12 2.5Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-          <path d="M12 2.5 20.5 7.4 12 12.2 3.5 7.4 12 2.5Z" fill="currentColor" fillOpacity="0.22" />
-          <path d="M12 12.2v9.3M12 12.2l8.5-4.8" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-        </svg>
-      );
-    case "aider":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <g stroke="#34D399" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5 18 12 5l7 13" />
-            <path d="M8 13h8" />
-          </g>
-        </svg>
-      );
-    case "mistral":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <path fill="#FFD800" d="M2 3h4v4H2zM18 3h4v4h-4z" />
-          <path fill="#FFAF00" d="M2 7h8v3.5H2zM14 7h8v3.5h-8z" />
-          <path fill="#FF8205" d="M2 10.5h20V14H2z" />
-          <path fill="#FA500F" d="M2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4z" />
-          <path fill="#E10500" d="M2 17.5h4V21H2zM18 17.5h4V21h-4z" />
-        </svg>
-      );
-    case "shell":
-      return (
-        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-          <g stroke="var(--fg-muted)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m5 7 5 5-5 5" />
-            <path d="M13 17h6" />
-          </g>
-        </svg>
-      );
-  }
+const FORM_OF: Record<AvatarShape, AvatarForm> = {
+  clover: "clover", drop: "drop", cloud: "cloud", pebble: "pebble", star: "star",
+  bloom: "bloom", squircle: "square", pill: "pill", shield: "round", sprout: "sprout",
+};
+/** Where the middle of the face is, when not in the middle of the field. */
+const EYES_AT: Partial<Record<AvatarForm, number>> = { drop: 56, sprout: 56, bloom: 49, pebble: 48, square: 47, pill: 49 };
+
+/** Red to yellow. Between them and their neighbours lies a muddy green, so their lights go only towards red. */
+function isWarm(hex: string): boolean {
+  const n = Number.parseInt(hex.slice(1).replace(/^(.)(.)(.)$/, "$1$1$2$2$3$3"), 16);
+  const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255];
+  return r > b && g > b && r >= g;
 }
+
+const SIGNS: Partial<Record<AvatarState, string>> = {
+  "waiting-for-approval": "M12 5v8M12 19v.01",
+  done: "m5 12.5 4.5 4.5L19 7.5",
+  error: "M7 7l10 10M17 7 7 17",
+  background: "M5 12v.01M12 12v.01M19 12v.01",
+  asleep: "M8 7h8l-8 10h8",
+};
+/** States in which the agent does something: the lights under the surface move. */
+const LIVE = new Set<AvatarState>(["thinking", "working", "speaking", "listening"]);
+const SIZES = { xs: 20, sm: 24, md: 40, lg: 56, xl: 88 };
 
 const hiddenListeners = new Set<() => void>();
 let visibilityAttached = false;
@@ -240,7 +153,7 @@ function getPageHiddenServerSnapshot(): boolean {
   return false;
 }
 
-/** When its round begins, 0 to 1.4 s: faces side by side do not move in step. */
+/** How far into its round a face begins, 0 to 1.4 s: faces side by side do not move in step. */
 function lagOf(uid: string): number {
   let sum = 0;
   for (let i = 0; i < uid.length; i++) sum = (sum * 31 + uid.charCodeAt(i)) % 997;
@@ -248,11 +161,10 @@ function lagOf(uid: string): number {
 }
 
 /**
- * Shared avatar component for desktop:
- * - Provider agents (`claude`, `codex`, `gemini`, `antigravity`, `grok`, `opencode`, `cursor`, `aider`, `shell`)
- *   render their crisp maker's brand mark with no character face/eyes.
- * - Bots render the Desk character avatar (matte silhouette, eyes).
- * Both move only while the agent works, speaks or waits (styles/avatars.css), so whoever shows a face says its state.
+ * The face of an agent or of a bot, everywhere in Desk (docs/UI.md, "Awatary"):
+ * - an agent of a maker (`claude`, `codex`, `gemini`, …) has the mark of the maker on its body and no eyes,
+ * - a bot has eyes.
+ * The outline and the sign in the corner say the state, so whoever shows a face of somebody who may work gives its state.
  */
 export function AgentAvatar({
   id,
@@ -276,11 +188,10 @@ export function AgentAvatar({
     getPageHiddenSnapshot,
     getPageHiddenServerSnapshot,
   );
-  const rawUid = useId();
-  const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, "");
+  const uid = useId();
   const spec = resolveAvatarSpec(id);
   const brand = resolveBrandAgent(id);
-  const resolvedState = mapAvatarState({
+  const now = mapAvatarState({
     state,
     error,
     speaking,
@@ -290,176 +201,76 @@ export function AgentAvatar({
     working,
     live,
   });
-  // A face that has just stopped blinks once; one that a list shows for the first time does not.
-  const [first, setFirst] = useState({ id, state: resolvedState, changed: false });
-  if (first.id !== id) setFirst({ id, state: resolvedState, changed: false });
-  else if (!first.changed && first.state !== resolvedState) setFirst({ ...first, changed: true });
-  const changed = first.changed || undefined;
+  // A face that has just stopped blinks or smiles once; one that a list shows for the first time does not.
+  const [first, setFirst] = useState({ id, state: now, changed: false });
+  if (first.id !== id) setFirst({ id, state: now, changed: false });
+  else if (!first.changed && first.state !== now) setFirst({ ...first, changed: true });
   const hasLevel = !pageHidden && typeof audioLevel === "number" && Number.isFinite(audioLevel);
-  const clampedLevel = hasLevel ? clampAudioLevel(audioLevel) : 0;
-  const isRound = round ?? (brand ? false : spec.isRound ?? false);
+  const px = typeof size === "string" ? SIZES[size] : Number.isFinite(size) && size > 0 ? size : undefined;
+  const small = px !== undefined && px <= 28;
+  const moves = LIVE.has(now);
+  const voice = now === "speaking" || now === "listening";
+  const color = brand ? BRANDS[brand].color : spec.baseColor;
+  const form = round ? "round" : brand ? BRANDS[brand].form : FORM_OF[spec.shape];
+  // Smaller than a letter there is no room for a sign; the outline says the same.
+  const sign = px !== undefined && px < 14 ? undefined : SIGNS[now];
 
-  const isBotAvatar = !brand && (spec.id.startsWith("bot-") || spec.id.startsWith("#"));
-  const sizeClass = typeof size === "string" ? `desk-av--${size}` : "";
-  const classes = [
-    "av",
-    "desk-av",
-    brand ? "desk-av--brand" : "",
-    isBotAvatar ? "desk-av--bot" : "",
-    sizeClass,
-    isRound ? "desk-av--round" : "",
-    className ?? "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const mergedStyle = {
-    "--av-base": spec.colorVar ? `var(${spec.colorVar}, ${spec.baseColor})` : spec.baseColor,
-    "--av-hi": spec.colorVar ? "color-mix(in srgb, var(--av-base) 58%, var(--fg))" : spec.highlightColor,
-    "--av-lo": spec.colorVar ? "color-mix(in srgb, var(--av-base) 66%, var(--canvas))" : spec.shadowColor,
-    "--av-eye": spec.eyeColor,
-    "--av-level": clampedLevel.toFixed(3),
-    "--av-lag": `${lagOf(uid)}s`,
-    ...(typeof size === "number" && Number.isFinite(size) && size > 0 ? { "--av": `${size}px` } : {}),
+  const vars = {
+    "--av-base": color,
+    ...(isWarm(color) ? { "--av-turn": -44, "--av-back": -22 } : {}),
+    "--av-form": `var(--form-${form})`,
+    ...(!brand && EYES_AT[form] ? { "--av-eyes": `${EYES_AT[form]}px` } : {}),
+    "--av-level": (hasLevel ? clampAudioLevel(audioLevel) : 0).toFixed(3),
+    "--av-lag": `-${lagOf(uid)}s`,
+    ...(typeof size === "number" && px ? { "--av": `${px}px` } : {}),
     ...style,
   } as CSSProperties;
-
-  if (brand) {
-    return (
-      <span
-        ref={restOutOfView}
-        className={classes}
-        style={mergedStyle}
-        data-av-id={spec.id}
-        data-av-brand={brand}
-        data-state={resolvedState}
-        data-changed={changed}
-        data-has-level={hasLevel ? "true" : "false"}
-        data-paused={pageHidden ? "true" : "false"}
-        data-live={resolvedState === "thinking" || resolvedState === "speaking" ? "true" : "false"}
-        role={label ? "img" : undefined}
-        aria-label={label}
-        aria-hidden={label ? undefined : true}
-      >
-        <span className="desk-av__ring" aria-hidden="true" />
-        <BrandMark brand={brand} uid={uid} />
-      </span>
-    );
-  }
-
-  const clipId = `dav-clip-${uid}`;
-  const baseGradId = `dav-base-${uid}`;
-  const sheenGradId = `dav-sheen-${uid}`;
-  const sheenAltGradId = `dav-sheen-alt-${uid}`;
-  const path = AVATAR_PATHS[spec.shape];
-  const { e1x, e2x, ey, ew, eh } = spec.eyeLayout;
-
-  const eyeBaseStyle = (cx: number): CSSProperties => ({
-    left: `${cx}%`,
-    top: `${ey}%`,
-    width: `${ew}%`,
-    height: `${eh}%`,
-  });
 
   return (
     <span
       ref={restOutOfView}
-      className={classes}
-      style={mergedStyle}
+      className={["av desk-av", brand ? "desk-av--brand" : "desk-av--bot", typeof size === "string" && `desk-av--${size}`, className].filter(Boolean).join(" ")}
+      style={vars}
       data-av-id={spec.id}
-      data-av-shape={spec.shape}
-      data-has-eyes="true"
-      data-state={resolvedState}
-      data-changed={changed}
+      data-av-brand={brand ?? undefined}
+      data-has-eyes={brand ? undefined : "true"}
+      data-small={small || undefined}
+      data-state={now}
+      data-changed={first.changed || undefined}
       data-has-level={hasLevel ? "true" : "false"}
       data-paused={pageHidden ? "true" : "false"}
-      data-live={resolvedState === "thinking" || resolvedState === "speaking" ? "true" : "false"}
+      data-live={moves ? "true" : "false"}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      <span className="desk-av__ring" aria-hidden="true" />
-      <span className="desk-av__stage">
+      {px !== undefined && px > 64 && <span className="desk-av__fall" />}
+      <span className="desk-av__box">
         <span className="desk-av__body">
-          <svg
-            className="desk-av__svg"
-            viewBox="0 0 100 100"
-            fill="none"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <defs>
-              <clipPath id={clipId}>
-                <path d={path} />
-              </clipPath>
-              <linearGradient id={baseGradId} x1="18%" y1="12%" x2="82%" y2="88%">
-                <stop offset="0%" stopColor="var(--av-hi)" stopOpacity="0.92" />
-                <stop offset="46%" stopColor="var(--av-base)" />
-                <stop offset="100%" stopColor="var(--av-lo)" />
-              </linearGradient>
-              <radialGradient id={sheenGradId} cx="34%" cy="28%" r="54%">
-                <stop offset="0%" stopColor="var(--av-hi)" stopOpacity="0.72" />
-                <stop offset="55%" stopColor="var(--av-hi)" stopOpacity="0.16" />
-                <stop offset="100%" stopColor="var(--av-hi)" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id={sheenAltGradId} cx="72%" cy="74%" r="52%">
-                <stop offset="0%" stopColor="var(--av-lo)" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="var(--av-lo)" stopOpacity="0" />
-              </radialGradient>
-            </defs>
-
-            <path d={path} fill={`url(#${baseGradId})`} />
-
-            <g clipPath={`url(#${clipId})`}>
-              <ellipse
-                className="desk-av__sheen"
-                cx="38"
-                cy="34"
-                rx="40"
-                ry="34"
-                fill={`url(#${sheenGradId})`}
-              />
-              <ellipse
-                className="desk-av__sheen--alt"
-                cx="66"
-                cy="68"
-                rx="42"
-                ry="32"
-                fill={`url(#${sheenAltGradId})`}
-              />
-              {/* Subtle matte grain speckles without expensive per-instance filters */}
-              <g fill="#FFFFFF" fillOpacity="0.11">
-                <circle cx="29" cy="30" r="1.4" />
-                <circle cx="67" cy="28" r="1.1" />
-                <circle cx="24" cy="58" r="1.0" />
-                <circle cx="74" cy="54" r="1.3" />
-                <circle cx="48" cy="74" r="1.1" />
-                <circle cx="59" cy="37" r="0.9" />
-              </g>
-              <g fill="#15120F" fillOpacity="0.09">
-                <circle cx="34" cy="68" r="1.2" />
-                <circle cx="66" cy="72" r="1.3" />
-                <circle cx="78" cy="40" r="0.9" />
-                <circle cx="22" cy="42" r="0.9" />
-                <circle cx="46" cy="24" r="0.9" />
-              </g>
-              {/* Soft inner crown highlight */}
-              <path
-                d={path}
-                fill="none"
-                stroke="#FFFFFF"
-                strokeOpacity="0.22"
-                strokeWidth="3"
-              />
-            </g>
-          </svg>
-          <span className="desk-av__eyes" style={{ transformOrigin: `50% ${ey}%` }} aria-hidden="true">
-            <span className="desk-av__eye" style={eyeBaseStyle(e1x)} />
-            <span className="desk-av__eye" style={eyeBaseStyle(e2x)} />
+          <span className="desk-av__turn">
+            {(!small || voice) && <span className="desk-av__rim" />}
+            <span className="desk-av__skin">
+              {!small && <><span className="desk-av__light" /><span className="desk-av__light" /><span className="desk-av__light" /><span className="desk-av__grain" /></>}
+            </span>
           </span>
-          <span className="desk-av__mouth" aria-hidden="true" />
+          <span className="desk-av__face">
+            {brand ? (
+              <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">{BRANDS[brand].mark}</svg>
+            ) : (
+              <span className="desk-av__eyes">
+                <span className="desk-av__eye" />
+                <span className="desk-av__eye" />
+                <svg className="desk-av__lids" viewBox="0 0 40 16" fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M3 12Q8 1 13 12M27 12Q32 1 37 12" /></svg>
+              </span>
+            )}
+          </span>
         </span>
       </span>
+      {sign && (
+        <span className="desk-av__badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={sign} /></svg>
+        </span>
+      )}
     </span>
   );
 }

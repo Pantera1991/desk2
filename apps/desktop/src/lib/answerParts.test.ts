@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEventBody, FileChange } from "@desk2/protocol";
-import { answerParts, conversationChanges, hunkRows, lasted, plural, previewRows, totals, within, type AnswerOptions, type AnswerPart } from "./answerParts";
+import { answerParts, askedChange, conversationChanges, hunkRows, lasted, plural, previewRows, totals, within, workLine, type AnswerOptions, type AnswerPart, type WorkPart } from "./answerParts";
 import { emptyChat, reduceEvent, type AgentTurn, type Block, type ChatState, type ToolBlock } from "./chatModel";
 import { phoneTurns } from "@/phone/phoneChat";
 
@@ -123,8 +123,8 @@ describe("changed files", () => {
   it("joins edits of one file that follow each other, and sums up an answer that changed more files", () => {
     const blocks = [edit("/p/a.ts"), edit("/p/a.ts", { removed: 2 }), edit("/p/b.ts", { kind: "add", added: 9 }), edit("/p/a.ts"), edit("/p/c.ts", {}, { status: "error", output: "denied" })];
     const out = parts(blocks);
-    expect(of(out, "file").map((p) => [p.path, p.change?.added, p.change?.removed, p.preview, p.output])).toEqual([
-      ["/p/a.ts", 2, 2, true, ""], ["/p/b.ts", 9, 0, true, ""], ["/p/a.ts", 1, 0, true, ""], ["/p/c.ts", 1, 0, false, "denied"],
+    expect(of(out, "file").map((p) => [p.path, p.change?.added, p.change?.removed, p.output])).toEqual([
+      ["/p/a.ts", 2, 2, ""], ["/p/b.ts", 9, 0, ""], ["/p/a.ts", 1, 0, ""], ["/p/c.ts", 1, 0, "denied"],
     ]);
     const { files } = of(out, "changes")[0];
     expect(files.map((f) => [f.path, f.added, f.removed])).toEqual([["/p/a.ts", 3, 2], ["/p/b.ts", 9, 0]]);
@@ -137,6 +137,16 @@ describe("changed files", () => {
   it("opens the first three changes, never a deleted file", () => {
     const out = parts([edit("/p/x.ts", { kind: "delete" }), ...["a", "b", "c", "d"].map((name) => edit(`/p/${name}.ts`))]);
     expect(of(out, "file").map((p) => p.preview)).toEqual([false, true, true, true, false]);
+  });
+
+  it("says in one line what a finished piece of work was about", () => {
+    const line = (...blocks: Block[]) => workLine(parts(blocks, { view: "thinking" }) as WorkPart[], tr, "pl");
+    const test = tool("Bash", { command: "pnpm test\n--run" });
+    expect(line(tool("Read", { file_path: "/p/a.ts" }), edit("/p/a.ts"), edit("/p/b.ts"), edit("/p/a.ts"), test)).toBe("Przeczytał a.ts, zmienił 2 pliki, uruchomił pnpm test");
+    expect(line(edit("/p/src/a.ts"), test, test)).toBe("Zmienił a.ts, uruchomił polecenia: 2");
+    // A file that was not changed is not told as changed.
+    expect(line(edit("/p/a.ts", {}, { status: "error" }))).toBe("Nie zmienił pliku");
+    expect(line({ kind: "thinking", text: "hm", from: 0, to: 4_000 })).toBe("Myślał 4,0 s");
   });
 
   it("names the files of an edit whose lines are not known", () => {
@@ -169,6 +179,25 @@ describe("lines of a change", () => {
     expect(previewRows(change("a", { hunks: [{ old: 1, new: 1, lines }] }), 2)).toMatchObject({ rows: [{ text: "3" }, { text: "4" }], more: true });
     expect(previewRows(change("a", { cut: true })).more).toBe(true);
     expect(previewRows(change("a", { hunks: [] }))).toEqual({ rows: [], more: false });
+  });
+});
+
+describe("a change that waits for a consent", () => {
+  const asked = (tool: string, input: object) => askedChange(tool, JSON.stringify(input))?.rows.map((row) => row.sign + row.text) ?? null;
+  it("shows every line of it, and nothing at all when the request holds more than the lines say", () => {
+    const edit = { file_path: "/p/a.ts", old_string: "a\nb\nc", new_string: "a\nx\ny\nc" };
+    expect(asked("Edit", edit)).toEqual([" a", "-b", "+x", "+y", " c"]);
+    expect(asked("Edit", { ...edit, replace_all: false })).toHaveLength(5);
+    expect(asked("Write", { file_path: "/p/a.ts", content: "1\n\n2" })).toEqual(["+1", "+", "+2"]);
+    // A person who agrees must know about these, and the lines do not tell.
+    expect(asked("Edit", { ...edit, replace_all: true })).toBeNull();
+    expect(asked("Edit", { ...edit, mode: "0777" })).toBeNull();
+    expect(asked("Write", { ...edit, content: "1" })).toBeNull();
+    expect(asked("Bash", edit)).toBeNull();
+    expect(askedChange("Edit", "{…")).toBeNull();
+    // An emptied file has no line to show: the card must open the whole request.
+    expect(asked("Write", { file_path: "src/a.ts", content: "" })).toBeNull();
+    expect(asked("Edit", { file_path: "src/a.ts", old_string: "a", new_string: "a" })).toBeNull();
   });
 });
 
