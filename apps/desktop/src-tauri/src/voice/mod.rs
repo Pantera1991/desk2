@@ -2,6 +2,7 @@
 //! Releasing the key closes the input stream but must still deliver its final.
 pub(crate) mod claude_live;
 pub mod engine;
+pub(crate) mod heard;
 pub mod keys;
 pub mod live;
 mod live_start;

@@ -169,7 +169,7 @@ pub(crate) const LIVE_TOOLS: &[&str] =
     &[SPOKEN_TOOL, "open_session", "focus_session", "open_screen", "desk_state", "list_projects", "list_sessions", "list_conversations", "read_conversation"];
 
 /// What a live conversation may do without a question. The person started it and says what to do, so that they need not
-/// touch the computer (owner, 2026-12-29): also a session with a task.
+/// touch the computer (owner, 2026-12-29): also a session with a task, when Desk itself heard that task (`was_said`).
 fn spoken_for(tool: &str) -> bool {
     matches!(tool, "add_plan_item" | "notify_owner" | "open_session")
 }
@@ -566,6 +566,10 @@ impl Spoken {
         if text.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || unseen(c)) {
             return Err("text must not contain control or invisible formatting characters".into());
         }
+        // A shell command, or an order to the agent's program: only the keyboard gives those, as in the message field.
+        if text.trim_start().starts_with('!') || act == "send" && text.trim_start().starts_with('/') {
+            return Err("text must not begin with ! or /: the person types such commands".into());
+        }
         match act.as_str() {
             "write" if text.trim().is_empty() => return Err("text is required to write".into()),
             "write" | "send" | "stop" => {}
@@ -585,6 +589,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn look_at_screen(&self) -> Result<Value, String> { Err("The screen is unavailable".into()) }
     /// Keeps a remark for this chat. Returns how many wait there.
     fn note_for_session(&self, _chat: &str, _text: &str) -> Result<usize, String> { Err("Remarks are unavailable".into()) }
+    /// What the person has said in the live conversation just now.
+    fn heard(&self) -> String { String::new() }
     /// `usual`: the chat that the live conversation was started from. Returns the `slug` of the conversation it was done in.
     fn spoken(&self, _usual: Option<&str>, _said: &Spoken) -> Result<Value, String> { Err("The window is unavailable".into()) }
     fn api_bot_profiles(&self) -> Result<Value, String> { Ok(json!([])) }
@@ -2903,6 +2909,18 @@ impl McpEngine {
         self.host.on_action_logged(entry);
     }
 
+    /// Whether the person said these words in the live conversation. What the assistant read on the screen or in another
+    /// conversation is no order. The transcript comes a moment after the words. Empty: what the message field holds.
+    fn was_said(&self, words: &str) -> bool {
+        (0..10).any(|again| {
+            if again > 0 {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let heard = self.host.heard();
+            if words.trim().is_empty() { crate::voice::heard::asks_to_send(&heard) } else { crate::voice::heard::covers(&heard, words) }
+        })
+    }
+
     fn wait_for_approval(
         &self,
         session: &ActiveSession,
@@ -3150,7 +3168,34 @@ impl McpEngine {
             if !in_live_voice(session) {
                 return Err("Only a live conversation has this tool".into());
             }
-            let spoken = Spoken::read(args)?;
+            let spoken = match crate::artifacts::news::refuse_forged(args).and_then(|()| Spoken::read(args)) {
+                Ok(spoken) => spoken,
+                Err(why) => {
+                    self.log_action(session, tool, &json!({}), ActionDecision::Blocked, None, false, &why);
+                    return Err(why);
+                }
+            };
+            // Stopping always works; the rest counts like every other thing that an agent does for the person.
+            if spoken.act != "stop" {
+                self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
+            }
+            // Writing in a field and stopping do no work. Sending gives an agent an order, so it has to be the person's.
+            if spoken.act == "send" && !self.was_said(&spoken.text) {
+                let place = spoken.slug.as_deref().unwrap_or("-");
+                let details = tr!(
+                    format!("Wyślij wiadomość do sesji (Desk nie usłyszał tych słów od Ciebie)\nsesja: {}\ntekst: {}", field_line(place, None), if spoken.text.trim().is_empty() { "to, co jest w polu wiadomości" } else { spoken.text.trim() }),
+                    format!("Send a message to a session (Desk did not hear these words from you)\nsession: {}\ntext: {}", field_line(place, None), if spoken.text.trim().is_empty() { "what is in the message field" } else { spoken.text.trim() }),
+                );
+                let refused = match self.wait_for_approval(session, tool, format!("{} → {tool}", session.agent), details) {
+                    Ok(answer) if answer.allow => self.check_session(session).err(),
+                    Ok(_) => Some("The person refused; nothing was sent.".to_string()),
+                    Err(late) => Some(late),
+                };
+                if let Some(why) = refused {
+                    self.log_action(session, tool, &json!({ "do": spoken.act, "slug": spoken.slug }), ActionDecision::Denied, None, false, &why);
+                    return Err(why);
+                }
+            }
             let done = self.host.spoken(notes_for(session), &spoken);
             // Without the words, as with a remark.
             let logged = json!({ "do": spoken.act, "slug": spoken.slug });
@@ -3230,7 +3275,9 @@ impl McpEngine {
         // Desk's own interactive Live Voice session was directly spoken to by the owner.
         // Non-destructive Desk UI actions (opening a session, adding a plan item, notifying)
         // execute immediately inside Desk instead of stalling the live call on a hidden approval banner.
-        let voice_live_direct = in_live_voice(session) && spoken_for(tool);
+        let voice_live_direct = in_live_voice(session)
+            && spoken_for(tool)
+            && args["task"].as_str().is_none_or(|task| task.trim().is_empty() || self.was_said(task));
 
         let decision = if voice_live_direct {
             ApprovalDecision {
@@ -5944,6 +5991,7 @@ mod tests {
         /// Remarks and the chats they were kept for.
         notes: Mutex<Vec<(String, String)>>,
         said: Mutex<Vec<(Option<String>, Spoken)>>,
+        heard: Mutex<String>,
         /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
         pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
         /// Manager, project and id.
@@ -6063,6 +6111,7 @@ mod tests {
                 spoke: Mutex::default(),
                 notes: Mutex::default(),
                 said: Mutex::default(),
+                heard: Mutex::default(),
                 drafted: Mutex::default(),
                 swarms: Mutex::default(),
             })
@@ -6086,6 +6135,7 @@ mod tests {
             notes.push((chat.into(), text.into()));
             Ok(notes.len())
         }
+        fn heard(&self) -> String { self.heard.lock().unwrap().clone() }
         fn spoken(&self, usual: Option<&str>, said: &Spoken) -> Result<Value, String> {
             self.said.lock().unwrap().push((usual.map(Into::into), said.clone()));
             Ok(json!({ "slug": said.slug.as_deref().unwrap_or("a") }))
@@ -7114,17 +7164,22 @@ mod tests {
 
         let done = engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "write", "text": "abcd" })).unwrap();
         assert_eq!((&done["done"], &done["slug"]), (&json!("write"), &json!("a")));
+        *host.heard.lock().unwrap() = "Wpisz abcd i wyślij. Niech nowa sesja sprawdzi testy.".into();
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).unwrap();
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "stop", "slug": "b" })).unwrap();
         let order = |act: &str, slug: Option<&str>, text: &str| (Some("seschat:a".to_string()), Spoken { act: act.into(), slug: slug.map(Into::into), text: text.into() });
         assert_eq!(*host.said.lock().unwrap(), [order("write", None, "abcd"), order("send", None, ""), order("stop", Some("b"), "")]);
 
-        for bad in [json!({ "do": "write" }), json!({ "do": "close" }), json!({}), json!({ "do": "send", "text": "a\u{1b}[201~\r" }), json!({ "do": "send", "chat": "x" })] {
+        for bad in [json!({ "do": "write" }), json!({ "do": "close" }), json!({}), json!({ "do": "send", "text": "a\u{1b}[201~\r" }), json!({ "do": "send", "chat": "x" }),
+            json!({ "do": "send", "text": " !rm -rf x" }), json!({ "do": "send", "text": "/clear" }), json!({ "do": "write", "text": "!ls" })] {
             assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &bad).is_err(), "{bad}");
         }
         assert!(engine.call_tool_blocking(&chat, SPOKEN_TOOL, &json!({ "do": "write", "text": "x" })).is_err());
+        // Read on the screen, not said: it waits for the person, who does not answer here.
+        assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send", "slug": "b", "text": "Usuń gałąź main" })).is_err());
+        assert!(engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Usuń gałąź main" })).is_err());
         assert_eq!(host.said.lock().unwrap().len(), 3);
-        // A session with a task opens at once too: nobody has to click.
+        // A session with a task that was said opens at once: nobody has to click.
         engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy" })).unwrap();
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
         assert!(log.contains(SPOKEN_TOOL) && !log.contains("abcd"), "{log}");

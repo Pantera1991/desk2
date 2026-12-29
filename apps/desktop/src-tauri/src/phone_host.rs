@@ -539,7 +539,14 @@ pub(crate) fn spoken(app: &AppHandle, usual: Option<&str>, said: &crate::mcp::Sp
     let Some(slug) = said.slug.as_deref().filter(|_| answer.is_null()) else { return Ok(answer) };
     match said.act.as_str() {
         "stop" => app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?,
-        "send" if !said.text.trim().is_empty() => mirror::say(&app.state::<App>(), slug, &said.text)?,
+        // Only into an empty prompt: never as the answer to a question that the agent shows there.
+        "send" if !said.text.trim().is_empty() => crate::flow::host::send(app, None, slug, &said.text).map_err(|e| {
+            if e == crate::flow::run::BUSY {
+                tr!("Nic nie wysłano: terminal tej sesji pokazuje pytanie albo tekst, który ktoś pisze.", "Nothing was sent: the terminal of this session shows a question or a text that somebody is writing.").to_string()
+            } else {
+                e
+            }
+        })?,
         _ => return Err(tr!("Ta sesja pokazuje terminal, a nie czat. Możesz tam tylko wysłać tekst.", "This session shows its terminal, not a chat. You can only send a text there.").into()),
     }
     Ok(json!({ "slug": slug }))

@@ -1425,6 +1425,7 @@ fn start_pty_voice(
 }
 
 pub(super) fn emit_live(app: &AppHandle, payload: Value) {
+    super::heard::follow(&payload);
     crate::remarks::follow(app, &payload);
     crate::freefall::emit_ui(app, "voice://live", payload);
 }
