@@ -1,6 +1,6 @@
 # Budowa: wiersz sesji i karty, wariant „Gałązka”
 
-Makieta „Własny UI 6: wiersz sesji i karty, od Claude” (`wlasny-ui-6-wiersz-sesji-i-karty-claude-be6227`). **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Opis dotyczy polecanego wariantu. Wygląd: `rows.css`, blok wspólny i `data-look="a"`. Budowa znaczników: `rows.mjs`.
+Makieta „Własny UI 6: wiersz sesji i karty, od Claude” (`wlasny-ui-6-wiersz-sesji-i-karty-claude-be6227`). Przyjęta 29.12.2026 (wersja 2). Budujemy polecany wariant „Gałązka”. Wygląd: `rows.css`, blok wspólny i `data-look="a"`. Budowa znaczników: `rows.mjs`.
 
 ## Gotowe, gdy
 
