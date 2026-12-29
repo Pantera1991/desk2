@@ -914,8 +914,6 @@ fn run_pty_voice(
                                 if let Some(spoken) = spoken {
                                     let caption = format!("Ty: {spoken}");
                                     if last_state != format!("listening:{caption}") {
-                                        // Dictated into the message field, where Claude cannot write.
-                                        super::heard::note(&spoken);
                                         last_state = format!("listening:{caption}");
                                         emit_live(
                                             &reader_app,
