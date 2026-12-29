@@ -34,6 +34,17 @@ const MANY = Array.from({ length: 24 }, (_, i) => ({
 const WAITING = { "many-2": ["Który cennik ma być domyślny?", 1500], "many-4": ["Zezwolić na polecenie: pnpm migrate:staging", 660], "many-9": [null, 240], "many-13": ["Usunąć nieużywane pliki?", 90], "many-17": ["Czy opublikować wersję testową?", 7300] };
 const manyStates = MANY.map((s, i) => ({ slug: s.slug, state: WAITING[s.slug] ? "waiting" : i % 3 ? "idle" : "working", message: WAITING[s.slug]?.[0] ?? null, ago: WAITING[s.slug]?.[1] ?? 60 * (i + 1) }));
 
+/** Mockups of several projects, one with a long name and one of loose conversations; the shown project has nothing that waits. */
+const mockup = (id, name, project, verdict) => {
+  const decision = verdict ? { verdict, note: verdict === "changes" ? "Większy odstęp nad przyciskiem." : "", atMs: 1766400000000 } : null;
+  const version = { n: 1, atMs: 1766390000000, author: { agent: "claude", session: "s", tile: null, via: "tool" }, size: 1200, sha: id, note: "", restoredFrom: null, masked: false, decision };
+  return { id, name, kind: "mockup", format: "html", project: project && `${ROOT}/${project}`, projectName: project, createdMs: version.atMs, updatedMs: version.atMs, version: 1, state: verdict ?? "review", telling: null, decision, versions: [version] };
+};
+const MOCKUPS = [
+  mockup("m1", "Lista zamówień", "acme-crm", "accepted"), mockup("m2", "Karta klienta", "acme-crm", "changes"), mockup("m3", "Koszyk na telefonie", "shop-frontend"), mockup("m4", "Płatność", "shop-frontend"),
+  mockup("m5", "Start", "desk_2.0", "accepted"), mockup("m6", "Kalendarz", "planner"), mockup("m7", "Paleta kolorów", "", null), mockup("m8", "Etykiety", "magazyn-i-wysylki-z-bardzo-dluga-nazwa-projektu", "accepted"),
+];
+
 export const SCREENS = [
   { id: "start", screen: "start", tall: true, at: `/${QUIET}`, states: one("główny") },
   { id: "start: czekają pytania", screen: "start", tall: true, at: "/?notices=all", states: one("główny") },
@@ -70,6 +81,11 @@ export const SCREENS = [
 
   tabs("makiety", "makiety", "/makiety", [["do oceny", "Do oceny"], ["do poprawy", "Do poprawy"], ["zaakceptowane", "Zaakceptowane"], ["anulowane", "Anulowane"]]),
   { id: "makiety: jedna makieta", screen: "makiety", at: `/makiety${QUIET}`, states: [{ name: "podgląd", steps: [click("css:.mk-card")] }] },
+  { id: "makiety: kilka projektów", screen: "makiety", at: `/makiety${QUIET}`, setup: { answers: { artifactList: MOCKUPS } }, states: [
+    { name: "projekt sesji" },
+    { name: "inny projekt", steps: [click("css:.mk-projects button:nth-of-type(5)")] },
+    { name: "czeka gdzie indziej", steps: [click("css:.mk-elsewhere")] },
+  ] },
   empty("makiety: bez makiet", "makiety", "/makiety", { artifactList: [] }),
 
   tabs("boty", "boty", "/bots", [
