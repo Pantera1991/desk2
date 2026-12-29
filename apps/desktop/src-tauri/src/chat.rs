@@ -616,7 +616,7 @@ impl Config {
         ]).args(claude_trust_flags(self.permission == Permission::Read));
         if self.permission != Permission::Read {
             cmd.args(["--permission-prompt-tool", "stdio", "--append-system-prompt"]);
-            let mut rules = format!("{ASK_WITH_THE_TOOL}\n\n{FILES_WITH_THE_TOOLS}");
+            let mut rules = format!("{ASK_WITH_THE_TOOL} {FILES_WITH_THE_TOOLS}");
             if let Some(cards) = self.mcp.cards_prompt {
                 rules.push_str("\n\n");
                 rules.push_str(cards);
@@ -3292,7 +3292,7 @@ mod tests {
             ),
         ] {
             let c = config(Agent::Claude, mode);
-            let rules = format!("{ASK_WITH_THE_TOOL}\n\n{FILES_WITH_THE_TOOLS}");
+            let rules = format!("{ASK_WITH_THE_TOOL} {FILES_WITH_THE_TOOLS}");
             let mut expected = vec![
                 "-p",
                 "--output-format",
