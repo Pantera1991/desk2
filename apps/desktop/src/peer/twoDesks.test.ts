@@ -207,6 +207,23 @@ describe("two Desks", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("shows the strip also when a goodbye comes while an answer with words is on its way", async () => {
+    vi.useFakeTimers();
+    try {
+      const two = pc();
+      two.says({ type: "text", text: "Sekret" });
+      const bye = (from: string) => two.bridge.answer({ kind: "peerBoard", from, after: PEER_AWAY });
+      const read = two.bridge.answer({ kind: "peerChats", from: "sly", want: [{ slug: SLUG, after: null }], wait: 20 } as never);
+      await bye("sly");
+      expect((await read as { chats: unknown[] }).chats).toHaveLength(1);
+      expect(lookers.getSnapshot().has("sly")).toBe(true);
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(lookers.getSnapshot().has("sly")).toBe(true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(lookers.getSnapshot().has("sly")).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("tells the other computer when its rights change, also when one is given back", async () => {
     const { bridge, qc } = pc();
     const read = (approvals: boolean, after?: string) => {

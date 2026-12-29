@@ -180,7 +180,11 @@ export class PeerHost {
         if (!board) throw new Error(this.p.desk().tr("Okno Deska jeszcze się wczytuje."));
         const rights = this.rightsOf(from);
         const rev = rights ? `${board.rev}-${[rights.sessions, rights.approvals, rights.files].map(Number).join("")}` : board.rev;
-        if (rev !== after) return { ...board, rev, ...(rights && { rights }) };
+        if (rev !== after) {
+          // Whoever says goodbye and still gets something has read it, and that is seen here.
+          left = false;
+          return { ...board, rev, ...(rights && { rights }) };
+        }
         if (over || Date.now() >= until) return { rev, same: true };
         await Promise.race([later(Math.min(TICK_MS, Math.max(0, until - Date.now()))), new Promise<void>((done) => { wake = done; })]);
       }
@@ -261,6 +265,7 @@ export class PeerHost {
           // What does not fit comes with the next request, which finds it changed still.
           const fits = changed.filter((c, i) => { bytes += c.bytes; return i === 0 || bytes <= MAX_BYTES; });
           this.sent.set(from, { at: Date.now(), bytes: fits.reduce((sum, c) => sum + c.bytes, 0) });
+          left = false;
           return { chats: fits.map((c) => c.answer) };
         }
         const rest = until - Date.now();
