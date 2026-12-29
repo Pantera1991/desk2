@@ -634,8 +634,8 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 .dock[data-tight="true"] .orb-btn { height: 32px; margin-bottom: 0; }
 .dock[data-tight="true"] .dk { height: 34px; }
 .listen-pop { left: 86px; }
-/* As tall as the window allows; in a low one the menu scrolls. */
-.rail-more { position: fixed; left: 88px; bottom: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
+/* As tall as the window allows; in a low one the menu scrolls. Two classes: `.menu` of the kit comes later and is absolute. */
+.menu.rail-more { position: fixed; left: 88px; bottom: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
 .rail-more > * { flex: none; }
 .more-row { display: flex; align-items: center; gap: var(--space-0\.5); }
 .more-row .more-item { flex: 1; min-width: 0; }
