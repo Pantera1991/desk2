@@ -1,4 +1,5 @@
 import { PEER_AWAY, PEER_SETTINGS, type ChangeApplies, type PeerAsk, type PeerBoard, type PeerCatalog, type PeerChat, type PeerFault, type PeerOlder, type PeerRoute } from "@desk2/protocol";
+import type { Turn } from "@/lib/chatModel";
 import type { Catalog } from "@/lib/chatChoices";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { faultOf, newKey, type PeerAbout, type PeerTransport } from "./peerApi";
@@ -206,6 +207,33 @@ export class PeerLink {
     if (first) this.threads.addOlder(slug, await this.ask<PeerOlder>({ kind: "older", slug, before: first.id }));
   }
 
+  /**
+   * All of a conversation, for copying. The older messages are not put on the screen, so a long one does not stop the
+   * window. `whole` is false when the beginning could not be read; what came until then is there.
+   */
+  async whole(slug: string): Promise<{ turns: readonly Turn[]; whole: boolean }> {
+    const now = this.threads.get(slug);
+    if (!now) return { turns: [], whole: false };
+    const shown = now.thread.chat.turns;
+    const parts: Turn[][] = [];
+    const known = new Set(shown.map((t) => t.id));
+    let first = shown[0]?.id;
+    let more = now.more;
+    try {
+      while (more && first) {
+        const part = await this.ask<Partial<PeerOlder>>({ kind: "older", slug, before: first });
+        const turns = (part.turns ?? []).map((t) => t.turn as unknown as Turn).filter((t) => !known.has(t.id));
+        // It says that there is more and gives nothing, or the session is a terminal now.
+        if (!part.turns || (part.cut && !turns.length)) break;
+        turns.forEach((t) => known.add(t.id));
+        parts.unshift(turns);
+        first = turns[0]?.id ?? first;
+        more = !!part.cut;
+      }
+    } catch (e) { console.warn("whole conversation of another computer", e); }
+    return { turns: [...parts.flat(), ...shown], whole: !more };
+  }
+
   // ---- what the owner does -----------------------------------------------------------------------------------
 
   private outbox(change: (all: Outgoing[]) => Outgoing[]) {
@@ -239,7 +267,7 @@ export class PeerLink {
     const out = () => this.state.outgoing.find((o) => o.key === key);
     const item = out();
     if (!item) return;
-    if (item.state !== "sending") this.patch(key, { state: "sending", error: undefined });
+    if (item.state !== "sending") this.patch(key, { state: "sending", error: undefined, code: undefined });
     try {
       for (let i = item.sent.length; i < item.files.length; i++) {
         const path = item.files[i]!;
@@ -255,7 +283,7 @@ export class PeerLink {
       const { code, message } = faultOf(e);
       // Whether it got there is not known: with the same key it can go again without being said twice.
       if (code === "offline" || code === "lockedHere" || code === "locked" || code === "busy") this.patch(key, { state: "unsure" });
-      else this.patch(key, { state: "failed", error: message });
+      else this.patch(key, { state: "failed", error: message, code });
     }
   }
 

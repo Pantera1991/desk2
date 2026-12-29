@@ -268,6 +268,23 @@ describe("autocorrect", () => {
     expect(sent).toHaveBeenLastCalledWith("myślę że to działa");
   });
 
+  it("keeps the bubble of macOS out of every field, which would take the keyboard back after a click elsewhere", async () => {
+    const late = document.body.appendChild(document.createElement("textarea"));
+    late.focus();
+    expect([field.getAttribute("autocorrect"), late.getAttribute("autocorrect")]).toEqual(["off", "off"]);
+    // Desk itself corrects there as before.
+    field.focus();
+    await type("a iwesz ");
+    expect(field.value).toBe("a wiesz ");
+  });
+
+  it("corrects the last word when Tab leaves the field", async () => {
+    await type("szukaj wszedzie");
+    await pause();
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
+    expect(field.value).toBe("szukaj wszędzie");
+  });
+
   it("knows which fields hold prose", () => {
     const make = (html: string) => { const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; };
     expect(writesProse(make("<textarea class='field'></textarea>"))).toBe(true);

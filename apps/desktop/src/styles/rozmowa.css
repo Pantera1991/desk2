@@ -129,6 +129,7 @@
 .dc-talk .ctools > div:has(> .model-pick) { flex:0 1 auto; min-width:0 }
 .dc-talk .ctool { width:32px; height:32px; border-radius:var(--radius-lg); display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool.has-text { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-1\.5); width:auto; min-width:32px; padding:0 var(--space-2); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; font-variant-numeric:tabular-nums }
+.dc-talk .clip-tool:disabled { opacity:.45; cursor:default }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
 .dc-talk .model-pick { height:32px; padding:0 var(--space-2); border-radius:var(--radius-lg); border:1px solid transparent; display:inline-flex; align-items:center; gap:var(--space-1\.5); font-size:var(--text-body); font-weight:500; color:var(--fg); min-width:0; max-width:100%; flex:0 1 auto; overflow:hidden }

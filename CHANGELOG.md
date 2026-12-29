@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: who waits for you stands first. Start has one box of decisions, also with a swarm that asks, and a project shows the session that works. Sessions, and the list over a chat, begin with "Waiting for you" from every project, also a folded one; a tap opens the question. Long names of sessions and conversations take a second line. "Done for today" stands at the end of Start by day and comes back to the top at 17:00.
 
 ### Fixed
+- On a Mac the first click after a misspelled last word goes where you clicked. macOS showed its own correction under the word, and accepting it with a click elsewhere took the keyboard back, so the next words landed in the field you had left. This held for every field, also between two chats. Desk now corrects these words alone; ⌘Z takes a correction back as before, and with "Correct typos while writing" off nothing is corrected.
+- Another computer: select all and copy in a long conversation takes the whole of it, as in one on this computer. When the connection breaks on the way, Desk says that only a part was copied.
+- Another computer: a new session is chosen as soon as it comes. Before, the chat shown until then took the keyboard and stayed chosen.
+- Another computer: when this one may not send files, the clip is off and says why and where to change it; a pasted or dropped file gets the same words. Refusals come in the language of this window.
 - A temporary conversation asks for consent when the settings say "Ask for consent". Before, it always worked without questions (YOLO). A conversation made or kept without its rights now asks too; where you chose YOLO yourself, it stays.
 - A conversation closed with its tab and restored (Cmd+Shift+T) comes back with its messages. Desk deleted the file of a session without waiting for the copy made for restoring, and could look for the messages before they were back, so the conversation opened empty. When the copy cannot be put back, Desk says so and keeps it.
 - A shell command after "!" runs exactly as you wrote it. Before, the correction of typos changed its words too.

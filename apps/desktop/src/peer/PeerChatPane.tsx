@@ -20,10 +20,9 @@ import type { MessageQueue, QueuedMessage } from "@/lib/messageQueue";
 import { isMac } from "@/lib/platform";
 import { chatPeers, threadModel } from "@/lib/tileChat";
 import { usePrefs } from "@/state/prefs";
-import { faultOf } from "./peerApi";
 import { usePeerState } from "./peers";
 import type { PeerLink } from "./peerLink";
-import { fill } from "./peerWords";
+import { faultText, fill, noConsentsText, noFilesText } from "./peerWords";
 
 /** What the queue of the other window can be told from here. The composer uses nothing else of a queue. */
 function queueThere(link: PeerLink, slug: string, fail: (e: unknown) => void): MessageQueue {
@@ -67,18 +66,16 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
   const name = computer.name;
   const off = state.link === "on" ? "" : fill(tr("Brak połączenia z {name}. Tekst zostaje w polu."), { name });
 
-  const cannot = fill(tr("Ten komputer nie ma prawa odpowiadać na prośby. Zmienisz to na {name}: „Zdalnie i telefon”, „Twoje komputery”."), { name });
-  const noConsents = (board?.rights ?? state.about?.rights)?.approvals === false ? cannot : "";
+  const rights = board?.rights ?? state.about?.rights;
+  const noConsents = rights?.approvals === false ? noConsentsText(name, tr) : "";
+  const noFiles = rights?.files === false ? noFilesText(name, tr) : "";
 
-  const reason = useCallback((e: unknown, consent = false) => {
-    const { code, message } = faultOf(e);
-    return code === "offline" ? fill(tr("Brak połączenia z {name}."), { name }) : code === "forbidden" ? (consent ? cannot : fill(tr("{name} nie pozwala na to z tego komputera."), { name })) : message;
-  }, [name, tr, cannot]);
+  const reason = useCallback((e: unknown, consent = false) => faultText(e, name, tr, consent ? "consents" : undefined), [name, tr]);
   const fail = useCallback((e: unknown) => toast(reason(e)), [reason, toast]);
   const queue = useMemo(() => queueThere(link, slug, fail), [link, slug, fail]);
   const only = fill(tr("Na razie tylko na {name}"), { name });
   const peer = useMemo<ChatPeer>(() => ({
-    name, off, only, noConsents,
+    name, off, only, noConsents, noFiles,
     source: {
       id: link.id,
       load: async () => {
@@ -86,7 +83,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         return { catalog: there.catalog as Catalog | null, agents: there.agents as AgentInfo[], accounts: there.accounts.map((a) => ({ ...a, dir: "" })) as Account[] };
       },
     },
-  }), [link, name, off, only, noConsents]);
+  }), [link, name, off, only, noConsents, noFiles]);
 
   const session = board?.sessions.find((s) => s.slug === slug) ?? board?.hidden.find((s) => s.slug === slug);
   const branch = board?.branches.find(([path]) => path === session?.path)?.[1] ?? null;
@@ -110,6 +107,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         loading.current = true;
         void link.older(slug).catch(fail).finally(() => { loading.current = false; });
       },
+      loadWholeHistory: () => link.whole(slug),
       actions: {
         send: (text, attachments) => void link.send(slug, text, attachments),
         sendFromCard: (text, attachments) => void link.send(slug, text, attachments),
@@ -212,7 +210,7 @@ function Outgoing({ link, slug, name }: { link: PeerLink; slug: string; name: st
         const waits = o.state === "unsure";
         const text = waits ? fill(tr("Wiadomość czeka na połączenie z {name}. Pójdzie sama i tylko raz."), { name })
           : o.state === "old" ? tr("Ta wiadomość czekała ponad 10 minut i mogła już dojść. Wysłać ją teraz? Druga taka sama nie powstanie.")
-            : o.error === "terminal" ? fill(tr("Nie wysłano: na {name} ta sesja jest teraz w terminalu."), { name }) : `${tr("Nie wysłano.")} ${o.error ?? ""}`;
+            : o.error === "terminal" ? fill(tr("Nie wysłano: na {name} ta sesja jest teraz w terminalu."), { name }) : `${tr("Nie wysłano.")} ${o.code || o.error ? faultText({ code: o.code ?? "action", message: o.error ?? "" }, name, tr, o.files.length ? "files" : undefined) : ""}`;
         return (
           <div key={o.key} className="pk-note" role={waits ? "status" : "alert"} data-bad={waits ? undefined : ""}>
             {waits ? <Clock3 size={14} aria-hidden="true" /> : o.state === "old" ? <MonitorOff size={14} aria-hidden="true" /> : <TriangleAlert size={14} aria-hidden="true" />}

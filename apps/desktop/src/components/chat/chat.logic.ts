@@ -56,6 +56,8 @@ export interface ChatPeer {
   off: string;
   /** Why requests cannot be answered from here at all; empty when they can. */
   noConsents: string;
+  /** Why files cannot be sent from here; empty when they can. */
+  noFiles: string;
   /** Why a button that works only there does nothing here. */
   only: string;
   /** Models, agents and accounts of that computer. */
@@ -863,6 +865,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const { attachFiles } = this.props.actions;
     const count = paths?.length || files.length;
     if (!count || !attachFiles) return;
+    if (this.props.peer?.noFiles) return this.props.toast(this.props.peer.noFiles);
     const now: Promise<void> = (this.reading ?? Promise.resolve())
       .then(() => paths ? attachFiles(files, from, paths) : attachFiles(files, from))
       .then((picked) => this.add(picked))
@@ -1751,6 +1754,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       }),
       loadingTiles: Array.from({ length: s.loading }, (_, i) => i),
       hasAttachments: atts.length > 0 || s.loading > 0,
+      attachOff: !!this.props.peer?.noFiles,
+      attachTitle: this.props.peer?.noFiles || this.tr("Załącz plik albo obrazek"),
       attach: async () => {
         this.setState({ menu: "" });
         this.add(await actions.pickFiles());
@@ -1769,7 +1774,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         // No reliable event says that the files left, but this one repeats while they stay.
         window.clearTimeout(this.dropTimer);
         this.dropTimer = window.setTimeout(() => this.setState({ dropping: false }), 400);
-        if (!s.dropping) this.setState({ dropping: true });
+        if (!s.dropping && !this.props.peer?.noFiles) this.setState({ dropping: true });
       },
       drop: (e: DragEvent) => {
         if (!hasFileDrag(e.dataTransfer) || !actions.attachFiles) return;
