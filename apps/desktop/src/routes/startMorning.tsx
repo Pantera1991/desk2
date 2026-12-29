@@ -294,7 +294,7 @@ function UsualQuestions({ list, m }: { list: Decisions["usual"]; m: Morning }) {
       </div>
       {list.map(({ card: c, pick }) => (folded ? (
         <details key={c.id} className="kd-fold" data-card={c.id} open={m.errors[c.id] ? true : undefined}>
-          <summary><span className="st-name st-grow">{c.text}</span><span className="kd-said">{c.options[pick].name}</span><ChevronDown size={16} aria-hidden="true" /></summary>
+          <summary><Face n={c.n} size={24} state="waiting-for-approval" /><span className="st-name st-grow">{c.text}</span><span className="kd-said">{c.options[pick].name}</span><ChevronDown size={16} aria-hidden="true" /></summary>
           <Question c={c} m={m} bare />
         </details>
       ) : <Question key={c.id} c={c} m={m} />))}
@@ -310,6 +310,7 @@ function Question({ c, m, bare }: { c: QuestionCard; m: Morning; bare?: boolean 
   const label = `${nameOf(c.n, tr)}: ${c.text}`;
   return (
     <div className="kd-row" role="group" aria-label={label} data-card={bare ? undefined : c.id}>
+      {!bare && <Face n={c.n} size={24} state="waiting-for-approval" />}
       <div className="st-grow">
         {!bare && <h3>{c.text}</h3>}
         <p className="st-s"><Who n={c.n} m={m} />{says[0] && `. ${says[0]}`}</p>
@@ -330,6 +331,7 @@ function Approval({ a: { n, card }, m }: { a: Apart; m: Morning }) {
   const command = card?.kind === "approval" ? card.command : n.command;
   return (
     <div className="kd-row" role="group" aria-label={`${nameOf(n, tr)}: ${n.text}`} data-card={n.id}>
+      <Face n={n} size={24} state="waiting-for-approval" />
       <div className="st-grow">
         <h3>{n.text}</h3>
         <p className="st-s"><Who n={n} m={m} />{placeOf(n, tr) && `, ${placeOf(n, tr)}`}</p>
@@ -347,6 +349,7 @@ function Inside({ n, m }: { n: Notice; m: Morning }) {
   const place = [n.agent && agentName(n.agent), placeOf(n, tr), n.via === "terminal" && !n.chat.includes(":") && tr("w terminalu")].filter(Boolean).join(", ");
   return (
     <div className="kd-row" role="group" aria-label={nameOf(n, tr)} data-card={n.id}>
+      <Face n={n} size={24} state="waiting-for-approval" />
       <div className="st-grow">
         <h3>{nameOf(n, tr)}{place && <> <span className="st-s">{place}</span></>}</h3>
         <p className="st-dim is-short">{n.text}</p>

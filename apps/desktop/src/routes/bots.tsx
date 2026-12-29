@@ -839,7 +839,7 @@ export function BotsView() {
     ? visibleRuns.map((run) => ({
         at: run.startedMs,
         id: run.id,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
+        card: <RunCard key={run.id} run={run} botAvatar={activeBot.avatar} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
           fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onDiscuss={discussCase}
           onDiscussRun={() => discussRunInChat(run)} focus={focusForBot?.id === run.id ? focusForBot.at : undefined} />,
       }))

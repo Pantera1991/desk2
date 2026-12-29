@@ -56,7 +56,7 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
         <div className="ns-body">
           {!parts.waiting.length && !parts.finished.length && (
             <div className="ns-empty">
-              <AgentAvatar id="bot-blob-blue" size="lg" state="asleep" />
+              <AgentAvatar id="bot-blob-blue" size={80} state="asleep" />
               <strong>{tr("Nic na Ciebie nie czeka")}</strong>
               <p className="muted">{tr("Gdy agent skończy albo będzie Cię potrzebował, zobaczysz to tutaj.")}</p>
             </div>

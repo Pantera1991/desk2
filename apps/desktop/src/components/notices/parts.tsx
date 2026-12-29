@@ -34,7 +34,7 @@ const THINGS: [string, ReactNode][] = [
 ];
 
 /** Whose notice it is: the agent, the bot with its own face, or a thing: a mockup, a workflow, a disk, Guardian. */
-export function Face({ n, size = 28, state }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number; state?: AvatarState }) {
+export function Face({ n, size = 28, state, once }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number; state?: AvatarState; once?: boolean }) {
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
   const thing = THINGS.find(([of]) => n.chat.startsWith(of));
@@ -48,7 +48,7 @@ export function Face({ n, size = 28, state }: { n: Pick<Notice, "chat" | "agent"
         : n.part === "finished"
           ? "done"
           : "idle");
-  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} state={resolved} /></span>;
+  return <span className="nz-face-agent" data-once={once || undefined} aria-hidden="true"><AgentAvatar id={face} size={size} state={resolved} /></span>;
 }
 
 export function KindLine({ n }: { n: Notice }) {

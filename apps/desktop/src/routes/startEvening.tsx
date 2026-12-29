@@ -138,10 +138,10 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   };
   const waiting = (n: Notice) => {
     const own = requests.filter((x) => x.chat === n.chat && !answered(x.id));
-    if (!own.length) return { is: "work" as const, says: tr("pracuje") };
-    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, says: tr("czeka do rana") };
+    if (!own.length) return { is: "work" as const, avatar: "background" as const, says: tr("pracuje") };
+    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, avatar: "asleep" as const, says: tr("czeka do rana") };
     const consent = (x: Notice) => x.kind === "approval" || cards.some((c) => c.id === x.id && c.kind === "question" && c.consent);
-    return { is: "wait" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
+    return { is: "wait" as const, avatar: "waiting-for-approval" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
   };
   const working = (r: WorkRow) => {
     const end = stops.find((e) => e.slugs.includes(r.slug));
@@ -162,7 +162,7 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   return (
     <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} modal>
       <header>
-        <AgentAvatar id="bot-blob-blue" size={48} state="asleep" />
+        <AgentAvatar id="bot-blob-blue" size={52} state="asleep" />
         <div className="st-grow">
           <h1>{tr("Kończę na dziś")}</h1>
           <p className="st-dim">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
@@ -192,9 +192,8 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
             <ul className="kd-plan">
               {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
               {stands.map((n) => {
-                const w = waiting(n);
-                const st = w.is === "work" ? "background" : w.says === tr("czeka do rana") ? "asleep" : "waiting-for-approval";
-                return <Row key={n.id} face={<Face n={n} size={28} state={st} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...w} />;
+                const { avatar, is, says } = waiting(n);
+                return <Row key={n.id} face={<Face n={n} size={28} state={avatar} />} name={nameOf(n, tr)} place={placeOf(n, tr)} is={is} says={says} />;
               })}
               {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} state="background" />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
               {starts.map((s) => (

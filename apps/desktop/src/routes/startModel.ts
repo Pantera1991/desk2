@@ -71,7 +71,7 @@ export function workRows(model: SesModel | null, since: ReadonlyMap<string, numb
   const row = (s: SesSession): WorkRow => {
     const proj = model?.projects.find((p) => p.id === s.projId);
     const helper = busy.some((x) => x.slug === s.parent);
-    const state: WorkRow["state"] = helper || s.openWork ? "background" : s.thinking ? "thinking" : "working";
+    const state: WorkRow["state"] = s.openWork ? "background" : s.thinking ? "thinking" : "working";
     return {
       slug: s.slug, agent: s.agent, title: s.title, place: proj?.name ?? "", projectPath: proj?.path, since: since.get(s.slug) ?? now,
       helper, helpers: busy.filter((x) => x.parent === s.slug).length, state,
