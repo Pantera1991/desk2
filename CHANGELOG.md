@@ -21,6 +21,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - What an agent did on the way is a trail of steps with the files and phrases it looked at. Its plan is a numbered line that fills up. The helpers it called are one group, and a click on one opens its work. The context panel shows its parts as a field of cells, and a condensed conversation shows how much was freed.
 
 ### Fixed
+- A temporary conversation asks for consent when the settings say "Ask for consent". Before, it always worked without questions (YOLO). A conversation made or kept without its rights now asks too; where you chose YOLO yourself, it stays.
+- A shell command after "!" runs exactly as you wrote it. Before, the correction of typos changed its words too.
+- The row "Waiting: N" in the corner is gone. It could not be closed and lay over the filters of Mockups and the buttons of other screens. The bell on the left counts the same things and opens the same list.
+- Back in a session, and after a restart, the cursor stands at the end of the draft, not before it.
+- "Reply with a quote" puts the cursor in the message field, under the quote. "Always" says in words what it will allow ("commands that begin with “ls”").
 - On Windows and Linux the tabs of sessions show their names again. The shortcut (Ctrl+Shift+1) had taken all the room. Now it gives way to the name on tabs, in the work tree and on tiles, and stays in the tooltip. The view menu no longer cuts its longest shortcuts.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
 - The Mac can fall asleep while Desk is open. Desk held the speaker from its start, also when it played nothing. Now it takes the speaker for a sound and lets it go a moment later.
