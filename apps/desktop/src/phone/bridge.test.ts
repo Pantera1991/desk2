@@ -59,9 +59,9 @@ function setup() {
     agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
     model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
   };
-  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now });
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now, assignWaitMs: { steer: 25, interrupt: 40 } });
   const chat = async (slug: string, after?: string) => await bridge.answer({ kind: "chat", slug, after }) as Full;
-  return { backend, store, bridge, now, chat, kept };
+  return { backend, store, bridge, now, chat, kept, queue };
 }
 const rowsOf = async (bridge: PhoneBridge) => (await bridge.answer({ kind: "overview" }) as PhoneOverview).sessions;
 
@@ -485,9 +485,9 @@ describe("sessions", () => {
     setAcpAgents([]);
   });
 
-  it("gives a further task to a free session at once, and one that works gets it after its work", async () => {
+  it("gives a further task to a free session at once, and with when=after queues it behind current work", async () => {
     const { bridge, backend, store, chat } = setup();
-    const assign = (text: string) => bridge.answer({ kind: "assign", slug: "a", text });
+    const assign = (text: string, when: "now" | "after" = "after") => bridge.answer({ kind: "assign", slug: "a", text, when });
     const sent = () => backend.send.mock.calls.map((c) => (c as unknown[])[1] as string);
     const end = () => {
       store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Gotowe." });
@@ -495,11 +495,11 @@ describe("sessions", () => {
       store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
       store.flush();
     };
-    expect(await assign("Pierwsze")).toEqual({ waiting: 0 });
+    expect(await assign("Pierwsze")).toMatchObject({ status: "delivered", waiting: 0 });
     await vi.waitFor(() => expect(sent()).toEqual([expect.stringContaining("Pierwsze")]));
     expect((await chat("a")).context).toBeNull();
-    expect(await assign("Drugie")).toEqual({ waiting: 1 });
-    expect(await assign("Trzecie")).toEqual({ waiting: 2 });
+    expect(await assign("Drugie")).toMatchObject({ status: "queued", waiting: 1, position: 1 });
+    expect(await assign("Trzecie")).toMatchObject({ status: "queued", waiting: 2, position: 2 });
     expect(await chat("a")).toMatchObject({ state: "working", queued: ["Drugie", "Trzecie"] });
     end();
     await vi.waitFor(() => expect(sent()).toHaveLength(2));
@@ -507,6 +507,90 @@ describe("sessions", () => {
     expect(await chat("a")).toMatchObject({ queued: ["Trzecie"], context: 85 });
     end();
     await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  });
+
+  it("delivers when=now on busy Claude via steer with honest status and owner=false", async () => {
+    const { bridge, backend, store, queue } = setup();
+    const givenIds: string[] = [];
+    const steer = vi.fn(async (_chat: string, id: string, ..._rest: unknown[]) => { givenIds.push(id); });
+    Object.assign(backend, { steer });
+    await bridge.answer({ kind: "assign", slug: "a", text: "Start", when: "now" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+
+    // When Claude has not replayed message_taken yet, status is honestly "steering" (not "delivered").
+    const pending = await bridge.answer({ kind: "assign", slug: "a", text: "Poprawka 1", when: "now" });
+    expect(pending).toMatchObject({ status: "steering", via: "steer" });
+    expect(backend.interrupt).not.toHaveBeenCalled();
+    expect(steer.mock.calls[0][5]).toBeUndefined();
+
+    // Replay arrives for Poprawka 1, then send Poprawka 2 and replay it immediately -> "delivered".
+    const replay = (id: string, text: string) => {
+      const ev = { chatId: "seschat:a", type: "message_taken", id, text, attachments: [] } as never;
+      store.handleEvent(ev);
+      queue.handleEvent(ev);
+      store.flush();
+    };
+    replay(givenIds[0], "Poprawka 1");
+    steer.mockImplementationOnce(async (_chat: string, id: string) => {
+      givenIds.push(id);
+      queueMicrotask(() => replay(id, "Poprawka 2"));
+    });
+    const delivered = await bridge.answer({ kind: "assign", slug: "a", text: "Poprawka 2", when: "now" });
+    expect(delivered).toMatchObject({ status: "delivered", via: "steer" });
+    expect(backend.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("delivers when=now on non-steer agent via safe interrupt with continuation note, respects approval, and supports stopWork", async () => {
+    const { bridge, backend, store } = setup();
+    // Session "w" is Codex (no steer).
+    await bridge.answer({ kind: "assign", slug: "w", text: "Pierwsza praca", when: "now" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+    await bridge.answer({ kind: "assign", slug: "w", text: "Osobna praca", when: "after" });
+
+    // Waiting for approval: must NOT interrupt, queued at front, honest status.
+    store.handleEvent({ chatId: "seschat:w", type: "permission_request", id: "p1", tool: "Bash", summary: "rm" } as never);
+    store.flush();
+    const blocked = await bridge.answer({ kind: "assign", slug: "w", text: "Pilna przy zgodzie", when: "now" });
+    expect(blocked).toMatchObject({ status: "waiting_for_approval", position: 1 });
+    expect(backend.interrupt).not.toHaveBeenCalled();
+    store.handleEvent({ chatId: "seschat:w", type: "permission_cancelled", id: "p1" } as never);
+    store.flush();
+
+    // Safe to interrupt when nothing else is ahead: interrupts and delivers immediately with interrupted-work note.
+    backend.interrupt.mockImplementationOnce(async () => {
+      queueMicrotask(() => {
+        store.handleEvent({ chatId: "seschat:w", type: "turn_end", sessionId: "s", interrupted: true } as never);
+        store.flush();
+      });
+    });
+    // Sending a second urgent task while "Pilna przy zgodzie" is already first preserves FIFO order:
+    // "Pilna przy zgodzie" runs first with the continuation note, while "Pilna poprawka" honestly reports queued at pos 1.
+    const second = await bridge.answer({ kind: "assign", slug: "w", text: "Pilna poprawka", when: "now" });
+    expect(second).toMatchObject({ status: "queued", position: 1 });
+    const sentPrompt = (backend.send.mock.calls[1] as unknown[])[1] as string;
+    expect(sentPrompt).toContain("Pilna przy zgodzie");
+    expect(sentPrompt).toMatch(/przerwan|interrupted/i);
+
+    // stopWork holds waiting queue by default and clears it when clearQueue is true.
+    const held = await bridge.answer({ kind: "stopWork", slug: "w", clearQueue: false });
+    expect(held).toEqual({ slug: "w", stopped: true, queue: "held", queued: 2 });
+    const cleared = await bridge.answer({ kind: "stopWork", slug: "w", clearQueue: true });
+    expect(cleared).toEqual({ slug: "w", stopped: true, queue: "cleared", queued: 0, cleared: 2 });
+
+    // Clean direct interrupt when no earlier urgent task is ahead -> returns "delivered" with interruptedPreviousTurn: true.
+    store.handleEvent({ chatId: "seschat:w", type: "turn_end", sessionId: "s", interrupted: true } as never);
+    store.flush();
+    await bridge.answer({ kind: "assign", slug: "w", text: "Nowa tura", when: "now" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
+    backend.interrupt.mockImplementationOnce(async () => {
+      queueMicrotask(() => {
+        store.handleEvent({ chatId: "seschat:w", type: "turn_end", sessionId: "s", interrupted: true } as never);
+        store.flush();
+      });
+    });
+    const direct = await bridge.answer({ kind: "assign", slug: "w", text: "Natychmiastowa zmiana", when: "now" });
+    expect(direct).toMatchObject({ status: "delivered", via: "interrupt", interruptedPreviousTurn: true });
+    expect((backend.send.mock.calls[3] as unknown[])[1] as string).toContain("Natychmiastowa zmiana");
   });
 
   it("puts the owner's decision about a mockup into the queue once, however often it is asked", async () => {

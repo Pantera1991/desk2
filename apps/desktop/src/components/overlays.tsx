@@ -12,7 +12,8 @@ import { isLinux, isWindows } from "@/lib/platform";
 import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlockModel";
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogFoot } from "@/components/ui/dialog";
+import { ButtonSpinner } from "@/components/ui/button";
 import { LiveStage } from "@/components/LiveStage";
 import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import { useTr } from "@/dc/useTr";
@@ -209,12 +210,13 @@ export function UpdateDialog({
           </div>
         </div>
       )}
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); } : onClose}>{t("upd.later")}</button>
-        <button type="button" className="btn-primary" disabled={busy || checkingSessions} onClick={() => void go()}>
-          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
+      <DialogFoot>
+        <button type="button" className="btn-quiet" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); } : onClose}>{t("upd.later")}</button>
+        <button type="button" className="btn-primary" disabled={busy || checkingSessions} data-busy={(busy || checkingSessions) ? "true" : undefined} onClick={() => void go()}>
+          {(busy || checkingSessions) && <ButtonSpinner />}
+          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : checkingSessions ? t("upd.checking") : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
         </button>
-      </div>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -235,17 +237,17 @@ export function QuitDialog({
     onClose();
   };
   return (
-    <Dialog onClose={cancel} label={t("quit.title")} style={{ width: 420 }}>
+    <Dialog onClose={cancel} label={t("quit.title")} small>
       <div className="subheading">{t("quit.title")}</div>
       <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
       {!persistent && tmuxMissing && (
         <div className="muted caption">{t("quit.tmuxHint")}</div>
       )}
       <UnsavedFiles />
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={cancel}>{t("common.cancel")}</button>
+      <DialogFoot>
+        <button type="button" className="btn-quiet" onClick={cancel}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>
-      </div>
+      </DialogFoot>
     </Dialog>
   );
 }

@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- `send_task` now accepts `when`: `"now"` (default) for corrections, changes of course, or stops, and `"after"` for separate new work that should wait in the queue. On a working Claude session, `"now"` steers into the running turn without interrupting and reports `"delivered"` only once confirmed (otherwise an honest status such as `"steering"`). On agents without mid-turn steer (Antigravity, Codex, OpenCode, Mistral Vibe, Grok), `"now"` places the task at the front of the queue, safely stops the current turn unless an owner approval or another unsafe moment is in progress, and sends the instruction with a note to account for it and finish the interrupted work without losing the queue or conversation.
+- `stop_session_work` lets a Manager stop the running turn of a delegated session it opened (with the same ownership and approval checks as `send_task`) and reports whether the queue was kept paused (`held`) or cleared (`clearQueue: true`).
+
+### Changed
+- While an agent is working, pressing Enter in the composer sends right away (mid-turn steer on Claude, safe interrupt on other agents), with a labeled "When done" button beside it for work that should wait. Every waiting message in the queue shows that it is waiting and has a "Send now" button even while the agent works.
+- Manager mode instructions now tell the coordinator to send corrections and stops right away (`when: "now"` / `stop_session_work`), queue separate new work with `when: "after"`, and never tell the owner a task was delivered when it is still waiting.
+
 ## [2.0.22] - 2026-12-29
 
 ### Added

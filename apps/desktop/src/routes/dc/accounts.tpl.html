@@ -163,7 +163,7 @@
 </div>
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{closeDialog}}">
-    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Dodaj konto" onClick="{{stop}}">
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="Dodaj konto" onClick="{{stop}}">
       <div class="between">
         <h2 class="heading">Dodaj konto</h2>
         <button class="icon-btn" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
@@ -197,10 +197,9 @@
       </sc-if>
       <sc-if value="{{needsModel}}"><label class="lbl">Model Grok<input class="field mono" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{model}}" onChange="{{typeModel}}" placeholder="xai/nazwa-modelu"></label></sc-if>
       <sc-if value="{{hasError}}" hint-placeholder-val="{{false}}"><span role="alert" class="t-rose">{{error}}</span></sc-if>
-      <div class="hr"></div>
-      <div class="row" style="justify-content:flex-end">
-        <button class="btn-ghost" onClick="{{closeDialog}}">Anuluj</button>
-        <button class="btn-primary" onClick="{{addAccount}}" disabled="{{busy}}">Dodaj</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeDialog}}">Anuluj</button>
+        <button class="btn-primary" onClick="{{addAccount}}" disabled="{{busy}}" data-busy="{{busy}}">Dodaj</button>
       </div>
     </div>
   </div>

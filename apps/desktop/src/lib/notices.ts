@@ -16,6 +16,11 @@ export const KINDS: Record<NoticeKind, { name: string; option?: string; hint?: s
 };
 export const KIND_IDS = Object.keys(KINDS) as NoticeKind[];
 
+/** Visual light tone of a notice: amber waits, rose failed, emerald finished. */
+export type NoticeTone = "wait" | "bad" | "ok";
+export const noticeTone = (n: Pick<Notice, "kind" | "part">): NoticeTone =>
+  n.kind === "failed" ? "bad" : n.part === "waiting" ? "wait" : "ok";
+
 /** What the one button of a kind says; the requests have their own answers beside „Otwórz”. */
 export const OPEN_TEXT: Record<NoticeKind, string> = {
   approval: "Otwórz",

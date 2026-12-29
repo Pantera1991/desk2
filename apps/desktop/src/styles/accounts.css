@@ -123,7 +123,7 @@
 .desk-accounts .menu button{padding:8px 10px;justify-content:flex-start}
 .desk-accounts .rest{font-size:11px;color:var(--fg-muted);gap:6px}
 .desk-accounts .scrim{align-items:center;padding:16px 0}
-.desk-accounts .dialog{width:580px;max-height:100%;gap:20px;padding:24px}
+.desk-accounts .dialog{width:580px;max-height:100%;gap:20px;--dlg-pad:var(--space-6)}
 .desk-accounts .seg{flex-wrap:wrap}
 .desk-accounts .seg button{flex:1 0 auto;padding:6px 10px}
 .desk-accounts .dialog .field{font-size:13px;padding:10px 12px}

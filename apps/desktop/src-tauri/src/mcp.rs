@@ -146,6 +146,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "open_session",
     "create_worktree",
     "send_task",
+    "stop_session_work",
     "set_session_model",
     "close_session",
     "add_plan_item",
@@ -711,10 +712,15 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (parent, slug, model, effort);
         Err("set_session_model is not available".into())
     }
-    /// Returns the place of the task among what waits for the agent, 0 when the agent has it.
-    fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
-        let _ = (parent, slug, task);
+    /// Delivers a task to an open delegated session (`when`: `"now"` or `"after"`).
+    fn send_child_task(&self, parent: &str, slug: &str, task: &str, when: &str) -> Result<Value, String> {
+        let _ = (parent, slug, task, when);
         Err("send_task is not available".into())
+    }
+    /// Stops the running turn of an open delegated session and holds or clears its waiting queue.
+    fn stop_child_session(&self, parent: &str, slug: &str, clear_queue: bool) -> Result<Value, String> {
+        let _ = (parent, slug, clear_queue);
+        Err("stop_session_work is not available".into())
     }
     fn notify_owner(&self, agent: &str, session: &str, title: &str, body: &str) -> Result<(), String>;
     fn call_owner(
@@ -1906,7 +1912,7 @@ fn conversation_tools() -> Vec<Value> {
 }
 
 /// What a session does with those it gave work to (`open_session` with a task).
-fn delegation_tools() -> [Value; 3] {
+fn delegation_tools() -> [Value; 4] {
     [
         json!({
             "name": "set_session_model",
@@ -1924,14 +1930,28 @@ fn delegation_tools() -> [Value; 3] {
         }),
         json!({
             "name": "send_task",
-            "description": "Give a further task to a session you opened with open_session and a task: a correction or the next step of the same topic, whose context it already has. A new topic gets a new session. Only your own delegated sessions. Answers at once: status \"delivered\" (the agent has it) or \"queued\" (it works; the task waits in its queue at `position` and starts by itself). Do not wait for the result; look later with list_sessions and read_conversation. Desk first checks whether the session still suits the task (room in its context, limit of its account, model); `fit` says how. When it does not, nothing is sent and the error says whether to change its model or to open a fresh session with a summary.",
+            "description": "Give a further task to a session you opened with open_session and a task: a correction, change of course, or next step of the same topic, whose context it already has. A new topic gets a new session. Only your own delegated sessions. Use `when`: \"now\" (default) for a correction, change, or stop — Claude receives it inside the running turn via steer without interrupting, and agents without steer are safely stopped and started right away with this instruction first so they account for it and finish the interrupted work. Use `when`: \"after\" for separate new work that should wait until the current turn finishes. Status in the answer is honest: \"delivered\" only when the agent has it; \"steering\" (sent to Claude's running turn, not confirmed read yet), \"interrupting\" (stopping current turn first), \"waiting_for_approval\" (waiting for owner consent, not interrupted, queued at front), or \"queued\" (waiting at `position`). Never tell the owner it was delivered/started if status is not \"delivered\". Desk first checks whether the session still suits the task (`fit`); when it does not, nothing is sent.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug", "task"],
                 "properties": {
                     "slug": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The slug that open_session returned." },
+                    "when": { "type": "string", "enum": ["now", "after"], "default": "now", "description": "Correction, change, or stop = \"now\" (default). Separate new work that should wait = \"after\"." },
                     "anyway": { "type": "boolean", "default": false, "description": "Send it although the session does not suit the task. Only when the owner asked for exactly that." },
                     "task": { "type": "string", "minLength": 1, "maxLength": MAX_TASK_CHARS }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "stop_session_work",
+            "description": "Stop the running turn of a session you opened with open_session and a task. Only your own delegated sessions (same permission checks as send_task). By default (`clearQueue`: false) waiting tasks stay in its queue and are paused (`queue`: \"held\") so nothing starts by itself. Pass `clearQueue`: true to drop waiting tasks (`queue`: \"cleared\"). Returns whether a turn was stopped and what happened to the queue.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["slug"],
+                "properties": {
+                    "slug": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The slug that open_session returned." },
+                    "clearQueue": { "type": "boolean", "default": false, "description": "Drop waiting tasks from the session's queue (default false: keep them paused)." }
                 },
                 "additionalProperties": false
             }
@@ -4408,9 +4428,14 @@ impl McpEngine {
                 })
             }
             "send_task" => {
-                reject_unknown_keys(obj, &["slug", "task", "anyway"])?;
+                reject_unknown_keys(obj, &["slug", "task", "when", "anyway"])?;
                 let slug = required_str(obj, "slug", 200)?;
                 let task = required_str(obj, "task", MAX_TASK_CHARS)?.replace("\r\n", "\n");
+                let when = match optional_str(obj, "when", 16)?.as_deref() {
+                    None | Some("now") => "now".to_string(),
+                    Some("after") => "after".to_string(),
+                    Some(_) => return Err("when must be \"now\" or \"after\"".into()),
+                };
                 // It may be pasted into a terminal, where these end the paste and press keys. Refused, not removed:
                 // the person agrees to exactly what the agent gets.
                 if task.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || unseen(c)) {
@@ -4431,13 +4456,31 @@ impl McpEngine {
                     return Err(format!("nothing was sent to {slug}: {}. {advice}. If the owner wants it there all the same, repeat with anyway: true", fit.why));
                 }
                 let (kid, suits, work) = (line(&slug), line(&fit.why), long(&task));
+                let when_pl = if when == "after" { "po skończeniu" } else { "od razu" };
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
                     details: tr!(
-                        format!("Wyślij zadanie do podsesji\nsesja: {kid}\ndopasowanie: {suits}\nzadanie: {work}"),
-                        format!("Give a task to delegated session\nsession: {kid}\nfit: {suits}\ntask: {work}"),
+                        format!("Wyślij zadanie do podsesji\nsesja: {kid}\ndopasowanie: {suits}\nkiedy: {when_pl}\nzadanie: {work}"),
+                        format!("Give a task to delegated session\nsession: {kid}\nfit: {suits}\nwhen: {when}\ntask: {work}"),
                     ),
-                    action: WriteAction::SendTask { parent, slug, task, fit: fit.why },
+                    action: WriteAction::SendTask { parent, slug, task, when, fit: fit.why },
+                })
+            }
+            "stop_session_work" => {
+                reject_unknown_keys(obj, &["slug", "clearQueue"])?;
+                let slug = required_str(obj, "slug", 200)?;
+                let clear_queue = obj.get("clearQueue").map_or(Some(false), Value::as_bool).ok_or("clearQueue must be true or false")?;
+                let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
+                self.child_depth(session)?;
+                self.host.check_child_session(&parent, &slug)?;
+                let kid = line(&slug);
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → stop_session_work", session.agent, session.slug),
+                    details: tr!(
+                        format!("Zatrzymaj pracę podsesji\nsesja: {kid}\nkolejka: {}", if clear_queue { "wyczyść czekające zadania" } else { "zachowaj wstrzymane" }),
+                        format!("Stop work of delegated session\nsession: {kid}\nqueue: {}", if clear_queue { "clear waiting tasks" } else { "keep paused" }),
+                    ),
+                    action: WriteAction::StopSessionWork { parent, slug, clear_queue },
                 })
             }
             "set_session_model" => {
@@ -4696,15 +4739,39 @@ impl McpEngine {
                 }
                 Ok((opened, summary))
             }
-            WriteAction::SendTask { parent, slug, task, fit } => {
+            WriteAction::SendTask { parent, slug, task, when, fit } => {
                 self.child_depth(session)?;
-                let position = self.host.send_child_task(&parent, &slug, &task)?;
-                let (mut status, summary) = match position {
-                    0 => (json!({ "slug": slug, "status": "delivered" }), format!("gave a task to {slug}")),
-                    _ => (json!({ "slug": slug, "status": "queued", "position": position }), format!("queued a task for {slug}")),
+                let mut result = self.host.send_child_task(&parent, &slug, &task, &when)?;
+                let status_name = result["status"].as_str().unwrap_or("queued").to_string();
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("slug".into(), slug.clone().into());
+                    obj.insert("when".into(), when.into());
+                    obj.insert("fit".into(), fit.into());
+                    obj.remove("waiting");
+                }
+                let summary = match status_name.as_str() {
+                    "delivered" => format!("gave a task to {slug}"),
+                    "steering" => format!("sent a task to running turn of {slug}"),
+                    "interrupting" => format!("stopping current turn of {slug} for urgent task"),
+                    "waiting_for_approval" => format!("queued urgent task for {slug} (waiting for approval)"),
+                    _ => format!("queued a task for {slug}"),
                 };
-                status["fit"] = fit.into();
-                Ok((status, summary))
+                Ok((result, summary))
+            }
+            WriteAction::StopSessionWork { parent, slug, clear_queue } => {
+                self.child_depth(session)?;
+                let mut result = self.host.stop_child_session(&parent, &slug, clear_queue)?;
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("slug".into(), slug.clone().into());
+                }
+                let stopped = result["stopped"].as_bool().unwrap_or(false);
+                let queue = result["queue"].as_str().unwrap_or("empty");
+                let summary = if stopped {
+                    format!("stopped work of {slug} (queue: {queue})")
+                } else {
+                    format!("{slug} was not working (queue: {queue})")
+                };
+                Ok((result, summary))
             }
             WriteAction::SetSessionModel { parent, slug, model, effort } => {
                 let mut now = self.host.tune_child_session(&parent, &slug, model.as_deref(), effort.as_deref())?;
@@ -4904,8 +4971,14 @@ enum WriteAction {
         parent: String,
         slug: String,
         task: String,
+        when: String,
         /// How the session suits the task.
         fit: String,
+    },
+    StopSessionWork {
+        parent: String,
+        slug: String,
+        clear_queue: bool,
     },
     SetSessionModel {
         parent: String,
@@ -6032,7 +6105,10 @@ mod tests {
         /// Runs once while Desk compares two projects.
         pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pub(in crate::mcp) tasks: Mutex<Vec<(String, String)>>,
+        pub(in crate::mcp) task_whens: Mutex<Vec<String>>,
+        pub(in crate::mcp) stopped: Mutex<Vec<(String, bool)>>,
         waiting: Mutex<usize>,
+        assign_override: Mutex<Option<Value>>,
         pub(in crate::mcp) worktrees: Mutex<Vec<(String, String, String)>>,
         started_workflows: Mutex<Vec<String>>,
         focused: Mutex<Vec<String>>,
@@ -6156,7 +6232,10 @@ mod tests {
                 folder_kept: Mutex::default(),
                 while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
+                task_whens: Mutex::new(vec![]),
+                stopped: Mutex::new(vec![]),
                 waiting: Mutex::new(0),
+                assign_override: Mutex::new(None),
                 worktrees: Mutex::new(vec![]),
                 started_workflows: Mutex::new(vec![]),
                 focused: Mutex::new(vec![]),
@@ -6402,10 +6481,28 @@ mod tests {
             if model == Some("gpt-9") { return Err("claude has no model \"gpt-9\"; allowed: opus".into()); }
             Ok(json!({ "model": model.unwrap_or("opus"), "effort": effort.unwrap_or("high"), "applies": "now" }))
         }
-        fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
+        fn send_child_task(&self, parent: &str, slug: &str, task: &str, when: &str) -> Result<Value, String> {
             self.check_child_session(parent, slug)?;
             self.tasks.lock().unwrap().push((slug.into(), task.into()));
-            Ok(*self.waiting.lock().unwrap())
+            self.task_whens.lock().unwrap().push(when.into());
+            if let Some(custom) = self.assign_override.lock().unwrap().clone() {
+                return Ok(custom);
+            }
+            let pos = *self.waiting.lock().unwrap();
+            Ok(match pos {
+                0 => json!({ "status": "delivered" }),
+                _ => json!({ "status": "queued", "position": pos }),
+            })
+        }
+        fn stop_child_session(&self, parent: &str, slug: &str, clear_queue: bool) -> Result<Value, String> {
+            self.check_child_session(parent, slug)?;
+            self.stopped.lock().unwrap().push((slug.into(), clear_queue));
+            let queued = *self.waiting.lock().unwrap();
+            Ok(if clear_queue {
+                json!({ "stopped": true, "queue": if queued > 0 { "cleared" } else { "empty" }, "queued": 0, "cleared": queued })
+            } else {
+                json!({ "stopped": true, "queue": if queued > 0 { "held" } else { "empty" }, "queued": queued })
+            })
         }
         fn create_worktree(
             &self,
@@ -8991,18 +9088,62 @@ mod tests {
         let details = send(&session, json!({ "slug": "kid", "task": format!("use {}", session.token) })).unwrap().details;
         assert!(details.contains("kid") && details.contains("use ") && !details.contains(&session.token), "{details}");
 
-        let run = |waiting: usize| {
+        // `when` defaults to "now", accepts "after", and refuses other values.
+        assert!(send(&session, json!({ "slug": "kid", "task": "x", "when": "later" })).is_err());
+        let WriteAction::SendTask { when, .. } = send(&session, args.clone()).unwrap().action else { panic!("wrong action") };
+        assert_eq!(when, "now");
+        let WriteAction::SendTask { when, .. } = send(&session, json!({ "slug": "kid", "task": "Nowa praca", "when": "after" })).unwrap().action else { panic!("wrong action") };
+        assert_eq!(when, "after");
+
+        let run = |waiting: usize, call_args: Value| {
             *host.waiting.lock().unwrap() = waiting;
-            engine.exec_write_tool(&session, send(&session, args.clone()).unwrap().action).unwrap().0
+            *host.assign_override.lock().unwrap() = None;
+            engine.exec_write_tool(&session, send(&session, call_args).unwrap().action).unwrap().0
         };
-        assert_eq!(run(0), json!({ "slug": "kid", "status": "delivered", "fit": "kontekst 10%" }));
-        assert_eq!(run(2), json!({ "slug": "kid", "status": "queued", "position": 2, "fit": "kontekst 10%" }));
+        assert_eq!(run(0, args.clone()), json!({ "slug": "kid", "status": "delivered", "when": "now", "fit": "kontekst 10%" }));
+        assert_eq!(run(2, json!({ "slug": "kid", "task": "Popraw nagłówek", "when": "after" })), json!({ "slug": "kid", "status": "queued", "position": 2, "when": "after", "fit": "kontekst 10%" }));
+        assert_eq!(*host.task_whens.lock().unwrap(), vec!["now".to_string(), "after".to_string()]);
         assert_eq!(*host.tasks.lock().unwrap(), vec![("kid".to_string(), "Popraw nagłówek".to_string()); 2]);
+        // Honest non-delivered status passes through (e.g. steering / waiting_for_approval).
+        *host.assign_override.lock().unwrap() = Some(json!({ "status": "steering", "via": "steer", "waiting": 0 }));
+        assert_eq!(
+            engine.exec_write_tool(&session, send(&session, args.clone()).unwrap().action).unwrap().0,
+            json!({ "slug": "kid", "status": "steering", "via": "steer", "when": "now", "fit": "kontekst 10%" })
+        );
+        *host.assign_override.lock().unwrap() = None;
         // Closed, or opened by somebody else, while the person considered the request.
         let late = send(&session, args.clone()).unwrap();
         host.children.lock().unwrap().clear();
         assert!(engine.exec_write_tool(&session, late.action).is_err());
-        assert_eq!(host.tasks.lock().unwrap().len(), 2);
+        assert_eq!(host.tasks.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_lead_can_stop_only_its_own_session_and_gets_queue_disposition() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_millis(50));
+        let session = consent_session(&engine, "root", "test-token");
+        let prep = |args: Value| engine.prepare_write_tool(&session, "stop_session_work", &args);
+
+        // Foreign session or unknown key is refused before asking.
+        host.children.lock().unwrap().push(("other".into(), "kid".into()));
+        assert!(prep(json!({ "slug": "kid" })).err().unwrap().contains("only a session you opened"));
+        host.children.lock().unwrap().push(("root".into(), "kid".into()));
+        assert!(prep(json!({ "slug": "kid", "clearQueue": "yes" })).is_err());
+        assert!(prep(json!({ "slug": "kid", "force": true })).is_err());
+
+        *host.waiting.lock().unwrap() = 2;
+        let held = engine.exec_write_tool(&session, prep(json!({ "slug": "kid" })).unwrap().action).unwrap().0;
+        assert_eq!(held, json!({ "slug": "kid", "stopped": true, "queue": "held", "queued": 2 }));
+
+        let cleared = engine.exec_write_tool(&session, prep(json!({ "slug": "kid", "clearQueue": true })).unwrap().action).unwrap().0;
+        assert_eq!(cleared, json!({ "slug": "kid", "stopped": true, "queue": "cleared", "queued": 0, "cleared": 2 }));
+        assert_eq!(*host.stopped.lock().unwrap(), vec![("kid".into(), false), ("kid".into(), true)]);
+
+        // Without Manager YOLO, stop_session_work still asks for owner consent and respects Desk lock.
+        assert!(engine.call_tool_blocking(&session, "stop_session_work", &json!({ "slug": "kid" })).unwrap_err().contains("timed out"));
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(engine.call_tool_blocking(&session, "stop_session_work", &json!({ "slug": "kid" })).is_err());
     }
 
     #[test]

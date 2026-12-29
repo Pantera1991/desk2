@@ -134,7 +134,7 @@ export interface ChatPaneProps {
     send: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
-    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
+    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true, when?: "now" | "after") => void;
     /** The owner clicked on a card in the conversation: its words come from the agent, so they are not the owner's own. */
     sendFromCard?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
@@ -1162,12 +1162,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Now, or after the answer that is being written. */
-  private deliver(text: string, attachments: PickedAttachment[], swarm = false) {
+  private deliver(text: string, attachments: PickedAttachment[], swarm = false, when: "now" | "after" = "now") {
     const { thread: { chat }, actions } = this.props;
     const how = swarm ? [true] as const : [] as const;
     keepSentImages(attachments);
     this.animateComposerShrink();
-    if (chat.busy) return actions.enqueue?.(text, attachments, ...how);
+    if (chat.busy) {
+      return when === "after"
+        ? actions.enqueue?.(text, attachments, swarm ? true : undefined, "after")
+        : actions.enqueue?.(text, attachments, ...how);
+    }
     this.pendingLocalSend = { threadId: this.id, prevCount: chat.turns.length };
     if (this.scrollKeeper) {
       this.scrollKeeper.goToBottom(false);
@@ -1201,12 +1205,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.submit(false, true);
   }
 
-  private submit(asked = false, heard = false) {
+  private submit(asked = false, heard = false, when: "now" | "after" = "now") {
     const { thread: { meta, chat }, actions } = this.props;
     if (this.state.listening && this.dictation && !heard && this.lastWords === undefined) return this.awaitLastWords();
     // Pressed again, it does not wait any more.
     this.forgetLastWords();
-    if (this.reading) return void this.reading.then(() => this.submit());
+    if (this.reading) return void this.reading.then(() => this.submit(asked, heard, when));
     const rawDraft = this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
       : this.draft;
@@ -1237,7 +1241,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const command = this.swarming ? parseCommand(combined) : null;
     const swarm = this.swarming && !command;
     if (command) this.props.toast(this.tr("„/{name}” poszło bez roju. Rój czeka na następną wiadomość.", { name: command.name }));
-    this.deliver(combined, atts, swarm);
+    this.deliver(combined, atts, swarm, when);
     this.setState((s) => ({
       ...(swarm ? { swarm: { ...s.swarm, [this.id]: false } } : {}),
       drafts: { ...s.drafts, [this.id]: "" },
@@ -1733,7 +1737,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       promptHint: s.listening
         ? this.tr("Mów teraz — słowa pojawią się tutaj…")
         : chat.busy && actions.queue
-          ? this.tr("Dopisz coś, a trafi do kolejki")
+          ? this.tr("Napisz polecenie — Enter wyśle od razu")
         : actions.runShell
           ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
           : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
@@ -2062,6 +2066,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
+      showSendAfter: queueing && !s.listening && !shellMode && !submittingMcp && !this.props.peer,
+      sendAfter: () => this.submit(false, false, "after"),
+      sendAfterText: this.tr("Po skończeniu"),
+      sendAfterLabel: this.tr("Wyślij po skończeniu obecnej pracy"),
       showSend: submittingMcp || shellMode || !chat.busy || queueing || (s.listening && !!actions.queue),
       disabled: shellMode ? !shellCommand : !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
       sendLabel: shellMode
@@ -2069,7 +2077,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : submittingMcp
           ? this.tr("Pokaż serwery MCP")
           : chat.busy
-            ? this.tr("Dodaj do kolejki (Enter)")
+            ? this.tr("Wyślij od razu (Enter)")
             : this.tr("Wyślij (Enter)"),
       consentBar: this.consentCard(displayName, lastAgent?.id),
       questionBar: actions.answerQuestion

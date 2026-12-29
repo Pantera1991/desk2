@@ -35,6 +35,15 @@
   vertical-align: middle;
 }
 
+/* Variant A ("Stworek w kolorze marki"): company agents wear a single brand colour so Claude stays coral and neutral brands stay neutral. */
+.desk-av--brand:not([data-av-brand="shell"], [data-av-brand="auto"]) {
+  --av-0: var(--av-base);
+  --av-1: color-mix(in oklab, var(--av-base) 82%, white);
+  --av-2: var(--av-base);
+  --av-3: color-mix(in oklab, var(--av-base) 84%, black);
+  --av-4: color-mix(in oklab, var(--av-base) 70%, black);
+}
+
 /* Over the plain `.av` of desk-proto.css and of single screens: a face has no tile and no frame. */
 .av.desk-av.desk-av { background: none; border-radius: 0; box-shadow: none; outline: none; filter: none; animation: none; overflow: visible; }
 .av.desk-av.desk-av::before, .av.desk-av.desk-av::after { content: none; display: none; }
@@ -101,6 +110,13 @@
 .desk-av:is([data-state="working"], [data-state="background"]) { --shape: var(--form-cog); --face-y: 50px; }
 .desk-av[data-state="waiting-for-approval"] { --shape: var(--form-bubble); --face-y: 47px; }
 .desk-av[data-state="error"] { --shape: var(--form-slump); --face-y: 66px; --av-rich: .2; }
+.desk-av--brand:not([data-av-brand="shell"], [data-av-brand="auto"])[data-state="error"] {
+  --av-0: oklch(from var(--av-base) l calc(c * .15) h);
+  --av-1: color-mix(in oklab, var(--av-0) 82%, white);
+  --av-2: var(--av-0);
+  --av-3: color-mix(in oklab, var(--av-0) 84%, black);
+  --av-4: color-mix(in oklab, var(--av-0) 70%, black);
+}
 .desk-av[data-state="waiting-for-approval"] .desk-av__badge { --sig: var(--amber); }
 .desk-av[data-state="done"] .desk-av__badge { --sig: var(--emerald); }
 .desk-av[data-state="error"] .desk-av__badge { --sig: var(--rose); }

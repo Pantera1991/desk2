@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import type { AgentInfo, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { fmtHint, fmtKey } from "@/lib/platform";
 import { agentName, projectColor, projectStatus, type ProjectStatus } from "@/lib/projectView";
@@ -131,8 +132,9 @@ export function Palette(props: PaletteProps) {
 
   return (
     <div className="scrim" onClick={props.onClose}>
-      <div className="glass-window palette" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
+      <div className="palette" onClick={(e) => e.stopPropagation()}>
         <div style={{ padding: 12, borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
+          <Search size={16} strokeWidth={1.75} className="muted" style={{ flex: "none" }} aria-hidden="true" />
           <input
             ref={inputRef}
             autoCorrect="off"

@@ -31,7 +31,7 @@
 
 /* ---- WorkTrail, PlanRail and HelperBranch: one thread ("Nić", owner accepted "Własny UI 2: kroki pracy agenta", 2026-12-29) ----
    Every kind of step has a hue (`--k`), counted from a role; only the step that runs is lit. Only opacity and scale move. */
-.kw-trail { --lum: .72; --glow: var(--accent); --sign: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), .17) h); font-size: 13px; line-height: 20px; color: var(--fg-muted); }
+.kw-trail { --lum: .72; --glow: var(--accent); --glow-max: .17; --sign: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) h); font-size: 13px; line-height: 20px; color: var(--fg-muted); }
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .kw-trail { --lum: .52; }
 .kw-trail [data-kind], .kw-branch > li { --k: oklch(from var(--agent-grok) var(--lum) min(calc(c * 1.4), .14) h); }
 .kw-trail [data-kind="think"] { --k: oklch(from var(--violet) var(--lum) .15 h); }
@@ -42,11 +42,16 @@
 .kw-trail [data-kind="denied"] { --k: var(--fg-subtle); }
 .kw-trail :is(li, .kw-row)[data-state="bad"], .kw-branch > li[data-state="bad"] { --k: var(--rose); }
 /* Not the light of the one who called them. */
-.kw-branch > li { --glow: var(--accent); }
-.kw-trail[data-agent="claude"], .kw-branch > li[data-agent="claude"] { --glow: var(--agent-claude); }
-.kw-trail[data-agent="codex"], .kw-branch > li[data-agent="codex"] { --glow: var(--agent-codex); }
-.kw-trail[data-agent="grok"], .kw-branch > li[data-agent="grok"] { --glow: var(--agent-grok); }
-.kw-branch > li:not([data-state="bad"]) { --k: oklch(from var(--glow) var(--lum) min(calc(c * 2.2), .15) h); }
+.kw-branch > li { --glow: var(--accent); --glow-max: .15; }
+.kw-trail[data-agent]:not([data-agent=""], [data-agent="auto"]), .kw-branch > li[data-agent]:not([data-agent=""], [data-agent="auto"]) { --glow: var(--agent-codex); --glow-max: .009; }
+.kw-trail:is([data-agent="claude"], [data-agent="lider"], [data-agent="claude-code"]), .kw-branch > li:is([data-agent="claude"], [data-agent="lider"], [data-agent="claude-code"]) { --glow: var(--agent-claude); --glow-max: .136; }
+.kw-trail[data-agent="gemini"], .kw-branch > li[data-agent="gemini"] { --glow: var(--agent-gemini); --glow-max: .17; }
+.kw-trail:is([data-agent="antigravity"], [data-agent="agy"]), .kw-branch > li:is([data-agent="antigravity"], [data-agent="agy"]) { --glow: var(--agent-antigravity); --glow-max: .128; }
+.kw-trail:is([data-agent="mistral"], [data-agent="mistral-vibe"], [data-agent="vibe"]), .kw-branch > li:is([data-agent="mistral"], [data-agent="mistral-vibe"], [data-agent="vibe"]) { --glow: var(--agent-mistral); --glow-max: .17; }
+.kw-trail[data-agent="amp"], .kw-branch > li[data-agent="amp"] { --glow: var(--agent-amp); --glow-max: .068; }
+.kw-trail:is([data-agent="cursor"], [data-agent="cursor-agent"]), .kw-branch > li:is([data-agent="cursor"], [data-agent="cursor-agent"]) { --glow: var(--agent-cursor); --glow-max: .009; }
+.kw-trail:is([data-agent="grok"], [data-agent="krytyk"]), .kw-branch > li:is([data-agent="grok"], [data-agent="krytyk"]) { --glow: var(--agent-grok); --glow-max: .009; }
+.kw-branch > li:not([data-state="bad"]) { --k: oklch(from var(--glow) var(--lum) min(calc(c * 2.2), var(--glow-max)) h); }
 
 .kw-trail-head { position: relative; display: flex; align-items: center; gap: var(--space-2\.5); width: fit-content; max-width: calc(100% + 16px); min-height: 32px; margin-inline: -8px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); text-align: left; --press: 1; }
 .kw-trail-head > :is(svg, .kw-bad) { flex: none; }

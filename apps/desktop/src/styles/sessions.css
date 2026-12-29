@@ -101,8 +101,7 @@
 .se .pp-queue{align-items:center;white-space:normal;line-height:16px;color:var(--fg)}
 .se .pp-queue .se-meta{flex:none;margin:0}
 .se .se-helper:hover{background:color-mix(in oklab,var(--fg) 6%,transparent)}
-.se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
-.se-helper-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
+.se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px}
 .se-helper-work{min-height:0;overflow:hidden auto}
 .se .se-helper[data-status=working] .se-meta{color:var(--emerald)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
@@ -287,8 +286,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-view textarea.code{height:100%;resize:none;outline:none;border:none}
 .se .se-menu-shade{position:absolute;inset:0;z-index:39;cursor:default}
 /* The menus of a tile. Those of the chat in it hang on small buttons, so a share of their height is almost nothing. */
-.se .menu:where(:not(.dc-talk *)){width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto;box-shadow:var(--shadow-window)}
-.se .menu button:where(:not(.switch)){padding:var(--space-2);min-height:32px;gap:var(--space-1\.5);font-size:13px}
+.se .menu:where(:not(.dc-talk *)){width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto}
+.se .menu button:where(:not(.switch)){padding:var(--space-1) var(--space-2);min-height:30px;gap:var(--space-2);font-size:13px}
 .se-ctx-layer{position:fixed;z-index:120;outline:none}
 .se-ctx-menu{position:relative;width:234px;padding:var(--space-1);display:flex;flex-direction:column;gap:1px;overflow:visible}
 .se-ctx-menu.is-sub{width:196px;max-height:min(320px,calc(100vh - 24px));overflow-y:auto;scrollbar-width:thin}
@@ -299,7 +298,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se-new-keep{height:28px;padding:0 var(--space-2);font-size:var(--text-ui)}
 .se-new-hint{margin:0;padding:0 var(--space-2) var(--space-1);font-size:var(--text-caption);line-height:16px;color:var(--fg-muted)}
 .se-ctx-ico{color:var(--fg-muted);flex:none}
-.se-ctx-item:hover .se-ctx-ico,.se-ctx-item:focus-visible .se-ctx-ico,.se-ctx-item.is-open .se-ctx-ico{color:var(--fg)}
 .se-ctx-item.is-danger .se-ctx-ico{color:var(--rose)}
 .se-ctx-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .se-ctx-chev{margin-left:auto;color:var(--fg-subtle);flex:none}
@@ -309,8 +307,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se-ctx-sub-pop[data-side="left"]{left:auto;right:calc(100% + 4px)}
 .se-ctx-sub-pop::before{content:"";position:absolute;top:0;bottom:0;left:-8px;width:10px}
 .se-ctx-sub-pop[data-side="left"]::before{left:auto;right:-8px}
-.se-ctx-dialog{margin:auto;width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5);background:var(--elevated)}
-.se-ctx-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
+.se-ctx-dialog{margin:auto;width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5)}
 .se-ctx-swatches{display:grid;grid-template-columns:repeat(8,26px);justify-content:space-between;row-gap:12px;padding:4px}
 .se-ctx-swatch{width:26px;height:26px;border-radius:9999px;border:0;cursor:pointer}
 .se-ctx-own{display:flex;align-items:center;gap:10px;padding:4px}
@@ -482,12 +479,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 /* The list is hidden: its button says how many wait. */
 .se .se-open-tree[data-waits]{position:relative}
 .se .se-open-tree[data-waits]::after{content:attr(data-waits);position:absolute;top:-4px;right:-4px;min-width:16px;padding:0 var(--space-1);border-radius:9999px;background:var(--amber);color:var(--canvas);font:600 11px/16px var(--font-sans);text-align:center}
-.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
-.se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:8px 10px 4px;font-size:12px;color:var(--fg-muted)}
-.se .se-barmenu.gear-pop button[role]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:var(--space-1\.5) var(--space-2\.5) var(--space-1\.5) var(--space-8);text-align:left;position:relative}
-.se .se-barmenu.gear-pop button[aria-checked=true]::before{content:"";position:absolute;left:14px;top:50%;width:7px;height:7px;transform:translateY(-50%);border-radius:50%;background:var(--fg)}
-.se .se-barmenu button[role=menuitem]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
-.se .se-barmenu button[role=menuitem]:hover{background:var(--elevated-2)}
+.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:244px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:var(--space-1)}
+.se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:var(--space-1) var(--space-2);font-size:11px;line-height:16px;font-weight:500;color:var(--fg-muted)}
+.se .se-barmenu button[role]{display:flex;align-items:center;width:100%;padding:var(--space-1) var(--space-2);text-align:left}
 .se .se-board:has(.se-lone){padding:0}
 .se .se-lone .frame.live-border::before{display:none}
 .se .se-lone .frame{border:0;border-radius:0;box-shadow:none;min-height:0}

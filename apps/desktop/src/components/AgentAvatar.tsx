@@ -35,59 +35,191 @@ if (typeof document !== "undefined") installAvatarForms(document.documentElement
 const line = (width: number, children: ReactNode) => (
   <g stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">{children}</g>
 );
+const monogram = (letters: string) => (
+  <text
+    x="12"
+    y="12.5"
+    textAnchor="middle"
+    dominantBaseline="central"
+    fill="currentColor"
+    fontSize="13.5"
+    fontWeight="700"
+    fontFamily="var(--font-sans)"
+    letterSpacing="-0.03em"
+  >
+    {letters}
+  </text>
+);
 const TURNS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
 
-/** A maker's agent: the outline of its body, its colour and its mark, drawn in one colour. */
+interface BrandLook {
+  form: AvatarForm;
+  color: string;
+  /** Row/tab/card light in OKLCH: [hue, strength] matching docs/mockups/wlasny-ui/twarze-firm/logos.mjs. */
+  light?: readonly [hue: number, strength: number];
+  mark: ReactNode;
+}
+
+/** A maker's agent (Variant A "Stworek w kolorze marki"): our body and mark in the maker's own colour. */
 const BRANDS = {
   auto: { form: "star", color: "#A78BFA", mark: (
     <path fill="currentColor" d="M12 2.5C12.5 7.4 16.6 11.5 21.5 12 16.6 12.5 12.5 16.6 12 21.5 11.5 16.6 7.4 12.5 2.5 12 7.4 11.5 11.5 7.4 12 2.5Z" />
   ) },
-  claude: { form: "sun", color: "#D97757", mark: line(2.2, TURNS.map((turn) => (
+  claude: { form: "sun", color: "#D97757", light: [39, 0.8], mark: line(2.2, TURNS.map((turn) => (
     <path key={turn} d={`M12 12V${turn % 60 ? 4.4 : 2.4}`} transform={`rotate(${turn} 12 12)`} />
   ))) },
-  codex: { form: "bloom", color: "#22B8D9", mark: line(1.55, [0, 60, 120, 180, 240, 300].map((turn) => (
+  codex: { form: "bloom", color: "#60636C", light: [260, 0.05], mark: line(1.55, [0, 60, 120, 180, 240, 300].map((turn) => (
     <rect key={turn} x="8.6" y="2.6" width="6.8" height="12.4" rx="3.4" transform={`rotate(${turn} 12 12)`} />
   ))) },
-  gemini: { form: "clover", color: "#60A5FA", mark: (
+  gemini: { form: "clover", color: "#3186FF", light: [258, 1], mark: (
     <path fill="currentColor" d="M12 1.5C12.6 7 17 11.4 22.5 12 17 12.6 12.6 17 12 22.5 11.4 17 7 12.6 1.5 12 7 11.4 11.4 7 12 1.5Z" />
   ) },
-  antigravity: { form: "tri", color: "#2DB5A0", mark: (
+  antigravity: { form: "tri", color: "#4F7DF0", light: [258, 0.75], mark: (
     <path fill="currentColor" d="M5.5 19.5C8 14.5 10 5 12 5C14 5 16 14.5 18.5 19.5C16.2 16.8 14.2 15.2 12 15.2C9.8 15.2 7.8 16.8 5.5 19.5Z" />
   ) },
-  grok: { form: "round", color: "#818CF8", mark: line(2.1, <path d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />) },
-  opencode: { form: "square", color: "#E07AA8", mark: (
+  grok: { form: "round", color: "#5B5E68", light: [260, 0.05], mark: line(2.1, <path d="M17.5 6.2A8 8 0 1 0 19.6 15M5 19 19.5 4.5" />) },
+  opencode: { form: "square", color: "#666972", light: [260, 0.05], mark: (
     <>{line(2, <rect x="4" y="4" width="16" height="16" rx="2.5" />)}<rect x="9" y="9" width="6" height="6" rx="0.8" fill="currentColor" /></>
   ) },
-  cursor: { form: "hex", color: "#8FA6BF", mark: line(1.7, <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4ZM12 12.2v9.3M12 12.2l8.5-4.8M12 12.2 3.5 7.4" />) },
-  aider: { form: "drop", color: "#E6B44C", mark: line(2.2, <path d="M5 18 12 5l7 13M8 13h8" />) },
-  mistral: { form: "square", color: "#F28A2E", mark: (
+  cursor: { form: "hex", color: "#646158", light: [90, 0.05], mark: line(1.7, <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4ZM12 12.2v9.3M12 12.2l8.5-4.8M12 12.2 3.5 7.4" />) },
+  aider: { form: "drop", color: "#666972", light: [260, 0.05], mark: line(2.2, <path d="M5 18 12 5l7 13M8 13h8" />) },
+  mistral: { form: "square", color: "#FA500F", light: [38, 1], mark: (
     <path fill="currentColor" d="M2 3h4v4H2zM18 3h4v4h-4zM2 7h8v3.5H2zM14 7h8v3.5h-8zM2 10.5h20V14H2zM2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4zM2 17.5h4V21H2zM18 17.5h4V21h-4z" />
   ) },
-  shell: { form: "pill", color: "#9AA0AB", mark: line(2.2, <path d="m5 7 5 5-5 5M13 17h6" />) },
-} satisfies Record<string, { form: AvatarForm; color: string; mark: ReactNode }>;
+  amp: { form: "pebble", color: "#567B42", light: [130, 0.4], mark: monogram("Am") },
+  shell: { form: "pill", color: "#9AA0AB", light: [260, 0.05], mark: line(2.2, <path d="m5 7 5 5-5 5M13 17h6" />) },
+} satisfies Record<string, BrandLook>;
 
-type BrandAgent = keyof typeof BRANDS;
+/** Neutral catalog agents (from agent_catalog.rs) that wear a two-letter monogram on a neutral Stworek, never bot eyes. */
+const CATALOG_MONOGRAMS: Record<string, string> = {
+  devin: "De",
+  cline: "Cl",
+  copilot: "Co",
+  droid: "Dr",
+  goose: "Go",
+  kimi: "Ki",
+  kiro: "Kr",
+  qwen: "Qw",
+  crush: "Cr",
+  continue: "Cn",
+  aug: "Au",
+  codebuff: "Cb",
+  freebuff: "Fb",
+  pi: "Pi",
+  omp: "Om",
+  hermes: "He",
+  trae: "Tr",
+  qoder: "Qo",
+  kilo: "Kl",
+  codebuddy: "Cd",
+  openclaude: "Oc",
+  autohand: "Ah",
+  ante: "An",
+  mimo: "Mi",
+  minimax: "Mm",
+  "command-code": "Cc",
+  rovo: "Ro",
+  openclaw: "Ow",
+  muse: "Mu",
+  zcode: "Zc",
+  "prime-agent": "Pr",
+  dsh: "Ds",
+  reasonix: "Rx",
+  jcode: "Jc",
+};
+
+const CATALOG_BRANDS: Record<string, BrandLook> = Object.fromEntries(
+  Object.entries(CATALOG_MONOGRAMS).map(([id, letters]) => [
+    id,
+    { form: "square" as AvatarForm, color: "#666972", light: [260, 0.05] as const, mark: monogram(letters) },
+  ]),
+);
+
+const ALL_BRANDS: Record<string, BrandLook> = { ...CATALOG_BRANDS, ...BRANDS };
+
+type BrandAgent = keyof typeof BRANDS | keyof typeof CATALOG_MONOGRAMS;
 
 const BRAND_AGENT_MAP: Record<string, BrandAgent> = {
   auto: "auto",
   claude: "claude",
   lider: "claude",
+  lead: "claude",
   anthropic: "claude",
+  "claude-code": "claude",
   codex: "codex",
   worker: "codex",
   openai: "codex",
+  chatgpt: "codex",
+  dot: "codex",
   gemini: "gemini",
   antigravity: "antigravity",
   agy: "antigravity",
   grok: "grok",
   krytyk: "grok",
+  critic: "grok",
   xai: "grok",
   opencode: "opencode",
+  opencode2: "opencode",
   cursor: "cursor",
+  "cursor-agent": "cursor",
   aider: "aider",
+  mistral: "mistral",
   "mistral-vibe": "mistral",
+  vibe: "mistral",
+  amp: "amp",
   shell: "shell",
   terminal: "shell",
+  devin: "devin",
+  cline: "cline",
+  copilot: "copilot",
+  droid: "droid",
+  goose: "goose",
+  kimi: "kimi",
+  "kimi-code": "kimi",
+  kiro: "kiro",
+  "kiro-cli": "kiro",
+  qwen: "qwen",
+  "qwen-code": "qwen",
+  crush: "crush",
+  continue: "continue",
+  cn: "continue",
+  aug: "aug",
+  auggie: "aug",
+  codebuff: "codebuff",
+  freebuff: "freebuff",
+  pi: "pi",
+  omp: "omp",
+  hermes: "hermes",
+  trae: "trae",
+  traecli: "trae",
+  qoder: "qoder",
+  qodercli: "qoder",
+  "qoder-cn": "qoder",
+  qoderclicn: "qoder",
+  qodercn: "qoder",
+  kilo: "kilo",
+  codebuddy: "codebuddy",
+  cbc: "codebuddy",
+  openclaude: "openclaude",
+  autohand: "autohand",
+  ante: "ante",
+  mimo: "mimo",
+  "mimo-code": "mimo",
+  minimax: "minimax",
+  "minimax-code": "minimax",
+  mcode: "minimax",
+  "command-code": "command-code",
+  rovo: "rovo",
+  acli: "rovo",
+  openclaw: "openclaw",
+  muse: "muse",
+  zcode: "zcode",
+  "prime-agent": "prime-agent",
+  dsh: "dsh",
+  "dsh-tui": "dsh",
+  dst: "dsh",
+  reasonix: "reasonix",
+  jcode: "jcode",
 };
 
 function resolveBrandAgent(id: string): BrandAgent | null {
@@ -133,17 +265,30 @@ const toneCache = new Map<string, CSSProperties>();
 
 /**
  * Agent/bot base colour and secondary light shift (`--av-base`, `--av-k2`) for session rows,
- * top tabs, conversations and bots. Warm hues (20..110) turn towards pink (-50) so they never read as amber.
+ * top tabs, conversations and bots. Company agents use their brand hue and chroma strength
+ * (so Claude stays coral and ChatGPT/Grok/Cursor/OpenCode stay silver); warm hues (20..110)
+ * turn towards pink (-50) so they never read as amber.
  */
 export function avatarToneStyle(id: string): CSSProperties {
   const key = id || "";
   const hit = toneCache.get(key);
   if (hit) return hit;
   const brand = resolveBrandAgent(key);
-  const color = brand ? BRANDS[brand].color : resolveAvatarSpec(key).baseColor;
-  const hue = oklchHue(color);
+  const look = brand ? ALL_BRANDS[brand] : null;
+  let base: string;
+  let hue: number;
+  if (look?.light) {
+    const [h, strength] = look.light;
+    // sessions.css / rozmowa.css / bots.css multiply chroma by 1.8 up to 0.17, so scale inversely to hit 0.17 * strength.
+    const chroma = ((0.17 * strength) / 1.8).toFixed(4);
+    base = `oklch(0.66 ${chroma} ${h})`;
+    hue = h;
+  } else {
+    base = look ? look.color : resolveAvatarSpec(key).baseColor;
+    hue = oklchHue(base);
+  }
   const shift = hue > 20 && hue < 110 ? -50 : 55;
-  const style = Object.freeze({ "--av-base": color, "--av-k2": shift } as CSSProperties);
+  const style = Object.freeze({ "--av-base": base, "--av-k2": shift } as CSSProperties);
   toneCache.set(key, style);
   return style;
 }
@@ -247,8 +392,9 @@ export function AgentAvatar({
   const small = px !== undefined && px <= 28;
   const moves = LIVE.has(now);
   const voice = now === "speaking" || now === "listening";
-  const color = brand ? BRANDS[brand].color : spec.baseColor;
-  const form = round ? "round" : brand ? BRANDS[brand].form : FORM_OF[spec.shape];
+  const look = brand ? ALL_BRANDS[brand] : null;
+  const color = look ? look.color : spec.baseColor;
+  const form = round ? "round" : look ? look.form : FORM_OF[spec.shape];
   // Smaller than a letter there is no room for a sign; the outline says the same.
   const sign = px !== undefined && px < 14 ? undefined : SIGNS[now];
 
@@ -291,8 +437,8 @@ export function AgentAvatar({
             </span>
           </span>
           <span className="desk-av__face">
-            {brand ? (
-              <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">{BRANDS[brand].mark}</svg>
+            {look ? (
+              <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">{look.mark}</svg>
             ) : (
               <span className="desk-av__eyes">
                 <span className="desk-av__eye" />

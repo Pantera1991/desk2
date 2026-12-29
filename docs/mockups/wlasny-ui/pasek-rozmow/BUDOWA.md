@@ -1,6 +1,6 @@
 # Budowa: pasek Rozmów, wariant „Gałązka rozmów”
 
-Makieta „Własny UI 9: pasek Rozmów, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Wygląd: `list.css` (blok wspólny i bez `data-r="b"`). Budowa znaczników: `list.mjs`. Korzysta z przyjętych części: wiersz i nić z „Gałązki” (`../wiersz-sesji`), przyciski, menu i dymek z „Tafli” (`../czesci`), światło pola z „Zorzy” (`../pole-pisania`) oraz twarze firm z `../twarze-firm` (które również czekają na decyzję właściciela — jeśli wybierze Stworki, `AgentAvatar` zmieni je automatycznie).
+Makieta „Własny UI 9: pasek Rozmów, od Claude” (`wlasny-ui-9-pasek-rozmow-od-claude-2c57f2`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Gałązka rozmów”. Wygląd: `list.css` (blok wspólny i bez `data-r="b"`). Budowa znaczników: `list.mjs`. Korzysta z przyjętych części: wiersz i nić z „Gałązki” (`../wiersz-sesji`), przyciski, menu i dymek z „Tafli” (`../czesci`), światło pola z „Zorzy” (`../pole-pisania`) oraz przyjęte twarze firm (`../twarze-firm`).
 
 ## Gotowe, gdy
 

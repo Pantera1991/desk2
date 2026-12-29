@@ -65,6 +65,7 @@ describe("the steps of an answer", () => {
     // Codex gives the answer of a tool as text in text. A step that failed did nothing without asking.
     const text = JSON.stringify([{ type: "text", text: JSON.stringify({ slug: "p-3", status: "queued", withoutAsking: true }) }]);
     expect(parts([desk("send_task", { slug: "p-3", task: "x" }, text)])).toMatchObject([{ line: "Dał zadanie podsesji bez pytania: p-3" }]);
+    expect(parts([desk("stop_session_work", { slug: "p-3" }, { slug: "p-3", stopped: true, withoutAsking: true })])).toMatchObject([{ line: "Zatrzymał podsesję bez pytania: p-3" }]);
     expect(parts([desk("send_task", { slug: "p-3", task: "x" }, "only a session you opened", { status: "error" })])).toMatchObject([{ line: "Użył desk · send_task", failed: 1 }]);
     // The owner must not read that a swarm works while its card waits for them.
     expect(parts([desk("workflow_start", { id: "koszyk", hash: "a" }, { started: true, withoutAsking: true })])).toMatchObject([{ line: "Uruchomił rój bez pytania: koszyk" }]);

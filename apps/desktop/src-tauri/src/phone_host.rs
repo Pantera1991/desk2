@@ -514,24 +514,50 @@ pub(crate) fn fit(app: &AppHandle, slug: &str, size: Size, model: &str) -> Optio
     serde_json::from_value(phone_window::ask(app, &json!({ "kind": "fit", "slug": slug, "size": size, "model": model }), WRITE).ok()?).ok()
 }
 
-/// A further message for a session that is open already: where its tile works. Returns its place among what waits for
-/// the agent, 0 when the agent has it.
+/// A further message for a session that is open already, queued behind its current turn (`when: "after"`).
+/// Returns its place among what waits for the agent, 0 when the agent has it.
 pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, String> {
+    let answer = assign_with(app, slug, text, "after")?;
+    Ok(answer["waiting"].as_u64().or_else(|| answer["position"].as_u64()).unwrap_or_default() as usize)
+}
+
+/// A further message for a session that is open already: where its tile works.
+/// `when`: `"now"` (default — steer on Claude or safe interrupt on other agents) or `"after"` (queue after current turn).
+pub(crate) fn assign_with(app: &AppHandle, slug: &str, text: &str, when: &str) -> Result<Value, String> {
     use phone_window::Miss;
-    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text }), WRITE) {
+    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text, "when": when }), WRITE) {
         Ok(Value::Null) => {
             // An agent that works in a terminal keeps what is typed until it is free.
             let works = crate::build_remote_sessions(app).iter().any(|s| s.slug == slug && s.state.as_deref() == Some("working"));
             match crate::flow::host::send(app, None, slug, text) {
-                Ok(()) => Ok(usize::from(works)),
+                Ok(()) if works => Ok(json!({
+                    "status": "queued",
+                    "position": 1,
+                    "note": "The session runs in a terminal and is currently working; the task was placed in its input buffer and will run when the terminal is free.",
+                })),
+                Ok(()) => Ok(json!({ "status": "delivered", "via": "terminal" })),
                 Err(e) if e == crate::flow::run::BUSY => Err(format!("nothing was sent: session {slug} works in its terminal, which now shows a question or a text that somebody is writing. Try again later")),
                 Err(e) => Err(format!("nothing was sent to session {slug}: {e}")),
             }
         }
-        Ok(answer) => Ok(answer["waiting"].as_u64().unwrap_or_default() as usize),
+        Ok(answer) => Ok(answer),
         // The chat may have it: a second delivery would do the work twice.
         Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} got the task; check it with read_conversation before you send it again")),
         Err(Miss::Failed(why)) => Err(format!("the task did not reach session {slug}: {why}")),
+    }
+}
+
+/// Stops the running turn of a delegated session, holding or clearing its waiting queue.
+pub(crate) fn stop_child(app: &AppHandle, slug: &str, clear_queue: bool) -> Result<Value, String> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "stopWork", "slug": slug, "clearQueue": clear_queue }), WRITE) {
+        Ok(Value::Null) => {
+            app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?;
+            Ok(json!({ "slug": slug, "stopped": true, "queue": "empty", "queued": 0 }))
+        }
+        Ok(answer) => Ok(answer),
+        Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} stopped; check it with list_sessions")),
+        Err(Miss::Failed(why)) => Err(format!("could not stop session {slug}: {why}")),
     }
 }
 

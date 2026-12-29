@@ -7,12 +7,13 @@
 .dc-talk .composer {
   /* Counted from a role, so a new theme gives nothing here; a grey accent stays silver. */
   --glow: var(--accent);
+  --glow-max: .17;
   --lum: .7;
   --h2: 58;
   --h3: 52;
-  --c1: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), .17) h);
-  --c2: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), .17) calc(h + var(--h2)));
-  --c3: oklch(from var(--glow) calc(var(--lum) + .06) min(calc(c * 2.2), .14) calc(h - var(--h3)));
+  --c1: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) h);
+  --c2: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) calc(h + var(--h2)));
+  --c3: oklch(from var(--glow) calc(var(--lum) + .06) min(calc(c * 2.2), calc(var(--glow-max) * .82)) calc(h - var(--h3)));
   --aura: .62;
   --halo: .6;
   --drift: 4.4s;
@@ -29,9 +30,14 @@
 .dc-talk .composer[data-light="muted"] { --glow: var(--amber); --h2: 0; --h3: 14; }
 /* The light of an agent at work has the colour of that agent; the green sign beside its name says that it works. */
 .dc-talk .composer[data-light="working"] { --h2: 26; --h3: 34; --drift: 5.2s; }
-.dc-talk .composer[data-light="working"][data-agent="claude"] { --glow: var(--agent-claude); }
-.dc-talk .composer[data-light="working"][data-agent="codex"] { --glow: var(--agent-codex); }
-.dc-talk .composer[data-light="working"][data-agent="grok"] { --glow: var(--agent-grok); }
+.dc-talk .composer[data-light="working"][data-agent]:not([data-agent=""], [data-agent="auto"]) { --glow: var(--agent-codex); --glow-max: .009; }
+.dc-talk .composer[data-light="working"]:is([data-agent="claude"], [data-agent="lider"], [data-agent="claude-code"]) { --glow: var(--agent-claude); --glow-max: .136; }
+.dc-talk .composer[data-light="working"][data-agent="gemini"] { --glow: var(--agent-gemini); --glow-max: .17; }
+.dc-talk .composer[data-light="working"]:is([data-agent="antigravity"], [data-agent="agy"]) { --glow: var(--agent-antigravity); --glow-max: .128; }
+.dc-talk .composer[data-light="working"]:is([data-agent="mistral"], [data-agent="mistral-vibe"], [data-agent="vibe"]) { --glow: var(--agent-mistral); --glow-max: .17; }
+.dc-talk .composer[data-light="working"][data-agent="amp"] { --glow: var(--agent-amp); --glow-max: .068; }
+.dc-talk .composer[data-light="working"]:is([data-agent="cursor"], [data-agent="cursor-agent"]) { --glow: var(--agent-cursor); --glow-max: .009; }
+.dc-talk .composer[data-light="working"]:is([data-agent="grok"], [data-agent="krytyk"]) { --glow: var(--agent-grok); --glow-max: .009; }
 
 /* ---- light ---- */
 .cl-light, .cl-aura, .cl-aura > div, .cl-ring { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
