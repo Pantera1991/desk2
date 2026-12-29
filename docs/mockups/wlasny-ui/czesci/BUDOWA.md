@@ -1,6 +1,6 @@
 # Budowa: przyciski, menu i okna, wariant „Tafla”
 
-Makieta „Własny UI 7: przyciski, menu i okna, od Claude” (`wlasny-ui-7-przyciski-menu-i-okna-od-cla-b57593`), przyjęta 29.12.2026 (wersja 1). Wersja 2 ma ten sam wygląd części, doszła w niej jedna scena. Budujemy polecany wariant „Tafla”. Wygląd: `parts.css`, blok wspólny i `data-look="a"`.
+Makieta „Własny UI 7: przyciski, menu i okna, od Claude” (`wlasny-ui-7-przyciski-menu-i-okna-od-cla-b57593`), przyjęta 29.12.2026 (wersja 2). Budujemy polecany wariant „Tafla”. Wygląd: `parts.css`, blok wspólny i `data-look="a"`.
 
 ## Gotowe, gdy
 
