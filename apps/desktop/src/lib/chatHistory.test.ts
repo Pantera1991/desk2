@@ -433,6 +433,30 @@ describe("file-based conversation history", () => {
     stop();
   });
 
+  it("shows a restored conversation also when its tile asks for it before its file is back, and loses no message sent then", async () => {
+    const fake = makeFakeHistoryBackend();
+    const store = new ChatStore(makeChatBackend(), () => 5000);
+    const kept = new KeptChats(store, makeMemoryStorage(), fake.backend);
+    const stop = kept.connect();
+    const id = "seschat:app-1";
+    const sessionId = "0f096eef-0a11-4750-93d4-7f09562dc824";
+    const meta = { title: "Stara", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", createdAt: 1, tile: "app-1" };
+    const old: Turn[] = Array.from({ length: 100 }, (_, i) => ({ id: `u${i}`, role: "user", text: `Pytanie ${i}`, attachments: [], at: i + 1 }));
+    fake.files.set("closed:r:app-1", { version: 1, id: "closed:r:app-1", kind: "closed", meta, sessionId, usage: null, turns: old, updatedAt: 1 });
+    const copy = fake.backend.copy;
+    fake.backend.copy = async (...args) => { await new Promise((done) => setTimeout(done, 30)); return copy(...args); };
+
+    kept.unpack("app-1", JSON.stringify({ meta, sessionId, usage: null, turns: [], historyId: "closed:r:app-1" }));
+    expect(kept.open(id)).toBe(true);
+    await new Promise((done) => setTimeout(done, 5));
+    await store.send(id, "Nowa");
+    await new Promise((done) => setTimeout(done, 60));
+    await kept.flush();
+    expect(store.get(id)!.chat.turns).toHaveLength(61);
+    expect(fake.files.get(id)!.turns.map((t) => (t as { text: string }).text)).toEqual([...old.map((t) => (t as { text: string }).text), "Nowa"]);
+    stop();
+  });
+
   it("persists bot conversations in files and removes them on bot deletion", async () => {
     const storage = makeMemoryStorage();
     vi.stubGlobal("localStorage", storage);

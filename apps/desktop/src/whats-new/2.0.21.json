@@ -76,6 +76,10 @@
       "en": "A temporary conversation asks for consent when your settings say so."
     },
     {
+      "pl": "Zamknięta i przywrócona rozmowa wraca z wszystkimi wiadomościami.",
+      "en": "A conversation you close and restore comes back with all its messages."
+    },
+    {
       "pl": "Polecenie po „!” wykonuje się dokładnie tak, jak je wpiszesz.",
       "en": "A command after \"!\" runs exactly as you type it."
     },

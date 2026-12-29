@@ -135,6 +135,14 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     const now = record(req, own, false, asleep);
     const closed = { ...now, sessions: now.sessions.map((s) => ({ ...s, chat: withConversation(s.chat, held[s.info.slug]) })) };
     closedRecords.put(closed);
+    // The end of a session deletes its file, so the copy has to be there first. Without one the record holds the messages.
+    const withSaved = async <T extends { chat: string | null }>(slug: string, item: T): Promise<T> => {
+      const chat = await kept.snapshotSaved(slug);
+      return chat ? { ...item, chat: withConversation(chat, held[slug]) } : item;
+    };
+    closed.sessions = await Promise.all(closed.sessions.map((s) => withSaved(s.info.slug, s)));
+    closed.slept = closed.slept && await Promise.all(closed.slept.map((s) => withSaved(s.item.slug, s)));
+    closedRecords.put({ ...closed });
     const failed: { session: ClosedSession; error: string }[] = [];
     if (asleep.length) await whileMoving(asleep.map((s) => s.slug), async () => {
       // No agent runs for them. Off the list first: a chat is forgotten only when its session is really gone.
@@ -287,9 +295,13 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     if (r.removed) void qc.invalidateQueries({ queryKey: ["projects"] });
     // All chats, not only those on the screen: a Manager hears from its sessions, and gives them work, through them.
     for (const { slug } of opened.values()) kept.revive(slug);
+    const back = await Promise.all([...[...opened.values()].map((s) => s.slug), ...(asleep ?? []).map((s) => s.item.slug)].map((slug) => kept.unpacked(slug)));
     if (failed.length || noPlace.length) {
       closedRecords.put({ ...r, removed: undefined, sessions: failed.map((f) => f.session), slept: noPlace });
       toast(t("close.notRestored", { list: [...failed.map((f) => f.session), ...noPlace].map((s) => s.title).join(", "), e: failed[0]?.error ?? t("close.placeTaken") }));
+    } else if (back.includes(false)) {
+      // Dropping the record would delete the only copy of the messages.
+      toast(t("close.notBack", { name: r.name }));
     } else {
       closedRecords.drop(r.id);
       toast(t(r.kind === "project" ? "close.restoredProject" : "close.restoredSession", { name: r.name }));

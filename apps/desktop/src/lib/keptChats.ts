@@ -293,6 +293,10 @@ export class KeptChats {
   private knownClear = new Map<string, number>();
   /** Dirty threads waiting for hydration to finish before scheduling a write. */
   private deferredWrite = new Set<string>();
+  /** Copies for closed tiles being made, by slug. False: there is none. */
+  private snapshots = new Map<string, Promise<boolean>>();
+  /** Files of restored tiles on their way back. Until then the disk says that the conversation is empty. */
+  private arriving = new Map<string, Promise<void>>();
   /** Pending undo snapshots for deleted conversations. */
   private undoFiles = new Map<string, string>();
   /** The cards of Rozmowy: not the same as the conversations in memory. */
@@ -662,6 +666,8 @@ export class KeptChats {
     let job: Promise<void> | undefined;
     job = (async () => {
       try {
+        const arriving = this.arriving.get(id);
+        if (arriving) await arriving;
         const page = await this.history!.read(id, { limit: INITIAL_DISK_WINDOW });
         if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
         this.loadedFromDisk.add(id);
@@ -884,7 +890,8 @@ export class KeptChats {
 
   /**
    * Snapshots a tile's full conversation file under a closed-record id so `localStorage["desk2.closed"]`
-   * only stores compact metadata + `historyId` instead of megabytes of turn JSON.
+   * only stores compact metadata + `historyId` instead of megabytes of turn JSON. The copy is made only after this
+   * returns: wait for `snapshotSaved` before the session ends, because that deletes the file it is made from.
    */
   snapshotForClose(slug: string, recordId: string): string | null {
     if (!this.history) return this.pack(slug);
@@ -896,23 +903,39 @@ export class KeptChats {
       const prefix = this.diskPrefix.get(id) ?? 0;
       const stored = buildStoredConversation(id, "tile", p);
       // Persist latest turns to `id` (preserving prefix), then copy full file to `closedId`.
-      void this.writer!.writeNow(id, stored, { keepPrefix: prefix, baseFirstTurnId: stored.turns[0]?.id })
-        .then(() => this.history!.copy(id, closedId, "closed"))
-        .catch(() => {});
+      this.snapshots.set(slug, this.writer!.writeNow(id, stored, { keepPrefix: prefix, baseFirstTurnId: stored.turns[0]?.id })
+        .then(() => this.history!.copy(id, closedId, "closed")).then(Boolean, () => false));
       return JSON.stringify({ ...p, turns: [], historyId: closedId });
     }
     const entry = this.index.get(id);
     if (entry) {
-      void this.history.copy(id, closedId, "closed").catch(() => {});
+      this.snapshots.set(slug, this.history.copy(id, closedId, "closed").then(Boolean, () => false));
       return JSON.stringify({ ...indexEntryToStored(entry), historyId: closedId });
     }
     const legacy = this.readLegacy(id);
     if (legacy) {
-      void this.history.write(buildStoredConversation(closedId, "closed", legacy)).catch(() => {});
+      this.snapshots.set(slug, this.history.write(buildStoredConversation(closedId, "closed", legacy)).then(Boolean, () => false));
       return JSON.stringify({ ...legacy, turns: [], historyId: closedId });
     }
     return null;
   }
+
+  /** Null: the copy from `snapshotForClose` is on the disk. Else what is to be kept in its place, with the messages in it. */
+  async snapshotSaved(slug: string): Promise<string | null> {
+    const saved = await this.snapshots.get(slug);
+    this.snapshots.delete(slug);
+    const raw = saved === false ? this.pack(slug) : null;
+    // The file that `pack` points to is deleted with the session.
+    return raw && JSON.stringify({ ...JSON.parse(raw), historyId: undefined });
+  }
+
+  /** Waits for the file that `unpack` puts back. False: it could not be, and its closed copy must stay. */
+  async unpacked(slug: string): Promise<boolean> {
+    const id = tileChatId(slug);
+    await this.arriving.get(id);
+    return !this.notBack.delete(id);
+  }
+  private notBack = new Set<string>();
 
   /** Keeps what `pack` or `snapshotForClose` gave for the session that has this slug now; `revive` shows it once its tile is there. */
   unpack(slug: string, raw: string) {
@@ -934,7 +957,8 @@ export class KeptChats {
         writeLocalIndex(this.storage, this.index);
         this.publish();
         if (stored.historyId && stored.historyId !== id) {
-          void this.history.copy(stored.historyId, id, "tile", {
+          this.notBack.delete(id);
+          const job: Promise<void> = this.history.copy(stored.historyId, id, "tile", {
             meta: nextMeta as unknown as Record<string, unknown>,
             sessionId: stored.sessionId,
             usage: stored.usage,
@@ -949,7 +973,10 @@ export class KeptChats {
               this.publish();
             }
             if (this.store.get(id) && !this.store.get(id)!.chat.turns.length) void this.hydrate(id);
-          }).catch(() => {});
+          }).catch(() => void this.notBack.add(id)).finally(() => {
+            if (this.arriving.get(id) === job) this.arriving.delete(id);
+          });
+          this.arriving.set(id, job);
         } else if (stored.turns?.length) {
           void this.writer!.writeNow(id, buildStoredConversation(id, "tile", { ...stored, meta: nextMeta })).then((entry) => {
             if (entry) {
@@ -1167,7 +1194,7 @@ export class KeptChats {
         this.deferredWrite.add(id);
         return;
       }
-      if (!this.loadedFromDisk.has(id) && existing && existing.turnCount > stored.turns.length) {
+      if (this.arriving.has(id) || (!this.loadedFromDisk.has(id) && existing && existing.turnCount > stored.turns.length)) {
         // Seeded externally (e.g. update resume) with fewer turns than disk holds: hydrate first.
         this.deferredWrite.add(id);
         void this.hydrate(id);

@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - A temporary conversation asks for consent when the settings say "Ask for consent". Before, it always worked without questions (YOLO). A conversation made or kept without its rights now asks too; where you chose YOLO yourself, it stays.
+- A conversation closed with its tab and restored (Cmd+Shift+T) comes back with its messages. Desk deleted the file of a session without waiting for the copy made for restoring, and could look for the messages before they were back, so the conversation opened empty. When the copy cannot be put back, Desk says so and keeps it.
 - A shell command after "!" runs exactly as you wrote it. Before, the correction of typos changed its words too.
 - The row "Waiting: N" in the corner is gone. It could not be closed and lay over the filters of Mockups and the buttons of other screens. The bell on the left counts the same things and opens the same list.
 - Back in a session, and after a restart, the cursor stands at the end of the draft, not before it.
