@@ -1,5 +1,30 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 8: końcowy kod, Desk Dev 2.0.21 z `9a9a2ca8`
+
+29.12.2026, 11:45–11:51. Paczka `65f188ad…`, suma w maszynie i podpis zgodne. „Desk Windows” nadal na `8a83d68f`, nowe parowanie (`YF WR JB`) przez publiczny przekaźnik iroh, 233–259 ms. Agent udawany.
+
+### Ocena: WYDAĆ (Mac oraz praca z Maca na Windowsie)
+
+P-15 i P-16 są naprawione, sąsiednie działania też są w porządku. W tym, co sprawdzano, nie został żaden znany błąd PRZESZKADZA ani blokujący. Otwarte są tylko drobne uwagi z poprzednich tur.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-15, ⌘Z | DZIAŁA | „robie więc ” → ⌘Z → „robie wiec ” → pisanie: „robie wiec to dobrze”, nic nie jest zaznaczone |
+| P-15, Cofnij z menu (w Desku „Edit → Undo”) | DZIAŁA | „muszę” → „musze”, dalsze pisanie za słowem; to samo ze słowem „cos” |
+| P-15, Ponów | DZIAŁA | Z menu: „mam coś nowego”; ⌘⇧Z: „jest ktoś obok” |
+| P-15, cofnięty przecinek | DZIAŁA | „nie idę, bo ” → ⌘Z → pisanie na końcu: „nie idę bo pada”, wysłane raz |
+| P-16, zamknięcie Deska na Windowsie | DZIAŁA | Wybrana siódma sesja z 9: po powrocie ta sama, szkic cały, pisanie bez kliknięcia trafia do niej, także gdy lista wracała po kawałku |
+| P-16, ubicie procesu | DZIAŁA | Wybrana ostatnia sesja. Przez kilka sekund widać pustą listę, potem Alfę („Wczytuję rozmowę”), a potem sama wraca wybrana sesja; szkic cały, pisanie trafia do niej. Pisania w tych kilku sekundach nie sprawdzano |
+| Nowa sesja na Windowsie | DZIAŁA | Od razu wybrana, pisanie bez kliknięcia trafia do jej pola |
+| „Zakończ sesję” na wybranej | DZIAŁA | Ekran przeszedł na Alfę, pisanie bez kliknięcia i po kliknięciu działa |
+| Dym na Macu | DZIAŁA | Start na dotychczasowych danych, wiadomość, zmiana sesji ze szkicem; skróty treści rozmów bez zmian poza jedną, w której pisano |
+| Awarie i zacięcia | BRAK | Na obu maszynach |
+
+**Nie sprawdzono:** Windowsa z końcowym kodem (jest tam `8a83d68f`, więc nazwy sesji po restarcie, P-14, sprawdzono tylko Mac–Mac), sesji zakończonej z samego Windowsa, gdy jest wybrana na Macu, kierunku Windows → Mac, procesora x64, Linuksa, telefonu, prawdziwego konta Claude i innych agentów.
+
+**Stan maszyn:** obie włączone, sterowanie zwolnione, Windowsa nie restartowano. Na Macu działa Desk A (`9a9a2ca8`), Desk B jest zamknięty (`drugi-pub.sh start`), `caffeinate` zatrzymany. Mac i Windows są sparowane. Próbna sesja „Tura ósma” na Windowsie została zakończona. Poprzednia paczka: `/Users/Shared/proba-2021/Desk Dev 8fce2863.app`.
+
 ## Tura 7: praca z Maca na Windowsie
 
 29.12.2026, 11:21–11:33. „Desk Mac” (`8fce2863`) klika, „Desk Windows” (Windows 11 na ARM, instalator x64 z `8a83d68f`) pracuje. Dwie osobne maszyny bez wspólnej sieci, połączone wyłącznie przez publiczny przekaźnik iroh: na ekranie „przez przekaźnik”, 239–395 ms, chwilami „Słabe łącze” 0,7–1,7 s. Agent udawany.
