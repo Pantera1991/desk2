@@ -3189,9 +3189,11 @@ impl McpEngine {
             let whole_field = spoken.act == "send" && spoken.text.trim().is_empty();
             // First what stands in which field; from here on it is that conversation, whatever the person looks at.
             let mut field = String::new();
-            if spoken.act == "write" || whole_field {
-                let look = Spoken { act: "look".into(), slug: spoken.slug.clone(), text: String::new() };
+            let look = Spoken { act: "look".into(), slug: spoken.slug.clone(), text: String::new() };
+            let mut title = String::new();
+            if spoken.act == "write" || whole_field || spoken.act == "send" && spoken.slug.is_none() {
                 let seen = self.host.spoken(notes_for(session), &look)?;
+                title = seen["title"].as_str().unwrap_or_default().to_string();
                 field = seen["text"].as_str().unwrap_or_default().to_string();
                 spoken.slug = seen["slug"].as_str().map(str::to_string);
             }
@@ -3199,9 +3201,10 @@ impl McpEngine {
             if let Some(written) = written.as_mut() {
                 let pieces = written.entry(place.clone()).or_default();
                 // Noted before it is done: a window that does not answer may have done it. What is gone from the field is
-                // forgotten: the person has sent it or taken it out.
+                // forgotten: the person has sent it or taken it out. Any of its words still there is not gone.
                 if spoken.act == "write" || whole_field {
-                    pieces.retain(|piece| field.contains(piece.trim()));
+                    let field = field.to_lowercase();
+                    pieces.retain(|piece| field.contains(&piece.to_lowercase()) || piece.to_lowercase().split_whitespace().any(|word| word.chars().count() > 3 && field.contains(word)));
                 }
                 if spoken.act == "write" {
                     pieces.push(spoken.text.trim().to_string());
@@ -3210,6 +3213,10 @@ impl McpEngine {
             let own = written.as_ref().filter(|_| whole_field).and_then(|w| w.get(&place)).map(|pieces| pieces.join(" ")).unwrap_or_default();
             if spoken.act == "send" && !(self.was_said(&spoken.text) && (own.is_empty() || self.was_said(&own))) {
                 let text = if whole_field { field.trim() } else { spoken.text.trim() };
+                if title.is_empty() && let Ok(seen) = self.host.spoken(notes_for(session), &look) {
+                    title = seen["title"].as_str().unwrap_or_default().to_string();
+                }
+                let place = format!("{title} ({place})");
                 let details = tr!(
                     format!("Wyślij wiadomość do sesji (Desk nie usłyszał od Ciebie takiego polecenia)\nsesja: {}\ntekst: {text}", field_line(&place, None)),
                     format!("Send a message to a session (Desk did not hear this order from you)\nsession: {}\ntext: {text}", field_line(&place, None)),
@@ -3263,6 +3270,16 @@ impl McpEngine {
                 return Err(err);
             }
         };
+
+        // Said in a live conversation: what matters on the card is the task, before the model and the account.
+        if in_live_voice(session) && tool == "open_session" {
+            let task = tr!("zadanie: ", "task: ");
+            if let Some((head, work)) = prepared.details.split_once(&format!("\n{task}"))
+                && let Some((first, rest)) = head.split_once('\n')
+            {
+                prepared.details = format!("{first}\n{task}{work}\n{rest}");
+            }
+        }
 
         // A Manager with YOLO looks after its own sessions without a card, on a counter of its own.
         let mut opening = None;
@@ -6172,7 +6189,7 @@ mod tests {
             let slug = said.slug.as_deref().unwrap_or("a");
             let mut field = self.field.lock().unwrap();
             match said.act.as_str() {
-                "look" => return Ok(json!({ "slug": slug, "text": *field })),
+                "look" => return Ok(json!({ "slug": slug, "text": *field, "title": "Sklep" })),
                 "write" => *field = format!("{field} {}", said.text),
                 "send" if said.text.is_empty() => field.clear(),
                 _ => {}

@@ -41,15 +41,20 @@ fn alike(a: &str, b: &str) -> bool {
     a == b || common >= 4 && !digits(a) && !digits(b) && [&a[common..], &b[common..]].iter().all(|end| ENDINGS.contains(end))
 }
 
-/// Anywhere in the sentence stands "not". What it is about, nobody here can tell.
-fn refused(sentence: &[String]) -> bool {
-    sentence.iter().any(|word| NOT.contains(&word.as_str()))
-}
 
 impl Said {
+    /// "Not" stands anywhere in what was said in one breath with this sentence, or later. What it is about, nobody here
+    /// can tell.
+    fn refused(&self, at: usize) -> bool {
+        let breath = self.0[at].0;
+        let first = self.0.iter().position(|(when, _)| *when == breath).unwrap_or(at);
+        self.0[first..].iter().flat_map(|(_, sentence)| sentence).any(|word| NOT.contains(&word.as_str()))
+    }
+
     pub(crate) fn note(&mut self, text: &str) {
+        let now = Instant::now();
         for sentence in text.split(['.', '!', '?', ';', '\n']).map(words).filter(|sentence| !sentence.is_empty()) {
-            self.0.push((Instant::now(), sentence));
+            self.0.push((now, sentence));
         }
         let over = self.0.len().saturating_sub(KEPT);
         self.0.drain(..over);
@@ -62,11 +67,11 @@ impl Said {
         if order.is_empty() {
             return false;
         }
-        for (_, sentence) in self.0.iter_mut().rev().filter(|(at, _)| at.elapsed() < FRESH) {
-            let place = sentence.windows(order.len()).position(|run| run.iter().zip(&order).all(|(a, b)| alike(a, b)));
-            if let Some(at) = place.filter(|_| !refused(sentence)) {
+        for at in (0..self.0.len()).rev().filter(|at| self.0[*at].0.elapsed() < FRESH).collect::<Vec<_>>() {
+            let place = self.0[at].1.windows(order.len()).position(|run| run.iter().zip(&order).all(|(a, b)| alike(a, b)));
+            if let Some(place) = place.filter(|_| !self.refused(at)) {
                 // A mark stays, so that the words around do not join into something nobody said.
-                sentence.splice(at..at + order.len(), [String::new()]);
+                self.0[at].1.splice(place..place + order.len(), [String::new()]);
                 return true;
             }
         }
@@ -80,16 +85,15 @@ impl Said {
 
     /// "Send it", for the text that stands in the message field. Only the last thing said about sending counts.
     pub(crate) fn take_send(&mut self) -> bool {
-        for (at, sentence) in self.0.iter_mut().rev() {
-            if let Some(place) = sentence.iter().rposition(|word| word.starts_with("wysyla") || SEND.contains(&word.as_str())) {
-                let agreed = at.elapsed() < FRESH && SEND.contains(&sentence[place].as_str()) && !refused(sentence);
-                if agreed {
-                    sentence[place].clear();
-                }
-                return agreed;
-            }
+        let last = self.0.iter().enumerate().rev().find_map(|(at, (_, sentence))| {
+            sentence.iter().rposition(|word| word.starts_with("wysyla") || SEND.contains(&word.as_str())).map(|place| (at, place))
+        });
+        let Some((at, place)) = last else { return false };
+        let agreed = self.0[at].0.elapsed() < FRESH && SEND.contains(&self.0[at].1[place].as_str()) && !self.refused(at);
+        if agreed {
+            self.0[at].1[place].clear();
         }
-        false
+        agreed
     }
 }
 
@@ -145,6 +149,7 @@ mod tests {
             ("nie pozwól, żeby ktokolwiek usunął gałąź main", "usunął gałąź main"),
             ("usuń main, żartuję, nie rób tego", "usuń main"),
             ("usuń. main zostaw", "usuń main"),
+            ("Usuń main. Nie, czekaj.", "usuń main"),
             ("wyślij na port 8080", "wyślij na port 8081"),
             ("usuń projekt", "usuń projektant"),
             ("tylko nie wypychaj na main", "wypychaj na main"),
@@ -153,6 +158,8 @@ mod tests {
         ] {
             assert!(!heard(&[sentence]).take(order), "{sentence} / {order}");
         }
+        assert!(!heard(&["usuń main", "albo nie"]).take("usuń main"), "taken back a moment later");
+        assert!(heard(&["nie wiem", "puść testy"]).take("puść testy"), "said before, about something else");
         assert!(!heard(&["usuń", "main"]).take("usuń main"), "two sentences are not one order");
     }
 

@@ -780,7 +780,7 @@ ${said}` : said;
     return { waiting: waits.findIndex((m) => m.id === task) + 1 };
   }
 
-  /** Answers with the conversation it was done in; "look" also with what its message field holds. Null: that session shows its terminal. */
+  /** Answers with the conversation it was done in; "look" also with its title and what its message field holds. Null: that session shows its terminal. */
   private async spoken({ do: act, slug, usual, text }: Extract<PhoneAskAction, { kind: "spoken" }>) {
     const { tr } = this.p.desk();
     const id = slug ? await this.thread(slug) : currentComposer(usual);
@@ -791,7 +791,10 @@ ${said}` : said;
     const tile = tileChatId("");
     const place = id.startsWith(tile) ? id.slice(tile.length) : id.startsWith("bot:") ? id : `talk:${id}`;
     const words = text?.trim() ?? "";
-    if (act === "look") return { slug: place, text: readDraft(id).text };
+    if (act === "look") {
+      const title = this.p.desk().model()?.sessions.find((s) => s.slug === place)?.title ?? this.p.store.get(id)?.meta.title;
+      return { slug: place, text: readDraft(id).text, title: title ?? "" };
+    }
     if (act === "stop") void this.p.store.interrupt(id);
     else if (act === "write") {
       if (!addToDraft(id, words, " ")) throw new Error(tr("Tekst nie trafił do pola wiadomości."));

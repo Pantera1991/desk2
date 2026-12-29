@@ -98,7 +98,7 @@ describe("sessions", () => {
     // Without a name: the field in front of the person.
     expect(await bridge.answer({ kind: "spoken", do: "write", text: "abcd" })).toEqual({ slug: "a" });
     expect(field).toBe("Najpierw abcd");
-    expect(await bridge.answer({ kind: "spoken", do: "look" })).toEqual({ slug: "a", text: "Najpierw abcd" });
+    expect(await bridge.answer({ kind: "spoken", do: "look" })).toEqual({ slug: "a", text: "Najpierw abcd", title: expect.any(String) });
     expect(backend.start).not.toHaveBeenCalled();
     await bridge.answer({ kind: "spoken", do: "send" });
     expect(submit).toHaveBeenCalledOnce();
