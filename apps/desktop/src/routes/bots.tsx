@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
+import { clipText, resolveAvatarSpec, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { listMotion } from "@/lib/listMotion";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -1510,7 +1510,7 @@ export function BotsView() {
           <div className="chat-host chat-none">
             {openList}
             <div className="stack bots-empty bots-empty--wide">
-              <AgentAvatar id="bot-pet-owl" size="xl" />
+              <AgentAvatar id="bot-blob-violet" size="xl" />
               <div className="hero-title">{tr("Twój zespół stałych botów")}</div>
               <p className="muted">
                 {tr("Każdy bot ma własną rolę, pamięć MEMORY.md, przeglądarkę, rutyny i automatyczny zapas przy limicie — na Twoich istniejących subskrypcjach.")}
@@ -1578,7 +1578,11 @@ export function BotsView() {
                           key={id}
                           type="button"
                           role="radio"
-                          aria-checked={avatar === id}
+                          aria-checked={
+                            avatar === id ||
+                            (!BOT_AVATARS.includes(avatar) &&
+                              resolveAvatarSpec(avatar).baseColor === resolveAvatarSpec(id).baseColor)
+                          }
                           onClick={() => {
                             setAvatar(id);
                             setShowAvatars(false);

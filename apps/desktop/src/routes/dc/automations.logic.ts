@@ -299,7 +299,7 @@ export class Component extends DCLogic<Props, State> {
       },
       isBotDialog: !showJobs,
       isJobDialog: showJobs,
-      botAvatarPreview: "bot-pet-beaver",
+      botAvatarPreview: "bot-blob-orange",
       showProjectPick: !!showProjectPick,
       toggleProjectPick: () => this.setState((s) => ({ showProjectPick: !s.showProjectPick })),
       linkedProjectLabel: draft.project

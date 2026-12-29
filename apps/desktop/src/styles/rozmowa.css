@@ -261,7 +261,7 @@
 .dc-talk .nb-link { display:inline-flex; gap:8px; align-items:center; height:34px; padding:0 var(--space-3); border-radius:9999px; border:1px dashed var(--hairline-strong); color:var(--fg-muted) }
 .dc-talk .nb-avlabel { font-size:var(--text-caption); font-weight:600; color:var(--fg-muted); padding:6px 8px 2px }
 .dc-talk .nb-avlabel span { font-weight:400 }
-.dc-talk .nb-avgrid { display:grid; grid-template-columns:repeat(5,1fr); row-gap:4px; gap:6px; padding:4px }
+.dc-talk .nb-avgrid { display:grid; grid-template-columns:repeat(4,1fr); row-gap:4px; gap:6px; padding:4px }
 .dc-talk .nb-avgrid button { padding:4px; border-radius:12px; border:1px solid transparent; justify-content:center }
 .dc-talk .nb-avgrid button[aria-checked="true"] { border-color:var(--fg-muted); background:transparent }
 .dc-talk .nb-foot .btn-primary { height:40px; padding:0 16px; gap:10px }

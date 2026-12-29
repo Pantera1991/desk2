@@ -11,6 +11,7 @@ import {
 } from "@desk2/protocol";
 import { outline, type AvatarForm } from "./avatarForms";
 import { BOT_AVATAR_SELECTOR } from "./botEyes";
+import { BOT_AVATARS, OPENBOT_QUICK_PRESETS } from "./botPresets";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
 
@@ -186,6 +187,30 @@ describe("resolveAvatarSpec", () => {
     expect(resolveAvatarSpec("bot-fix").baseColor).toBe(resolveAvatarSpec("bot-blob-green").baseColor);
     expect(resolveAvatarSpec("bot-pr").baseColor).toBe(resolveAvatarSpec("bot-blob-blue").baseColor);
     expect(resolveAvatarSpec("bot-pet-owl").baseColor).toBe(resolveAvatarSpec("bot-blob-violet").baseColor);
+  });
+
+  it("maps every legacy animal id deterministically to a distinct-colour Stworek and keeps pickers Stworek-only", () => {
+    const legacyAnimals = [
+      "bot-pet-beaver",
+      "bot-pet-bison",
+      "bot-pet-squirrel",
+      "bot-pet-owl",
+      "bot-pet-stork",
+    ];
+    const specs = legacyAnimals.map((id) => resolveAvatarSpec(id));
+    expect(specs.map((s) => s.baseColor)).toEqual(
+      legacyAnimals.map((id) => resolveAvatarSpec(id).baseColor),
+    );
+    expect(new Set(specs.map((s) => s.baseColor)).size).toBe(legacyAnimals.length);
+    for (const id of legacyAnimals) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      expect(html).toContain("desk-av--bot");
+      expect(html).toContain("desk-av__eyes");
+      expect(html).not.toContain("data-av-brand");
+    }
+    for (const id of [...BOT_AVATARS, ...OPENBOT_QUICK_PRESETS.map((p) => p.avatar)]) {
+      expect(id).not.toMatch(/^bot-pet-/);
+    }
   });
 
   it("supports hex colour bot defaults and deterministic unknown ids", () => {
