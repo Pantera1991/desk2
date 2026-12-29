@@ -16,6 +16,17 @@ Przerwał z braku sieci; wpisane z jego zapisu w rozmowie, nie powtarzane.
 | P-3, kursor po powrocie do sesji | DZIAŁA | Kursor stoi na końcu szkicu |
 | P-4, filtry makiet | DZIAŁA | Filtry niezasłonięte, liczba jest na dzwonku |
 
+### Wyniki dokończenia próby (od 08:31)
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| „Co nowego” | DZIAŁA | „Co zmieniło się w wersji 2.0.21”, 5 pozycji, „Szybciej i lżej” 1, „Poprawki” 6. Kliknięte „Pokaż” dla Sesji, Rozmów i Makiet (3 z 5; pozostałe dwa prowadzą według kodu na te same ekrany) |
+| Ustawienia i szkic po aktualizacji z 2.0.20 | DZIAŁA | `layout-desk2.json` przed i po różni się tylko językiem (pusty → `pl`) i numerem przeczytanej wersji. Szkic „SZKIC z wersji 2020” jest w polu |
+| P-5, cytat i od razu pisanie | DZIAŁA | „Odpowiedz cytatem” i tekst bez klikania pola: trafił pod cytat i do agenta |
+| P-5, „Zawsze” słowami | DZIAŁA | „»Zawsze« zezwoli w tej sesji: polecenia zaczynające się od »ls«”; agent dostał regułę `ls:*` |
+| P-6, rozmowa tymczasowa | DZIAŁA | Przy „Pytaj o zgodę” karta zgody dla `rm` i `ls`. Odmowa i „Zawsze” są w dzienniku agenta |
+| P-7, polecenie po „!” | DZIAŁA | 2 z 2: `echo zrodlo bardoz jutor > zrodlo-jutor.txt` utworzyło plik o tej nazwie i z tą treścią |
+
 28/29.12.2026, 23:30–00:10, maszyna „Desk Mac” (macOS 27.3.1, 6 rdzeni, 12 GB). Desk Dev zbudowany z `93026b4b`, podpis Developer ID poprawny. Porównanie: wydane 2.0.20 z GitHuba. Agentem był udawany `claude`, prawdziwego konta nie użyto. Zrzuty: `/Volumes/agents/przeglad-zrzuty/mac-2021/`.
 
 **Uwaga: ta ocena dotyczy commita `93026b4b`. Wersji z nowym wyglądem Sesji (`22860663`) nie udało się sprawdzić, patrz niżej.**
