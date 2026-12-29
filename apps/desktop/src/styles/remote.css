@@ -68,10 +68,9 @@
 .remote-row { padding: 12px 0; gap: 12px }
 .remote-row .btn-ghost { min-width: 78px }
 .remote-row .grow { overflow-wrap: anywhere }
-.desk-remote .dialog { width: 426px; max-height: calc(100% - 32px); padding: 24px }
+.desk-remote .dialog { width: 426px; max-height: calc(100% - 32px); --dlg-pad: var(--space-6) }
 .desk-remote .scrim { align-items: center; padding-top: 0 }
 .desk-remote .field { font-size: 12px }
-.desk-remote .remote-danger { background: var(--rose); color: var(--canvas) }
 .remote-adv { border-top: 1px solid var(--hairline); padding-top: 10px }
 .remote-adv > summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--fg-muted); list-style: none }
 .remote-adv > summary:hover, .remote-adv[open] > summary { color: var(--fg) }

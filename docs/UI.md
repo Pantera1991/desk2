@@ -32,7 +32,7 @@ Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-pro
 - Przezroczystość stanu: `color-mix(in oklab, var(--amber) 12%, transparent)`, nie własne `rgba`.
 - Kolor nigdy nie jest jedyną wskazówką. Obok stoi kształt albo słowo.
 - Tekst ma kontrast co najmniej 4,5 : 1. Pilnuje tego `themeContrast.test.ts`.
-- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, prośba o zgodę, awatary, wiadomości, wiersz sesji i karty, przyciski, menu i okna). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
+- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, karta zgody, awatary, wiadomości, wiersz sesji i karty, przyciski, menu i okna). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
 - `--violet` to światło „Desk myśli”. Nie jest kolorem tekstu.
 
 ## Rogi
@@ -99,7 +99,7 @@ Trzeci element „Własny UI”: makieta „Własny UI 3: karta zgody”, warian
 - Bursztynowe światło pada z górnej krawędzi na pytanie. Raz rozbłyska, gdy karta przychodzi, potem stoi. Gdy zatrzymał hamulec, jest cieplejsze; czerwony zostaje dla błędu.
 - Znak po lewej mówi, o co chodzi: polecenie, plik, publikacja, usunięcie, płatność, wysłanie. Kto pyta i gdzie, stoi pod pytaniem.
 - Zmianę w pliku widać jako wiersze (`askedChange`), ale tylko wtedy, gdy są w nich wszystkie zmiany i nic poza nimi. W każdym innym przypadku stoi całe żądanie. Długie wiersze się łamią, bo koniec za krawędzią mógłby coś ukryć.
-- To samo światło ma prośba w prawym górnym rogu (`kw-lit`). Polecenie z rozmowy na żywo mówi tam najpierw, do której sesji pójdzie (`spokenOrder`), a potem pokazuje całą wiadomość.
+- To samo światło z górnej krawędzi ma prośba w prawym górnym rogu (niżej, „Powiadomienia”). Polecenie z rozmowy na żywo mówi tam najpierw, do której sesji pójdzie (`spokenOrder`), a potem pokazuje całą wiadomość.
 
 - Prośba stoi nad polem pisania, wszędzie tak samo: `ConsentCard` rysuje ją czat, także w kafelku Sesji. Po odpowiedzi zostaje w rozmowie jedna linia (`ConsentAnswer`).
 - Kolejność: pytanie, co dokładnie, odpowiedzi w jednym rzędzie.
@@ -178,6 +178,17 @@ Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, warian
 - **Pisanie na żywo**: nowe słowa pojawiają się czystym `opacity`, a za ostatnim słowem oddycha światło w kolorze pracującego agenta (`::after`, tylko `opacity`, zatrzymane przy `prefers-reduced-motion` i `data-page-hidden`).
 - **Przerwana** to pigułka ze znakiem stopu; **błąd** ma tło w odcieniu `--rose`, treść w `--fg` (kontrast co najmniej 4,5 : 1 w każdym motywie), ikonę w `--rose` i techniczny opis w monospacji pod spodem.
 - **Kolejka** nad polem pisania ma to samo podniesienie co dymek i karty, kropki w kolorze akcentu i podświetlony wybrany tryb.
+
+## Powiadomienia
+
+Ósmy element „Własny UI”: makieta „Własny UI 8: powiadomienia, od Claude”, wariant „Latarenki”, przyjęta 29.12.2026. Kod: `components/notices`, `lib/notices.ts`, `state/notices.tsx` i `components/ui/toast.tsx`.
+
+- **Światło z górnej krawędzi mówi rodzaj sprawy** (`.nz-lamp`, `noticeTone`): bursztyn czeka na człowieka (zgoda, pytanie, makieta), róż oznacza zatrzymaną pracę albo błąd, a zieleń błyska raz (1,6 s) przy skończonej pracy i gaśnie.
+- **Po wejściu kart nic się w nich nie rusza w pętli**: czekający Stworek w karcie i w skrzynce kiwa raz i stoi; karty wchodzą krótko z prawej (240 ms), a po odpowiedzi odjeżdżają w prawo (200 ms, kopia `inert` bez kliknięć), podczas gdy reszta zsuwa się na ich miejsce.
+- **Zwinięta linia „Jeszcze N czeka”** pokazuje nakładające się twarze czekających (20 px) i słabszą lampę. Rzeczy bez agenta (makieta, workflow, dysk, Strażnik) mają znak zamiast Stworka.
+- **Krótka odpowiedź** ma pasek odliczania 8 s; najechanie myszą albo fokus z klawiatury zatrzymuje razem pasek i prawdziwy zegar (`holdShort` w `state/notices.tsx`).
+- **Bezpieczeństwo zostaje bez zmian**: treść polecenia w karcie zgody jest pełna albo wyraźnie ucięta (przewija się w środku, maks. 116 px), a uciętej prośby nie da się zatwierdzić z karty (`answersOf`); przyciski odpowiedzi budzą się dopiero po 700 ms (`useSettled`).
+- **Skrzynka pod dzwonkiem** (440 px, róg 16) podświetla czekające i zatrzymane wiersze delikatnym światłem z lewej, a gdy nic nie czeka, pokazuje śpiącego Stworka (80 px). Krótkie komunikaty Deska (`.toast`) mają wysokość 44 px, znak 15 px (zielony albo różowy przy błędzie) i zwykłe przyciski.
 
 ## Czat
 

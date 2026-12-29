@@ -41,7 +41,7 @@
 .dc-talk .conv-txt .ui-strong { font-size:13px; line-height:18px; font-weight:500 }
 .dc-talk .conv-sub { font-size:11px; line-height:16px; color:var(--fg-muted) }
 .dc-talk .conv-tmp { flex:none; font-size:11px; line-height:16px; padding:0 var(--space-1\.5); border-radius:4px; color:var(--fg-muted); background:color-mix(in oklab, var(--fg) 8%, transparent); border:0 }
-.dc-talk .conv-time { font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; white-space:nowrap; flex:none }
+.dc-talk .conv-time { font-family:var(--font-sans); font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; white-space:nowrap; flex:none }
 .dc-talk .conv-tools { display:flex; opacity:0; position:absolute; right:6px; pointer-events:none; border-radius:8px; background:var(--elevated-2); transition:opacity .14s ease }
 .dc-talk .conv:hover .conv-tools,.dc-talk .conv:focus-within .conv-tools { opacity:1; pointer-events:auto }
 .dc-talk .conv:hover .conv-time,.dc-talk .conv:focus-within .conv-time { visibility:hidden }
@@ -54,7 +54,7 @@
 .dc-talk :is(.conv, .saved)[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 40%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), 0 10px 22px -16px color-mix(in oklab, black 70%, transparent) }
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk :is(.conv, .saved)[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 30%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 20%, transparent), transparent), var(--elevated); box-shadow:inset 0 0 0 1px var(--hairline-strong), 0 8px 18px -14px color-mix(in oklab, black 34%, transparent) }
 :is([data-theme], :root) .dc-talk :is(.conv, .saved)[data-active="true"][data-status="waiting"] { background:radial-gradient(180px 40px at 40px 0, color-mix(in oklab, var(--am) 34%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--am) 40%, var(--hairline)), inset 0 1px 0 color-mix(in oklab, var(--am) 70%, transparent) }
-.dc-talk :is(.conv, .saved)[data-active="true"] :is(.ui-strong, .clip) { font-weight:600 }
+.dc-talk .conv[data-active="true"] .ui-strong,.dc-talk .saved[data-active="true"] .clip { font-weight:600 }
 .dc-talk :is(.conv, .saved)[data-active="true"] :is(.conv-sub, .conv-time) { color:color-mix(in oklab, var(--fg) 55%, var(--fg-muted)) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .dc-talk .mono { font-size:11px }
@@ -342,7 +342,7 @@
 .dc-talk .ptab-strip { gap:4px }
 /* A card keeps room for its title and ×: more cards than fit scroll, as the sessions in Sesje do. */
 .dc-talk .ptabs { gap:4px; min-width:0; overflow-x:auto; scrollbar-width:none; align-items:center }
-.dc-talk .ptab { position:relative; display:flex; align-items:center; height:34px; border-radius:12px; border:0; min-width:132px; max-width:280px; flex:0 1 auto; color:var(--fg-muted) }
+.dc-talk .ptab { position:relative; display:flex; align-items:center; height:34px; border-radius:12px; border:0; min-width:132px; flex:0 0 auto; color:var(--fg-muted) }
 .dc-talk .ptab:not([data-on="true"]):hover { background-color:color-mix(in oklab, var(--fg) 7%, transparent) }
 .dc-talk .ptab[data-status="waiting"]:not([data-on="true"]) { background-image:radial-gradient(110px 26px at 36px 0, color-mix(in oklab, var(--am) 24%, transparent), transparent); box-shadow:inset 0 1px 0 color-mix(in oklab, var(--am) 50%, transparent) }
 .dc-talk .ptab[data-on="true"] { color:var(--fg); background:radial-gradient(130px 30px at 30px 116%, color-mix(in oklab, var(--k) 40%, transparent), transparent), radial-gradient(110px 26px at 70% 124%, color-mix(in oklab, var(--kk) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent) }

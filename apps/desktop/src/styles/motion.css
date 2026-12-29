@@ -26,8 +26,7 @@ html:root :is(.dot, .sa-dot-inline).is-background { --sign: url("data:image/svg+
 html:root :is(.dot, .sa-dot-inline).is-bad { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5 5 19'/%3E%3C/svg%3E"); }
 :is(.fr-dot, .br-live) { --dot: 8px; }
 
-.dot.is-work, .sa-dot-inline.is-work, .fr-dot.is-live, .lb-dot--working, .bots-insp-tab-dot.is-live, .br-live,
-.bots-state-dot[data-state="busy"]::after { animation: se-spin var(--m-state-work) linear infinite; }
+.dot.is-work, .sa-dot-inline.is-work, .fr-dot.is-live, .lb-dot--working, .bots-insp-tab-dot.is-live, .br-live { animation: se-spin var(--m-state-work) linear infinite; }
 .dot.is-background { animation: se-spin var(--m-state-background) linear infinite; }
 .dot.is-ask, .sa-dot-inline.is-ask { animation: stAsk var(--m-face-wait) var(--m-ease-sway) infinite; }
 /* A replay of a swarm shows what was: nobody works now. */
@@ -56,5 +55,5 @@ html:root :is(.dot, .sa-dot-inline).is-bad { --sign: url("data:image/svg+xml,%3C
   }
   .scr { animation: kitFade 140ms ease-out; }
   /* The signs stand: their shapes say the state. */
-  :is(.dot, .sa-dot-inline, .fr-dot.is-live, .lb-dot--working, .bots-insp-tab-dot.is-live, .br-live), .bots-state-dot::after { animation: none !important; }
+  :is(.dot, .sa-dot-inline, .fr-dot.is-live, .lb-dot--working, .bots-insp-tab-dot.is-live, .br-live) { animation: none !important; }
 }

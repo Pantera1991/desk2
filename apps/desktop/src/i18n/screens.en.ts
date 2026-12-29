@@ -326,6 +326,7 @@ export const screensEn: Record<string, string> = {
   "Gdy Cię nie było": "While you were away",
   "Zobacz wszystko": "See all",
   "Zamknij podsumowanie": "Close the summary",
+  "Zamknij powiadomienie": "Dismiss notification",
   "Skończone: {n}": "Finished: {n}",
   "Czeka: {n}": "Waiting: {n}",
   "polecenia zaczynające się od „{x}”": "commands that begin with “{x}”",

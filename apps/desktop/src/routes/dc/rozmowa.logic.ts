@@ -144,7 +144,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         status,
         state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
         // The face alone shows it on the card, so it is also said in words.
-        says: t.chat.error ? this.tr("błąd") : t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.busy ? this.tr("pracuje") : "",
+        says: t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.error ? this.tr("błąd") : t.chat.busy ? this.tr("pracuje") : "",
         on: t.meta.id === activeId,
         canClose: true,
         pick: () => actions.pick(t.meta.id),

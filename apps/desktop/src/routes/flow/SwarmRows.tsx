@@ -23,7 +23,7 @@ function short(a: SwarmAgent, w: SwarmWords, now: number): string {
 }
 
 /** A swarm is one row of the list; its agents unfold under it. `depth`: it stands under the Manager that started it. */
-export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, more = false }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void; depth?: number; more?: boolean }) {
+export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, rails = [] }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void; depth?: number; rails?: number[] }) {
   const tr = useTr();
   const words = useSwarmWords();
   const now = useNow();
@@ -35,7 +35,8 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, more = false
   const marks = [...new Set(swarm.agents.map((a) => a.agent))].slice(0, 4);
   const tone = avatarToneStyle(marks[0] ?? "claude");
   const hasKids = open && swarm.agents.length > 0;
-  const rowMore = depth === 0 ? more || hasKids : more;
+  const rowMore = depth === 0 && (rails.includes(0) || hasKids);
+  const rowRails = depth > 0 && rails.length ? rails.join(" ") : undefined;
   const fold = () => {
     if (open) unfolded.delete(run.id);
     else unfolded.add(run.id);
@@ -48,7 +49,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, more = false
   };
   return (
     <>
-      <div className="se-item-row rj-wiersz" data-depth={depth} data-status={row.status} data-more={rowMore ? "true" : undefined} data-swarm-row={run.id} style={tone}>
+      <div className="se-item-row rj-wiersz" data-depth={depth} data-status={row.status} data-more={rowMore ? "true" : undefined} data-rails={rowRails} data-kids={depth > 0 && hasKids ? "true" : undefined} data-swarm-row={run.id} style={tone}>
         <button type="button" className="se-item" aria-current={here} title={`${tr("Rój")}: ${run.name}${keyOn && shortcut ? ` (${shortcut})` : ""}`} onClick={() => show(here ? shown.agent : null)}>
           <span className="se-face">
             <span className="rj-znak" aria-hidden="true">
@@ -83,16 +84,23 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, more = false
         </button>
       </div>
       {open &&
-        swarm.agents.map((a, idx) => (
-          <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={Math.min(depth + 1, 4)} data-more={more || idx < swarm.agents.length - 1 ? "true" : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
-            <AgentAvatar id={a.agent} size={16} state={swarmFace(a)} />
-            <span className="cut grow">{a.name}</span>
-            <span className="fl-status" data-tone={a.tone}>
-              {short(a, words, now)}
-              <span className={dotOf(a.tone, a.asks)} aria-hidden="true" />
-            </span>
-          </button>
-        ))}
+        swarm.agents.map((a, idx) => {
+          const agentDepth = Math.min(depth + 1, 4);
+          const ownRail = agentDepth - 1;
+          const agentRails = idx < swarm.agents.length - 1 && !rails.includes(ownRail)
+            ? [...rails, ownRail].sort((x, y) => x - y)
+            : rails;
+          return (
+            <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={agentDepth} data-rails={agentRails.length ? agentRails.join(" ") : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
+              <AgentAvatar id={a.agent} size={16} state={swarmFace(a)} />
+              <span className="se-hname cut grow">{a.name}</span>
+              <span className="fl-status" data-tone={a.tone}>
+                {short(a, words, now)}
+                <span className={dotOf(a.tone, a.asks)} aria-hidden="true" />
+              </span>
+            </button>
+          );
+        })}
     </>
   );
 }

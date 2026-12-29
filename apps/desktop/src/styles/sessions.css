@@ -63,27 +63,40 @@
 /* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
 .se .se-face{position:relative;display:inline-flex;flex:none}
 .se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 5px);display:flex;justify-content:center;color:var(--amber)}
-.se .se-crown svg{width:12px;height:12px}
+.se .se-face .se-crown svg{width:12px;height:12px;fill:currentColor}
 .se .se-item:has(.se-crown){padding-top:12px}
 /* "Gałązka" (Własny UI 6): the thread runs only in the gaps between faces on axis x = 20 px; sub-sessions and helpers leave it on an arc. */
 .se .se-item-row[data-depth="0"]:not(:first-child)::before{content:"";position:absolute;z-index:1;left:19px;top:-4px;height:11px;width:2px;border-radius:1px;background:var(--se-thread);pointer-events:none}
 .se .se-item-row[data-depth="0"]:has(.se-crown):not(:first-child)::before{height:7px}
 .se .se-item-row[data-depth="0"]:is([data-more="true"],:has(+ .fr-tree-row))>.se-item::after{content:"";position:absolute;left:19px;bottom:-1px;height:9px;width:2px;border-radius:1px;background:var(--se-thread);pointer-events:none}
-.se .se-item-row[data-depth="1"]{padding-left:32px;--se-x:19px}
-.se .se-item-row[data-depth="2"]{padding-left:48px;--se-x:35px}
-.se .se-item-row[data-depth="3"]{padding-left:64px;--se-x:51px}
+.se .se-item-row[data-depth]:not([data-depth="0"]){isolation:isolate}
+.se .se-item-row[data-depth]:not([data-depth="0"])>:is(.se-item,.se-fold){position:relative;z-index:1}
+.se .se-item-row[data-depth="1"]{padding-left:32px;--se-x:19px;--se-cx:35px}
+.se .se-item-row[data-depth="2"]{padding-left:48px;--se-x:35px;--se-cx:51px}
+.se .se-item-row[data-depth="3"]{padding-left:64px;--se-x:51px;--se-cx:67px}
 .se .se-helper{position:relative;gap:6px;min-width:0;min-height:26px;width:100%;margin-left:0;padding:var(--space-1) var(--space-2) var(--space-1) calc(40px + 4px);font-size:11px;line-height:16px;text-align:left;border-radius:8px;color:var(--fg-muted);--se-x:19px}
 .se .se-helper[data-depth="2"]{padding-left:calc(48px + 12px);--se-x:35px}
 .se .se-helper[data-depth="3"]{padding-left:calc(64px + 12px);--se-x:51px}
 .se .se-helper[data-depth="4"]{padding-left:calc(80px + 12px);--se-x:67px}
 .se :is(.se-item-row[data-depth="1"],.se-item-row[data-depth="2"],.se-item-row[data-depth="3"],.se-helper)::before{content:"";position:absolute;left:var(--se-x,19px);top:-2px;height:calc(50% + 3px);width:18px;border:2px solid var(--se-thread);border-width:0 0 2px 2px;border-radius:0 0 0 12px;pointer-events:none}
 .se .se-helper::before{width:26px}
-.se :is(.se-item-row[data-depth="1"],.se-item-row[data-depth="2"],.se-item-row[data-depth="3"],.se-helper):is([data-more="true"],:has(+ .fr-tree-row))::after{content:"";position:absolute;left:var(--se-x,19px);top:-2px;bottom:-2px;width:2px;background:var(--se-thread);pointer-events:none}
+.se :is(.se-item-row[data-depth]:not([data-depth="0"]),.se-helper):is([data-rails]:not([data-rails=""]),[data-kids="true"],:has(~ .fr-tree-row))::after{content:"";position:absolute;left:0;top:-2px;bottom:-2px;width:70px;pointer-events:none;background-repeat:no-repeat;background-image:linear-gradient(var(--r0,transparent),var(--r0,transparent)),linear-gradient(var(--r1,transparent),var(--r1,transparent)),linear-gradient(var(--r2,transparent),var(--r2,transparent)),linear-gradient(var(--r3,transparent),var(--r3,transparent)),linear-gradient(var(--rk,transparent),var(--rk,transparent));background-size:2px 100%,2px 100%,2px 100%,2px 100%,2px 50%;background-position:19px 0,35px 0,51px 0,67px 0,var(--se-cx,35px) 100%}
+.se :is(.se-item-row,.se-helper)[data-rails~="0"]{--r0:var(--se-thread)}
+.se :is(.se-item-row,.se-helper)[data-rails~="1"]{--r1:var(--se-thread)}
+.se :is(.se-item-row,.se-helper)[data-rails~="2"]{--r2:var(--se-thread)}
+.se :is(.se-item-row,.se-helper)[data-rails~="3"]{--r3:var(--se-thread)}
+.se :is(.se-item-row[data-depth]:not([data-depth="0"]),.se-helper):has(~ .fr-tree-row){--r0:var(--se-thread)}
+.se .se-item-row[data-kids="true"]{--rk:var(--se-thread)}
 .se .se-knot{position:relative;flex:none;width:8px;height:8px;border-radius:50%;background:var(--rail);box-shadow:inset 0 0 0 2px var(--se-thread)}
 .se .se-helper:is([data-status="working"],[data-status="background"]) .se-knot{background:var(--emerald);box-shadow:none}
 .se .se-helper[data-status="finished"] .se-knot{background:var(--se-thread);box-shadow:none}
 .se .se-helper[data-status="error"] .se-knot{background:var(--rose);box-shadow:none}
+.se .se-helper .se-hname{color:var(--fg);font-weight:500}
+.se .se-helper .se-hname .muted{font-weight:400}
+.se .se-helper .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums;margin:0;flex:none}
 .se .se-fold{width:24px;height:24px;border-radius:8px;color:var(--fg-muted)}
+.se .se-item-row .icon-btn.se-fold[aria-expanded=true]:not(:hover){background:transparent;color:var(--fg-muted)}
+.se .se-item-row .icon-btn.se-fold:hover:not(:disabled){background:color-mix(in oklab,var(--fg) 9%,transparent);color:var(--fg)}
 /* Why a build or a test suite of the session does not run yet. */
 .se .pp-queue{align-items:center;white-space:normal;line-height:16px;color:var(--fg)}
 .se .pp-queue .se-meta{flex:none;margin:0}
@@ -218,7 +231,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 
 .se .se-tabs{padding:var(--space-1\.5) var(--space-3) 0;align-items:center;gap:6px;flex:none;border-bottom:1px solid var(--hairline)}
 .se .ftabs{padding:0;gap:4px;scrollbar-width:thin;background:transparent;border:none}
-.se .ftab{min-width:132px;max-width:280px;gap:2px;flex:0 1 auto;padding:0 var(--space-1) 0 0;border:0;border-radius:12px}
+.se .ftab{min-width:132px;max-width:none;gap:2px;flex:0 0 auto;padding:0 var(--space-1) 0 0;border:0;border-radius:12px}
 .se .ftab .icon-btn{width:24px;height:24px}
 .se .ftab .icon-btn svg{width:13px;height:13px}
 .se .se-assignment,.se .se-worker{margin:10px 12px;border-radius:12px;overflow:hidden;flex:none}
@@ -444,9 +457,11 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 .se .se-bar{flex:none;gap:6px;padding:var(--space-1\.5) var(--space-2);min-height:46px;border-bottom:1px solid var(--hairline);background:var(--rail);flex-wrap:nowrap;position:relative;z-index:6}
 .se .se-bar .ftabs{display:flex;align-items:center;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
-.se .se-bar .ftab{position:relative;width:auto;min-width:132px;max-width:280px;flex:0 1 auto;height:34px;padding:0 var(--space-1) 0 0;border-radius:12px;border:0;color:var(--fg-muted)}
+.se .se-bar .ftab{position:relative;width:auto;min-width:min-content;max-width:none;flex:0 1 auto;height:34px;padding:0 var(--space-1) 0 0;border-radius:12px;border:0;color:var(--fg-muted)}
 /* Tabs give up their shortcuts first; the row scrolls only when the names alone do not fit. */
-.se .se-bar .ftab>button.grow{height:100%;padding:0 var(--space-1) 0 var(--space-2\.5);gap:var(--space-1\.5);min-width:0;border-radius:12px}
+.se .se-bar .ftab>button.grow{height:100%;min-width:104px;padding:0 var(--space-1) 0 var(--space-2\.5);gap:var(--space-1\.5);border-radius:12px}
+.se .se-bar .ftab>.se-rename{min-width:104px}
+.se .se-bar .ftab .se-fit{min-width:min-content}
 .se .se-bar .ftab .se-fit>.cut{max-width:200px;font-weight:500}
 .se .se-bar .ftab:not([data-on=true]):hover{background-color:color-mix(in oklab,var(--fg) 7%,transparent)}
 .se .se-bar .ftab[data-status=waiting]:not([data-on=true]){background-image:radial-gradient(110px 26px at 36px 0,color-mix(in oklab,var(--am) 24%,transparent),transparent);box-shadow:inset 0 1px 0 color-mix(in oklab,var(--am) 50%,transparent)}

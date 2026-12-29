@@ -123,6 +123,7 @@ a.btn-primary, a.btn-ghost, a.btn-quiet { text-decoration: none; }
 
 /* ---- One of a few: segmented control ---- */
 .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-lg); background: color-mix(in oklab, var(--fg) 6%, var(--canvas)); box-shadow: inset 0 0 0 1px var(--hairline); max-width: 100%; }
+.dialog .seg { align-self: flex-start; }
 .seg button { padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-lg); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
 .seg button:hover { color: var(--fg); }
 .seg button:is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) {
@@ -266,22 +267,23 @@ button.chip[aria-pressed="true"] {
 @keyframes kitMenu { from { opacity: 0; transform: scale(0.96); } }
 
 /* ---- Dialog (Tafla surface + pinned top lamp + sign + footer) ---- */
-.scrim { position: absolute; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 80px; background: color-mix(in oklab, var(--stage) 62%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: kitFade var(--m-enter) ease-out; }
+.scrim { position: absolute; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: min(80px, 6vh) var(--space-4) var(--space-4); background: color-mix(in oklab, var(--stage) 62%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: kitFade var(--m-enter) ease-out; }
 dialog.dialog::backdrop { background: color-mix(in oklab, var(--stage) 62%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 dialog.dialog:not([open]) { display: none; }
 /* The top lamp is part of the dialog's own background (background-attachment: scroll), so it stays pinned at the top even when the dialog scrolls. */
 .dialog {
   --lamp: var(--kit-c1);
   --lamp2: var(--kit-c2);
+  --dlg-pad: var(--space-5);
   position: relative;
   width: 480px;
   max-width: calc(100% - 32px);
-  max-height: calc(100% - 120px);
+  max-height: min(100%, calc(100vh - 48px));
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-5);
+  padding: var(--dlg-pad);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-2xl);
   background:
@@ -329,8 +331,8 @@ dialog.dialog:not([open]) { display: none; }
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
-  margin: 0 calc(var(--space-5) * -1) calc(var(--space-5) * -1);
-  padding: var(--space-3) var(--space-5);
+  margin: 0 calc(var(--dlg-pad, var(--space-5)) * -1) calc(var(--dlg-pad, var(--space-5)) * -1);
+  padding: var(--space-3) var(--dlg-pad, var(--space-5));
   border-top: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--fg) 3%, transparent);
 }
@@ -427,9 +429,12 @@ select.field {
 @keyframes kitSpin { to { transform: rotate(360deg); } }
 
 /* ---- Toast ---- */
-.toast { display: inline-block; padding: var(--space-2\.5) var(--space-3) var(--space-2\.5) var(--space-4); }
+.toast { display: inline-flex; align-items: center; gap: var(--space-2\.5); min-height: 44px; padding: var(--space-1\.5) var(--space-1\.5) var(--space-1\.5) var(--space-3); font-size: 13px; line-height: 20px; }
 .toast, .nz-card { border: 1px solid var(--hairline-strong); border-radius: var(--radius-xl); background: var(--elevated); color: var(--fg); box-shadow: var(--shadow-menu); }
-.toast-stack .toast { display: flex; align-items: center; gap: var(--space-3); animation: kitToast var(--m-enter) var(--m-ease-out); }
+.toast > svg { flex: none; color: var(--emerald); }
+.toast[data-tone="bad"] > svg { color: var(--rose); }
+.toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-stack .toast { display: flex; align-items: center; gap: var(--space-2\.5); animation: kitToast var(--m-enter) var(--m-ease-out); }
 @keyframes kitToast { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---- Palette (Tafla surface, instant open without animation) ---- */
