@@ -1,5 +1,40 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 6: końcowa paczka, Desk Dev 2.0.21 z `8fce2863`
+
+29.12.2026, 11:06–11:16, „Desk Mac” z internetem. Suma paczki i podpis zgodne. Dwa Deski jak w Turze 5, agent udawany.
+
+### Ocena Maca: WYDAĆ, z jednym znanym błędem do decyzji (P-15)
+
+P-14, rozszerzenia i połączenie publiczną drogą działają. P-13 jest naprawione: ⌘Z cofa samą poprawkę. Została jednak usterka w tym samym miejscu, P-15. Błędu blokującego ani utraty danych nie znaleziono.
+
+**P-15. Po ⌘Z cofnięte słowo zostaje zaznaczone i dalsze pisanie je kasuje — PRZESZKADZA.** „robie wiec ” → Desk zmienia na „więc” → ⌘Z: jest „robie wiec”, a „wiec” jest zaznaczone → pisanie „to dobrze”: w polu „robie to dobrze”, słowo zniknęło. Miało być „robie wiec to dobrze”. Pisanie od razu po ⌘Z: 2 z 2; zaznaczenie widać po każdym cofnięciu słowa. Po cofnięciu przecinka zaznaczona jest spacja w środku zdania, więc kursor też nie wraca na koniec. Słowo widać jako zaznaczone. Do poprawki kursor powinien wracać za cofnięte słowo. W 2.0.20 było gorzej: ⌘Z kasowało cały tekst.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-13: „mam juz ” → „już”, ⌘Z | DZIAŁA | Pierwsze ⌘Z oddaje „juz”, drugie usuwa wpisany tekst, dwa ⌘⇧Z oddają „mam już” |
+| P-13: przecinek | DZIAŁA | „nie robie tego, bo pada ”: ⌘Z cofa „pada”, drugie sam przecinek, ⌘⇧Z oddaje oba. Sprawdzone przed „bo” i „a”; przed „że” NIE SPRAWDZONE |
+| P-13: szybkie pisanie dalej | DZIAŁA | 74 znaki bez przerwy: poprawione „muszę iść”, „późno”, „coś zostało”, dwa przecinki, nic nie zginęło |
+| P-13: Enter zaraz po literówce | DZIAŁA | „nowa galezi” + Enter: agent dostał raz „nowa gałęzi” |
+| Kursor nie skacze | CZĘŚCIOWO | Przy pisaniu nie skacze, po ⌘Z tak: P-15 |
+| P-14: nazwy po restarcie B | DZIAŁA | Zwykłe zamknięcie i `kill -9`: w A wszystkie nazwy od razu właściwe, bez otwierania. „Claude Code #5” to pusta sesja, na B nazywa się tak samo |
+| Rozszerzenie z folderu, pierwsza strona | DZIAŁA | 2 z 2 dodania: tło dostało pierwsze pytanie; na ekranie „TLO ODPOWIADA nr 1, po 11 ms” bez przeładowania. Po restarcie Deska też nr 1 |
+| Start Deska z rozszerzeniem | DZIAŁA | Okno po 411, 601 i 477 ms, bez rozszerzenia 544, 446 i 439 ms |
+| Publiczny iroh, bez własnego przekaźnika | DZIAŁA | Kod z `use1-1.relay.n0.iroh.link`, te same znaki `WJ K4 3S`, zgoda na B, wiadomość dotarła raz. Oba Deski są w jednej maszynie, więc dane szły bezpośrednio („sieć domowa, 2 ms”); przesyłania przez sam publiczny przekaźnik ta próba nie obejmuje |
+| Odłączenie na B | DZIAŁA | A stracił połączenie od razu, powrót dopiero z nowym kodem |
+| Start na dotychczasowych danych, czat, Historia | DZIAŁA | Skróty treści wszystkich rozmów bez zmian, poza dwiema, w których pisano |
+| Awarie i zacięcia | BRAK awarii | 3 wpisy czujnika, wszystkie przy systemowym oknie wyboru folderu (321, 696 i 1216 ms) |
+
+„juz” i „wiec” w dalszych próbach nie były poprawiane: Desk celowo zapamiętuje słowa cofnięte przez ⌘Z.
+
+Drobne: otwarty panel rozszerzeń zostaje na wierzchu po wpisaniu adresu i zasłania wczytaną stronę.
+
+**Nie sprawdzono:** jak w Turze 5, poza internetem na jednej maszynie. Doszło: prawdziwe rozszerzenia (Bitwarden).
+
+**Część 2, Mac → Windows: NIE ZACZĘTA, blokuje ją sieć.** „Desk Windows” (192.168.68.3) nie ma internetu ani DNS (sprawdziła to sesja proba-windows-44), a ping między maszynami nie dochodzi w żadną stronę.
+
+**Stan maszyny:** włączona, sterowanie zwolnione. A i B działają na `8fce2863`, sparowane przez publiczny iroh; własny przekaźnik wyłączony. B uruchamia teraz `/Users/Shared/proba-2021/drugi-pub.sh start`. W A zostało rozszerzenie „Proba Tury 6” z `/Users/tester/rozsz-t6`. Poprzednia paczka: `/Users/Shared/proba-2021/Desk Dev 8a83d68f.app`.
+
 ## Tura 5: Desk Dev 2.0.21 z `8a83d68f`
 
 29.12.2026, od 10:21, ta sama maszyna i te same dwa Deski (A: klikam, B: pracuje). Suma paczki i podpis zgodne. Agent udawany, bez internetu.
