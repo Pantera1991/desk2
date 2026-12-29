@@ -2524,6 +2524,7 @@ export const screensEn: Record<string, string> = {
   "Znaleziono {n} rozmowę": "Found {n} conversation",
   "Znaleziono {n} rozmowy": "Found {n} conversations",
   "Znaleziono {n} rozmów": "Found {n} conversations",
+  "pracuje w tle": "works in background",
   "znika po zamknięciu": "disappears on close",
   "Nowe": "New",
   "Nowa odpowiedź": "New reply",
