@@ -1088,6 +1088,20 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.focusedSess).toBe(restoredClaude.slug);
     expect(c.state.focusedProj).toBe(sklepProj.path);
   });
+
+  it("chooses the same session again after Desk on the other computer has started anew and brought its sessions back one by one", () => {
+    const proj: Project = { path: "C:\\sklep", name: "sklep", lastActiveMs: 1, isGit: true, worktreeOf: null, claudeSessions: 0 };
+    const [first, chosen] = [1, 2].map((instance): SessionInfo => ({ slug: `sklep-claude-${instance}`, path: proj.path, agent: "claude", instance }));
+    const layout = { lanes: [], autostart: [], titles: {}, colors: {}, runs: {} } as unknown as Layout;
+    const model = (sessions: SessionInfo[]) => buildSesModel({ projects: [proj], sessions, hidden: [], states: [], branches: new Map(), layout, now: 1000 });
+    const { c } = makeController({}, { model: model([first, chosen]), activeSlug: chosen.slug, peer: { only: "" } });
+    c.sync();
+    for (const sessions of [[], [first], [first, chosen]]) {
+      c.props.model = model(sessions);
+      c.sync();
+    }
+    expect(c.state.focusedSess).toBe(chosen.slug);
+  });
 });
 
 // 2.0.19 went out with circles that stood still, so nobody saw who was working.

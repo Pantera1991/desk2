@@ -141,8 +141,12 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
   let writing: Field | null = null;
   /** The field the owner has typed in since the last message; the mark at the end is for typed text. */
   let typed: Field | null = null;
-  /** The corrections in this text, the newest last. `before` became `after` at `start`; an undo is remembered by `key`. */
-  let done: { el: Field; start: number; before: string; after: string; key: string | null; text: string }[] = [];
+  /** `before` became `after` at `start`, while the caret stood at `caret`; an undo is remembered by `key`. */
+  type Done = { el: Field; start: number; before: string; after: string; key: string | null; text: string; caret: number };
+  /** The corrections in this text, the newest last. */
+  let done: Done[] = [];
+  /** The ones the editor has taken back, for its redo. */
+  let undone: Done[] = [];
   /** The text as the last event left it. When it differs, the app changed it: sent it, or put in a file. */
   let seen = "";
   /** The text whose end mark was taken back. */
@@ -179,10 +183,12 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
       return keep(key);
     }
     if (key !== null && kept().includes(key.toLowerCase())) return;
+    const caret = el.selectionStart ?? el.value.length;
     own = true;
     try { replace(el, start, start + before.length, after); } finally { own = false; }
     seen = el.value;
-    done = [...done.slice(-20), { el, start, before, after, key, text: el.value }];
+    done = [...done.slice(-20), { el, start, before, after, key, text: el.value, caret }];
+    undone = [];
   };
 
   const put = (el: Field, at: NonNullable<ReturnType<typeof wordBefore>>, fixed: string | null | undefined) => {
@@ -223,6 +229,15 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     while (due.length) due.shift()!();
   };
 
+  /**
+   * The editor selects what an undo put back, and leaves the caret at the word after a redo: what is typed next would
+   * replace the word or land in the middle. The caret goes back to where the owner wrote.
+   */
+  const standAt = (el: Field, at: number) => {
+    const text = el.value;
+    afterKey(() => { if (document.activeElement === el && el.value === text) el.setSelectionRange(at, at); });
+  };
+
   const onInput = (e: Event) => {
     if (own || !writesProse(e.target)) return;
     const el = e.target;
@@ -246,10 +261,22 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
       const last = done.at(-1);
       if (last?.el === el && el.value.startsWith(last.before, last.start) && !el.value.startsWith(last.after, last.start)) {
         done.pop();
+        undone.push(last);
         keep(last.key, el.value);
+        standAt(el, last.caret);
       }
       return;
     }
+    if (inputType === "historyRedo") {
+      const last = undone.at(-1);
+      if (last?.el === el && el.value === last.text) {
+        undone.pop();
+        done.push(last);
+        standAt(el, last.caret + last.after.length - last.before.length);
+      }
+      return;
+    }
+    undone = [];
     if (inputType === "insertText") typed = el;
     else if (inputType.startsWith("insertFrom")) typed = null;
     const line = inputType === "insertLineBreak" || inputType === "insertParagraph";

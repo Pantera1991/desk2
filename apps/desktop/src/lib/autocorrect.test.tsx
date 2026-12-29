@@ -209,6 +209,24 @@ describe("autocorrect", () => {
     expect(field.value).toBe("zrób kawę, a potem poprawę, bo pilne ");
   });
 
+  it("puts the caret back behind the word after an undo and a redo from the menu, or typing would replace the word", async () => {
+    // What WebKit does with Cmd+Z of the menu: the page gets no key, and the word that came back is selected.
+    const native = async (inputType: string, value: string, from: number, to: number) => {
+      field.addEventListener("input", () => field.setSelectionRange(from, to), { once: true });
+      await set(value, inputType, null);
+      await tasks();
+    };
+    await type("robie wiec ");
+    expect(field.value).toBe("robie więc ");
+    await native("historyUndo", "robie wiec ", 6, 10);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([11, 11]);
+    await native("historyRedo", "robie więc ", 10, 10);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([11, 11]);
+    await native("historyUndo", "robie wiec ", 6, 10);
+    await type("to dobrze");
+    expect(field.value).toBe("robie wiec to dobrze");
+  });
+
   it("does not put a comma back after an undo, nor after it is deleted", async () => {
     await type("myślę że ");
     await undo();

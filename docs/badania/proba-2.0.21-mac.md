@@ -1,5 +1,70 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 7: praca z Maca na Windowsie
+
+29.12.2026, 11:21–11:33. „Desk Mac” (`8fce2863`) klika, „Desk Windows” (Windows 11 na ARM, instalator x64 z `8a83d68f`) pracuje. Dwie osobne maszyny bez wspólnej sieci, połączone wyłącznie przez publiczny przekaźnik iroh: na ekranie „przez przekaźnik”, 239–395 ms, chwilami „Słabe łącze” 0,7–1,7 s. Agent udawany.
+
+### Ocena Mac → Windows: WYDAĆ, z jednym nowym błędem do decyzji (P-16)
+
+Cała droga działa także na słabym łączu. Nie znaleziono błędu blokującego, utraty danych ani dziury w dostępie.
+
+**P-16. Po ponownym uruchomieniu Deska na Windowsie Mac gubi wybraną sesję — PRZESZKADZA.** Wybrana sesja z `t7-galaz` → Desk na Windowsie zamknięty i włączony → A przez chwilę pokazuje „Nie ma tu jeszcze żadnej sesji”, a potem pierwszą sesję z listy (Alfa). 2 z 2 (zamknięcie i ubicie procesu). Szkic w poprzedniej sesji ocalał. Pisanie bez kliknięcia nigdzie nie trafia, więc nie idzie do złej sesji, ale przepada. Prawdopodobna przyczyna: tuż po starcie Windows zgłasza pustą listę sesji, bo je dopiero odtwarza (`PeerSessions.tsx`, `shown`). Mac–Mac tego nie miał, tam sesje trzyma tmux.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Parowanie | DZIAŁA | Te same znaki `AG 5P PX` na obu ekranach, połączenie po „Zezwól”, kod od razu zużyty. Odmowy i złego kodu na Windowsie NIE SPRAWDZONO |
+| Kopiowanie rozmowy 220 tur przez przekaźnik | DZIAŁA | 220 z 220 pytań i odpowiedzi, dymek w 5 s |
+| Nowa sesja na `main` i na osobnej gałęzi | DZIAŁA | Od razu wybrane; agent w `C:\build\proba-2021\sklep` i w `sklep-worktrees\session\_\t7-galaz` |
+| Plik z Maca | DZIAŁA | „zażółć gęślą jaźń.bin”, 900 KB, ta sama suma SHA-256, ok. 25 s. Następna wiadomość poczekała na swoją kolej |
+| Zgoda | DZIAŁA | „Zezwól” i „Odrzuć” dotarły do agenta; karta pokazuje komputer i folder |
+| Zerwanie w trakcie pracy | DZIAŁA | Agent pracuje dalej. Gdy A już wie o braku łącza, tekst zostaje w polu; powrót sam w ok. 5 s, rozmowa aktualna |
+| Wiadomość wysłana tuż po zerwaniu | DZIAŁA | 30 s przerwy, „Pójdzie sama i tylko raz”: doszła raz, 4 s po powrocie sieci |
+| Zamknięcie Deska na Windowsie i start na ekranie Sesji | DZIAŁA | Zdalny dostęp wrócił sam, A połączył się w kilka sekund; to samo po ubiciu procesu. Po zamknięciu nie został żaden `desk` ani `claude` |
+| Odebranie prawa do plików | DZIAŁA | Od razu, powód po polsku |
+| „Odłącz” w trakcie pracy agenta | DZIAŁA | Po ok. sekundzie „DESK-WINDOWS odłączył ten komputer”; wiadomość wpisana potem nie doszła, agent pracował dalej. Ponownego parowania po odłączeniu na Windowsie nie robiono |
+| Awarie i zacięcia | BRAK na Windowsie | Bez pliku `stalls.jsonl` i bez awarii w dzienniku systemu |
+
+Drobne: przy przesyłaniu pliku na słabym łączu nie widać postępu, wiadomość stoi po prostu bez odpowiedzi. Agent na Windowsie dostaje ścieżkę pliku z przedrostkiem `\\?\C:\…`; node, PowerShell i git bash ją czytają, innych narzędzi nie sprawdzano.
+
+**Nie sprawdzono:** nazw sesji po restarcie Windowsa z nową paczką (tu jest `8a83d68f`, więc P-14 nadal widać: „Claude Code #2”), kierunku Windows → Mac, blokady Deska na Windowsie, zgody na hamulcu, wiadomości czekającej ponad 10 minut, komputera z procesorem x64, prawdziwego konta Claude, innych agentów, Linuksa.
+
+**Stan maszyn:** obie włączone, sterowanie zwolnione, sieć przywrócona. Na Windowsie Desk 2.0.21 działa, doszły dwie sesje i worktree `t7-galaz`; sesji tamtej próby nie zamykano, folderów spoza Deska nie ruszano, Windowsa nie restartowano. Mac nie jest już sparowany z Windowsem, w „Twoje komputery” został nieczynny wpis DESK-WINDOWS.
+
+## Tura 6: końcowa paczka, Desk Dev 2.0.21 z `8fce2863`
+
+29.12.2026, 11:06–11:16, „Desk Mac” z internetem. Suma paczki i podpis zgodne. Dwa Deski jak w Turze 5, agent udawany.
+
+### Ocena Maca: WYDAĆ, z jednym znanym błędem do decyzji (P-15)
+
+P-14, rozszerzenia i połączenie publiczną drogą działają. P-13 jest naprawione: ⌘Z cofa samą poprawkę. Została jednak usterka w tym samym miejscu, P-15. Błędu blokującego ani utraty danych nie znaleziono.
+
+**P-15. Po ⌘Z cofnięte słowo zostaje zaznaczone i dalsze pisanie je kasuje — PRZESZKADZA.** „robie wiec ” → Desk zmienia na „więc” → ⌘Z: jest „robie wiec”, a „wiec” jest zaznaczone → pisanie „to dobrze”: w polu „robie to dobrze”, słowo zniknęło. Miało być „robie wiec to dobrze”. Pisanie od razu po ⌘Z: 2 z 2; zaznaczenie widać po każdym cofnięciu słowa. Po cofnięciu przecinka zaznaczona jest spacja w środku zdania, więc kursor też nie wraca na koniec. Słowo widać jako zaznaczone. Do poprawki kursor powinien wracać za cofnięte słowo. W 2.0.20 było gorzej: ⌘Z kasowało cały tekst.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-13: „mam juz ” → „już”, ⌘Z | DZIAŁA | Pierwsze ⌘Z oddaje „juz”, drugie usuwa wpisany tekst, dwa ⌘⇧Z oddają „mam już” |
+| P-13: przecinek | DZIAŁA | „nie robie tego, bo pada ”: ⌘Z cofa „pada”, drugie sam przecinek, ⌘⇧Z oddaje oba. Sprawdzone przed „bo” i „a”; przed „że” NIE SPRAWDZONE |
+| P-13: szybkie pisanie dalej | DZIAŁA | 74 znaki bez przerwy: poprawione „muszę iść”, „późno”, „coś zostało”, dwa przecinki, nic nie zginęło |
+| P-13: Enter zaraz po literówce | DZIAŁA | „nowa galezi” + Enter: agent dostał raz „nowa gałęzi” |
+| Kursor nie skacze | CZĘŚCIOWO | Przy pisaniu nie skacze, po ⌘Z tak: P-15 |
+| P-14: nazwy po restarcie B | DZIAŁA | Zwykłe zamknięcie i `kill -9`: w A wszystkie nazwy od razu właściwe, bez otwierania. „Claude Code #5” to pusta sesja, na B nazywa się tak samo |
+| Rozszerzenie z folderu, pierwsza strona | DZIAŁA | 2 z 2 dodania: tło dostało pierwsze pytanie; na ekranie „TLO ODPOWIADA nr 1, po 11 ms” bez przeładowania. Po restarcie Deska też nr 1 |
+| Start Deska z rozszerzeniem | DZIAŁA | Okno po 411, 601 i 477 ms, bez rozszerzenia 544, 446 i 439 ms |
+| Publiczny iroh, bez własnego przekaźnika | DZIAŁA | Kod z `use1-1.relay.n0.iroh.link`, te same znaki `WJ K4 3S`, zgoda na B, wiadomość dotarła raz. Oba Deski są w jednej maszynie, więc dane szły bezpośrednio („sieć domowa, 2 ms”); przesyłania przez sam publiczny przekaźnik ta próba nie obejmuje |
+| Odłączenie na B | DZIAŁA | A stracił połączenie od razu, powrót dopiero z nowym kodem |
+| Start na dotychczasowych danych, czat, Historia | DZIAŁA | Skróty treści wszystkich rozmów bez zmian, poza dwiema, w których pisano |
+| Awarie i zacięcia | BRAK awarii | 3 wpisy czujnika, wszystkie przy systemowym oknie wyboru folderu (321, 696 i 1216 ms) |
+
+„juz” i „wiec” w dalszych próbach nie były poprawiane: Desk celowo zapamiętuje słowa cofnięte przez ⌘Z.
+
+Drobne: otwarty panel rozszerzeń zostaje na wierzchu po wpisaniu adresu i zasłania wczytaną stronę.
+
+**Nie sprawdzono:** jak w Turze 5, poza internetem na jednej maszynie. Doszło: prawdziwe rozszerzenia (Bitwarden).
+
+**Część 2, Mac → Windows:** o 11:16 blokowała ją sieć „Desk Windows”; zrobiona później, patrz Tura 7.
+
+**Stan maszyny:** włączona, sterowanie zwolnione. A i B działają na `8fce2863`, sparowane przez publiczny iroh; własny przekaźnik wyłączony. B uruchamia teraz `/Users/Shared/proba-2021/drugi-pub.sh start`. W A zostało rozszerzenie „Proba Tury 6” z `/Users/tester/rozsz-t6`. Poprzednia paczka: `/Users/Shared/proba-2021/Desk Dev 8a83d68f.app`.
+
 ## Tura 5: Desk Dev 2.0.21 z `8a83d68f`
 
 29.12.2026, od 10:21, ta sama maszyna i te same dwa Deski (A: klikam, B: pracuje). Suma paczki i podpis zgodne. Agent udawany, bez internetu.
