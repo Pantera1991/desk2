@@ -289,10 +289,12 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
 
     const liveKidMeta = (r: RzConversation) => {
       const clock = r.clockTime ?? liveClockTime(r.at);
-      const mins = r.liveDurationMs ? Math.max(1, Math.round(r.liveDurationMs / 60_000)) : 0;
+      if (r.liveDurationMs === undefined && r.liveActions === undefined) return clock;
+      const durMs = r.liveDurationMs ?? 0;
       const count = r.liveActions ?? 0;
-      if (!mins && !count) return `${clock} · ${this.tr("zakończona od razu")}`;
-      return `${clock} · ${Math.max(1, mins)} ${this.tr("min")} · ${liveActionsText(count)}`;
+      if (count === 0 && durMs < 30_000) return `${clock} · ${this.tr("zakończona od razu")}`;
+      const mins = Math.max(1, Math.round(durMs / 60_000));
+      return `${clock} · ${mins} ${this.tr("min")} · ${liveActionsText(count)}`;
     };
 
     const toggleLive = (groupId: string) => () => {

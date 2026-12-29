@@ -598,6 +598,7 @@ export const isLiveConversation = (title: string | undefined, screen?: boolean):
   !!screen || (title ?? "").trim() === LIVE_DEFAULT_TITLE;
 
 const LIVE_USER_CMD = /^Użytkownik:\s*(.+)$/m;
+const LIVE_NO_ADD = /^Użytkownik nic nie dodał\b/;
 
 /** Extracts the first spoken/typed command from a live screen conversation's turns. */
 export function extractLiveCommand(turns: readonly Turn[]): string {
@@ -608,6 +609,15 @@ export function extractLiveCommand(turns: readonly Turn[]): string {
       const cmd = oneLine(match[1], MAX_LABEL_CHARS);
       if (cmd) return cmd;
     }
+  }
+  // Fallback for older live threads whose first user message was stored without the "Użytkownik:" prefix.
+  for (const turn of turns) {
+    if (turn.role !== "user") continue;
+    const text = turn.text.trim();
+    if (!text || text.startsWith("[Desk:") || text.startsWith("Jesteś agentem sterującym") || LIVE_NO_ADD.test(text)) continue;
+    const first = text.split("\n").find((l) => l.trim()) ?? "";
+    const cmd = oneLine(first, MAX_LABEL_CHARS);
+    if (cmd) return cmd;
   }
   return "";
 }

@@ -167,20 +167,22 @@ describe("the list of conversations", () => {
 
   it("groups same-day Ekran na żywo conversations into a foldable branch and searches their commands", () => {
     const rows = [
-      row({ id: "l1", title: "Ekran na żywo", screenLive: true, liveCommand: "Otwórz Brave i znajdź lot", liveDurationMs: 360_000, liveActions: 14, at: 200, dayKey: "2026-12-29", clockTime: "17:52", unread: true }),
-      row({ id: "l2", title: "Ekran na żywo", screenLive: true, liveCommand: "", liveDurationMs: 0, liveActions: 0, at: 100, dayKey: "2026-12-29", clockTime: "15:42" }),
+      row({ id: "l1", title: "Ekran na żywo", screenLive: true, liveCommand: "Otwórz Brave i znajdź lot", liveDurationMs: 360_000, liveActions: 14, at: 300, dayKey: "2026-12-29", clockTime: "17:52", unread: true }),
+      row({ id: "l2", title: "Ekran na żywo", screenLive: true, liveCommand: "", liveDurationMs: 4_000, liveActions: 0, at: 200, dayKey: "2026-12-29", clockTime: "15:42" }),
+      row({ id: "l3", title: "Ekran na żywo", screenLive: true, at: 100, dayKey: "2026-12-29", clockTime: "15:40" }),
     ];
     const c = new Component(makeProps({ rows, activeId: "l1" }));
     const first = vals(c);
     const live = first.groups[0].items[0] as LiveItem;
     expect(live.isLive).toBe(true);
-    expect([live.open, live.count, live.holds, live.hasUnreadClosed, live.unreadText]).toEqual([false, 2, true, true, "1 nowa"]);
+    expect([live.open, live.count, live.holds, live.hasUnreadClosed, live.unreadText]).toEqual([false, 3, true, true, "1 nowa"]);
     live.toggle();
     const opened = vals(c).groups[0].items[0] as LiveItem;
     expect(opened.open).toBe(true);
     expect(opened.kids.map((k) => [k.title, k.meta, k.more])).toEqual([
       ["Otwórz Brave i znajdź lot", "17:52 · 6 min · 14 czynności", true],
-      ["Bez polecenia", "15:42 · zakończona od razu", false],
+      ["Bez polecenia", "15:42 · zakończona od razu", true],
+      ["Bez polecenia", "15:40", false],
     ]);
     vals(c).search({ target: { value: "brave" } });
     const filtered = vals(c).groups[0].items[0] as LiveItem;

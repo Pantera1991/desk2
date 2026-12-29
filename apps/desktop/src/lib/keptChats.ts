@@ -62,6 +62,7 @@ interface IndexSummaryMeta {
   _liveCommand?: string;
   _liveDurationMs?: number;
   _liveActions?: number;
+  _liveBackfilled?: boolean;
 }
 
 interface Stored {
@@ -252,11 +253,16 @@ function indexEntryToStored(entry: ChatHistoryIndexEntry): Stored {
 const MAX_PREVIEW = 120;
 const LIVE_CMD_LINE = /^Użytkownik:\s*(.+)$/m;
 
-/** Collapses whitespace and strips lightweight markdown syntax for a single-line list preview. */
+/** Collapses whitespace and strips paired Markdown formatting without mangling filenames or math expressions. */
 function cleanPreview(text: string): string {
   const flat = text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[`*_~]/g, "")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*/g, "$1")
+    .replace(/(?<![\p{L}\p{N}_])__([^\s_](?:[^_]*?[^\s_])?)__(?![\p{L}\p{N}._])/gu, "$1")
+    .replace(/~~([^\s~](?:[^~]*?[^\s~])?)~~/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])\*([^\s*](?:[^*]*?[^\s*])?)\*(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/(?<![\p{L}\p{N}_])_([^\s_](?:[^_]*?[^\s_])?)_(?![\p{L}\p{N}._])/gu, "$1")
     .replace(/(^|\n)\s*(?:#{1,6}|>+|-|\*)\s+/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
@@ -376,6 +382,10 @@ export class KeptChats {
   private arriving = new Map<string, Promise<void>>();
   /** Pending undo snapshots for deleted conversations. */
   private undoFiles = new Map<string, string>();
+  /** One-shot lazy backfill timer for older "Ekran na żywo" entries lacking command/duration/actions in the index. */
+  private liveBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveBackfillJob: Promise<number> | null = null;
+  private connected = false;
   /** The cards of Rozmowy: not the same as the conversations in memory. */
   readonly tabs: TalkTabs;
 
@@ -393,6 +403,7 @@ export class KeptChats {
    * the store. Returns the way to stop.
    */
   connect(): () => void {
+    this.connected = true;
     if (!this.restored) {
       this.restored = true;
       this.load();
@@ -401,6 +412,7 @@ export class KeptChats {
       const { active } = this.tabs.get();
       if (active && !this.open(active)) this.tabs.close(active);
       if (this.history) void this.syncFromDisk();
+      this.scheduleLiveBackfill();
     }
     this.onStore();
     movers.add(this.move);
@@ -411,6 +423,11 @@ export class KeptChats {
     const off = this.store.subscribe(this.onStore);
     const offTabs = this.tabs.connect(this.latest);
     return () => {
+      this.connected = false;
+      if (this.liveBackfillTimer !== null) {
+        clearTimeout(this.liveBackfillTimer);
+        this.liveBackfillTimer = null;
+      }
       movers.delete(this.move);
       tileInspectors.delete(this.inspectTile);
       tileReleasers.delete(this.releaseTile);
@@ -422,12 +439,87 @@ export class KeptChats {
     };
   }
 
+  private scheduleLiveBackfill() {
+    if (!this.history || !this.connected || this.liveBackfillTimer !== null || this.liveBackfillJob) return;
+    if (!this.needsLiveBackfill().length) return;
+    this.liveBackfillTimer = setTimeout(() => {
+      this.liveBackfillTimer = null;
+      if (!this.connected) return;
+      void this.backfillLiveMetadata();
+    }, 100);
+  }
+
+  private needsLiveBackfill(): string[] {
+    const out: string[] = [];
+    for (const [id, entry] of this.index) {
+      if (entry.kind !== "loose") continue;
+      const meta = entry.meta as unknown as Stored["meta"];
+      if (!isLiveConversation(meta.title, meta.screen)) continue;
+      if (meta._liveBackfilled || meta._liveCommand || typeof meta._liveActions === "number") continue;
+      out.push(id);
+    }
+    return out;
+  }
+
+  /** Lazily backfills first command, duration and action count for legacy "Ekran na żywo" conversations without blocking startup. */
+  async backfillLiveMetadata(): Promise<number> {
+    if (!this.history) return 0;
+    if (this.liveBackfillJob) return this.liveBackfillJob;
+    const targets = this.needsLiveBackfill();
+    if (!targets.length) return 0;
+    let job: Promise<number>;
+    job = (async () => {
+      let updated = 0;
+      for (const id of targets) {
+        if (!this.connected) break;
+        const entry = this.index.get(id);
+        if (!entry || entry.kind !== "loose") continue;
+        const meta = entry.meta as unknown as Stored["meta"];
+        if (meta._liveBackfilled || meta._liveCommand || typeof meta._liveActions === "number") continue;
+        const page = await this.history!.read(id, { limit: INITIAL_DISK_WINDOW }).catch(() => null);
+        if (!this.connected || !this.index.has(id) || !page || page.corruptPath) continue;
+        let turns = page.turns;
+        if (page.startOffset > 0) {
+          const head = await this.history!.read(id, { limit: 10, before: Math.min(10, page.startOffset) }).catch(() => null);
+          if (head && !head.corruptPath && head.turns.length) turns = [...head.turns, ...page.turns];
+        }
+        const live = turns.length ? liveSummaryFromTurns(turns, Number(meta.createdAt) || entry.at) : null;
+        const pv = !meta._preview && page.turns.length ? conversationPreview(page.turns, true) : null;
+        const latest = this.index.get(id);
+        if (!latest || !this.connected) continue;
+        const nextMeta: Record<string, unknown> = {
+          ...latest.meta,
+          screen: true,
+          _liveBackfilled: true,
+          ...(live?.command ? { _liveCommand: live.command } : {}),
+          ...(live ? { _liveDurationMs: live.durationMs, _liveActions: live.actions } : {}),
+          ...(pv?.preview ? { _preview: pv.preview, _byMe: pv.byMe } : {}),
+        };
+        const nextEntry: ChatHistoryIndexEntry = { ...latest, meta: nextMeta };
+        this.index.set(id, nextEntry);
+        this.records.set(id, entryToRecord(nextEntry));
+        updated++;
+        void this.history!.patchMeta(id, { meta: nextMeta }).catch(() => {});
+      }
+      if (updated > 0) {
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
+      }
+      return updated;
+    })().finally(() => {
+      if (this.liveBackfillJob === job) this.liveBackfillJob = null;
+    });
+    this.liveBackfillJob = job;
+    return job;
+  }
+
   /** Incorporates a conversation entry migrated from localStorage into the active index. */
   ingestMigrated(entry: ChatHistoryIndexEntry) {
     if (entry.kind !== "loose" && entry.kind !== "tile") return;
     this.index.set(entry.id, entry);
     this.records.set(entry.id, entryToRecord(entry));
     this.publish();
+    this.scheduleLiveBackfill();
     if (!this.history || !this.store.get(entry.id)) return;
     if (!this.loadedFromDisk.has(entry.id) && !this.hydrating.has(entry.id)) {
       void this.hydrate(entry.id);
@@ -471,6 +563,7 @@ export class KeptChats {
       writeLocalIndex(this.storage, this.index);
       this.publish();
     }
+    this.scheduleLiveBackfill();
   }
 
   /** Flushes all pending debounced writes and active streaming threads to disk before quit, update, or sleep. */
@@ -1175,7 +1268,7 @@ export class KeptChats {
 
   private seed(id: string, { meta, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
     this.knownClear.set(id, this.store.clearCount(id));
-    const { _preview: _p, _byMe: _b, _liveCommand: _lc, _liveDurationMs: _ld, _liveActions: _la, ...cleanMeta } = meta;
+    const { _preview: _p, _byMe: _b, _liveCommand: _lc, _liveDurationMs: _ld, _liveActions: _la, _liveBackfilled: _lb, ...cleanMeta } = meta;
     this.store.seed(
       { ...cleanMeta, id, started: false, tile: cleanMeta.tile ?? null, mirror: false },
       { ...reopened(id, turns), usage, sessionId },
