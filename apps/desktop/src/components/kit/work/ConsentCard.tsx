@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import type { BrakeHit } from "@desk2/protocol";
 import { DiffLine } from "@/components/chat/DiffLines";
 import { D, Icon } from "@/components/chat/icons";
@@ -10,7 +10,7 @@ import "./kit-work.css";
  * An agent asks for a right (mockup "Własny UI 3", "Latarnia"): the question, exactly what will happen, the answers in one row.
  * Long requests scroll inside, so the answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
  */
-export function ConsentCard({ kind = "other", who, title, place, request, change, raw, rawOpen = false, brake = [], always, enter, disabled, why, onAllow, onAlways, onDeny, onReview }: {
+export function ConsentCard({ kind = "other", who, title, place, request, change, note, raw, rawOpen = false, brake = [], always, enter, disabled, why, onAllow, onAlways, onDeny, onReview }: {
   /** What kind of thing is asked for, for the sign. What the brake stopped has its own. */
   kind?: keyof typeof D;
   /** Who asks: "Claude". */
@@ -23,6 +23,8 @@ export function ConsentCard({ kind = "other", who, title, place, request, change
   request: string;
   /** The same as lines of a file, all of them (`askedChange`). */
   change?: { path: string; rows: DiffRow[] } | null;
+  /** What happens to the file besides, right at its name. */
+  note?: ReactNode;
   /** The request as the agent sent it, when `request` is not all of it. */
   raw?: string;
   /** It is open from the start, because `request` leaves something out (`askNeedsRaw`). */
@@ -67,10 +69,11 @@ export function ConsentCard({ kind = "other", who, title, place, request, change
         )}
         {change ? (
           <div className="kw-lines" tabIndex={0} role="group" aria-label={tr("Czego dotyczy prośba")}>
-            <div className="kw-file kw-code">{change.path}</div>
+            <div className="kw-file kw-code">{change.path}{note}</div>
             <div className="cx-lines">{change.rows.map((row, i) => <DiffLine key={i} row={row} path={change.path} numbers={[]} />)}</div>
           </div>
         ) : <pre tabIndex={0} aria-label={tr("Czego dotyczy prośba")}>{request}</pre>}
+        {!change && note}
         {more && open && <pre tabIndex={0} aria-label={tr("Pełne żądanie")}>{raw}</pre>}
         {always && onAlways && <p className="kw-soft">{always}</p>}
       </div>

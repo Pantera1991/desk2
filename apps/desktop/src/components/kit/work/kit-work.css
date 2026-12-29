@@ -188,7 +188,8 @@
 /* Long lines break: a line that runs out to the side could hide its end. */
 .kw-lines .cx-lines { min-width: 0; }
 .kw-lines .cx-line { padding-left: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.kw-file { padding: 6px var(--space-3); border-bottom: 1px solid var(--hairline); }
+.kw-file { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--space-3); padding: 6px var(--space-3); border-bottom: 1px solid var(--hairline); }
+.kw-replaces { color: var(--fg-muted); font: 12px/20px var(--font-sans); }
 .kw-what p { font-size: 12px; line-height: 18px; }
 .kw-answers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 12px 16px 16px; }
 .kw-why { flex: 0 0 100%; margin: 0; }

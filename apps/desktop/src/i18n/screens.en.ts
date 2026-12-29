@@ -2464,6 +2464,8 @@ export const screensEn: Record<string, string> = {
   "Zwolniło się {n} tokenów": "{n} tokens freed",
   "Załącz plik albo obrazek": "Attach a file or a picture",
   "Wytrwały": "Persistent",
+  "Zastąpi całą zawartość pliku": "Replaces the whole file",
+  "Jeśli plik istnieje, zastąpi całą jego zawartość": "If the file exists, replaces all of it",
   "Czego dotyczy prośba": "What is asked for",
   "Uruchomić to polecenie?": "Run this command?",
   "Zmienić ten plik?": "Change this file?",
