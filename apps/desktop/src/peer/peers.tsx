@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Notice, PeerComputer } from "@desk2/protocol";
-import { isTauriRuntime } from "@/lib/api";
+import type { Notice, PeerComputer, RemoteDevice } from "@desk2/protocol";
+import { api, isTauriRuntime } from "@/lib/api";
 import { isOn } from "@/lib/notices";
 import { OPEN_PEER } from "@/phone/useOwnerEvents";
 import { useDesk } from "@/state/deskContext";
 import { peersApi, peerTransport, type PeerTransport } from "./peerApi";
-import { fixturePeers } from "./peerFixture";
+import { fixtureDevices, fixturePeers } from "./peerFixture";
 import { PeerLink, type PeerState } from "./peerLink";
 import { peerChatId, PeerWatch, peerRows, readPeerChat, type PeerNews } from "./peerWatch";
 
@@ -53,6 +54,26 @@ const CHOSEN = "desk2.peer-on";
 const storage = () => { try { return localStorage; } catch { return null; } };
 const QUERY = ["peers"];
 const isMain = () => isTauriRuntime() && getCurrentWebview().label === "main";
+
+/** Everything paired with this computer. The core tells of every change, so nothing asks again and again. */
+export function useDevicesHere(): RemoteDevice[] {
+  const { data } = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, enabled: isTauriRuntime(), staleTime: 60_000 });
+  return data ?? (isTauriRuntime() ? NO_DEVICES : fixtureDevices());
+}
+const NO_DEVICES: RemoteDevice[] = [];
+
+/** Keeps that list also while no screen shows it: `phone/peerHost.ts` tells a computer from it what it may do. */
+function KeepDevices() {
+  const qc = useQueryClient();
+  useDevicesHere();
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const off = listen<RemoteDevice[]>("remote://status", (e) => qc.setQueryData(["remote-devices"], e.payload));
+    off.catch(() => {});
+    return () => void off.then((fn) => fn()).catch(() => {});
+  }, [qc]);
+  return null;
+}
 
 export function PeersProvider({ children }: { children: ReactNode }) {
   const { locked, layout } = useDesk();
@@ -150,5 +171,5 @@ export function PeersProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Peers>(() => ({ computers, on, link, choose, wanted, forget, refresh, pairing, setPairing, news, notices, putAway, answerNotice, seenNotice }),
     [computers, on, link, choose, forget, refresh, pairing, news, notices, putAway, answerNotice, seenNotice]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <Context.Provider value={value}><KeepDevices />{children}</Context.Provider>;
 }

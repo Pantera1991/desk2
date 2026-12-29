@@ -26,6 +26,32 @@ it("an icon keeps its name for a screen reader while its tooltip is shown, and g
 
   act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   expect(document.querySelector("[role=tooltip]")).toBeNull();
+  act(() => void document.documentElement.dispatchEvent(new Event("pointerleave")));
   expect([word.title, word.hasAttribute("aria-describedby")]).toEqual(["Zapisz plik na dysku", false]);
+  act(() => root.unmount());
+});
+
+it("leaves the system no title to show beside ours: not before the wait, not around the button, not after a click or a new text", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  document.body.insertAdjacentHTML("beforeend", `<section id="tile" title="Kafelek"><button id="send" title="Wyślij" aria-label="Wyślij"><svg></svg></button></section>`);
+  const [tile, send] = [document.getElementById("tile")!, document.getElementById("send")!];
+  const titles = () => [tile, send].map((el) => el.getAttribute("title"));
+  act(() => root.render(<Tooltips />));
+  act(() => void send.dispatchEvent(new Event("pointerover", { bubbles: true })));
+  expect(titles()).toEqual([null, null]);
+
+  act(() => void vi.advanceTimersByTime(600));
+  await act(async () => send.setAttribute("title", "Zatrzymaj"));
+  expect([document.querySelector("[role=tooltip]")?.textContent, ...titles()]).toEqual(["Zatrzymaj", null, null]);
+
+  act(() => {
+    window.dispatchEvent(new Event("pointerdown"));
+    send.firstElementChild!.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    vi.advanceTimersByTime(600);
+  });
+  expect([document.querySelector("[role=tooltip]"), ...titles(), send.getAttribute("aria-label")]).toEqual([null, null, null, "Wyślij"]);
+
+  act(() => void document.body.dispatchEvent(new Event("pointerover", { bubbles: true })));
+  expect(titles()).toEqual(["Kafelek", "Zatrzymaj"]);
   act(() => root.unmount());
 });

@@ -1,5 +1,5 @@
-import type { AgentInfo, ChangeApplies, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerTile } from "@desk2/protocol";
-import { PEER_SETTINGS } from "@desk2/protocol";
+import type { AgentInfo, ChangeApplies, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerRights, PeerTile, RemoteDevice } from "@desk2/protocol";
+import { PEER_AWAY, PEER_SETTINGS } from "@desk2/protocol";
 import type { Catalog } from "@/lib/chatChoices";
 import { configureChat } from "@/lib/botThread";
 import { getHistoryWindow, loadOlderHistory } from "@/lib/chatHistory";
@@ -10,13 +10,14 @@ import { forgetTileChat } from "@/lib/keptChats";
 import { quietThreads } from "@/lib/quietThreads";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { tileChatId } from "@/lib/tileChat";
+import { lookers } from "@/peer/lookers";
 import type { PhoneParts } from "./bridge";
 
 // What this window answers to another computer of the owner (`src-tauri/src/peer`). It gives the conversation in the
 // window's own shape, so that the same chat draws it there.
 
 export type PeerHostAsk =
-  | { kind: "peerBoard"; after?: string | null; wait?: number }
+  | { kind: "peerBoard"; from: string; after?: string | null; wait?: number }
   | { kind: "peerChats"; from: string; want: { slug: string; after?: string | null; have?: string[] }[]; wait?: number }
   | { kind: "peerOlder"; slug: string; before: string }
   | { kind: "peerSay"; key: string; slug: string; text: string; files: PickedAttachment[] }
@@ -143,7 +144,7 @@ export class PeerHost {
 
   answer(ask: PeerHostAsk): Promise<unknown> {
     switch (ask.kind) {
-      case "peerBoard": return this.showBoard(ask.after, ask.wait);
+      case "peerBoard": return this.showBoard(ask);
       case "peerChats": return this.chats(ask);
       case "peerOlder": return this.older(ask.slug, ask.before);
       case "peerSay": return this.say(ask);
@@ -157,15 +158,32 @@ export class PeerHost {
 
   // ---- the list ----------------------------------------------------------------------------------------------
 
-  private async showBoard(after: string | null | undefined, wait = 0) {
-    const until = Date.now() + wait * 1000;
-    for (;;) {
-      const board = this.readBoard();
-      if (!board) throw new Error(this.p.desk().tr("Okno Deska jeszcze się wczytuje."));
-      if (board.rev !== after) return board;
-      if (Date.now() >= until) return { rev: board.rev, same: true };
-      await later(Math.min(TICK_MS, Math.max(0, until - Date.now())));
+  private async showBoard({ from, after, wait = 0 }: Extract<PeerHostAsk, { kind: "peerBoard" }>) {
+    if (after === PEER_AWAY) {
+      lookers.left(from);
+      return { rev: PEER_AWAY, same: true };
     }
+    const answered = lookers.asks(from);
+    try {
+      const until = Date.now() + wait * 1000;
+      for (;;) {
+        const board = this.readBoard();
+        if (!board) throw new Error(this.p.desk().tr("Okno Deska jeszcze się wczytuje."));
+        const rights = this.rightsOf(from);
+        const rev = rights ? `${board.rev}-${[rights.sessions, rights.approvals, rights.files].map(Number).join("")}` : board.rev;
+        if (rev !== after) return { ...board, rev, ...(rights && { rights }) };
+        if (Date.now() >= until) return { rev, same: true };
+        await later(Math.min(TICK_MS, Math.max(0, until - Date.now())));
+      }
+    } finally {
+      answered();
+    }
+  }
+
+  /** Only told to the other computer, so that it does not offer what would be refused: the core checks every request itself. */
+  private rightsOf(node: string): PeerRights | null {
+    const rights = this.p.qc.getQueryData<RemoteDevice[]>(["remote-devices"])?.find((d) => d.nodeId === node)?.rights;
+    return rights ? { sessions: rights.sessions, approvals: rights.approvals, files: rights.files } : null;
   }
 
   /** Read again only when something in it is another object than before; the words of agents are not in it. */
