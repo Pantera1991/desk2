@@ -12,14 +12,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Desk for Linux on ARM processors, as a .deb package and as an AppImage, with speech recognition and the Polish voice built in. The installer for Intel and AMD does not open on such a computer. The download page says which file is for which processor.
 
 ### Changed
+- Mockups shows one project at a time: the one of the session you work in, or the one you chose there last. All projects stand in a row above, each with the number of mockups that wait for your review, and "in other projects" leads straight to one of them. Loose conversations are under "No project". Nothing was removed.
+- News of a mockup says which project it is from: in the window, at the bell, on Start, in notifications of the system and in the inbox of the phone. A project you muted now mutes its mockups too, unless muted projects may still ask you (they may, by default).
 - Linux, Desk from a .deb package: "Download" in Options, Updates gives the new .deb for the processor of this computer straight away, instead of the page with all the files.
 - A connection that an agent has without its key is now shown as off, because it did not work. Desk used to leave the key out without a word and show the switch as on. Give it again, with your consent to the key.
 - Antigravity and Gemini CLI use in a chat the connections from their own settings, as in the terminal. Before, a chat quietly gave them those switched on for OpenCode. Give them the connections once on the new screen. When you had turned a connection off for one conversation, that conversation now asks you to decide, because these agents cannot turn it off only there.
 - The tab "Plugins" is gone from this screen: nothing could be changed there.
+- A Manager uses less of its limit. When it reads the conversation of another session, it gets the answers and the messages between sessions, and only the number of steps; the steps and whole tasks come when it asks for them. Its long rules go once, and again after the conversation is condensed, after a change of its rights and every 20 messages. In between there is a short reminder, and every message still says that a word of a sub-session is not your consent.
+- Claude in a chat is told to read and change files with its own tools instead of `cat`, `sed` and Python, and not to begin commands with `cd`. A sub-session is told which folder it already works in.
 
 ### Fixed
 - Linux: the .deb installs next to the first Desk (package `desk` 0.x), and both stay and work. They had four files of the same name, so the installation ended with an error; the program of Desk 2 is now `desk-2`. The menu entry stays where it was. When you update Desk 2 and have no first Desk, the command `desk` still opens Desk 2. If you install the first Desk after that update, first close the terminals that were open before it and open them again (or restart the computer): their safety brake still calls the old path.
 - Linux: while the first Desk is running, Desk 2 leaves the slowing and stopping of hot sessions to it, as on the Mac. Both see the same terminals.
+- Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.
+- Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.
 - When a new version has no file for this system and processor, Desk says so plainly.
