@@ -234,6 +234,8 @@ export class Component extends DCLogic {
     this.boardRef = listMotion('.frame, .sess', { settle: false });
     this.revealed = null;
     this.revealing = 0;
+    this.shownTab = null;
+    this.tabFrame = 0;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
     this.appliedActiveSlug = null;
@@ -262,6 +264,7 @@ export class Component extends DCLogic {
     }
     this.syncNativePreview();
     this.revealFocused();
+    this.revealTab();
   }
 
   /** Scrolls the work tree to a session the person has just gone to, with its project row when both fit. */
@@ -286,8 +289,29 @@ export class Component extends DCLogic {
     });
   }
 
+  /** Brings the chosen tab into its strip when it stands outside. Only the strip scrolls, never the page around it. */
+  revealTab() {
+    const tab = this.rootEl?.querySelector('.ftabs > .ftab[data-on=true]');
+    const id = tab?.dataset.tab ?? null;
+    if (id === this.shownTab) return;
+    // A strip that has just come stands at once where it should.
+    const glide = this.shownTab !== null && !isReducedMotion();
+    this.shownTab = id;
+    cancelAnimationFrame(this.tabFrame);
+    if (!tab) return;
+    this.tabFrame = requestAnimationFrame(() => {
+      const strip = tab.parentElement;
+      if (!strip) return;
+      const at = tab.getBoundingClientRect();
+      const room = strip.getBoundingClientRect();
+      const by = at.left < room.left || at.width > room.width ? at.left - room.left : Math.max(0, at.right - room.right);
+      if (by) strip.scrollTo({ left: strip.scrollLeft + by, behavior: glide ? 'smooth' : 'auto' });
+    });
+  }
+
   componentWillUnmount() {
     this.alive = false;
+    cancelAnimationFrame(this.tabFrame);
     cancelAnimationFrame(this.revealing);
     this.pvLoadingProj = '';
     this.lastNativeKey = '';
@@ -2156,6 +2180,9 @@ export class Component extends DCLogic {
       noClosed: !lastClosed,
       restoreText: !lastClosed ? this.tr('Przywróć zamkniętą') : this.tr(lastClosed.kind === 'project' ? 'Przywróć projekt {name}' : 'Przywróć sesję {name}', { name: lastClosed.name }),
       openNew,
+      // On another computer it opens a session in a project that is there.
+      newText: this.tr(this.props.peer ? 'Nowa sesja' : 'Nowy projekt'),
+      newTip: this.tr(this.props.peer ? 'Nowa sesja ⌘N' : 'Nowy projekt ⌘N'),
       openRun,
       openHistory: this.props.openHistory,
       afar: !!this.props.peer,

@@ -1139,6 +1139,10 @@ impl remote::Bridge for AppBridge {
         let _ = self.app.emit_to("main", "remote://link", ());
     }
 
+    fn link_code_used(&self) {
+        let _ = self.app.emit_to("main", "remote://link-code", ());
+    }
+
     /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
     fn idle(&self) -> bool {
         inbox::left_for(OWNER_LEFT_SECS)

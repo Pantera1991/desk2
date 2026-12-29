@@ -10,15 +10,37 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// How long the window may take, beside the seconds for which it may hold the answer.
 const WINDOW: Duration = Duration::from_secs(20);
 const LOOK: Duration = Duration::from_millis(500);
 const COUNT: Duration = Duration::from_secs(3);
 
+/// Whoever sits here sees who works with this computer, whatever that one says about itself (`src/peer/lookers.ts`): from
+/// the beginning of what it asked for to its end, also when that fails or panics.
+struct Seen<'a>(&'a AppHandle, &'a str);
+
+impl<'a> Seen<'a> {
+    fn begin(app: &'a AppHandle, node: &'a str) -> Self {
+        let seen = Self(app, node);
+        seen.tell(true);
+        seen
+    }
+    fn tell(&self, busy: bool) {
+        let _ = self.0.emit_to("main", "remote://acted", json!({ "node": self.1, "busy": busy }));
+    }
+}
+
+impl Drop for Seen<'_> {
+    fn drop(&mut self) {
+        self.tell(false);
+    }
+}
+
 /// `node`: the computer that asks. `alive`: false once it may not have the answer any more.
 pub(crate) fn run(app: &AppHandle, node: &str, ask: Ask, alive: &dyn Fn() -> bool) -> Result<Value, String> {
+    let _seen = ask.acts().then(|| Seen::begin(app, node));
     match ask {
         Ask::Notices { after, wait } => Ok(notices(app, after.as_deref(), Duration::from_secs(wait.min(super::MAX_WAIT).into()), alive)),
         Ask::NoticeAnswer { id, allow, text } => {

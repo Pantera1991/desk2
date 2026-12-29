@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { PEER_AWAY } from "@desk2/protocol";
 import type { AgentInfo, Layout, PeerAsk, PeerFault, Project, SessionInfo } from "@desk2/protocol";
 
 vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
@@ -14,6 +15,7 @@ import { TeamChannel } from "@/lib/teamChannel";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "@/phone/bridge";
 import { fitTurns, packTurn } from "@/phone/peerHost";
 import type { PeerTransport } from "./peerApi";
+import { lookers } from "./lookers";
 import { PeerLink } from "./peerLink";
 
 // The window of the computer with the agents is the real one: its store, queue and bridge. The asking side is the real one
@@ -42,19 +44,20 @@ function pc(disk = memory()) {
     accounts: [{ id: "acc", agent: "claude", name: "Moje", dir: "C:\\Users\\a\\.claude", builtin: true, isDefault: true }],
     agents: [{ id: "claude", name: "Claude", command: "claude", installed: true, installHint: "npm i" }] as AgentInfo[],
   } as unknown as PhoneDesk;
-  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now }, disk);
+  const qc = new QueryClient();
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc, desk: () => now }, disk);
   const says = (event: Record<string, unknown>) => { store.handleEvent({ chatId: "seschat:shop-claude-1", ...event } as never); store.flush(); };
-  return { backend, store, queue, bridge, now, says, disk };
+  return { backend, store, queue, qc, bridge, now, says, disk };
 }
 
 /** What `host.rs` makes of a request, over a cable that can be pulled out before or after the other side got it. */
-function wire(desk: { bridge: PhoneBridge }) {
+function wire(desk: { bridge: PhoneBridge }, node: string) {
   const cable = { state: "in" as "in" | "out" | "loses-answers", cut: [] as (() => void)[] };
   const offline: PeerFault = { code: "offline", message: "" };
   const kinds = { board: "peerBoard", chats: "peerChats", older: "peerOlder", say: "peerSay", answer: "peerAnswer", configure: "peerConfigure", catalog: "peerCatalog", interrupt: "interrupt", queue: "queue" } as Record<string, string>;
   const ask = async (_: string, what: PeerAsk) => {
     if (cable.state === "out") throw offline;
-    const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: "mac", kind: kinds[what.kind] } as unknown as PhoneAskAction;
+    const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: node, kind: kinds[what.kind] } as unknown as PhoneAskAction;
     const answer = await Promise.race([desk.bridge.answer(own), new Promise<never>((_, no) => cable.cut.push(() => no(offline)))]);
     if (cable.state !== "in") throw offline;
     if ((answer as { stale?: boolean } | null)?.stale) throw { code: "stale", message: "" } satisfies PeerFault;
@@ -71,9 +74,9 @@ function wire(desk: { bridge: PhoneBridge }) {
 
 const SLUG = "shop-claude-1";
 const links: PeerLink[] = [];
-async function together() {
+async function together(node = "mac") {
   const desk = pc();
-  const line = wire(desk);
+  const line = wire(desk, node);
   const disk = memory();
   const link = new PeerLink("pc", line.transport, disk);
   links.push(link);
@@ -165,6 +168,55 @@ describe("two Desks", () => {
     ask("r2");
     expect(await two.link.answer(SLUG, "r2", true, false)).toBe(true);
     expect(two.backend.answer).toHaveBeenLastCalledWith("seschat:shop-claude-1", "r2", true, false);
+  });
+
+  it("says that somebody works there while their screen shows it, and a goodbye hides nothing that goes on", async () => {
+    const two = await together("laptop");
+    expect(lookers.getSnapshot().has("laptop")).toBe(true);
+    vi.useFakeTimers();
+    try {
+      // Long before the requests that it holds would end by themselves.
+      two.link.stop();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(lookers.getSnapshot().has("laptop")).toBe(false);
+
+      // It reads a conversation and never asks for the list. A goodbye ends that request, and a new one shows it again.
+      const read = () => void two.bridge.answer({ kind: "peerChats", from: "laptop", wait: 25, want: [{ slug: SLUG }] });
+      const shown = () => lookers.getSnapshot().has("laptop");
+      read();
+      expect(shown()).toBe(true);
+      await two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      read();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(false);
+
+      // Something that takes long, and a goodbye in the middle of it and right after it.
+      const bye = () => two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      lookers.acted("laptop", true);
+      await bye();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(true);
+      lookers.acted("laptop", false);
+      await bye();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("tells the other computer when its rights change, also when one is given back", async () => {
+    const { bridge, qc } = pc();
+    const read = (approvals: boolean, after?: string) => {
+      qc.setQueryData(["remote-devices"], [{ nodeId: "mac", rights: { sessions: true, approvals, files: true, screen: false, power: false, unlock: false } }]);
+      return bridge.answer({ kind: "peerBoard", from: "mac", after, wait: 0 }) as Promise<{ rev: string; same?: true; rights?: { approvals: boolean } }>;
+    };
+    const first = await read(false);
+    expect(first.rights?.approvals).toBe(false);
+    expect(await read(false, first.rev)).toEqual({ rev: first.rev, same: true });
+    expect((await read(true, first.rev)).rights?.approvals).toBe(true);
   });
 
   it("holds one request for all open conversations, and a newer one ends the one before", async () => {

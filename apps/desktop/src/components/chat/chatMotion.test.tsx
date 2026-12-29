@@ -415,10 +415,17 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     expect(consent?.dataset.new).toBe("true");
     const allowBtn = consent!.querySelector<HTMLButtonElement>(".btn-primary")!;
     expect(allowBtn.textContent).toBe("Zezwól");
-    allowBtn.focus();
-    await act(async () => allowBtn.click());
+    // WebKit focuses the screen around a clicked button, not the button (P-10).
+    host.tabIndex = 0;
+    const other = document.body.appendChild(document.createElement("textarea"));
+    const click = (detail: number) => act(async () => void allowBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+    for (const [at, detail, then] of [[host, 1, host.querySelector("textarea")], [other, 1, other], [allowBtn, 0, allowBtn]] as const) {
+      at.focus();
+      await click(detail);
+      expect(document.activeElement).toBe(then);
+    }
+    other.remove();
     expect(answerSpy).toHaveBeenCalledWith("perm-1", true, false);
-    expect(document.activeElement).toBe(host.querySelector("textarea"));
 
     // Once pending clears, the 1-line confirmation row is rendered.
     thread = makeThread(thread.chat.turns, { busy: true, pending: null });

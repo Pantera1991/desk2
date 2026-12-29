@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistorySession, SessionInfo } from "@desk2/protocol";
+import { getHistoryWindow, type ChatHistoryBackend } from "@/lib/chatHistory";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { fixtureHistory, fixtureTranscript } from "@/lib/historyFixture";
@@ -62,6 +63,14 @@ describe("going back to a conversation from the history", () => {
     });
     expect(view("crm-3")).toBe("chat");
     expect(fake.navigate).toHaveBeenCalledWith({ to: SCREEN_ROUTE.sesje });
+  });
+
+  it.each([["a tile", {}, "seschat:crm-3"], ["Rozmowy", { gone: true }, null]])("says at once that its beginning is not loaded yet: %s", async (_, more, id) => {
+    const store = new ChatStore(backend);
+    const files = { list: async () => [], recover: async () => null } as unknown as ChatHistoryBackend;
+    fake.chats = { store, kept: new KeptChats(store, localStorage, files) };
+    await resume(session("hist-6", more));
+    expect(getHistoryWindow(id ?? threads()[0].meta.id).hasMoreTranscript).toBe(true);
   });
 
   it("keeps the name and the effort the chat had, after its tile was closed or lost", async () => {

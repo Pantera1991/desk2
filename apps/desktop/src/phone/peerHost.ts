@@ -1,5 +1,5 @@
-import type { AgentInfo, ChangeApplies, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerTile } from "@desk2/protocol";
-import { PEER_SETTINGS } from "@desk2/protocol";
+import type { AgentInfo, ChangeApplies, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerRights, PeerTile, RemoteDevice } from "@desk2/protocol";
+import { PEER_AWAY, PEER_SETTINGS } from "@desk2/protocol";
 import type { Catalog } from "@/lib/chatChoices";
 import { configureChat } from "@/lib/botThread";
 import { getHistoryWindow, loadOlderHistory } from "@/lib/chatHistory";
@@ -10,13 +10,14 @@ import { forgetTileChat } from "@/lib/keptChats";
 import { quietThreads } from "@/lib/quietThreads";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { tileChatId } from "@/lib/tileChat";
+import { lookers } from "@/peer/lookers";
 import type { PhoneParts } from "./bridge";
 
 // What this window answers to another computer of the owner (`src-tauri/src/peer`). It gives the conversation in the
 // window's own shape, so that the same chat draws it there.
 
 export type PeerHostAsk =
-  | { kind: "peerBoard"; after?: string | null; wait?: number }
+  | { kind: "peerBoard"; from: string; after?: string | null; wait?: number }
   | { kind: "peerChats"; from: string; want: { slug: string; after?: string | null; have?: string[] }[]; wait?: number }
   | { kind: "peerOlder"; slug: string; before: string }
   | { kind: "peerSay"; key: string; slug: string; text: string; files: PickedAttachment[] }
@@ -133,7 +134,9 @@ export class PeerHost {
   /** When the words of agents went out last to each computer, and how much that was. */
   private sent = new Map<string, { at: number; bytes: number }>();
   /** Ends the request that a computer has held here. */
-  private held = new Map<string, () => void>();
+  private held = new Map<string, (bye?: boolean) => void>();
+  /** The same for the list. */
+  private boards = new Map<string, (bye?: boolean) => void>();
   private quiet: () => Thread[];
   private board: { from: unknown[]; board: PeerBoard } | null = null;
 
@@ -143,7 +146,7 @@ export class PeerHost {
 
   answer(ask: PeerHostAsk): Promise<unknown> {
     switch (ask.kind) {
-      case "peerBoard": return this.showBoard(ask.after, ask.wait);
+      case "peerBoard": return this.showBoard(ask);
       case "peerChats": return this.chats(ask);
       case "peerOlder": return this.older(ask.slug, ask.before);
       case "peerSay": return this.say(ask);
@@ -157,15 +160,40 @@ export class PeerHost {
 
   // ---- the list ----------------------------------------------------------------------------------------------
 
-  private async showBoard(after: string | null | undefined, wait = 0) {
-    const until = Date.now() + wait * 1000;
-    for (;;) {
-      const board = this.readBoard();
-      if (!board) throw new Error(this.p.desk().tr("Okno Deska jeszcze się wczytuje."));
-      if (board.rev !== after) return board;
-      if (Date.now() >= until) return { rev: board.rev, same: true };
-      await later(Math.min(TICK_MS, Math.max(0, until - Date.now())));
+  private async showBoard({ from, after, wait = 0 }: Extract<PeerHostAsk, { kind: "peerBoard" }>) {
+    if (after === PEER_AWAY) {
+      this.boards.get(from)?.(true);
+      this.held.get(from)?.(true);
+      return { rev: PEER_AWAY, same: true };
     }
+    this.boards.get(from)?.();
+    const answered = lookers.asks(from);
+    let over = false;
+    let left = false;
+    let wake = () => {};
+    const end = (bye = false) => { over = true; left = bye; wake(); };
+    this.boards.set(from, end);
+    try {
+      const until = Date.now() + wait * 1000;
+      for (;;) {
+        const board = this.readBoard();
+        if (!board) throw new Error(this.p.desk().tr("Okno Deska jeszcze się wczytuje."));
+        const rights = this.rightsOf(from);
+        const rev = rights ? `${board.rev}-${[rights.sessions, rights.approvals, rights.files].map(Number).join("")}` : board.rev;
+        if (rev !== after) return { ...board, rev, ...(rights && { rights }) };
+        if (over || Date.now() >= until) return { rev, same: true };
+        await Promise.race([later(Math.min(TICK_MS, Math.max(0, until - Date.now()))), new Promise<void>((done) => { wake = done; })]);
+      }
+    } finally {
+      if (this.boards.get(from) === end) this.boards.delete(from);
+      answered(left);
+    }
+  }
+
+  /** Only told to the other computer, so that it does not offer what would be refused: the core checks every request itself. */
+  private rightsOf(node: string): PeerRights | null {
+    const rights = this.p.qc.getQueryData<RemoteDevice[]>(["remote-devices"])?.find((d) => d.nodeId === node)?.rights;
+    return rights ? { sessions: rights.sessions, approvals: rights.approvals, files: rights.files } : null;
   }
 
   /** Read again only when something in it is another object than before; the words of agents are not in it. */
@@ -205,8 +233,10 @@ export class PeerHost {
     this.held.get(from)?.();
     let over = false;
     let wake = () => {};
-    const end = () => { over = true; wake(); };
+    let left = false;
+    const end = (bye = false) => { over = true; left = bye; wake(); };
     this.held.set(from, end);
+    const answered = lookers.asks(from);
     const until = Date.now() + wait * 1000;
     const ids = want.map((w) => ({ ...w, id: this.tools.tile(w.slug) }));
     let news = false;
@@ -233,14 +263,15 @@ export class PeerHost {
           this.sent.set(from, { at: Date.now(), bytes: fits.reduce((sum, c) => sum + c.bytes, 0) });
           return { chats: fits.map((c) => c.answer) };
         }
-        const left = until - Date.now();
-        if (left <= 0 || over) return { chats: [] };
-        if (changed.length) await later(Math.min(gap, left));
-        else if (!news) await pause(left);
+        const rest = until - Date.now();
+        if (rest <= 0 || over) return { chats: [] };
+        if (changed.length) await later(Math.min(gap, rest));
+        else if (!news) await pause(rest);
       }
     } finally {
       off.forEach((fn) => fn());
       if (this.held.get(from) === end) this.held.delete(from);
+      answered(left);
     }
   }
 

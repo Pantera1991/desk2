@@ -1,4 +1,4 @@
-import { PEER_SETTINGS, type ChangeApplies, type PeerAsk, type PeerBoard, type PeerCatalog, type PeerChat, type PeerFault, type PeerOlder, type PeerRoute } from "@desk2/protocol";
+import { PEER_AWAY, PEER_SETTINGS, type ChangeApplies, type PeerAsk, type PeerBoard, type PeerCatalog, type PeerChat, type PeerFault, type PeerOlder, type PeerRoute } from "@desk2/protocol";
 import type { Catalog } from "@/lib/chatChoices";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { faultOf, newKey, type PeerAbout, type PeerTransport } from "./peerApi";
@@ -82,6 +82,8 @@ export class PeerLink {
     void this.loop(++this.run);
   }
   stop() {
+    // The strip on that computer goes at once, not with the end of the request that it still holds.
+    if (this.running && this.state.link === "on") void this.transport.ask(this.id, { kind: "board", after: PEER_AWAY, wait: 0 }).catch(() => {});
     this.running = false;
     this.run++;
     this.chatRun++;
@@ -108,6 +110,7 @@ export class PeerLink {
   private async loop(run: number) {
     const on = () => run === this.run;
     while (on()) {
+      let answered = false;
       try {
         const about = await this.transport.look(this.id);
         if (!on()) return;
@@ -122,6 +125,7 @@ export class PeerLink {
         while (on()) {
           const next = await this.ask<PeerBoard | { rev: string; same: true }>({ kind: "board", after: this.state.board?.rev ?? null, wait: first ? 0 : WAIT_S });
           if (!on()) return;
+          answered = true;
           if (!("same" in next)) {
             this.set({ board: next });
             this.threads.retain(new Set([...next.sessions, ...next.hidden].map((s) => s.slug)));
@@ -131,6 +135,8 @@ export class PeerLink {
         }
       } catch (e) {
         if (!on()) return;
+        // A right was changed there while the answer was held. The connection is fine: ask at once what is allowed now.
+        if (answered && faultOf(e).code === "forbidden") continue;
         this.failed(faultOf(e));
         this.chatRun++;
         await this.pause(TRIES_MS[Math.min(this.tries++, TRIES_MS.length - 1)]!);

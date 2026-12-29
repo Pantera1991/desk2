@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronsUpDown, Laptop, Monitor, MonitorOff, RefreshCw, Settings2 } from "lucide-react";
 import type { PeerComputer, PeerLinkAsk, PeerRights, RemoteDevice } from "@desk2/protocol";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,8 +15,9 @@ import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { remoteNative, rightsOf } from "@/routes/remoteNativeApi";
 import { faultOf, peersApi, type PeerShown } from "./peerApi";
-import { fixtureCode, fixtureDevices, fixtureDialog } from "./peerFixture";
-import { usePeers, usePeerState, type Peers } from "./peers";
+import { lookers } from "./lookers";
+import { fixtureCode, fixtureDialog } from "./peerFixture";
+import { useDevicesHere, usePeers, usePeerState, type Peers } from "./peers";
 import { backHere, backText, fill, HERE, OS_NAMES, ROUTES, seconds, waitsText, whenText, worksText } from "./peerWords";
 import "./peer.css";
 
@@ -58,7 +59,7 @@ export function PeerStrip({ locked }: { locked: boolean }) {
   const retry = <button type="button" className="btn-ghost btn-sm" onClick={() => link?.retry()}>{tr("Połącz teraz")}</button>;
   switch (state.link) {
     case "lost": return strip(<Icon os={on.os} off />, fill(tr("Brak połączenia z {name}"), { name }),
-      fill(tr("Widzisz stan z {time}. Praca tam idzie dalej, a wysłanie i zgody wrócą z połączeniem. Łączę ponownie."), { time: whenText(state.lostAt ?? Date.now(), tr, lang) }), true, retry);
+      fill(tr("Widzisz stan z {time}. Jeśli Desk tam działa, praca idzie dalej. Wysłanie i zgody wrócą z połączeniem. Łączę ponownie."), { time: whenText(state.lostAt ?? Date.now(), tr, lang) }), true, retry);
     case "off": return strip(<Icon os={on.os} off />, fill(tr("{name} nie odpowiada"), { name }), on.lastSeen ? fill(tr("Ostatnio widziany {time}"), { time: whenText(on.lastSeen * 1000, tr, lang) }) : "", true);
     case "gone": return strip(<Icon os={on.os} off />, fill(tr("{name} odłączył ten komputer"), { name }), "", true);
     case "locked": return strip(<Icon os={on.os} />, fill(tr("Desk na {name} jest zablokowany"), { name }), tr("Praca tam idzie dalej"));
@@ -75,24 +76,13 @@ export function PeerStrip({ locked }: { locked: boolean }) {
 }
 
 /** The computers of the owner that are paired with this one, not the phones. */
-const computersOf = (devices: readonly RemoteDevice[]) => devices.filter((d) => d.kind === "computer");
-/** The core tells of every change, so nothing asks again and again. */
-function useComputersHere(): RemoteDevice[] {
-  const qc = useQueryClient();
-  const { data = isTauriRuntime() ? [] : fixtureDevices() } = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, enabled: isTauriRuntime(), staleTime: 60_000 });
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const off = listen<RemoteDevice[]>("remote://status", (e) => qc.setQueryData(["remote-devices"], e.payload));
-    off.catch(() => {});
-    return () => void off.then((fn) => fn()).catch(() => {});
-  }, [qc]);
-  return computersOf(data);
-}
+const useComputersHere = (): RemoteDevice[] => useDevicesHere().filter((d) => d.kind === "computer");
 
 function UsedStrip() {
   const tr = useTr();
   const navigate = useNavigate();
-  const now = useComputersHere().filter((d) => d.route);
+  const looking = useSyncExternalStore(lookers.subscribe, lookers.getSnapshot);
+  const now = useComputersHere().filter((d) => d.route && (looking.has(d.nodeId) || !isTauriRuntime()));
   if (!now.length) return null;
   return (
     <div className="pk-strip" role="status"><Laptop size={16} aria-hidden="true" />
@@ -385,7 +375,15 @@ export function PeerSection() {
   const qc = useQueryClient();
   const [asked, ask] = useState("");
   const [code, setCode] = useState<{ payload: string; expiresAt: number } | null>(null);
+  const [spent, setSpent] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
+  // It works once, also when the other computer goes away before its question gets here.
+  useEffect(() => {
+    if (!isTauriRuntime() || !code) return;
+    const off = listen("remote://link-code", () => { setCode(null); setSpent(true); }, { target: "main" });
+    off.catch(() => {});
+    return () => void off.then((fn) => fn()).catch(() => {});
+  }, [code]);
   useEffect(() => {
     if (!code) return;
     const timer = setInterval(() => setNow(Date.now() / 1000), 1000);
@@ -394,14 +392,14 @@ export function PeerSection() {
   const left = code ? Math.max(0, Math.floor(code.expiresAt - now)) : 0;
   const show = () => {
     if (code && left) return setCode(null);
-    void (isTauriRuntime() ? peersApi.code() : Promise.resolve(fixtureCode())).then((next) => { setCode(next); setNow(Date.now() / 1000); }).catch((e) => toast(faultOf(e).message));
+    void (isTauriRuntime() ? peersApi.code() : Promise.resolve(fixtureCode())).then((next) => { setCode(next); setSpent(false); setNow(Date.now() / 1000); }).catch((e) => toast(faultOf(e).message));
   };
   const change = (id: string, rights: PeerRights) => void remoteNative.rights(id, { screen: false, power: false, unlock: false, ...rights }).then(() => qc.invalidateQueries({ queryKey: ["remote-devices"] })).catch((e) => toast(String(e)));
   const count = computers.length + devices.length;
   return (
     <section className="surface card stack" id="twoje-komputery" style={{ gap: 12 }}>
       <div className="between wrap"><h2 className="subheading">{tr("Twoje komputery")}</h2>{count > 0 && <span className="badge mono">{count}</span>}</div>
-      <p className="muted caption">{tr("Klikasz tutaj, a agenci i testy pracują na drugim komputerze z Deskiem. Po rozłączeniu praca idzie tam dalej.")}</p>
+      <p className="muted caption">{tr("Klikasz tutaj, a agenci i testy pracują na drugim komputerze z Deskiem. Po rozłączeniu praca idzie tam dalej, dopóki Desk tam działa.")}</p>
       {count > 0 && (
         <div className="pk-list">
           {computers.map((c) => (
@@ -410,7 +408,7 @@ export function PeerSection() {
               <span className="pk-two"><span className="ui-strong">{c.name}</span><span>{noteOf(c, peers, tr, lang)}</span></span>
               <button type="button" className="btn-ghost btn-sm" onClick={() => { choose(c.id); void navigate({ to: PEER_SCREEN }); }}>{tr("Pracuj na nim")}</button>
               <button type="button" className="btn-ghost btn-sm" onClick={() => ask(c.id)}>{tr("Odłącz")}</button>
-              {asked === c.id && <AskFirst label={tr("Odłącz")} question={fill(tr("Odłączyć „{name}”? Praca tam idzie dalej, a ponowne połączenie wymaga nowego kodu."), { name: c.name })} yes={tr("Tak, odłącz")} onNo={() => ask("")} onYes={() => { ask(""); void forget(c.id).catch((e) => toast(faultOf(e).message)); }} />}
+              {asked === c.id && <AskFirst label={tr("Odłącz")} question={fill(tr("Odłączyć „{name}”? Jeśli Desk tam działa, praca idzie dalej. Ponowne połączenie wymaga nowego kodu."), { name: c.name })} yes={tr("Tak, odłącz")} onNo={() => ask("")} onYes={() => { ask(""); void forget(c.id).catch((e) => toast(faultOf(e).message)); }} />}
             </div>
           ))}
           {devices.map((d) => {
@@ -429,16 +427,17 @@ export function PeerSection() {
       )}
       <div className="row wrap" style={{ gap: 8 }}>
         <button type="button" className="btn-primary btn-sm" onClick={() => setPairing(true)}>{tr("Połącz komputer")}</button>
-        <button type="button" className="btn-ghost btn-sm" aria-expanded={!!code} onClick={show}>{tr("Pokaż kod")}</button>
+        <button type="button" className="btn-ghost btn-sm" aria-expanded={left > 0} onClick={show}>{tr(spent || (code && !left) ? "Pokaż nowy kod" : "Pokaż kod")}</button>
         <span className="muted caption">{tr("„Pokaż kod” klikasz na tym komputerze, który ma pracować.")}</span>
       </div>
-      {code && (
+      {(spent || (code && !left)) && <span className="muted caption" role="status">{tr(spent ? "Ten kod został już użyty. Następne połączenie wymaga nowego." : "Kod wygasł.")}</span>}
+      {code && left > 0 && (
         <div className="stack" style={{ gap: 8 }}>
           <div className="row" style={{ gap: 8 }}>
-            <input className="field mono grow" readOnly aria-label={tr("Kod do wklejenia")} value={left ? code.payload : ""} onFocus={(e) => e.target.select()} />
-            <button type="button" className="btn-ghost btn-sm" disabled={!left} onClick={() => void copyText(code.payload).then(() => toast(tr("Skopiowano"))).catch((e) => toast(String(e)))}>{tr("Kopiuj")}</button>
+            <input className="field mono grow" readOnly aria-label={tr("Kod do wklejenia")} value={code.payload} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn-ghost btn-sm" onClick={() => void copyText(code.payload).then(() => toast(tr("Skopiowano"))).catch((e) => toast(String(e)))}>{tr("Kopiuj")}</button>
           </div>
-          <span className="muted caption">{left ? fill(tr("Wygasa za {time}. Nie wysyłaj go nikomu: kto go wklei, poprosi o dostęp do tego komputera."), { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }) : tr("Kod wygasł. Kliknij „Pokaż kod” jeszcze raz.")}</span>
+          <span className="muted caption">{fill(tr("Wygasa za {time}. Nie wysyłaj go nikomu: kto go wklei, poprosi o dostęp do tego komputera."), { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` })}</span>
         </div>
       )}
       <Never />

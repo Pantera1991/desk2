@@ -967,6 +967,7 @@ ${said}` : said;
       cwd: path, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", account,
       title, sessionId, turns, usage, ...resumeModel(session),
     });
+    kept.continuePast(made);
     this.resumed.set(sessionId, made);
     return made;
   }
