@@ -1,6 +1,8 @@
 # Te same skille i MCP u wszystkich agentów
 
-Stan kodu: `8fce2863`, 29.12.2026. To rozpoznanie i propozycja na wydanie po 2.0.21. Funkcji nie ma, czeka na przyjęcie makiety „Skille i połączenia: to samo u wszystkich agentów” (`docs/mockups/wspolne-skille`).
+Stan kodu: `8fce2863`, 29.12.2026. To rozpoznanie i propozycja na wydanie po 2.0.21. Makieta „Skille i połączenia: to samo u wszystkich agentów” (`docs/mockups/wspolne-skille`) jest **przyjęta 29.12.2026** w wersji 1. Opis stanu dziś i numery wierszy są sprzed etapu 0.
+
+**Budowa:** etap 0 napisany, nieskompilowany i nieprzetestowany (robi to Kierownik po scaleniu). Etapy 1–5 niezaczęte.
 
 Ścieżki bez folderu są w `apps/desktop/src-tauri/src`. **Kod**: przeczytane w źródle. **Dokumentacja**: przeczytane 29.12.2026 na podanej stronie. **Próba**: druga sesja sprawdziła to 29.12 na Macu właściciela. **Domysł**: trzeba sprawdzić przed budową.
 
@@ -157,4 +159,4 @@ Testy, które łapią poważny błąd: cudzy wpis zostaje po włączeniu, wyłą
 
 ## Decyzje właściciela
 
-Pytania są na dole makiety: góra ekranu, nazwa „Połączenia (MCP)”, stan początkowy „Trzymaj takie same” i zakładka „Wtyczki”.
+Właściciel przyjął makietę bez uwag, więc obowiązuje to, co na niej widać: góra z listą agentów, nazwa „Połączenia (MCP)”, „Trzymaj takie same” włączone na początku, bez zakładki „Wtyczki”.
