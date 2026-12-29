@@ -1,5 +1,21 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Ostatnia tura: Desk Dev 2.0.21 z `97763c2f`
+
+29.12.2026, od 08:00, ta sama maszyna. Wersja 2.0.21 i podpis (Team A2DCXJLSYL) sprawdzone w maszynie. Agentem jest udawany `claude`. Dalsze części raportu opisują starsze paczki.
+
+### Wyniki poprzedniego testera
+
+Przerwał z braku sieci; wpisane z jego zapisu w rozmowie, nie powtarzane.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-8, „×” i ⌘⇧T | DZIAŁA | 9 z 9, treść co do znaku ta sama razem z „!”: od razu 4, dwie naraz z restartem 2, dwie naraz i po minucie 2, w trakcie odpowiedzi 1 |
+| P-8, Historia sesji | DZIAŁA | Nic nie ginie. Zwykły wiersz Historii otwiera wersję bez „!”, a ⌘⇧T potem przywraca pełną; powstaje druga karta tej samej rozmowy |
+| Aktualizacja na danych z 2.0.20 | DZIAŁA | Wróciła nawet rozmowa Gamma, zgubiona przez 2.0.20 (220 pytań) |
+| P-3, kursor po powrocie do sesji | DZIAŁA | Kursor stoi na końcu szkicu |
+| P-4, filtry makiet | DZIAŁA | Filtry niezasłonięte, liczba jest na dzwonku |
+
 28/29.12.2026, 23:30–00:10, maszyna „Desk Mac” (macOS 27.3.1, 6 rdzeni, 12 GB). Desk Dev zbudowany z `93026b4b`, podpis Developer ID poprawny. Porównanie: wydane 2.0.20 z GitHuba. Agentem był udawany `claude`, prawdziwego konta nie użyto. Zrzuty: `/Volumes/agents/przeglad-zrzuty/mac-2021/`.
 
 **Uwaga: ta ocena dotyczy commita `93026b4b`. Wersji z nowym wyglądem Sesji (`22860663`) nie udało się sprawdzić, patrz niżej.**
