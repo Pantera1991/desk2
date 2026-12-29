@@ -172,6 +172,23 @@ describe("theme token contrast (WCAG AA >= 4.5)", () => {
         ...surfaces.map(([name, bg]): [string, Rgba] => [`rose tint over ${name}`, over([rose[0], rose[1], rose[2], 0.14], bg)]),
       ]);
 
+      for (const agentToken of [
+        "--agent-claude",
+        "--agent-codex",
+        "--agent-grok",
+        "--agent-gemini",
+        "--agent-antigravity",
+        "--agent-mistral",
+        "--agent-amp",
+        "--agent-cursor",
+      ] as const) {
+        const agentColor = parseColor(vars[agentToken]);
+        checkToken(agentToken, [
+          ...commonBgs,
+          ...surfaces.map(([name, bg]): [string, Rgba] => [`${agentToken} tint over ${name}`, over([agentColor[0], agentColor[1], agentColor[2], 0.12], bg)]),
+        ]);
+      }
+
       // Primary button text on primary button background.
       const ctaRatio = contrastRatio(parseColor(vars["--cta-fg"]), parseColor(vars["--cta-bg"]));
       if (ctaRatio < MIN_CONTRAST) {
