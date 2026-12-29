@@ -551,17 +551,22 @@ describe("bringing a project back", () => {
 });
 
 describe("a conversation in files", () => {
+  /** Waits for a number of turns of the event loop: an order without a clock. */
+  const turns = async (n: number) => {
+    for (let i = 0; i < n; i++) await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); done(); }; c.port2.postMessage(0); });
+  };
   /** One operation at a time, as in `chat_history.rs`; writing a long conversation takes longer than ending its session. */
   const slowFiles = () => {
     const files = new Map<string, StoredConversation>();
     let line: Promise<unknown> = Promise.resolve();
-    const inLine = <T,>(ms: number, work: () => T): Promise<T> => {
-      const run = line.then(() => new Promise((done) => setTimeout(done, ms))).then(work);
+    const inLine = <T,>(steps: number, work: () => T): Promise<T> => {
+      const run = line.then(() => turns(steps)).then(work);
       line = run.catch(() => {});
       return run;
     };
     const entry = (r: StoredConversation) => ({ ...r, at: 1, turnCount: r.turns.length, byteSize: 1 });
     let failing = false;
+    let refused = 0;
     const files_: ChatHistoryBackend = {
       list: async () => [],
       read: (id) => inLine(1, () => {
@@ -571,7 +576,7 @@ describe("a conversation in files", () => {
       write: (r) => inLine(40, () => { files.set(r.id, structuredClone(r)); return entry(r); }),
       patchMeta: async () => null,
       copy: (from, to, kind, patch) => inLine(1, () => {
-        if (failing) throw new Error("no room");
+        if (failing) { refused++; throw new Error("no room"); }
         const r = files.get(from);
         if (!r) return null;
         const made = { ...structuredClone(r), id: to, kind, ...(patch?.meta && { meta: patch.meta }) };
@@ -581,9 +586,9 @@ describe("a conversation in files", () => {
       delete: (id) => inLine(1, () => files.delete(id)),
       stats: async () => null,
     };
-    return { files, backend: files_, fail: (on: boolean) => { failing = on; } };
+    return { files, backend: files_, refused: () => refused, fail: (on: boolean) => { failing = on; } };
   };
-  const wait = (ms: number) => act(async () => void await new Promise((done) => setTimeout(done, ms)));
+  const until = (check: () => void) => act(async () => { await vi.waitFor(check, { timeout: 5000 }); });
   const texts = () => fake.chats.store.get(tileChatId("idle"))?.chat.turns.map((t: { text: string }) => t.text);
 
   it.each([["", false], [" when no copy of its file can be made", true]])("comes back whole after closing%s", async (_, broken) => {
@@ -594,17 +599,16 @@ describe("a conversation in files", () => {
       await draw();
       await act(async () => chat("idle", { sessionId: LEAD }));
       const kill = fake.desk.killSession;
-      fake.desk.killSession = async (slug: string) => { await new Promise((done) => setTimeout(done, 10)); return kill(slug); };
+      fake.desk.killSession = async (slug: string) => { await turns(10); return kill(slug); };
       disk.fail(broken);
       await ask({ kind: "session", slug: "idle" });
       if (dialog()) await click("Zakończ sesję");
-      await wait(250);
-      expect(live.some((s) => s.slug === "idle")).toBe(false);
+      await until(() => expect(live.some((s) => s.slug === "idle")).toBe(false));
+      await until(() => expect(disk.files.has(tileChatId("idle"))).toBe(false));
       disk.fail(false);
       await act(async () => restoreClosed());
-      await wait(250);
-      expect(texts()).toEqual(["Zrób to"]);
-      expect(disk.files.get(tileChatId("idle"))!.turns).toHaveLength(1);
+      await until(() => expect(texts()).toEqual(["Zrób to"]));
+      await until(() => expect(disk.files.get(tileChatId("idle"))?.turns).toHaveLength(1));
     } finally { setHistoryBackendForTest(undefined); }
   });
 
@@ -616,10 +620,12 @@ describe("a conversation in files", () => {
       await draw();
       await act(async () => chat("idle", { sessionId: LEAD }));
       await ask({ kind: "session", slug: "idle" });
-      await wait(250);
+      await until(() => expect([...disk.files.keys()].filter((id) => id.startsWith("closed:"))).toHaveLength(1));
+      await until(() => expect(live.some((s) => s.slug === "idle")).toBe(false));
       disk.fail(true);
       await act(async () => restoreClosed());
-      await wait(250);
+      await until(() => expect(disk.refused()).toBeGreaterThan(0));
+      await act(async () => turns(20));
       expect([...disk.files.keys()].filter((id) => id.startsWith("closed:"))).toHaveLength(1);
       expect(closedRecords.list()).toHaveLength(1);
     } finally { setHistoryBackendForTest(undefined); }

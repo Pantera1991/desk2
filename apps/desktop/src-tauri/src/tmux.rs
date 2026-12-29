@@ -1300,6 +1300,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn without_a_server_the_answer_is_kept_and_a_new_session_shows_at_once() {
+        if !crate::background::command("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("skipped: no tmux");
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("desk-tmux-none-{}", std::process::id()));
         let tmux = super::Tmux::private_for_chat_test(&dir);
         assert!(tmux.list_sessions().is_empty());

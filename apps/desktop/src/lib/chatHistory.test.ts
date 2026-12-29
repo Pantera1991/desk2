@@ -444,15 +444,16 @@ describe("file-based conversation history", () => {
     const old: Turn[] = Array.from({ length: 100 }, (_, i) => ({ id: `u${i}`, role: "user", text: `Pytanie ${i}`, attachments: [], at: i + 1 }));
     fake.files.set("closed:r:app-1", { version: 1, id: "closed:r:app-1", kind: "closed", meta, sessionId, usage: null, turns: old, updatedAt: 1 });
     const copy = fake.backend.copy;
-    fake.backend.copy = async (...args) => { await new Promise((done) => setTimeout(done, 30)); return copy(...args); };
+    let putBack = () => {};
+    const held = new Promise<void>((done) => { putBack = done; });
+    fake.backend.copy = async (...args) => { await held; return copy(...args); };
 
     kept.unpack("app-1", JSON.stringify({ meta, sessionId, usage: null, turns: [], historyId: "closed:r:app-1" }));
     expect(kept.open(id)).toBe(true);
-    await new Promise((done) => setTimeout(done, 5));
     await store.send(id, "Nowa");
-    await new Promise((done) => setTimeout(done, 60));
+    putBack();
+    await vi.waitFor(() => expect(store.get(id)!.chat.turns).toHaveLength(61));
     await kept.flush();
-    expect(store.get(id)!.chat.turns).toHaveLength(61);
     expect(fake.files.get(id)!.turns.map((t) => (t as { text: string }).text)).toEqual([...old.map((t) => (t as { text: string }).text), "Nowa"]);
     stop();
   });
