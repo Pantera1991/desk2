@@ -38,15 +38,18 @@ export const PEER_SCREEN = "/sessions";
 
 // ---------------------------------------------------------------- over every screen ----
 
-/** Always over the screen while another computer works for this one, and on that one while somebody works on it. */
+/** Always over the screen while another computer works for this one, and on that one while somebody works on it. Both can be true. */
 export function PeerStrip({ locked }: { locked: boolean }) {
+  return locked ? null : <><OnStrip /><UsedStrip /></>;
+}
+
+function OnStrip() {
   const tr = useTr();
   const { lang } = usePrefs();
   const path = usePath();
   const { on, link, choose } = usePeers();
   const state = usePeerState(link);
-  if (locked) return null;
-  if (!on) return <UsedStrip />;
+  if (!on) return null;
   const name = on.name;
   const back = <button type="button" className="btn-ghost btn-sm" onClick={() => choose(null)}>{backHere(tr)}</button>;
   const strip = (icon: ReactNode, title: string, more: string, bad = false, extra?: ReactNode) => (
@@ -85,7 +88,7 @@ function UsedStrip() {
   const now = useComputersHere().filter((d) => d.route && (looking.has(d.nodeId) || !isTauriRuntime()));
   if (!now.length) return null;
   return (
-    <div className="pk-strip" role="status"><Laptop size={16} aria-hidden="true" />
+    <div className="pk-strip is-used" role="status"><Laptop size={16} aria-hidden="true" />
       <b>{fill(tr("{name} pracuje na tym komputerze"), { name: now.map((d) => d.name).join(", ") })}</b>
       <span className="pk-more">{tr("Możesz pracować tu równocześnie.")}</span>
       <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: "/remote" }).then(() => requestAnimationFrame(() => document.getElementById("twoje-komputery")?.scrollIntoView({ block: "end" })))}>{tr("Dostęp")}</button>
@@ -418,6 +421,7 @@ export function PeerSection() {
                 <Laptop size={18} aria-hidden="true" />
                 <span className="pk-two"><span className="ui-strong">{d.name}</span><span>{[tr("Może pracować na tym komputerze"), d.route ? `${tr("połączony teraz")}, ${tr(ROUTES[d.route.kind])}` : fill(tr("ostatnio {time}"), { time: whenText(d.lastSeen * 1000, tr, lang) })].join(" · ")}</span></span>
                 <button type="button" className="btn-ghost btn-sm" onClick={() => ask(d.nodeId)}>{tr("Odłącz")}</button>
+                {d.route && sessions && <span className="pk-hears">{tr("Dostaje też powiadomienia z fragmentami rozmów.")}</span>}
                 <RightSwitches value={{ sessions, approvals, files }} disabled={locked} onChange={(next) => change(d.nodeId, next)} />
                 {asked === d.nodeId && <AskFirst label={tr("Odłącz")} question={fill(tr("Odłączyć „{name}”? Od razu straci dostęp. Rozpoczęta praca na tym komputerze idzie dalej."), { name: d.name })} yes={tr("Tak, odłącz")} onNo={() => ask("")} onYes={() => { ask(""); void api.remoteRevoke(d.nodeId).then(() => qc.invalidateQueries({ queryKey: ["remote-devices"] })).catch((e) => toast(String(e))); }} />}
               </div>

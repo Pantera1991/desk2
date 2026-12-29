@@ -4,7 +4,7 @@ import { tileChatId } from "@/lib/tileChat";
 import type { PeerAbout, PeerShown, PeerTransport } from "./peerApi";
 
 // Sample data of the browser preview: another computer that is not there. `#/sessions?peer=on` picks its state:
-// mac, on, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on.
+// mac, on, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
 // `peerdlg=code|match|done|ask` opens a dialog of pairing.
 
 const read = (key: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.split("?")[1] ?? "").get(key));
@@ -120,7 +120,7 @@ export function fixturePeers(): { computers: PeerComputer[]; on: string | null; 
   };
 }
 
-export const fixtureDevices = (): RemoteDevice[] => (fixtureState() !== "pc" ? [] : [{
+export const fixtureDevices = (): RemoteDevice[] => (!["pc", "both"].includes(fixtureState() ?? "") ? [] : [{
   name: "MacBook Adama", nodeId: "9b1c44f0aa", pairedAt: 0, lastSeen: Math.floor(Date.now() / 1000), kind: "computer", terminalAccess: true,
   rights: { sessions: true, approvals: true, files: true, screen: false, power: false, unlock: false }, route: { kind: "lan", latencyMs: 8 },
 }]);
