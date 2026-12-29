@@ -1,5 +1,64 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 4: Desk Dev 2.0.21 z `335cbf9a`
+
+29.12.2026, od 09:46, ta sama maszyna, nadal bez internetu; dwa Deski i przekaźnik w maszynie jak w Turze 3. Suma paczki i podpis zgodne.
+
+### A. Drugi komputer
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Kod parowania, A pada tuż po wklejeniu | DZIAŁA | `kill -9` na A ok. sekundy po „Połącz”: na B kod i odliczanie już zniknęły, „Ten kod został już użyty”, przycisk „Pokaż nowy kod” |
+| Nowy kod | DZIAŁA | Sparowano nim za pierwszym razem; kod znowu zniknął od razu |
+| Zdanie o powiadomieniach | DZIAŁA | „Dostaje też powiadomienia z fragmentami rozmów.” przy połączonym komputerze |
+| Pasek na B przy oglądaniu i po powrocie A | DZIAŁA | Samo połączenie go nie pokazuje; świeci, gdy A ogląda Sesje B; po „Wróć na tego Maca” zniknął w ciągu 1 s |
+| Pasek przy odpowiedzi na kartę z A | DZIAŁA | Widać po 1 s i po 4 s, po 6,5 s już nie. Zgoda dotarła do agenta |
+| Prawo do zgód odebrane i oddane, gdy prośba stoi na ekranie A | DZIAŁA | Przyciski nieczynne z powodem („Ten komputer nie ma prawa odpowiadać na prośby. Zmienisz to na …”), po oddaniu czynne bez ponownego łączenia; „Zezwól” dotarło |
+| Odmowa YOLO | DZIAŁA | Ten sam powód; agent został w trybie pytania |
+| Pytanie z odpowiedziami | DZIAŁA | Bez prawa nie da się wybrać ani wpisać odpowiedzi, powód ten sam. Po oddaniu „Niebieski” dotarł do agenta |
+| Hamulec bezpieczeństwa | DZIAŁA | `git push origin v9.9.9`: karta „Hamulec” w A, z komputerem i folderem, bez „Zawsze”; odmowa dotarła. „Zezwól” nie sprawdzano |
+| Prawo do plików odebrane | DZIAŁA, z drobną usterką | Plik nie przeszedł, po oddaniu prawa „Wyślij teraz” dostarczyło go raz. Powód jest po angielsku („this computer does not have the right to do this”), a spinacz wygląda na czynny |
+| „Nowa sesja” zamiast „Nowy projekt” | DZIAŁA | Pusty ekran, „+” nad drzewem, paleta (⌘N) |
+| Nowa sesja na osobnej gałęzi, zamknięcie sesji z A | DZIAŁA | Gałąź `zdalna-galaz` i jej folder powstały na B, agent pracuje w tym folderze. Zamknięcie pyta i kończy sesję na B. Pasek na B świecił przy nowej sesji, wiadomości, pliku i zamknięciu |
+| Długa rozmowa (220 tur), przewijanie | DZIAŁA | Zatrzymuje się na pytaniu 191, po jednym kliknięciu „Pokaż wcześniejsze wiadomości” dochodzi do 1 |
+| Długa rozmowa, Cmd+A i Cmd+C | **NIE DZIAŁA** | 30 z 220, P-12 |
+| Zerwane połączenie: pasek i zdanie | DZIAŁA | Pasek na B zgasł przed 14. sekundą; A: „Jeśli Desk tam działa, praca idzie dalej” |
+
+**P-12. Z drugiego komputera kopiuje się tylko koniec długiej rozmowy — PRZESZKADZA.** Sigma, 220 tur, wybrana w A → Cmd+A, Cmd+C: w schowku pytania 191–220. Dymek mówi „Skopiowano tylko część rozmowy. Wiadomości: 60. Wcześniejszych nie udało się wczytać.” Desk nie próbował ich wczytać: `apps/desktop/src/peer/PeerChatPane.tsx` podaje `onLoadOlderHistory`, ale nie `loadWholeHistory`. Po ręcznym przewinięciu do początku jest 220 z 220. „Co nowego” mówi, że kopiowanie bierze wszystkie wiadomości. Jak często: 1 z 1.
+
+**P-11. Klik w następne pole nie przenosi klawiatury, gdy autokorekta poprawia ostatnie słowo — PRZESZKADZA.** „Nowa sesja na …”: zadanie kończące się słowem „galezi” → klik w „Osobna gałąź” → pisanie. Słowo zmienia się na „gałęzi”, a dalszy tekst trafia do pola zadania; pole gałęzi zostaje puste. 2 z 2. Gdy ostatnie słowo jest poprawne, klik działa (1 z 1). Skutek w próbie: sesja ruszyła na `main`, a nie na osobnej gałęzi.
+
+Pomiar przyczyny, na prośbę sesji naprawiającej: to systemowa autokorekta macOS w oknie Deska. Pod słowem stoi dymek „gałęzi ×”, pierwszy klik tylko go zatwierdza, drugi działa. Tak samo z wyłączoną opcją „Poprawiaj literówki podczas pisania”, ze słowem „juz” i w czacie z dwiema sesjami obok siebie (po 1 razie, wszystko w A oglądającym B). W Safari w tej samej maszynie jest tak samo, a pole z `autocorrect="off"` nie ma dymka i klik działa za pierwszym razem (po 1 razie). Nie sprawdzano 2.0.20.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Przerwa z czekającą wiadomością | DZIAŁA | 3 min 51 s: wiadomość doszła raz, 2 s po powrocie sieci; w A widać też pracę zrobioną na B w tym czasie |
+| Blokada B | DZIAŁA | Przez 24 s po powrocie sieci wiadomość z A nie doszła, agent na B pisał dalej. Desk B zamknięto siłą (hasła maszyny nie znam); po starcie zdalny dostęp nie wrócił sam, dopiero po otwarciu „Zdalnie i telefon”. Wtedy wiadomość doszła raz. Ekranu A w czasie blokady nie widziano |
+| Blokada A | DZIAŁA | Zasłania też Sesje z B; po ponownym uruchomieniu A wrócił do B |
+| Oba paski naraz | DZIAŁA | A i B oglądały siebie nawzajem, okna 800 i ok. 925 px: dwa paski jeden pod drugim, oba z przyciskami |
+
+Drobne: po założeniu sesji na osobnej gałęzi A został na poprzedniej rozmowie (1 z 1; na `main` nowa sesja otwiera się od razu). Po siłowym zamknięciu Deska B z przerwanej odpowiedzi zostało na ekranie kilka słów, choć w pliku agenta jest całość; w 2.0.20 nie sprawdzano.
+
+### B. Reszta
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Podpowiedzi | DZIAŁA | Boczny pasek, spinacz, uprawnienia, „+”, menu „Więcej”, okno Historii: wszędzie jedna, po 3 s. Po kliknięciu wysyłania i zatrzymania zmienia się napis, dalej jedna. Na pasku bocznym sprawdzono zniknięcie po zjechaniu |
+| 220 tur pierwszy raz z Historii | DZIAŁA | Omikron: 220 z 220 i dymek |
+| „×” i ⌘⇧T | DZIAŁA | Omikron, ten sam skrót treści |
+| Pisanie przy dwóch pracujących sesjach | DZIAŁA | Tekst i dopisek po czterech szybkich przełączeniach całe |
+| „Co nowego” | DZIAŁA | 5 pozycji, pierwsza o drugim komputerze |
+| Zacięcia | SĄ WPISY | 8 wpisów `window` w obu Deskach w 20 min, żadnego `main`: 1434 i 971 ms w tej samej chwili w obu Deskach (parowanie), 648 ms przy oknie wyboru pliku, reszta 299–556 ms. Przy pisaniu żadnego |
+| Awarie | BRAK | Nowych raportów nie ma |
+
+### Ocena tury 4: NIE WYDAWAĆ
+
+Powód: P-12. Z drugiego komputera Cmd+A i Cmd+C bierze 30 z 220 tur, a „Co nowego” obiecuje wszystkie. P-11 jest systemowe, ale w oknie „Nowa sesja” kieruje pracę na złą gałąź, więc też warto je poprawić. Utraty danych ani dziury w dostępie nie znaleziono. Po poprawce wystarczy powtórzyć kopiowanie z drugiego komputera i okno „Nowa sesja”.
+
+**Nie sprawdzono:** Windowsa i Linuksa, dwóch fizycznych maszyn, publicznego przekaźnika i internetu, słabego łącza, różnych wersji Deska, odblokowania po blokadzie, wiadomości czekającej ponad 10 minut, zgody („Zezwól”) na hamulcu, obrazków z rozmów, P-11 w kafelkach lokalnych, prawdziwego konta Claude, innych agentów, telefonu.
+
+**Stan maszyny:** włączona. Oba Deski działają, A jest sparowany z B. Przekaźnik (`proba.przekaznik`) i `caffeinate` (`proba.kawa`) działają przez `launchctl`, do wylogowania. Po restarcie maszyny: przekaźnik `/Users/Shared/przekaznik/iroh-relay --dev`, Desk B `/Users/Shared/proba-2021/drugi.sh start`. Bez sieci w maszynie Windows się z nimi nie połączy.
+
 ## Tura 3: Desk Dev 2.0.21 z `2ac757af`
 
 29.12.2026, od 08:50, ta sama maszyna. Suma paczki i podpis zgodne. Rozmowy Zeta, Eta, Teta, Jota, Kappa, Lambda (po 220 tur) nie były wcześniej otwierane.
