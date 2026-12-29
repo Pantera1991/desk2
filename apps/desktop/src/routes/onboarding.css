@@ -35,6 +35,8 @@
 .onboard-card > h2 { margin-bottom: 20px; }
 .onboard-card fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
 .onboard-card .stack { gap: 16px; }
+.onboard-welcome-face { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.onboard-agent-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .onboard-lead { display: flex; flex-direction: column; gap: 4px; }
 .onboard-lead > strong { font-size: 14px; font-weight: 600; color: var(--fg); }
 .onboard-card input[type="text"], .onboard-card input:not([type]) { font-size: 16px; width: 100%; }

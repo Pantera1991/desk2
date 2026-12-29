@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BellOff, Check, CircleAlert, HardDrive, MessageSquare, MoreHorizontal, ShieldCheck } from "lucide-react";
-import type { Notice } from "@desk2/protocol";
+import type { AvatarState, Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
@@ -34,13 +34,21 @@ const THINGS: [string, ReactNode][] = [
 ];
 
 /** Whose notice it is: the agent, the bot with its own face, or a thing: a mockup, a workflow, a disk, Guardian. */
-export function Face({ n, size = 28 }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number }) {
+export function Face({ n, size = 28, state }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number; state?: AvatarState }) {
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
   const thing = THINGS.find(([of]) => n.chat.startsWith(of));
   if (thing) return <span className="nz-face" aria-hidden="true">{thing[1]}</span>;
   const face = bot ? data?.find((b) => `bot:${b.id}` === n.chat)?.avatar || (n.agent.startsWith("bot-") ? n.agent : "bot-blob-yellow") : n.agent || "claude";
-  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} waitingForApproval={n.part === "waiting" && n.kind !== "failed"} /></span>;
+  const resolved: AvatarState = state
+    ?? (n.kind === "failed"
+      ? "error"
+      : n.part === "waiting"
+        ? "waiting-for-approval"
+        : n.part === "finished"
+          ? "done"
+          : "idle");
+  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} state={resolved} /></span>;
 }
 
 export function KindLine({ n }: { n: Notice }) {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Bell, SlidersHorizontal, X } from "lucide-react";
+import { SlidersHorizontal, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
+import { AgentAvatar } from "../AgentAvatar";
 import { NoticeRow, useSettled } from "./parts";
 import "./notices.css";
 
@@ -55,7 +56,7 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
         <div className="ns-body">
           {!parts.waiting.length && !parts.finished.length && (
             <div className="ns-empty">
-              <span className="nz-face" aria-hidden="true"><Bell size={20} /></span>
+              <AgentAvatar id="bot-blob-blue" size="lg" state="asleep" />
               <strong>{tr("Nic na Ciebie nie czeka")}</strong>
               <p className="muted">{tr("Gdy agent skończy albo będzie Cię potrzebował, zobaczysz to tutaj.")}</p>
             </div>

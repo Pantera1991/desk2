@@ -268,6 +268,7 @@ function Stopped({ n, m }: { n: Notice; m: Morning }) {
   const own: NoticeButton[] = to && name ? [{ text: fill(tr("Dokończ na {name}"), { name }), does: "run", disabled: !m.ready, press: () => void m.finish(n, to.id, name) }] : [];
   return (
     <section className="st-item" data-card={n.id} aria-label={nameOf(n, tr)}>
+      <Face n={n} size={28} state="error" />
       <div className="st-grow">
         <h3>{nameOf(n, tr)} <span className="st-s">{fill(tr("stanęło o {time}"), { time: at(n.at) })}</span></h3>
         <p className="st-dim is-short">{n.text}</p>
@@ -407,7 +408,7 @@ function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
   return (
     <details className="kd-result">
       <summary>
-        <Mark is="done" />
+        <Face n={n} size={24} state="done" />
         <span className="st-grow">
           <span className="st-name">{nameOf(n, tr)}</span>
           <span className="st-s">{[place, at(n.at)].filter(Boolean).join(", ")}</span>

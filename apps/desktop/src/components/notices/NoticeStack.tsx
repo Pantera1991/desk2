@@ -1,9 +1,10 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Bell, Check, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { awayText, moreText, nameOf, NARROW, openNotice, placeOf, stackOf, waitsForYou } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
+import { AgentAvatar } from "../AgentAvatar";
 import { Age, Body, Face, NoticeMenu, useSettled } from "./parts";
 import "./notices.css";
 
@@ -36,7 +37,7 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
     return (
       <article className="surface nz" data-waits={s.back.waiting > 0 || undefined} role="status">
         <div className="nz-head">
-          <span className="nz-face" aria-hidden="true"><Bell size={16} /></span>
+          <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id="bot-blob-blue" size={28} state={s.back.waiting > 0 ? "waiting-for-approval" : "done"} /></span>
           <div className="nz-who"><strong>{tr("Gdy Cię nie było")}</strong><span className="muted">{awayText(s.back.away, tr)}</span></div>
           <button type="button" className="icon-btn" aria-label={tr("Zamknij podsumowanie")} title={tr("Zamknij")} onClick={() => act({ act: "back" })}><X size={14} aria-hidden="true" /></button>
         </div>

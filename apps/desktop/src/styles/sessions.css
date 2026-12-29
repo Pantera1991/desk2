@@ -1,7 +1,7 @@
 .scr.se{container:deskSessions / inline-size;min-width:0;outline:none;--se-tint:var(--accent-soft,color-mix(in srgb,var(--accent) 12%,transparent));--se-line:var(--accent-line,color-mix(in srgb,var(--accent) 36%,transparent))}
 .main .scr.se{height:auto;background:transparent}
 .se *{scrollbar-width:thin;scrollbar-color:var(--hairline-strong) transparent}
-.se svg:not(.chat-tile svg){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.se svg:not(.chat-tile svg):not(.desk-av svg){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .se .se-col{display:flex;flex-direction:column;min-height:0;min-width:0}
 .se .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .se button{white-space:nowrap}

@@ -9,6 +9,7 @@ import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
 import { ONBOARDING_QUERY, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import { PhoneApps } from "@/components/PhoneApps";
 import { WindowThemePreview } from "@/components/WindowThemePreview";
@@ -143,9 +144,14 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
         {error && <p className="onboard-error" role="alert">{error}</p>}
         <fieldset disabled={busy}>
           {step === "owner" && <div className="stack">
-            <label htmlFor="onboarding-name">{t("onboard.owner")}</label>
-            <input id="onboarding-name" className="field" value={draft.ownerName} maxLength={80} autoComplete="given-name" onChange={e => patchDraft({ ownerName: e.target.value })} />
-            <p className="muted">{t("onboard.nameHint")}</p>
+            <div className="onboard-welcome-face">
+              <AgentAvatar id={draft.agent || "antigravity"} size="xl" state="idle" />
+              <div className="stack" style={{ gap: 8, flex: 1, minWidth: 0 }}>
+                <label htmlFor="onboarding-name">{t("onboard.owner")}</label>
+                <input id="onboarding-name" className="field" value={draft.ownerName} maxLength={80} autoComplete="given-name" onChange={e => patchDraft({ ownerName: e.target.value })} />
+                <p className="muted">{t("onboard.nameHint")}</p>
+              </div>
+            </div>
           </div>}
           {step === "agents" && <div className="stack">
             <div className="onboard-lead">
@@ -166,7 +172,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                     onClick={() => patchDraft({ agent: agent.id })}
                   >
                     <span className="onboard-agent-top">
-                      <strong className="onboard-agent-name">{title}</strong>
+                      <span className="onboard-agent-who">
+                        <AgentAvatar id={agent.id} size="sm" state="idle" />
+                        <strong className="onboard-agent-name">{title}</strong>
+                      </span>
                       <span className="onboard-agent-check" aria-hidden="true">{selected ? "✓" : ""}</span>
                     </span>
                     <span className="onboard-agent-meta">
