@@ -1,5 +1,19 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
+## Tura 4: Desk Dev 2.0.21 z `335cbf9a`
+
+29.12.2026, od 09:46, ta sama maszyna, nadal bez internetu; dwa Deski i przekaźnik w maszynie jak w Turze 3. Suma paczki i podpis zgodne.
+
+### A. Drugi komputer
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Kod parowania, A pada tuż po wklejeniu | DZIAŁA | `kill -9` na A ok. sekundy po „Połącz”: na B kod i odliczanie już zniknęły, „Ten kod został już użyty”, przycisk „Pokaż nowy kod” |
+| Nowy kod | DZIAŁA | Sparowano nim za pierwszym razem; kod znowu zniknął od razu |
+| Zdanie o powiadomieniach | DZIAŁA | „Dostaje też powiadomienia z fragmentami rozmów.” przy połączonym komputerze |
+| Pasek na B przy oglądaniu i po powrocie A | DZIAŁA | Samo połączenie go nie pokazuje; świeci, gdy A ogląda Sesje B; po „Wróć na tego Maca” zniknął w ciągu 1 s |
+| Pasek przy odpowiedzi na kartę z A | DZIAŁA | Widać po 1 s i po 4 s, po 6,5 s już nie. Zgoda dotarła do agenta |
+
 ## Tura 3: Desk Dev 2.0.21 z `2ac757af`
 
 29.12.2026, od 08:50, ta sama maszyna. Suma paczki i podpis zgodne. Rozmowy Zeta, Eta, Teta, Jota, Kappa, Lambda (po 220 tur) nie były wcześniej otwierane.
