@@ -378,7 +378,7 @@ export function previewRows(change: FileChange, max = 8): { rows: DiffRow[]; mor
 
 /**
  * Every line that a request would change in a file, for the card that asks; null when the request holds anything else, so
- * that nothing is ever left out of what the person sees.
+ * that nothing is ever left out of what the person sees. Null also when no line would show it, as when a file is emptied.
  */
 export function askedChange(tool: string, summary: string): { path: string; rows: DiffRow[] } | null {
   let input: Record<string, unknown>;
@@ -392,8 +392,9 @@ export function askedChange(tool: string, summary: string): { path: string; rows
   const only = Object.entries(rest).every(([key, value]) => key === "replace_all" && value === false);
   const lines = (text: string, sign: DiffRow["sign"]) => (text === "" ? [] : text.split("\n").map((line): DiffRow => ({ old: null, now: null, sign, text: line })));
   if (!only) return null;
-  if (tool === "Write" && typeof content === "string" && was === undefined && now === undefined) return { path, rows: lines(content, "+") };
+  if (tool === "Write" && typeof content === "string" && was === undefined && now === undefined) return content === "" ? null : { path, rows: lines(content, "+") };
   if (tool !== "Edit" || typeof was !== "string" || typeof now !== "string" || content !== undefined) return null;
+  if (was === now) return null;
   const [a, b] = [lines(was, "-"), lines(now, "+")];
   let head = 0;
   while (head < a.length && head < b.length && a[head].text === b[head].text) head++;

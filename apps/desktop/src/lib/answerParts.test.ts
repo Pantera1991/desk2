@@ -195,6 +195,9 @@ describe("a change that waits for a consent", () => {
     expect(asked("Write", { ...edit, content: "1" })).toBeNull();
     expect(asked("Bash", edit)).toBeNull();
     expect(askedChange("Edit", "{…")).toBeNull();
+    // An emptied file has no line to show: the card must open the whole request.
+    expect(asked("Write", { file_path: "src/a.ts", content: "" })).toBeNull();
+    expect(asked("Edit", { file_path: "src/a.ts", old_string: "a", new_string: "a" })).toBeNull();
   });
 });
 
