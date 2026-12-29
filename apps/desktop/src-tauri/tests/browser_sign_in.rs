@@ -285,8 +285,8 @@ mod mac {
         log.wait_for("window has the cookies of the shop: true");
         log.wait_for("window has an opener: true");
         log.wait_for("home, signed in: true, undated: true");
-        // Only the shop is left, and it is the tab on screen.
-        log.wait("the window closed", |all| all.last().is_some_and(|l| *l == format!("tabs *{shop}/home")));
+        // Only the shop is left, and it is the tab on screen. The page itself may say something after the app said so.
+        log.wait("the window closed", |all| all.iter().rfind(|l| l.starts_with("tabs ")).is_some_and(|l| *l == format!("tabs *{shop}/home")));
         app.quit();
 
         let log_again = Log::default();
