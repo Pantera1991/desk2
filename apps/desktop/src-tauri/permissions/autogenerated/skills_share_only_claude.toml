@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skills-share-only-claude"
+description = "Enables the skills_share_only_claude command without any pre-configured scope."
+commands.allow = ["skills_share_only_claude"]
+
+[[permission]]
+identifier = "deny-skills-share-only-claude"
+description = "Denies the skills_share_only_claude command without any pre-configured scope."
+commands.deny = ["skills_share_only_claude"]
