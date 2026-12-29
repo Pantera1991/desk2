@@ -13,7 +13,7 @@ const face = ["400", "500", "600"].flatMap((w) => [["latin", "U+0000-00FF,U+2000
 const still = (html) => html.replace(/data-i="(\d)"( data-k="\w+") data-st="todo"/g, (_, i, k) => `data-i="${i}"${k} data-st="${i < 3 ? "done" : i === "3" ? "run" : "todo"}"${i === "3" ? " data-last" : ""}`);
 const w = (v, fixed) => still(trail(v, fixed)), composer = (id) => field(id, "a", true).replace('data-s="type" data-has="1"', 'data-s="work" data-has="0"').replace(/(placeholder="[^"]*">)[^<]*/, "$1").replaceAll("<b></b>", "<b>Claude pracuje</b>");
 const ref = (f, t, what, url) => `<div><img alt="${t}" src="${uri(path.join(here, "dist/ref", f), "image/jpeg")}"><p><a href="${url}">${t}</a><br>${what}</p></div>`;
-const st = [["think", "Myśli"], ["work", "Pracuje"], ["many", "Długa praca"], ["bad", "Nieudany krok"], ["ask", "Czeka na zgodę"], ["done", "Gotowe"]];
+const st = [["work", "Cały przebieg"], ["think", "Myśli"], ["read", "Czyta"], ["edit", "Zmienia pliki"], ["run", "Uruchamia"], ["plan", "Plan"], ["help", "Pomocnicy"], ["many", "Długa praca"], ["bad", "Nieudany krok"], ["ask", "Czeka na zgodę"], ["done", "Gotowe"]];
 const msgs = (v) => `<div class="me">Czemu lista zamówień tak długo się wczytuje? Popraw to.</div>${w(v)}<p class="answer" hidden>Lista pobierała wszystkie pozycje każdego zamówienia. Teraz pobiera samą liczbę i wczytuje się w 0,6 sekundy.</p>`;
 const html = `<!doctype html><html lang="pl" data-theme="obsidian"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Własny UI 2: kroki pracy agenta</title><style>${face}
 ${themes.map((m) => m[0]).join("\n")}

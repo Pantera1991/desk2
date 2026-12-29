@@ -21,9 +21,9 @@
 /* znak: dziewięć kropek. Myśli: fala na ukos. Pracuje: światło obiega brzeg. Gotowe: ptaszek. */
 .w .sg { position: relative; flex: none; width: 16px; height: 16px; display: grid; grid-template-columns: repeat(3, 4px); gap: 2px; } .w .sg svg { position: absolute; inset: 0; color: var(--emerald); opacity: 0; }
 .w .sg i { width: 4px; height: 4px; border-radius: 1px; background: var(--c1); opacity: .25; }
-.w:is([data-s="work"], [data-s="many"], [data-s="bad"]) .sg i { animation: w-dot 1.2s linear infinite; }
+.w:is([data-s="work"], [data-s="many"], [data-s="bad"], [data-s="plan"], [data-s="help"]) .sg i { animation: w-dot 1.2s linear infinite; }
 .w .sg i:nth-child(2) { animation-delay: .15s !important; } .w .sg i:nth-child(3) { animation-delay: .3s !important; } .w .sg i:nth-child(6) { animation-delay: .45s !important; } .w .sg i:nth-child(9) { animation-delay: .6s !important; } .w .sg i:nth-child(8) { animation-delay: .75s !important; } .w .sg i:nth-child(7) { animation-delay: .9s !important; } .w .sg i:nth-child(4) { animation-delay: 1.05s !important; }
-.w:is([data-s="work"], [data-s="many"], [data-s="bad"]) .sg i:nth-child(5) { animation: none; opacity: .12; }
+.w:is([data-s="work"], [data-s="many"], [data-s="bad"], [data-s="plan"], [data-s="help"]) .sg i:nth-child(5) { animation: none; opacity: .12; }
 .w[data-s="think"] .sg i { animation: w-dot 1.5s ease-in-out infinite; }
 .w[data-s="think"] .sg i:nth-child(3n+2) { animation-delay: .2s !important; } .w[data-s="think"] .sg i:nth-child(3n) { animation-delay: .4s !important; }
 @keyframes w-dot { 0%, 100% { opacity: .22; } 30% { opacity: 1; } }
@@ -42,10 +42,19 @@
 .w .node { position: relative; flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; } .w .node > * { grid-area: 1/1; } .w .ok, .w .no { opacity: 0; }
 .w .early { display: none; } .w[data-s="many"] .early { display: block; color: var(--fg-muted); font-size: 12px; min-height: 28px; padding: 0 8px; border-radius: 8px; } .w .early:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 6%, transparent); }
 .w .glowb, .w .ticks { display: none; }
-/* napis bieżącego kroku: przechodzi przez niego światło */
-.w:not([data-v="0"]) li[data-st="run"] .nowt { font-weight: 500; color: transparent; background: linear-gradient(100deg, var(--fg) 40%, color-mix(in oklab, var(--k) 80%, var(--fg)) 50%, var(--fg) 60%) 100% 0 / 260% 100%; background-clip: text; -webkit-background-clip: text; animation: w-shine 2.2s linear infinite; }
-@keyframes w-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
-.w[data-s="ask"] li[data-st="run"] .nowt { animation: none; }
+/* napis bieżącego kroku: jego kolor oddycha. Rusza się sama przezroczystość drugiej warstwy, więc nic nie jest malowane od nowa. */
+.w li:is([data-st="run"], [data-st="wait"]) .nowt { position: relative; display: inline-block; }
+.w:not([data-v="0"]) li[data-st="run"] .nowt { font-weight: 500; color: var(--fg); }
+.w:not([data-v="0"]) li[data-st="run"] .nowt::after { content: attr(data-t); position: absolute; inset: 0; color: color-mix(in oklab, var(--k) 72%, var(--fg)); opacity: 0; animation: w-breath 1.5s var(--sway) infinite alternate; }
+@keyframes w-breath { to { opacity: 1; } }
+.w[data-s="ask"] li[data-st="run"] .nowt::after { animation: none; }
+/* plan i pomocnicy mają ten sam wiersz co krok */
+.w :is(ol.plan, ol.help) { display: none; } .w[data-s="plan"] ol.main { display: none; } .w[data-s="plan"] ol.plan, .w[data-s="help"] ol.help { display: block; }
+.w ol.plan { --step: var(--accent); } .w ol.plan li { --k: oklch(from var(--accent) var(--lum) min(calc(c * 2.2), .14) h); } .w ol.plan li[data-st="done"] { --k: oklch(from var(--emerald) var(--lum) .14 h); } .w ol.plan li[data-st="wait"] { --k: var(--fg-subtle); }
+.w ol.help li:nth-child(1) { --k: oklch(from var(--agent-codex) var(--lum) min(calc(c * 2.2), .14) h); } .w ol.help li:nth-child(2) { --k: oklch(from var(--agent-claude) var(--lum) .15 h); } .w ol.help li:nth-child(3) { --k: oklch(from var(--agent-grok) var(--lum) .14 h); }
+.w ol.plan li[data-st="done"] .ico, .w ol.help li[data-st="done"] .ico { opacity: 0; } .w :is(ol.plan, ol.help) li[data-st="done"] .ok { opacity: 1; }
+.w .num { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; } .w .note { display: block; font-size: 12px; line-height: 16px; color: var(--fg-muted); } .w .who { color: var(--fg); font-weight: 600; margin-right: 6px; }
+.w ol.help .ms { opacity: 1; }
 
 /* ===== DZIŚ ===== */
 .w[data-v="0"] :is(.sg, .kinds, .ck, .ms) { display: none !important; } .w[data-v="0"] .ti { font-weight: 400; font-size: 13px; color: var(--fg-muted); }
@@ -65,6 +74,12 @@
 .w[data-v="a"][data-s="ask"] li[data-st="run"] .node::after { animation: none; opacity: 0; }
 .w[data-v="a"] li[data-st="bad"] .node { background: color-mix(in oklab, var(--rose) 22%, var(--canvas)); color: var(--rose); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rose) 50%, transparent); } .w li[data-st="bad"] .ico { opacity: 0; } .w li[data-st="bad"] .no { opacity: 1; }
 
+/* pomocnicy odchodzą od nici na własne gałęzie */
+.w[data-v="a"] ol.help { padding-left: 32px; margin-top: -8px; } .w[data-v="a"] ol.help li { position: relative; }
+.w[data-v="a"] ol.help .clip { overflow: visible; } .w[data-v="a"] ol.help li:nth-child(n) .row::before { left: -4px; top: -10px; bottom: auto; width: 20px; height: 28px; border-radius: 0 0 0 12px; background: none; border: solid color-mix(in oklab, var(--k) 60%, transparent); border-width: 0 0 2px 2px; content: ""; position: absolute; }
+.w[data-v="a"] ol.help li:nth-child(n+2) .row::before { top: -34px; height: 52px; }
+.w[data-v="a"] ol.help li .row { min-height: 52px; }
+
 /* ===== B · KARTA ===== */
 .w[data-v="b"] { border-radius: 16px; padding: 4px; background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 5%, var(--elevated)), var(--elevated)); box-shadow: 0 0 0 1px var(--hairline-strong), inset 0 1px 0 rgb(255 255 255 / 8%), 0 18px 40px -22px rgb(0 0 0 / 60%); }
 .light .w[data-v="b"] { box-shadow: 0 0 0 1px var(--hairline-strong), 0 18px 40px -24px rgb(0 0 0 / 28%); }
@@ -78,22 +93,22 @@
 .w[data-v="b"] .chip { background: transparent; }
 .w[data-v="b"] .glowb { display: block; position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .5s ease; mask: linear-gradient(180deg, black, transparent 60px); }
 .w[data-v="b"] .glowb i { position: absolute; top: -70px; width: 56%; height: 130px; border-radius: 50%; } .w .glowb i:nth-child(1) { left: -10%; background: radial-gradient(closest-side, var(--c1), transparent); } .w .glowb i:nth-child(2) { left: 26%; background: radial-gradient(closest-side, var(--c2), transparent); } .w .glowb i:nth-child(3) { right: -10%; background: radial-gradient(closest-side, var(--c3), transparent); }
-.w[data-v="b"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"]) .glowb { opacity: .5; } .w[data-v="b"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"]) .glowb i { animation: w-sway 4.6s var(--sway) infinite alternate; } .w[data-v="b"] .glowb i:nth-child(2) { animation-duration: 5.8s !important; }
+.w[data-v="b"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"], [data-s="plan"], [data-s="help"]) .glowb { opacity: .5; } .w[data-v="b"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"], [data-s="plan"], [data-s="help"]) .glowb i { animation: w-sway 4.6s var(--sway) infinite alternate; } .w[data-v="b"] .glowb i:nth-child(2) { animation-duration: 5.8s !important; }
 @keyframes w-sway { from { transform: translateX(-16%); } to { transform: translateX(30%) scale(1.1); } }
 .w[data-v="b"] .early { margin: 0 8px; }
 
 /* ===== C · TAŚMA ===== */
 .w[data-v="c"] .hd { min-height: 28px; }
-.w[data-v="c"]:not([data-s="done"]) .foldin { height: 116px; mask: linear-gradient(180deg, transparent, black 46%, black); display: flex; flex-direction: column; justify-content: flex-end; }
+.w[data-v="c"]:not([data-s="done"], [data-s="plan"], [data-s="help"]) .foldin { height: 116px; mask: linear-gradient(180deg, transparent, black 46%, black); display: flex; flex-direction: column; justify-content: flex-end; }
 .w[data-v="c"] .row { gap: 10px; padding: 4px 0; align-items: center; } .w[data-v="c"] .what { display: flex; align-items: center; gap: 10px; min-width: 0; } .w[data-v="c"] .say { flex: none; } .w[data-v="c"] .chips { padding: 1px; flex-wrap: nowrap; overflow: hidden; } .w[data-v="c"] .node { width: 22px; height: 22px; color: var(--k); }
 .w[data-v="c"] li[data-st="run"] .say { font-size: 16px; line-height: 24px; letter-spacing: -.01em; } .w[data-v="c"] li[data-st="bad"] .node { color: var(--rose); }
 .w[data-v="c"] .ticks { display: flex; align-items: flex-end; gap: 3px; height: 20px; margin-top: 6px; } .w[data-v="c"] .ticks i { width: 3px; height: 100%; border-radius: 2px; background: var(--k, var(--hairline-strong)); scale: 1 .25; opacity: .35; transform-origin: bottom; transition: scale var(--m-enter) var(--out), opacity var(--m-enter) ease; } .w[data-v="c"] .ticks i[data-on] { scale: 1 var(--t, .7); opacity: 1; }
-.w[data-v="c"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"]) .ticks i[data-now] { animation: w-tick .9s var(--sway) infinite alternate; } @keyframes w-tick { from { scale: 1 .3; } to { scale: 1 1; } }
+.w[data-v="c"]:is([data-s="work"], [data-s="think"], [data-s="many"], [data-s="bad"], [data-s="plan"], [data-s="help"]) .ticks i[data-now] { animation: w-tick .9s var(--sway) infinite alternate; } @keyframes w-tick { from { scale: 1 .3; } to { scale: 1 1; } }
 .w[data-v="c"] .early { display: none !important; }
 @container trail (max-width: 420px) { .w[data-v="c"] .chips .chip:nth-child(n+2), .w .kinds { display: none !important; } }
 
 .page-hidden .w * { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .w *, .w *::before, .w *::after { animation: none !important; } .w:not([data-v="0"]) li[data-st="run"] .nowt { color: var(--fg); background: none; } .w :is(.fold, li, .cv, .draw, .ticks i) { transition: opacity var(--m-base) ease; } }
+@media (prefers-reduced-motion: reduce) { .w *, .w *::before, .w *::after { animation: none !important; } .w :is(.fold, li, .cv, .draw, .ticks i) { transition: opacity var(--m-base) ease; } }
 /* otoczenie */
 .working { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); padding-top: 12px; } .working i { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
 .box .w { max-width: 640px; } .stage .hold > .w { max-width: 680px; width: 100%; margin: 0 auto; zoom: 1.2; } .stage .hold { min-height: 430px; justify-content: center; padding: 12px 0 28px; }
