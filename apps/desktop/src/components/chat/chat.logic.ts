@@ -8,6 +8,7 @@ import { ModelPicker, type PickerSource } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { CopyButton } from "./CopyButton";
+import { UserMessageText } from "./UserMessageText";
 import { DictationWaveform } from "./DictationWaveform";
 import { ComposerCaption, ComposerLight, ComposerWork } from "@/components/kit/composer/Composer";
 import { lightState, workStep } from "@/lib/composerLight";
@@ -917,12 +918,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       return { text: raw, raw: "" };
     }
     const { kind, minutes } = humanError(raw);
+    const serverErr = kind === "other" && raw.trim().length <= 400
+      && /\b(?:500|502|503|504|529)\b|internal server error|bad gateway|service unavailable|overloaded|server_error|api_error/i.test(raw);
     const said = kind === "silent" ? this.tr("Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.", { n: minutes })
       : kind === "limit"
         ? this.props.autoSwitchAccounts === false
           ? this.tr("Konto wyczerpało limit. Automatyczne przełączanie jest wyłączone — wybierz inne konto lub model w selektorze albo włącz je w Konta i limity.")
           : this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
       : kind === "login" ? this.tr("Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.")
+      : serverErr ? this.tr("Serwer modelu nie odpowiada. To, co powstało do tej pory, zostaje.")
       : "";
     return said ? { text: said, raw } : { text: raw, raw: "" };
   }
@@ -1329,11 +1333,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : null;
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
     const metaEnter = this.settledLiveTurns.has(t.id);
+    const agentColor = (t.agent ?? this.agent ?? "").toLowerCase();
     return {
       key: t.id,
       agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
+      agentColor,
       model: turnModel,
       hasModelTag: Boolean(turnModel),
       avatarState,
@@ -1482,21 +1488,28 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               }),
             }
           : t.role === "user"
-            ? {
-                key: t.id,
-                user: true,
-                agentTurn: false,
-                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
-                at: t.at,
-                text: t.text,
-                hasText: !!t.text,
-                files: t.attachments.filter((p) => !previewOf(p)).map(base),
-                images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-                hasImages: t.attachments.some(previewOf),
-                time: hhmm(t.at),
-                copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
-                quote: () => this.quote(t.text),
-              }
+            ? (() => {
+                const files = t.attachments.filter((p) => !previewOf(p)).map(base);
+                return {
+                  key: t.id,
+                  user: true,
+                  agentTurn: false,
+                  userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
+                  agentColor: (this.agent ?? "").toLowerCase(),
+                  at: t.at,
+                  text: t.text,
+                  textSlot: t.text ? createElement(UserMessageText, { text: t.text }) : null,
+                  hasText: !!t.text,
+                  files,
+                  hasFiles: files.length > 0,
+                  images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+                  hasImages: t.attachments.some(previewOf),
+                  during: !!t.during,
+                  time: hhmm(t.at),
+                  copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
+                  quote: () => this.quote(t.text),
+                };
+              })()
             : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, who, flowCards[i]),
       ];
     });

@@ -2505,4 +2505,6 @@ export const screensEn: Record<string, string> = {
   "wezwał pomocnika": "called a helper",
   "wezwał pomocników: {n}": "called helpers: {n}",
   "Pracuje {n} z {all} pomocników": "{n} of {all} helpers work",
+  "dosłane w trakcie": "sent while working",
+  "Serwer modelu nie odpowiada. To, co powstało do tej pory, zostaje.": "The model server is not responding. Everything written so far stays.",
 };
