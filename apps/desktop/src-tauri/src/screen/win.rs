@@ -84,7 +84,9 @@ const FOCUS_LIMIT: Duration = Duration::from_millis(700);
 const PRESS_LIMIT: Duration = Duration::from_millis(1500);
 /// How long a window may take to come to the front, and its caret to come back.
 const FORWARD_LIMIT: Duration = Duration::from_millis(800);
-const BETWEEN_KEYS: Duration = Duration::from_millis(10);
+/// How long a key stays down, and the pause after it. When the computer is busy, Notepad of Windows 11 loses keys that go
+/// up in the moment they went down.
+const BETWEEN_KEYS: Duration = Duration::from_millis(8);
 /// In milliseconds.
 const TAKES_KEYS: u32 = 300;
 /// A character that no key gives. Notepad of Windows 11 keeps only the last of those that wait for it.
@@ -455,8 +457,20 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: windows::Win32::UI::Input::Keybo
     }
 }
 
-fn tap(vk: VIRTUAL_KEY) -> [INPUT; 2] {
-    [key_input(vk, 0, Default::default()), key_input(vk, 0, KEYEVENTF_KEYUP)]
+/// The two halves of a key: what goes down, and what goes up after `BETWEEN_KEYS`.
+type Stroke = (Vec<INPUT>, Vec<INPUT>);
+
+fn tap(vk: VIRTUAL_KEY) -> Stroke {
+    (vec![key_input(vk, 0, Default::default())], vec![key_input(vk, 0, KEYEVENTF_KEYUP)])
+}
+
+/// Whatever went down goes up, also when only a part of it could be sent.
+fn stroke((down, up): &Stroke) -> Result<(), String> {
+    let pressed = send_inputs(down);
+    sleep(BETWEEN_KEYS);
+    let released = send_inputs(up).or_else(|_| send_inputs(up));
+    sleep(BETWEEN_KEYS);
+    pressed.and(released)
 }
 
 /// The keys of the person's layout that give a character, as if they typed it themselves.
@@ -492,7 +506,7 @@ impl Layout {
         (count == 1).then_some(out[0])
     }
 
-    fn keys_for(&self, unit: u16) -> Option<Vec<INPUT>> {
+    fn keys_for(&self, unit: u16) -> Option<Stroke> {
         let found = unsafe { VkKeyScanExW(unit, self.keys) };
         if found == -1 {
             return None;
@@ -516,11 +530,11 @@ impl Layout {
             held.push((VK_LCONTROL, 0x1D, Default::default()));
             held.push((VK_RMENU, 0x38, KEYEVENTF_EXTENDEDKEY));
         }
-        let mut keys: Vec<INPUT> = held.iter().map(|&(vk, scan, flags)| key_input(vk, scan, flags)).collect();
-        keys.push(key_input(VIRTUAL_KEY(vk), scan, Default::default()));
-        keys.push(key_input(VIRTUAL_KEY(vk), scan, KEYEVENTF_KEYUP));
-        keys.extend(held.iter().rev().map(|&(vk, scan, flags)| key_input(vk, scan, flags | KEYEVENTF_KEYUP)));
-        Some(keys)
+        let mut down: Vec<INPUT> = held.iter().map(|&(vk, scan, flags)| key_input(vk, scan, flags)).collect();
+        down.push(key_input(VIRTUAL_KEY(vk), scan, Default::default()));
+        let mut up = vec![key_input(VIRTUAL_KEY(vk), scan, KEYEVENTF_KEYUP)];
+        up.extend(held.iter().rev().map(|&(vk, scan, flags)| key_input(vk, scan, flags | KEYEVENTF_KEYUP)));
+        Some((down, up))
     }
 }
 
@@ -1064,24 +1078,18 @@ impl ScreenPlatform for WindowsPlatform {
             let mut units = [0u16; 2];
             let units = character.encode_utf16(&mut units);
             let known = match *units {
-                [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D)).to_vec()),
-                [0x0009] => Some(tap(VIRTUAL_KEY(0x09)).to_vec()),
+                [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D))),
+                [0x0009] => Some(tap(VIRTUAL_KEY(0x09))),
                 [unit] => layout.keys_for(unit),
                 _ => None,
             };
-            let packet = known.is_none();
-            let keys = known.unwrap_or_else(|| {
-                units
-                    .iter()
-                    .flat_map(|&unit| [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), unit, flags)))
-                    .collect()
-            });
-            if let Err(why) = send_inputs(&keys) {
-                // Only a part may have gone out: no modifier may stay pressed.
-                let _ = send_inputs(&[(VK_LSHIFT, Default::default()), (VK_LCONTROL, Default::default()), (VK_RMENU, KEYEVENTF_EXTENDEDKEY)].map(|(vk, flags)| key_input(vk, 0, flags | KEYEVENTF_KEYUP)));
-                return Err(why);
+            if let Some(keys) = known {
+                stroke(&keys)?;
+            } else {
+                let both = |flags| units.iter().map(|&unit| key_input(VIRTUAL_KEY(0), unit, flags)).collect::<Vec<_>>();
+                stroke(&(both(KEYEVENTF_UNICODE), both(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))?;
+                sleep(BETWEEN_PACKETS);
             }
-            sleep(if packet { BETWEEN_PACKETS } else { BETWEEN_KEYS });
             // Answers once the program has come to its messages; a busy one gets the next key later.
             let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
             if matches!(character, '\t' | '\n' | '\r') {
