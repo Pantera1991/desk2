@@ -648,12 +648,15 @@ impl Config {
 
     /// The safety brake and the queue of heavy work, for a conversation. A CLI started only to read its commands or
     /// its context gets no turn, so it runs no hooks.
-    fn add_queue(&self, cmd: &mut Command, support: &Path) {
+    fn add_queue(&self, cmd: &mut Command, support: &Path, chat: &str) {
         if self.agent != Agent::Claude || self.permission == Permission::Read {
             return;
         }
         // Without the file Claude does not start, and that is meant: the safety brake is in it.
-        let settings = crate::hooks::queue_settings(support);
+        let delegated = [TILE_CHAT, "tile:"].iter().find_map(|kind| chat.strip_prefix(kind))
+            .is_some_and(|slug| crate::tiles::parent_of(&support.join("state"), slug).is_some());
+        let smooth = crate::layout::load(&crate::layout::desk2_path(support)).smooth;
+        let settings = crate::hooks::settings_for(crate::hooks::queue_settings(support), delegated, &smooth);
         if settings.is_file() || !cfg!(test) {
             cmd.arg("--settings").arg(settings);
         }
@@ -1339,7 +1342,7 @@ impl Chat {
             let paths: Vec<_> = images.iter().map(|file| file.path().to_owned()).collect();
             let mut cmd = self.config.command(self.session_id.as_deref(), &paths);
             let support = crate::env::support_dir();
-            self.config.add_queue(&mut cmd, &support);
+            self.config.add_queue(&mut cmd, &support, self.background.id());
             self.config.add_hub_mcp(&mut cmd, &support)?;
             if self.screen && agent == Agent::Claude && self.config.permission == Permission::Read {
                 cmd.args(["--system-prompt", SCREEN_SYSTEM]).env("MAX_THINKING_TOKENS", "0");
@@ -3255,7 +3258,7 @@ mod tests {
         let settings = |agent, mode| {
             let c = config(agent, mode);
             let mut cmd = c.command(None, &[]);
-            c.add_queue(&mut cmd, support.path());
+            c.add_queue(&mut cmd, support.path(), "seschat:own-1");
             let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
             args.iter().position(|a| a == "--settings").map(|at| args[at + 1].clone())
         };
