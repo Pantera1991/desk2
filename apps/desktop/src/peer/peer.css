@@ -6,6 +6,8 @@
 .pk-strip b { font-weight: 600; white-space: nowrap; }
 .pk-strip .pk-more { flex: 1; min-width: 0; color: var(--fg-muted); }
 .pk-strip button { flex: none; }
+.pk-strip.is-used b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) { .pk-strip.is-used .pk-more { visibility: hidden; height: 16px; overflow: hidden; } }
 .pk-head { position: relative; display: flex; align-items: center; gap: 2px; }
 .se .pk-head .se-host { flex: 1; min-width: 0; }
 .pk-head .se-host > span:first-of-type { white-space: nowrap; }
@@ -41,6 +43,7 @@
 .pk-item > svg { flex: none; color: var(--fg-muted); }
 .pk-item .pk-two { flex: 1 1 200px; }
 .pk-item .pk-rights { flex: 1 1 100%; }
+.pk-hears { flex: 1 1 100%; color: var(--fg-muted); font-size: 12px; line-height: 16px; }
 /* Without a connection the conversation stays readable; its answers are disabled in the parts themselves. */
 [data-pk-frozen] .btn-round.send { opacity: .5; }
 .pk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-radius: 12px; background: var(--elevated); color: var(--fg-muted); font-size: 12px; line-height: 16px; }
@@ -53,3 +56,4 @@
 .se .pk-head .menu { width: auto; max-width: none; max-height: none; overflow: visible; }
 /* The cards of the notices leave the way back to this computer free. */
 .app2:has(.pk-strip) .nz-stack { top: 48px; max-height: calc(100vh - 64px); }
+.app2:has(.pk-strip + .pk-strip) .nz-stack { top: 84px; max-height: calc(100vh - 100px); }

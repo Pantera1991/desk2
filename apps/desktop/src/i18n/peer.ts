@@ -72,6 +72,7 @@ export const peerEn: Record<string, string> = {
   "Pracuj na nim": "Work on it",
   "Odłączyć „{name}”? Jeśli Desk tam działa, praca idzie dalej. Ponowne połączenie wymaga nowego kodu.": "Disconnect “{name}”? If Desk is running there, the work goes on. Connecting again needs a new code.",
   "Może pracować na tym komputerze": "Can work on this computer",
+  "Dostaje też powiadomienia z fragmentami rozmów.": "It also gets notifications with parts of conversations.",
   "połączony teraz": "connected now",
   "ostatnio {time}": "last {time}",
   "Odłączyć „{name}”? Od razu straci dostęp. Rozpoczęta praca na tym komputerze idzie dalej.": "Disconnect “{name}”? It loses access at once. Work in progress on this computer goes on.",
