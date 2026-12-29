@@ -197,7 +197,7 @@ describe("MessageQueue", () => {
     expect(q.list(id)).toEqual([]);
     await q.setMode(id, m.id, "after");
     await end();
-    expect(calls).toEqual(["start c1 claude yolo", "send c1 first", "steer c1 second"]);
+    expect(calls).toEqual(["start c1 claude ask", "send c1 first", "steer c1 second"]);
   });
 
   it("lets the agent go on by itself with a message given at the last moment", async () => {

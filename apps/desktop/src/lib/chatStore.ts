@@ -268,6 +268,7 @@ export interface CreateOptions {
   projectName: string;
   modelIdx?: number;
   effort?: number;
+  /** Left out: "ask", never more. */
   perm?: ChatPermission;
   title?: string;
   tile?: string | null;
@@ -1237,6 +1238,8 @@ export class ChatStore {
 
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner, options?: { carryOver?: boolean; moveFrom?: { from: string | undefined } }) {
+    // Kept without its rights (a damaged record): it asks.
+    if (!meta.perm) meta = { ...meta, perm: DEFAULT_CHAT.perm };
     if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
     const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.autoModel
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);

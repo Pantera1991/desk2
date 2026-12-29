@@ -101,7 +101,7 @@ export function ConversationsView() {
   const newTempChat = () => {
     const id = `chat-${Date.now().toString(36)}-t`;
     void api.tempChatCreate(id).then((created) => {
-      store.create({ id: created.id, cwd: created.cwd, projectPath: null, projectName: "", temporary: true, title: tr("Rozmowa tymczasowa") });
+      store.create({ id: created.id, cwd: created.cwd, projectPath: null, projectName: "", perm: defaultPerm, temporary: true, title: tr("Rozmowa tymczasowa") });
       kept.tabs.show(created.id, true);
     }).catch((e) => toast(String(e)));
   };

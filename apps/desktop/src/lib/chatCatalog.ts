@@ -32,4 +32,5 @@ export const CHAT_PERMS: ChatPermOption[] = [
 /** YOLO of an agent whose steps the safety brake does not see. */
 export const NO_BRAKE_NOTE = "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania. Bez hamulca: nie pyta też przed publikacją, płatnością ani usunięciem.";
 
-export const DEFAULT_CHAT = { modelIdx: 0, effort: 2, perm: "yolo" as ChatPermission };
+/** A chat made without a word about its rights asks. YOLO is only ever a choice of the person: who makes the chat passes it. */
+export const DEFAULT_CHAT = { modelIdx: 0, effort: 2, perm: "ask" as ChatPermission };

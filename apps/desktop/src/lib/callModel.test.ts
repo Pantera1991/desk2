@@ -15,7 +15,6 @@ import {
   splitSentences,
 } from "./callModel";
 import { CallEngine, type CallBackend, type CallChatHandle } from "./callEngine";
-import { DEFAULT_CHAT } from "./chatCatalog";
 import { ChatStore, type ChatBackend } from "./chatStore";
 
 const SAMPLE_CALL: IncomingCallEvent = {
@@ -324,9 +323,7 @@ describe("CallEngine integration (mocked backends, silent)", () => {
     });
   });
 
-  it("overrides ChatStore default YOLO mode with ask or read when starting a call chat", async () => {
-    expect(DEFAULT_CHAT.perm).toBe("yolo");
-
+  it("sets ask or read itself when starting a call chat", async () => {
     const chatBackend: ChatBackend = {
       start: vi.fn(async () => {}),
       send: vi.fn(async () => {}),

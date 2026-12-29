@@ -197,6 +197,18 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     expect([cards(), listed()]).toEqual([[], ["Nowa rozmowa"]]);
   });
 
+  it("gives a temporary conversation the same rights as an ordinary new one", async () => {
+    const layout = fake.desk.layout as { saved: object; permDefault?: string };
+    for (const permDefault of ["ask", "yolo"]) {
+      layout.permDefault = permDefault;
+      await leave();
+      await draw();
+      await click(host.querySelector(".temp-chat"));
+      expect(fake.chats.store.get(shown())!.meta).toMatchObject({ temporary: true, perm: permDefault });
+    }
+    delete layout.permDefault;
+  });
+
   it("ends a temporary conversation with its card, as its button promises", async () => {
     await click(host.querySelector(".temp-chat"));
     const id = shown();

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
+import { emptyChat } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
 import { addRejectedIdea, clearRejectedIdeasCache, getRejectedIdeas, removeRejectedIdea } from "./rejectedIdeas";
 import { setAcpAgents, setFreeAgents } from "./tileChat";
@@ -22,7 +23,7 @@ const ev = (id: string, e: Record<string, unknown>) => ({ chatId: id, ...e }) as
 const mk = (fileBases?: string[]) => {
   const { b, calls } = backend(fileBases);
   const s = new ChatStore(b, () => 1000);
-  const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p" });
+  const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo" });
   return { s, id, calls, b };
 };
 
@@ -249,13 +250,25 @@ describe("ChatStore", () => {
     }
   });
 
-  it("starts the agent lazily with YOLO by default, then sends", async () => {
+  it("starts the agent lazily, then sends", async () => {
     const { s, id, calls } = mk();
     expect(calls).toEqual([]);
     await s.send(id, "hej");
     expect(calls).toEqual(["start c1 claude opus high yolo", "send c1 hej"]);
     expect(s.get(id)!.meta.title).toBe("hej");
     expect(s.get(id)!.chat.busy).toBe(true);
+  });
+
+  it("never gives YOLO to a conversation that nobody chose it for: a new one, or one kept without its rights", async () => {
+    const { b } = backend();
+    const s = new ChatStore(b, () => 1000);
+    const made = s.create({ cwd: "/p", projectPath: null, projectName: "", temporary: true });
+    expect(s.get(made)!.meta.perm).toBe("ask");
+    const { perm: _, ...meta } = s.get(made)!.meta;
+    s.seed({ ...meta, id: "kept" } as never, emptyChat());
+    expect(s.get("kept")!.meta.perm).toBe("ask");
+    s.seed({ ...meta, id: "chosen", perm: "yolo" }, emptyChat());
+    expect(s.get("chosen")!.meta.perm).toBe("yolo");
   });
 
   it("takes the conversation over when the app still holds it after a page reload, in either language", async () => {
@@ -498,7 +511,7 @@ describe("ChatStore", () => {
     expect(s.getSnapshot().map((t) => t.meta.id)).toEqual(["seschat:a", "c1"]);
     expect(s.get(tile.id)!).toMatchObject({ meta: { title: "Koszyk", started: false }, chat: { busy: false, turns: [{ text: "Popraw koszyk" }] } });
     await s.send(tile.id, "dalej");
-    expect(b.start).toHaveBeenCalledWith(tile.id, "claude", "/p", "opus", "high", "yolo", "sess-9");
+    expect(b.start).toHaveBeenCalledWith(tile.id, "claude", "/p", "opus", "high", "ask", "sess-9");
     expect(b.send).toHaveBeenLastCalledWith(tile.id, "dalej", []);
     expect(s.get(tile.id)!.chat.turns).toHaveLength(2);
   });
@@ -722,7 +735,7 @@ describe("ChatStore", () => {
     const id = s.create({ id: "r1", cwd: "/p", projectPath: "/p", projectName: "p", sessionId: "old-session", title: "Webhooki" });
     expect(s.get(id)!.chat.sessionId).toBe("old-session");
     await s.send(id, "dalej");
-    expect(calls).toEqual(["start r1 claude opus high yolo resume old-session", "send r1 dalej"]);
+    expect(calls).toEqual(["start r1 claude opus high ask resume old-session", "send r1 dalej"]);
     expect(s.get(id)!.meta.title).toBe("Webhooki");
   });
 
@@ -1241,7 +1254,7 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(s.get("kept-agy")!.meta.account).toBeUndefined();
     await s.send("kept-agy", "wznów");
     expect(b.start).toHaveBeenLastCalledWith(
-      "kept-agy", "gemini", "/p", "gemini-4-neon", "high", "yolo", "agy-sess-2",
+      "kept-agy", "gemini", "/p", "gemini-4-neon", "high", "ask", "agy-sess-2",
       { disabledMcp: undefined, account: undefined, provider: "agy" },
     );
 
