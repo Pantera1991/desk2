@@ -1,5 +1,40 @@
 # Próba końcowa Deska 2.0.22: Windows i Linux ARM
 
+**Aktualna ocena jest w części „Ostateczne paczki `783796a7`”.** Dalej opisana jest próba wcześniejszych paczek, z `22920c98`.
+
+## Ostateczne paczki `783796a7`
+
+29.12.2026, 20:20–20:32, pliki ze szkicu `v2.0.22` z przebiegu GitHub 52590462674. Te same maszyny, udawany `claude`, zmyślone połączenia.
+
+| Pakiet | Ocena | Co sprawdzono |
+| --- | --- | --- |
+| Windows, instalator `.exe` | **WYDAĆ** | Uruchomiony, wszystko niżej działa |
+| Linux ARM, AppImage | **WYDAĆ** | Uruchomiony, L-1 naprawione |
+| Linux ARM, `.deb` | **WYDAĆ** | Uruchomiony |
+| Linux Intel, AppImage i `.deb` | Bez oceny z próby | Tylko podpis i wpis w `latest.json`, nieuruchamiane |
+| Windows, `.msi` | Bez oceny z próby | Tylko podpis i wpis w `latest.json`, nieuruchamiany |
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Podpisy i `latest.json` | DZIAŁA | 6 z 6 podpisów dobrych, wpisy zgodne z plikami `.sig` |
+| AppImage ARM: start | DZIAŁA | Zbudowany w całości przez GitHub, 18 z 18 sesji |
+| AppImage ARM: polecenia | DZIAŁA | `ls`, `cat`, `python3`, `curl` u agenta w czacie i w terminalu; śladów AppImage brak |
+| AppImage ARM: `git push --force origin main` | DZIAŁA | Hak odpowiada „ask” |
+| `.deb` ARM | DZIAŁA | Te same polecenia i hak; `desk` nadal prowadzi do `desk-2` |
+| Windows: aktualizacja z 2.0.21 | DZIAŁA | Instalator pyta o zamknięcie Deska, po nim 9 z 9 sesji, sprawdzony szkic cały, przerwany agent wznowiony |
+| Windows: czat i terminal | DZIAŁA | Zgoda dotarła do agenta, terminal z polskimi znakami |
+| Windows: `npx --login horse pakiet` i adres `/mcp/horse` | DZIAŁA | Przy „bez kluczy” nie poszły do żadnego agenta; ręczne włączenie pyta „Daj razem z kluczem”. „horse” nie ma na kartach, w oknach zgody ani w plikach poza plikiem Claude. Dwa zwykłe połączenia przeszły |
+
+Szkic wskazywał o 20:21 stary commit `22920c98`; po zgłoszeniu wskazuje `783796a7`, sprawdzone po próbie.
+
+**Nie sprawdzono:** poprawek głosu z tych paczek (maszyny nie mają mikrofonu), prawdziwego Claude, aktualizacji z wnętrza Deska. Terminal na „Desk Linux” oglądano z `LIBGL_ALWAYS_SOFTWARE=1`, bo bez tego jego obraz jest tam pusty, także w `.deb`.
+
+Po próbie: „Desk Windows” uśpiona z 2.0.22 `783796a7`, „Desk Linux” zatrzymana z tym samym `.deb`.
+
+---
+
+# Wcześniejsze paczki, `22920c98`
+
 29.12.2026, 17:18–18:07. Pliki ze szkicu wydania `v2.0.22` (przebieg GitHub 52561841132, commit `22920c98`). Maszyny OSMates „Desk Windows” (Windows 11 26H2 ARM, Desk x64 przez emulację) i „Desk Linux” (Ubuntu 26.04 ARM). Agentem był udawany `claude`; skille, połączenia i klucze są zmyślone. Szkicu nie zmieniano.
 
 ## Ocena
