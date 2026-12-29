@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - One click gives the other agents the same skills and connections (MCP) that Claude has: Codex, Antigravity, OpenCode, Vibe, Grok and Gemini CLI, those that are on this computer. The screen "Skills & MCP" is now "Skills & connections" and shows who lacks what. Before anything is written you see what each agent gets, which connection starts a program here and which one connects to a site. A connection that uses your key goes to another agent only after you agree to that connection, and Desk never shows the key. "Undo" takes back exactly what Desk added and leaves what you added since. When an agent has something else under the same name, its own stays unless you choose otherwise. Every skill and connection also has its own switches, with one for everybody.
 - "Keep them the same": a new skill in Claude goes to the others by itself, and leaves them when you remove it from Claude. Desk asks about every new connection. A skill is one file for all, a link to the folder of Claude; on Windows, where links need an administrator, it is a copy that Desk refreshes.
+- Windows: control of the computer on your command. Turn it on under "Browser and computer" in Options (off by default), start clicking under "Live" in Voice, and say or write in Polish "kliknij Zapisz" or "wpisz dzień dobry". Desk clicks and types in the program in front, or in the one right under it when you write the command in Desk. It asks before it clicks or types, and always before it sends, buys or deletes, by the name of the button and of the window. It stays out of password fields, password managers, the questions of the system about passwords and administrator rights, the lock screen and its own windows. Esc Esc stops it at once. What does not work there yet: an agent that looks at the screen by itself. Options say both.
 - What cannot be moved is said so: connectors of your claude.ai account, and plugins that work only in Claude.
 
 ### Changed
@@ -16,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The tab "Plugins" is gone from this screen: nothing could be changed there.
 
 ### Fixed
+- When dictation into another program is refused on Windows or Linux, Desk says why instead of pointing to the settings of macOS.
 - Turning a connection on or off no longer replaces or removes an entry of your own with the same name.
 - Turning a skill off in Codex works also when Codex finds it in the shared folder `~/.agents/skills`.
 - Skills of plugins that are turned off, and of their old versions, are no longer offered.
