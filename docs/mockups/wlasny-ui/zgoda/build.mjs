@@ -18,7 +18,7 @@ const html = page({
   css: read("../pole-pisania/page.css") + read("../pole-pisania/field.css") + read("../kroki/steps.css") + read("consent.css"),
   js: read("consent.mjs").replace(/^export /gm, "") + read("run.js"),
   variants: [["a", "Latarnia"], ["b", "Dokument"], ["c", "Pasek"]], start: "publish",
-  states: [["command", "Polecenie"], ["file", "Zmiana pliku"], ["publish", "Publikacja"], ["delete", "Usunięcie"], ["long", "Długie żądanie"], ["off", "Nie można odpowiedzieć"], ["yes", "Zezwolono"], ["always", "Zezwolono zawsze"], ["no", "Odrzucono"]],
+  states: [["command", "Polecenie"], ["file", "Zmiana pliku"], ["publish", "Publikacja"], ["delete", "Usunięcie"], ["long", "Długie żądanie"], ["live", "Z rozmowy na żywo"], ["off", "Nie można odpowiedzieć"], ["yes", "Zezwolono"], ["always", "Zezwolono zawsze"], ["no", "Odrzucono"]],
   say: "Hamulec zatrzymał publikację: najpierw skutki, potem samo polecenie. „Zawsze” tu nie ma.",
   stage: z("a"), today: z("0", true), todayNote: "Ten sam stan, obecny wygląd",
   refs: ref(refs, "perm.jpg", "AffectUI, Permission Request", "co dokładnie się stanie, jako wiersze z ikonami", "https://www.affectui.com/components/permission-request") + ref(refs, "appr.jpg", "AffectUI, Approval Card", "pary „co” i „gdzie”: Dokument", "https://www.affectui.com/components/approval-card") + ref(refs, "glow.jpg", "AffectUI, Writing Assistant", "miękkie światło w karcie: Latarnia", "https://www.affectui.com/components/writing-assistant"),

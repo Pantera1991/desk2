@@ -9,7 +9,7 @@
 .z :is(ul, h4, p, pre) { margin: 0; padding: 0; list-style: none; }
 .z .box0 { position: relative; border-radius: 16px; }
 .z:not([data-v="0"]) .box0:not(.said) { animation: z-in .24s var(--out); } @keyframes z-in { from { opacity: 0; transform: translateY(8px); } }
-.z header { padding: 0; position: relative; display: flex; align-items: center; gap: 12px; } .z .ttl { flex: 1; min-width: 0; } .z .ttl b { display: block; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; } .z .pla { display: block; font-size: 12px; line-height: 16px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.z header { padding: 0; position: relative; display: flex; align-items: center; gap: 12px; } .z .ttl { flex: 1; min-width: 0; } .z .ttl b { display: block; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; } .z .pla { display: block; font-size: 12px; line-height: 16px; color: var(--fg-muted); overflow-wrap: anywhere; }
 .z .tag { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 24px; padding: 0 8px 0 6px; border-radius: 99px; font-size: 12px; font-weight: 500; color: var(--amber); background: color-mix(in oklab, var(--amber) 14%, transparent); }
 .z h4 { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
 .z :is(pre, code) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }

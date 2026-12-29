@@ -128,7 +128,8 @@ Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, 
 - **Świeci tylko krok, który trwa.** Skończone cichną, nieudany ma krzyżyk i słowo „błąd”. Gdy agent czeka na odpowiedź właściciela, nić stoi i mówi „Czeka na Ciebie”.
 - **Po pracy nić zwija się w jedną linię**, która mówi, co zostało zrobione, i liczy błędy. Nie zwija się to, czego ktoś dotknął, ani nic w widokach „Z myśleniem” i „Pełny”.
 - **Nic nie znika, tylko czeka pod plakietką.** Plakietka ze strzałką otwiera zmienione wiersze albo wynik polecenia. Dłuższa nić pokazuje pięć ostatnich kroków, a wcześniejsze są pod jednym przyciskiem.
-- Plan ma tę samą nić z numerami, a każdy pomocnik własną gałąź w kolorze swojego agenta.
+- Plan ma tę samą nić z numerami, a każdy pomocnik własną gałąź w kolorze swojego agenta. Skrócenie rozmowy (`CondensedBar`) to jeden krok na nici.
+- Zwiniętej nici nie ma w drzewie strony, więc historia nic nie kosztuje przy pisaniu i przewijaniu. Nie zmieniaj tego na samo ukrywanie.
 - Czas kroku pokazujemy tylko tam, gdzie Desk go zna. Nie zgadujemy.
 - Ruszają się tylko `opacity` i `scale`. Napis trwającego kroku oddycha drugą warstwą (`.kw-now`), nie gradientem.
 

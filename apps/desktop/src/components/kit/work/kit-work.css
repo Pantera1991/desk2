@@ -160,11 +160,11 @@
 .kw-context > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
 
 /* ---- CondensedBar ---- */
-.kw-condensed { display: flex; flex-direction: column; gap: var(--space-1\.5); max-width: 440px; font-size: 12px; line-height: 16px; color: var(--fg-muted); }
-.kw-condensed-line { display: flex; align-items: flex-start; gap: var(--space-2); font-size: 13px; line-height: 20px; }
-.kw-condensed-line > svg { flex: none; height: 20px; }
+/* One step on the thread. */
+.kw-condensed { max-width: 480px; }
+.kw-condensed .kw-soft { font-size: 12px; line-height: 16px; }
 .kw-bar { height: 6px; border-radius: 9999px; background: var(--hairline-strong); overflow: hidden; }
-.kw-bar i { display: block; height: 100%; border-radius: 9999px; background: var(--accent); transition: transform var(--m-enter) var(--m-ease-out); }
+.kw-bar i { display: block; height: 100%; border-radius: 9999px; background: var(--k, var(--accent)); transition: transform var(--m-enter) var(--m-ease-out); }
 
 /* ---- WaitingList ---- */
 .kw-waiting { padding: var(--space-1); border-radius: var(--radius-xl); background: color-mix(in oklab, var(--amber) 8%, var(--elevated)); color: var(--fg); font-size: 13px; line-height: 18px; }

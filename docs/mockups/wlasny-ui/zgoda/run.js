@@ -4,6 +4,7 @@ const SAY = {
   publish: "Hamulec zatrzymał publikację: najpierw skutki, potem samo polecenie. „Zawsze” tu nie ma.",
   delete: "Hamulec zatrzymał usuwanie: światło jest cieplejsze.",
   long: "Długie żądanie przewija się w środku, a przyciski zawsze widać.",
+  live: "Polecenie z rozmowy na żywo: najpierw, do której sesji pójdzie, potem cała wiadomość.",
   off: "Nie da się teraz odpowiedzieć: widać dlaczego, a przyciski są wygaszone.",
   yes: "Po zgodzie karta znika, a w rozmowie zostaje jedna linia.",
   always: "„Zawsze”: linia mówi, na co się zgodziłeś.",
@@ -31,7 +32,7 @@ function go(s) {
       if (open) return open.remove();
       const pre = document.createElement("pre");
       pre.className = "full";
-      pre.textContent = JSON.stringify(ASK[s].diff ? { file_path: about(s), old_string: ASK[s].diff[1][1][2], new_string: ASK[s].diff[1][2][2] } : { command: ASK[s].req, cwd: ASK[s].place }, null, 2);
+      pre.textContent = JSON.stringify(ASK[s].diff ? { file_path: about(s), old_string: ASK[s].diff[1][1][2], new_string: ASK[s].diff[1][2][2] } : s === "live" ? { do: "send", session: "sklep-claude-1", text: ASK[s].req } : { command: ASK[s].req, cwd: ASK[s].place }, null, 2);
       $(".body", box).append(pre);
     };
     on(".yes", "yes"); on(".alwb", "always"); on(".no", "no");
@@ -39,6 +40,8 @@ function go(s) {
   // Po odpowiedzi nić kroków rusza dalej albo gaśnie, a pole pisania świeci kolorem agenta.
   const answered = s === "yes" || s === "always";
   $$('.env li[data-i="4"]').forEach((li) => { const t = ASK[asked].diff ? "Zmienia plik" : "Uruchamia polecenie", n = $(".nowt", li); n.textContent = n.dataset.t = t; $(".cmd", li).textContent = about(asked); });
+  // O wiadomość z rozmowy na żywo nie pyta agent tej sesji, więc jego kroki nic o niej nie mówią.
+  $$(".env .w").forEach((w) => { w.hidden = asked === "live"; });
   $$(".env .w").forEach((w) => { w.dataset.s = answered ? "work" : "ask"; $(".ti", w).textContent = answered ? "Claude pracuje" : s === "no" ? "Claude myśli" : "Czeka na Ciebie"; });
   $$(".env .f").forEach((f) => { f.dataset.s = answered || s === "no" ? "work" : "rest"; $$(".st b", f).forEach((b) => { b.textContent = "Claude pracuje"; }); });
 }
