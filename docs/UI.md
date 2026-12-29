@@ -144,9 +144,9 @@ Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, 
 
 ## Awatary
 
-Czwarty element „Własny UI”: makieta „Własny UI 4: awatary i stany agenta (Claude)”, wariant „Stworki”, przyjęta 29.12.2026. Kod: `components/AgentAvatar.tsx`, `styles/avatars.css`, kształty w `lib/avatarForms.ts`, stany w `packages/protocol/src/avatar.ts`.
+Czwarty element „Własny UI”: makieta „Własny UI 4: awatary i stany agenta (Claude)”, wariant „Stworki”, przyjęta 29.12.2026; kolory firm doprecyzowane makietą „Własny UI: twarze firm, od Claude”, wariant A „Stworek w kolorze marki” (bez obcych plików logo w repo). Kod: `components/AgentAvatar.tsx`, `styles/avatars.css`, `styles/desk-proto.css`, kształty w `lib/avatarForms.ts`, stany w `packages/protocol/src/avatar.ts`.
 
-Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy, agent znak swojej firmy w bieli. Nigdy odwrotnie.
+Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy i dwubarwne światło Stworka; agent firmy ma naszą bryłę i nasz biały znak w jednym kolorze swojej marki (Claude koralowy `#D97757`, ChatGPT / Codex / Dot, Grok, Cursor, OpenCode i pozostali agenci z katalogu neutralni/srebrni, Gemini niebieski, Antigravity osobno niebiesko-indygowy, Mistral Vibe pomarańczowy, Amp zielony). Nigdy odwrotnie. Światło wiersza sesji, kart, wiadomości, nici pracy i pola pisania idzie za tym kolorem marki; karta zgody zostaje bursztynowa.
 
 | Stan | Kształt | Znak w rogu | Ruch |
 | --- | --- | --- | --- |

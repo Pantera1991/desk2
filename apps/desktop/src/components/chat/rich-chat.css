@@ -14,15 +14,21 @@
   --m-edge: transparent;
   --m-shade: 28%;
 }
-/* Agent light is resolved on each turn so every agent keeps its own colour (unknown agents default to --accent). */
+/* Agent light is resolved on each turn so every company agent follows its brand colour and strength. */
 .dc-talk :is(.agent-turn, .user-turn) {
   --m-agent: var(--accent);
-  --m-ag: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .16) h);
-  --m-ag2: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .15) calc(h + 34));
+  --m-cap: .16;
+  --m-ag: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), var(--m-cap)) h);
+  --m-ag2: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), calc(var(--m-cap) * .94)) calc(h + 34));
 }
-.dc-talk :is(.agent-turn, .user-turn)[data-agent="claude"] { --m-agent: var(--agent-claude); }
-.dc-talk :is(.agent-turn, .user-turn)[data-agent="codex"] { --m-agent: var(--agent-codex); }
-.dc-talk :is(.agent-turn, .user-turn)[data-agent="grok"] { --m-agent: var(--agent-grok); }
+.dc-talk :is(.agent-turn, .user-turn)[data-agent]:not([data-agent=""], [data-agent="auto"]) { --m-agent: var(--agent-codex); --m-cap: .008; }
+.dc-talk :is(.agent-turn, .user-turn):is([data-agent="claude"], [data-agent="lider"], [data-agent="claude-code"]) { --m-agent: var(--agent-claude); --m-cap: .128; }
+.dc-talk :is(.agent-turn, .user-turn)[data-agent="gemini"] { --m-agent: var(--agent-gemini); --m-cap: .16; }
+.dc-talk :is(.agent-turn, .user-turn):is([data-agent="antigravity"], [data-agent="agy"]) { --m-agent: var(--agent-antigravity); --m-cap: .12; }
+.dc-talk :is(.agent-turn, .user-turn):is([data-agent="mistral"], [data-agent="mistral-vibe"], [data-agent="vibe"]) { --m-agent: var(--agent-mistral); --m-cap: .16; }
+.dc-talk :is(.agent-turn, .user-turn)[data-agent="amp"] { --m-agent: var(--agent-amp); --m-cap: .064; }
+.dc-talk :is(.agent-turn, .user-turn):is([data-agent="cursor"], [data-agent="cursor-agent"]) { --m-agent: var(--agent-cursor); --m-cap: .008; }
+.dc-talk :is(.agent-turn, .user-turn):is([data-agent="grok"], [data-agent="krytyk"]) { --m-agent: var(--agent-grok); --m-cap: .008; }
 
 /* Baseline markdown styles shared everywhere (including bot reports, notes, and queue side-answers). */
 .rich-markdown {

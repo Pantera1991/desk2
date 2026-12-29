@@ -10,6 +10,7 @@ import {
   resolveAvatarSpec,
 } from "@desk2/protocol";
 import { outline, type AvatarForm } from "./avatarForms";
+import { avatarToneStyle } from "@/components/AgentAvatar";
 import { BOT_AVATAR_SELECTOR } from "./botEyes";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS } from "./botPresets";
 import { compile } from "@/dc/logic";
@@ -119,9 +120,13 @@ describe("defensive avatar inputs", () => {
     }
   });
 
-  it("keeps body and eye tokens when a provider alias is used", () => {
+  it("keeps body and eye tokens when a provider alias is used, and gives Antigravity its own brand entry", () => {
     expect(resolveAvatarSpec("codex").colorVar).toBe("--agent-codex");
-    expect(resolveAvatarSpec("antigravity").shape).toBe(resolveAvatarSpec("gemini").shape);
+    expect(resolveAvatarSpec("dot").baseColor).toBe(resolveAvatarSpec("codex").baseColor);
+    expect(resolveAvatarSpec("chatgpt").baseColor).toBe(resolveAvatarSpec("codex").baseColor);
+    expect(resolveAvatarSpec("antigravity").colorVar).toBe("--agent-antigravity");
+    expect(resolveAvatarSpec("agy").baseColor).toBe(resolveAvatarSpec("antigravity").baseColor);
+    expect(resolveAvatarSpec("antigravity").baseColor).not.toBe(resolveAvatarSpec("gemini").baseColor);
   });
 });
 
@@ -140,12 +145,49 @@ describe("audio level helpers", () => {
     const codexHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="codex"></desk-avatar>'), {}));
     const botHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="bot-blob-orange"></desk-avatar>'), {}));
     expect(claudeHtml).toContain('data-av-brand="claude"');
+    expect(claudeHtml).toContain("--av-base:#D97757");
     expect(claudeHtml).not.toContain("desk-av__eyes");
     expect(codexHtml).toContain('data-av-brand="codex"');
+    expect(codexHtml).toContain("--av-base:#2B2B2E");
     expect(codexHtml).not.toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av--bot");
     expect(claudeHtml).not.toContain("desk-av--bot");
+
+    for (const [id, expectedBrand] of [
+      ["dot", "codex"],
+      ["chatgpt", "codex"],
+      ["agy", "antigravity"],
+      ["opencode2", "opencode"],
+      ["amp", "amp"],
+      ["copilot", "copilot"],
+      ["devin", "devin"],
+      ["goose", "goose"],
+      ["kiro", "kiro"],
+    ] as const) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      expect(html).toContain(`data-av-brand="${expectedBrand}"`);
+      expect(html).toContain("desk-av--brand");
+      expect(html).not.toContain("desk-av__eyes");
+    }
+  });
+
+  it("sets row and tab light tones from true brand hues and strengths", () => {
+    const baseOf = (id: string) => (avatarToneStyle(id) as Record<string, string>)["--av-base"];
+    expect(baseOf("claude")).toBe("oklch(0.66 0.0756 39)");
+    expect(baseOf("codex")).toBe("oklch(0.66 0.0047 260)");
+    expect(baseOf("dot")).toBe(baseOf("codex"));
+    expect(baseOf("chatgpt")).toBe(baseOf("codex"));
+    expect(baseOf("gemini")).toBe("oklch(0.66 0.0944 258)");
+    expect(baseOf("antigravity")).toBe("oklch(0.66 0.0708 258)");
+    expect(baseOf("agy")).toBe(baseOf("antigravity"));
+    expect(baseOf("mistral-vibe")).toBe("oklch(0.66 0.0944 38)");
+    expect(baseOf("amp")).toBe("oklch(0.66 0.0378 130)");
+    expect(baseOf("cursor")).toBe("oklch(0.66 0.0047 90)");
+    expect(baseOf("grok")).toBe("oklch(0.66 0.0047 260)");
+    expect(baseOf("opencode2")).toBe("oklch(0.66 0.0047 260)");
+    // Bots keep their hex base colour unchanged.
+    expect(baseOf("bot-blob-orange")).toBe("#E3794A");
   });
 
   it("clamps audio levels cleanly into 0..1", () => {
