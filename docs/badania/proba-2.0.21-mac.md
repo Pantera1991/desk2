@@ -19,6 +19,14 @@
 | Hamulec bezpieczeństwa | DZIAŁA | `git push origin v9.9.9`: karta „Hamulec” w A, z komputerem i folderem, bez „Zawsze”; odmowa dotarła. „Zezwól” nie sprawdzano |
 | Prawo do plików odebrane | DZIAŁA, z drobną usterką | Plik nie przeszedł, po oddaniu prawa „Wyślij teraz” dostarczyło go raz. Powód jest po angielsku („this computer does not have the right to do this”), a spinacz wygląda na czynny |
 | „Nowa sesja” zamiast „Nowy projekt” | DZIAŁA | Pusty ekran, „+” nad drzewem, paleta (⌘N) |
+| Nowa sesja na osobnej gałęzi, zamknięcie sesji z A | DZIAŁA | Gałąź `zdalna-galaz` i jej folder powstały na B, agent pracuje w tym folderze. Zamknięcie pyta i kończy sesję na B. Pasek na B świecił przy nowej sesji, wiadomości, pliku i zamknięciu |
+| Długa rozmowa (220 tur), przewijanie | DZIAŁA | Zatrzymuje się na pytaniu 191, po jednym kliknięciu „Pokaż wcześniejsze wiadomości” dochodzi do 1 |
+| Długa rozmowa, Cmd+A i Cmd+C | **NIE DZIAŁA** | 30 z 220, P-12 |
+| Zerwane połączenie: pasek i zdanie | DZIAŁA | Pasek na B zgasł przed 14. sekundą; A: „Jeśli Desk tam działa, praca idzie dalej” |
+
+**P-12. Z drugiego komputera kopiuje się tylko koniec długiej rozmowy — PRZESZKADZA.** Sigma, 220 tur, wybrana w A → Cmd+A, Cmd+C: w schowku pytania 191–220. Dymek mówi „Skopiowano tylko część rozmowy. Wiadomości: 60. Wcześniejszych nie udało się wczytać.” Desk nie próbował ich wczytać: `apps/desktop/src/peer/PeerChatPane.tsx` podaje `onLoadOlderHistory`, ale nie `loadWholeHistory`. Po ręcznym przewinięciu do początku jest 220 z 220. „Co nowego” mówi, że kopiowanie bierze wszystkie wiadomości. Jak często: 1 z 1.
+
+**P-11. Klik w następne pole nie przenosi klawiatury, gdy autokorekta poprawia ostatnie słowo — PRZESZKADZA.** „Nowa sesja na …”: zadanie kończące się słowem „galezi” → klik w „Osobna gałąź” → pisanie. Słowo zmienia się na „gałęzi”, a dalszy tekst trafia do pola zadania; pole gałęzi zostaje puste. 2 z 2. Gdy ostatnie słowo jest poprawne, klik działa (1 z 1). Skutek w próbie: sesja ruszyła na `main`, a nie na osobnej gałęzi. Nie sprawdzano, czy to autokorekta Deska, czy macOS, ani jak jest w 2.0.20 i w innych oknach.
 
 ## Tura 3: Desk Dev 2.0.21 z `2ac757af`
 
