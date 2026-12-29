@@ -21,10 +21,12 @@ struct Window {
     held: Mutex<Vec<String>>,
     rev: AtomicUsize,
     locked: AtomicBool,
+    codes_used: AtomicUsize,
 }
 
 impl Bridge for Window {
     fn sessions(&self) -> Vec<RemoteSession> { vec![] }
+    fn link_code_used(&self) { self.codes_used.fetch_add(1, Ordering::SeqCst); }
     fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok("terminal".into()) }
     fn send_text(&self, _: &str, _: &str) -> Result<(), String> { panic!("a computer has no terminal here") }
     fn permissions(&self) -> Vec<PermissionRequest> { vec![] }
@@ -131,6 +133,7 @@ async fn nothing_is_connected_until_the_person_at_the_computer_says_yes() {
     assert_eq!((shown["signs"].as_str().unwrap(), asked.name.as_str()), (asked.signs.as_str(), "MacBook"));
     assert!(two.pc.status().is_empty() && two.ask(chat(None, 0)).await == Err("unknown".into()));
     assert_eq!(two.mac.pair(&code, "MacBook").await.unwrap_err().code, "token", "it works once");
+    assert_eq!(two.window.codes_used.load(Ordering::SeqCst), 1, "the screen takes the code away, and only for the right one");
 
     assert!(two.pc.link_answer(&asked.id, None, now()).unwrap());
     assert_eq!(two.mac.pair_wait().await.unwrap(), "refused");

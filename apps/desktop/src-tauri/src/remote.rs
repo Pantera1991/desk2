@@ -1178,6 +1178,8 @@ pub trait Bridge: Send + Sync {
 
     /// Another computer asks to be paired, or its question is over.
     fn link_changed(&self) {}
+    /// The code for a computer that is on the screen has just been used.
+    fn link_code_used(&self) {}
 }
 
 // ----------------------------------------------------------- device store ----
@@ -1966,6 +1968,7 @@ impl Core {
                 if !self.computer_tokens.lock().unwrap().redeem(token, now) {
                     return Some(error("token", "pairing code is wrong, spent or expired"));
                 }
+                self.bridge.link_code_used();
                 let number = self.links.begin(peer, name, *os, token, seal, now);
                 done(serde_json::json!({ "number": number, "name": self.bridge.desk_info().name, "os": host_os() }))
             }

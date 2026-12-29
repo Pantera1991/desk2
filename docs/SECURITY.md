@@ -80,6 +80,11 @@ One Desk works with the Desk of another computer over the same encrypted connect
 - Three rights at most: sessions, consents, files. `DeviceKind::within` takes the others away each time they are read, also when the file of the devices says otherwise.
 - `perm` of a chat needs the right to consents. Unknown settings are refused.
 
+## What the person at the computer sees
+
+- The strip "… is working on this computer" shows while another computer reads the list or a conversation, or does anything here, and for 5 s after that. The core names the computer by the key of its connection (`Ask::acts`, `remote://acted`). Its own goodbye only ends the requests that it holds: it cannot hide what goes on.
+- Waiting for notices does not show the strip, because every paired computer does it all the time. These notices carry the question or a short piece of the last answer, and the command of a request when the computer has the right to consents.
+
 ## Consents
 
 - The safety brake checks a command where it runs, on the computer with the agents, whatever the other side does.

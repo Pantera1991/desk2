@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { PEER_AWAY } from "@desk2/protocol";
 import type { AgentInfo, Layout, PeerAsk, PeerFault, Project, SessionInfo } from "@desk2/protocol";
 
 vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
@@ -179,15 +180,30 @@ describe("two Desks", () => {
       await vi.advanceTimersByTimeAsync(6_000);
       expect(lookers.getSnapshot().has("laptop")).toBe(false);
 
-      const reads = lookers.asks("laptop");
-      lookers.asks("laptop")(true);
-      vi.advanceTimersByTime(60_000);
-      expect(lookers.getSnapshot().has("laptop")).toBe(true);
-      lookers.acted("laptop");
-      reads(true);
-      expect(lookers.getSnapshot().has("laptop")).toBe(true);
-      vi.advanceTimersByTime(60_000);
-      expect(lookers.getSnapshot().has("laptop")).toBe(false);
+      // It reads a conversation and never asks for the list. A goodbye ends that request, and a new one shows it again.
+      const read = () => void two.bridge.answer({ kind: "peerChats", from: "laptop", wait: 25, want: [{ slug: SLUG }] });
+      const shown = () => lookers.getSnapshot().has("laptop");
+      read();
+      expect(shown()).toBe(true);
+      await two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      read();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(false);
+
+      // Something that takes long, and a goodbye in the middle of it and right after it.
+      const bye = () => two.bridge.answer({ kind: "peerBoard", from: "laptop", after: PEER_AWAY });
+      lookers.acted("laptop", true);
+      await bye();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toBe(true);
+      lookers.acted("laptop", false);
+      await bye();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(shown()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 

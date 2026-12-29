@@ -1,7 +1,8 @@
 /** The next request follows the answer at once; a computer that sends none in this time shows something else. */
 const NEXT_MS = 5_000;
 
-interface Node { open: number; until: number; timer?: ReturnType<typeof setTimeout> }
+/** `open`: its reads that this window answers now; `busy`: what the core does for it now. */
+interface Node { open: number; busy: number; until: number; timer?: ReturnType<typeof setTimeout> }
 
 /**
  * The computers that work with this one now: their screen shows it, or they have just done something here. A paired computer
@@ -28,14 +29,14 @@ export class Lookers {
     this.listeners.forEach((l) => l());
   }
   private of(node: string): Node {
-    const known = this.nodes.get(node) ?? { open: 0, until: 0 };
+    const known = this.nodes.get(node) ?? { open: 0, busy: 0, until: 0 };
     this.nodes.set(node, known);
     return known;
   }
   /** Goes once nothing is open and its time is over. */
   private rest(node: string, now: Node) {
     clearTimeout(now.timer);
-    if (now.open) return;
+    if (now.open || now.busy) return;
     const end = () => { this.nodes.delete(node); this.show(node, false); };
     const left = now.until - Date.now();
     if (left > 0) now.timer = setTimeout(end, left);
@@ -54,9 +55,11 @@ export class Lookers {
       this.rest(node, now);
     };
   }
-  /** It has done something here, which the core has seen. */
-  acted(node: string) {
+  /** It does something here: the core says when that begins (`busy`) and when it is over. */
+  acted(node: string, busy: boolean) {
     const now = this.of(node);
+    // A window that was drawn anew hears of an end without its beginning.
+    now.busy = Math.max(0, now.busy + (busy ? 1 : -1));
     now.until = Date.now() + NEXT_MS;
     this.show(node, true);
     this.rest(node, now);

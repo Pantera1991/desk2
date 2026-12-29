@@ -70,7 +70,7 @@ function KeepDevices() {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const off = listen<RemoteDevice[]>("remote://status", (e) => qc.setQueryData(["remote-devices"], e.payload));
-    const acted = listen<string>("remote://acted", (e) => lookers.acted(e.payload), { target: "main" });
+    const acted = listen<{ node: string; busy: boolean }>("remote://acted", (e) => lookers.acted(e.payload.node, e.payload.busy), { target: "main" });
     for (const one of [off, acted]) one.catch(() => {});
     return () => { for (const one of [off, acted]) void one.then((fn) => fn()).catch(() => {}); };
   }, [qc]);
