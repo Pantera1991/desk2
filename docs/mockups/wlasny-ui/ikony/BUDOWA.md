@@ -1,6 +1,6 @@
 # Budowa: ikony, które się rozumie, wariant „Podpis tam, gdzie trzeba”
 
-Makieta „Własny UI: ikony, które się rozumie, od Claude”. **Czeka na decyzję właściciela: przed przyjęciem nie buduj.** Pełny spis ikon bez podpisu z `merge/desk2-2.0.23`: `SPIS.md` obok. Wspólny lewy pasek z makietą „Własny UI: jedno wejście do ustawień, od Claude” (`../ustawienia-wejscie`).
+Makieta „Własny UI: ikony, które się rozumie, od Claude” (`wlasny-ui-ikony-ktore-sie-rozumie-od-cla-640cdd`), przyjęta 29.12.2026 (wersja 1, bez uwag). Budujemy polecany wariant „Podpis tam, gdzie trzeba”. Pełny spis ikon bez podpisu z `merge/desk2-2.0.23`: `SPIS.md` obok. Wspólny lewy pasek z makietą „Własny UI: jedno wejście do ustawień, od Claude” (`../ustawienia-wejscie`).
 
 ## Gotowe, gdy
 
