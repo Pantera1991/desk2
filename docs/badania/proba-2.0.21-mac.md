@@ -4,6 +4,8 @@
 
 **Uwaga: ta ocena dotyczy commita `93026b4b`. Wersji z nowym wyglądem Sesji (`22860663`) nie udało się sprawdzić, patrz niżej.**
 
+**Później znaleziono błąd blokujący P-8 (utrata zapisu rozmowy przy zamykaniu), jest od 2.0.19.** Ocena z pierwszej tury, sprzed P-8:
+
 **Ocena: nie znaleziono błędu blokującego ani niczego, co zepsuło się od 2.0.20.** Jeden punkt zlecenia nie jest jednak spełniony: „zaznacz wszystko” nie kopiuje całej długiej rozmowy (P-1). Ten błąd jest już w 2.0.20. Przy zasadzie „tylko w 100% działające” decyzja o wydaniu należy do właściciela.
 
 ## Wyniki
@@ -123,6 +125,45 @@ W czasie czekania sprawdzono na `93026b4b` rzeczy spoza Sesji. Doszły dwa błę
 
 Działa poza tym: „!” pokazuje wynik i kod wyjścia, rozmowa tymczasowa odpowiada i ma przycisk „Zachowaj”.
 
+### P-8. Zamknięcie długiej rozmowy „×” kasuje jej zapis w Desku, a ⌘⇧T otwiera pustą — BLOKUJE
+Próba 29.12.2026, 07:38–07:48, Desk Dev `93026b4b`, osobny profil, rozmowy po 220 tur, tmux, udawany `claude`.
+
+- Kroki: kafelek w Sesjach z długą, bezczynną rozmową (w projekcie jest jeszcze jedna sesja) → „×” na karcie → ⌘⇧T.
+- Miało być: cała rozmowa. Jest: „Od czego zaczynamy?”, bez ostrzeżenia. Desk pisze przy tym „Przywrócono sesję”.
+- **Jak często: przy zamykaniu jednej pełnej, bezczynnej rozmowy zapis zniknął 8 razy na 8.** W 2.0.20 widziane raz na jedną próbę; folder tej rozmowy też jest tam pusty.
+
+| Nr | Wariant | Po przywróceniu | Plik w `chat-history` |
+| --- | --- | --- | --- |
+| 1 | Eps, od razu | pusta, także po 6 s i po przełączeniu sesji | był: 221 pytań; po zamknięciu: brak, bez kopii |
+| 2 | Eps z poleceniem „!”, od razu | pusta, **także po restarcie Deska** | brak |
+| 3 | Eps, po minucie | pusta | brak już w chwili zamknięcia |
+| 4 | Eps, w trakcie odpowiedzi agenta (z pytaniem „Zakończyć?”) | cała od razu | cały, 224 pytania |
+| 5 | Eps, po 4 s | pusta | brak |
+| 6 | Beta, zamknięta razem z Eps (w pliku 40 pytań) | cała od razu | bez zmian, ten sam skrót treści |
+| 7 | Eps, zamknięta razem z Betą | cała od razu | bez zmian, 225 pytań |
+| 8, 10 | Delta, po 3 s | pusta, 2 z 2 | brak, 2 z 2 |
+| 9, 11 | ta sama Delta, już pusta, zamknięta i przywrócona drugi raz | cała, odczytana z pliku Claude, 2 z 2 | odbudowany |
+| 12 | Delta, restart Deska między „×” a ⌘⇧T | pusta | brak |
+| 13 | Eps z poleceniem „!”, otwarta z Historii sesji | wraca, odczytana z pliku Claude | zniknął przy zamknięciu; po otwarciu 40 z 225 pytań, reszty nie doczytywano |
+| 14 | Rozmowy, „×” na karcie, potem klik na liście | cała od razu; ⌘⇧T mówi „Nie ma czego przywrócić” | bez zmian |
+
+**Czy nowa wiadomość nadpisuje starą treść?** Nie w tej próbie, bo starego pliku już nie ma. Desk zapisuje nową turę i dociąga resztę z pliku samego Claude (222 pytania na 222). Na ekranie stare tury pokazały się dopiero po restarcie. Plik Claude był cały przez całą próbę.
+
+**Co ginie na zawsze:** wszystko, czego nie ma w pliku agenta. Polecenia „!” z wynikami przepadły 2 z 2. Agentów innych niż Claude nie sprawdzano; tam ratunek zależy od tego, czy Desk umie odczytać ich zapis.
+
+**Przyczyna, potwierdzona śladem z dysku:** wyścig. `snapshotForClose` (`apps/desktop/src/lib/keptChats.ts:889`) w tle zapisuje rozmowę, a potem kopiuje ją do `closed:…`, ale nikt na to nie czeka. `killSession` (`apps/desktop/src/state/deskContext.tsx:767`) woła `forgetTileChat`, które kasuje oryginał.
+
+- Próba nieudana: zapis w 1136–1171 ms, kasowanie w 1220 ms, kopii nie było nigdy. W innych kasowanie przyszło 17 ms po ostatnim zapisie.
+- Próba udana: kopia gotowa 45–47 ms przed kasowaniem.
+
+Kod jest od `353ddb80`, czyli od 2.0.19. `7b96fd25` nic w nim nie zmienia. Na szybszym lub wolniejszym Macu częstość może być inna.
+
+**Do obejścia, zanim będzie naprawa:** otworzyć rozmowę z Historii sesji albo zamknąć pustą i przywrócić jeszcze raz.
+
+Zrzuty: `13-p8-pusta-po-przywroceniu.jpg`, `14-p8-pusta-po-restarcie.jpg`, `15-p8-pusta-w-2020.jpg`, `16-p8-z-historii-wraca.jpg`.
+
+Przy okazji: „Nowa rozmowa stąd” z rozmowy o 225 pytaniach zabrała 28 ostatnich (1 raz).
+
 ## Głośnik przy bezczynnym Desku
 
 `pmset -g assertions`, 29.12.2026 ok. 01:47, Desk na ekranie Start, nic nie gra.
@@ -144,5 +185,7 @@ Wpis nie pozwala Macowi zasnąć samemu. Naprawa `98e8df58` weszła już po pacz
 - Nie sprawdzano prawdziwego konta Claude, innych agentów, głosu ani telefonu.
 
 ## Maszyna po próbie
+
+**Stan na 29.12, 07:50:** włączona, Desk zamknięty, środowisko próby ustawione, profil testera odłożony w `/Users/Shared/proba-2021/odlozone`, dane z 2.0.20 w `/Users/Shared/proba-2021/dane-2020`. Poniżej stan po pierwszej turze.
 
 Zatrzymana. Profil testera, jego rozmowy i prawdziwy `claude` wróciły na miejsce, projekty próbne i 2.0.20 są usunięte. W `/Applications` jest Desk Dev z tej próby, poprzedni leży w `/Users/Shared/odlozone/Desk Dev 2.0.19.app`. Udawany agent: `/Volumes/agents/build/proba-2021-mac/narzedzia/claude.js`; wskazanego w zleceniu folderu `proba-evening` nie było.
