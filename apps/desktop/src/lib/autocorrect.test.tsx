@@ -26,8 +26,9 @@ const set = (value: string, inputType: string, data: string | null) => act(async
   field.setSelectionRange(value.length, value.length);
   field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
 });
-/** Lets the tasks run that a key has put behind itself; one of them may ask for the next. */
-const tasks = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((done) => setTimeout(done, 0)); });
+const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+/** Lets the tasks run that a key has put behind itself, no clock: timers of 0 ms come in the order they were made. One of them may ask for the next. */
+const tasks = () => act(async () => { for (let i = 0; i < 4; i++) await later(0); });
 const type = async (text: string) => { for (const c of text) { await set(field.value + c, "insertText", c); await tasks(); } };
 const enter = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 const undo = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true })));
@@ -36,7 +37,7 @@ const press = (selector: string) => act(async () => {
   button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   button.click();
 });
-const pause = () => act(async () => void await new Promise((done) => setTimeout(done, 200)));
+const pause = () => act(async () => void await later(200));
 
 beforeEach(async () => {
   localStorage.clear();
