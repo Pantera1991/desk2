@@ -9,6 +9,7 @@ import { isOn } from "@/lib/notices";
 import { OPEN_PEER } from "@/phone/useOwnerEvents";
 import { useDesk } from "@/state/deskContext";
 import { peersApi, peerTransport, type PeerTransport } from "./peerApi";
+import { lookers } from "./lookers";
 import { fixtureDevices, fixturePeers } from "./peerFixture";
 import { PeerLink, type PeerState } from "./peerLink";
 import { peerChatId, PeerWatch, peerRows, readPeerChat, type PeerNews } from "./peerWatch";
@@ -69,8 +70,9 @@ function KeepDevices() {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const off = listen<RemoteDevice[]>("remote://status", (e) => qc.setQueryData(["remote-devices"], e.payload));
-    off.catch(() => {});
-    return () => void off.then((fn) => fn()).catch(() => {});
+    const acted = listen<string>("remote://acted", (e) => lookers.acted(e.payload), { target: "main" });
+    for (const one of [off, acted]) one.catch(() => {});
+    return () => { for (const one of [off, acted]) void one.then((fn) => fn()).catch(() => {}); };
   }, [qc]);
   return null;
 }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// How long the window may take, beside the seconds for which it may hold the answer.
 const WINDOW: Duration = Duration::from_secs(20);
@@ -19,6 +19,11 @@ const COUNT: Duration = Duration::from_secs(3);
 
 /// `node`: the computer that asks. `alive`: false once it may not have the answer any more.
 pub(crate) fn run(app: &AppHandle, node: &str, ask: Ask, alive: &dyn Fn() -> bool) -> Result<Value, String> {
+    // Whoever sits here sees who works with this computer, whatever that one says about itself (`lookers.ts`). The window
+    // sees the list and the conversations being read; the news of what waits come also to a computer that shows its own work.
+    if !matches!(ask, Ask::Board { .. } | Ask::Chats { .. } | Ask::Notices { .. } | Ask::NoticeSeen { .. }) {
+        let _ = app.emit_to("main", "remote://acted", node);
+    }
     match ask {
         Ask::Notices { after, wait } => Ok(notices(app, after.as_deref(), Duration::from_secs(wait.min(super::MAX_WAIT).into()), alive)),
         Ask::NoticeAnswer { id, allow, text } => {
