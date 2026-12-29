@@ -28,6 +28,7 @@ import {
   getDictationProvider,
   rememberAsking,
   rememberInstalledAgents,
+  rememberLocalClickModel,
   getGlobalDictationEnabled,
   ttsEngineToSave,
   useVoiceDefaults,
@@ -137,6 +138,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const fixture = !isTauriRuntime();
   const qc = useQueryClient();
   const shortcut = useQuery({ queryKey: ["voice-shortcut"], queryFn: api.voiceShortcut, retry: false, enabled: !fixture });
+  const grounderStatus = useQuery({
+    queryKey: ["local-grounder"],
+    queryFn: () => api.localGrounderStatus(),
+    staleTime: 12_000,
+    retry: false,
+    enabled: !fixture && typeof api.localGrounderStatus === "function",
+  });
+  useEffect(() => rememberLocalClickModel(grounderStatus.data), [grounderStatus.data]);
   const [previewFnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
   const fnOn = fixture ? previewFnOn : shortcut.data?.active === "Fn";
   const [fnHold, setFnHold] = React.useState(false);

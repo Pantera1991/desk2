@@ -124,7 +124,7 @@ vi.mock("./evening", () => ({ useEvening: () => evening }));
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout, updateLayout: async () => {} }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
-import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
+import { CLICK_MODEL_STORAGE_KEY, setClickApprovalMode, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
 import { SystemBar, useBarButton } from "./bar";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 import { setPrefs } from "./prefs";
@@ -173,6 +173,7 @@ beforeEach(async () => {
   api.screenQuickRun.mockReset().mockResolvedValue({ state: "done", text: "" });
   setPrefs({ lang: "pl" });
   setMicTriggerMode("ptt");
+  setClickApprovalMode("ask");
   // Claude does not dictate, it talks: see the test of its own.
   setDefaultVoiceAgent("codex");
   page = document.createElement("div");

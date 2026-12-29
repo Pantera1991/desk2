@@ -167,6 +167,7 @@ describe("a Live session on the Mac", () => {
   });
 
   it("asks about the click a plain command names, and lets the core do it once the person agrees", async () => {
+    act(() => setClickApprovalMode("ask"));
     api.screenQuickPlan.mockResolvedValueOnce({ id: 2, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" });
     await task("kliknij Zapisz");
     expect(live.state.consent?.action).toMatchObject({ type: "click", x: 150, y: 100, why: "Zapisz" });
@@ -210,6 +211,7 @@ describe("a Live session on the Mac", () => {
   });
 
   it("asks about the very place that gets the click", async () => {
+    act(() => setClickApprovalMode("ask"));
     chats.replies.push({ say: "Klikam", actions: [{ type: "click", x: 100, y: 50, why: "Zapisz" }] });
     api.screenWindowAt.mockResolvedValue({ app: "Finder", window: "Pobrane", id: 9 });
     await task("zapisz to");
@@ -219,6 +221,37 @@ describe("a Live session on the Mac", () => {
     act(() => live.allow(false));
     await wait(20);
     expect(api.screenClick).toHaveBeenCalledWith(200, 100, "left", false, 9);
+  });
+
+  it("default free mode keeps the safety brake, refuses passwords, and stops on Stop or double Esc", async () => {
+    // Ordinary click runs without asking by default.
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 10, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" });
+    await task("kliknij Zapisz");
+    expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(10);
+
+    // Risky click still asks for consent even in default "free" mode.
+    api.screenQuickRun.mockClear();
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 11, label: "Usuń konto", asks: "click", risk: "delete", x: 300, y: 200, app: "Safari", window: "Sklep" });
+    act(() => live.say("kliknij Usuń konto"));
+    await wait(20);
+    expect(live.state.consent?.risk).toEqual({ kind: "delete", label: "Usuń konto", about: "" });
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+
+    // Double Esc in the window stops the running session immediately.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await wait(20);
+    expect(live.state).toMatchObject({ phase: "idle", stopReason: "esc" });
+
+    // Password field ban still refuses, and Stop button ends the session.
+    api.screenQuickPlan.mockResolvedValueOnce({ refused: "To pole hasła. Desk nic w nim nie wpisuje." });
+    await task("wpisz tajne");
+    expect(live.state.outcome?.say).toBe("To pole hasła. Desk nic w nim nie wpisuje.");
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    act(() => live.stop());
+    expect(live.state).toMatchObject({ phase: "idle", stopReason: "user" });
   });
 
   it("stops at the first refusal when macOS does not let Desk click", async () => {

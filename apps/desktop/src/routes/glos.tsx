@@ -30,7 +30,7 @@ import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { ReverbNonCommercialBanner } from "@/components/ReverbNonCommercialBanner";
 import { useWake, WakeControls } from "@/state/wake";
-import { getDefaultVoiceAgent, getLiveScreen, getTtsOutputMode, setLiveScreen, setTtsOutputMode, setZonos3Voice } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, getLiveScreen, getTtsOutputMode, rememberLocalClickModel, setLiveScreen, setTtsOutputMode, setZonos3Voice } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
 import {
@@ -160,6 +160,7 @@ export function GlosView() {
     queryFn: () => api.localGrounderStatus(),
     refetchInterval: (q) => (q.state.data?.pulling ? 1200 : 12_000),
   });
+  useEffect(() => rememberLocalClickModel(grounderStatus), [grounderStatus]);
   const { data: installedAgents = [] } = useQuery({
     queryKey: ["voice-installed-agents"],
     queryFn: () => api.listAgents().catch(() => []),
