@@ -5,6 +5,7 @@ import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { updateProgressView, type UpdateProgress } from "@/lib/updateProgress";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
 import { isLinux, isWindows } from "@/lib/platform";
@@ -199,11 +200,14 @@ export function UpdateDialog({
       )}
       {confirming && <UnsavedFiles />}
       {busy && (
-        <div className="stack" style={{ gap: 6 }}>
-          <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
-            <i style={{ width: bar.width, background: "var(--accent)", transition: "width 0.2s linear" }} />
+        <div className="row" style={{ gap: 12, alignItems: "center" }}>
+          <AgentAvatar id="bot-blob-teal" size="md" state={bar.finished ? "done" : "background"} />
+          <div className="stack" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+            <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
+              <i style={{ width: bar.width, background: "var(--accent)", transition: "width 0.2s linear" }} />
+            </div>
+            <span className="mono subtle caption">{bar.size}</span>
           </div>
-          <span className="mono subtle caption">{bar.size}</span>
         </div>
       )}
       <DialogFoot>

@@ -394,13 +394,14 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   );
 
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
+  const lastLiveTailKey = running && !waits && groups.at(-1)?.kind === "text" ? groups.at(-1)!.key : null;
 
   const draw = (part: ShownPart, enter: boolean): ReactNode => {
     switch (part.kind) {
       case "text":
         return tooShort && part.text.trim() === TOO_SHORT
           ? null
-          : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} /></div>;
+          : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} live={part.key === lastLiveTailKey} /></div>;
       case "work":
         return (
           <WorkThread

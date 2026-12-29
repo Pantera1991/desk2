@@ -61,7 +61,7 @@ function Item({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const who = n.agent && !n.agent.startsWith("bot-") && !n.chat.startsWith("bot:") ? `${agentName(n.agent)}, ` : "";
   return (
     <section className="st-item" data-row={n.id} aria-label={nameOf(n, tr)}>
-      <Mark is={bad ? "bad" : "wait"} />
+      <Face n={n} size={28} />
       <div className="st-grow">
         <h3>{nameOf(n, tr)} <span className="st-s">{bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : who + waited(n, now, tr)}</span></h3>
         <p className={`st-dim${whole ? "" : " is-short"}`}>{n.text}</p>
@@ -86,7 +86,7 @@ function Queue({ list, empty, now, onAccounts }: { list: Notice[]; empty: { spen
       {list[0] && <Hero key={list[0].id} n={list[0]} ready={ready} now={now} />}
       {empty.map(({ spent, other }) => (
         <section key={spent.id} className="st-item" data-row={spent.id} aria-label={spent.name}>
-          <Mark is="bad" />
+          <AgentAvatar id={spent.agent} size={28} state="error" />
           <div className="st-grow">
             <h3>{spent.name}{spent.resetsAt * 1000 > now && <> <span className="st-s">{fill(tr("odnowi się {when}"), { when: whenText(spent.resetsAt * 1000, now, tr) })}</span></>}</h3>
             <p className="st-dim">{tr("Limit tego konta jest pusty.")}{other && ` ${fill(tr("Na koncie {name} zostało {n}%."), { name: other.name, n: other.left })}`}</p>
@@ -113,7 +113,7 @@ function Work({ rows, now, open, onAll }: { rows: WorkRow[]; now: number; open: 
         <span className="st-scale st-s" aria-hidden="true"><span>{tr("godzinę temu")}</span><span>{tr("teraz")}</span></span>
         {shown.map((r) => (
           <button key={r.slug} type="button" className="st-row" data-row={r.slug} title={r.title} onClick={() => open(r.slug)}>
-            <AgentAvatar id={r.agent} size={28} live />
+            <AgentAvatar id={r.agent} size={28} state={r.state ?? "working"} />
             <span className="st-grow">
               <span className="st-name st-cut">{r.title}</span>
               <span className="st-s st-cut">{r.place}{r.helpers > 0 && `, ${fill(tr("pomocnicy: {n}"), { n: r.helpers })}`}{r.helper && `, ${tr("pomocnik")}`}</span>
@@ -167,13 +167,18 @@ function Recent({ list, now, resume, onChat, onAll }: { list: HistorySession[]; 
   );
 }
 
-function First({ onNew, onChat }: { onNew: () => void; onChat: () => void }) {
+function First({ agent, onNew, onChat }: { agent: string; onNew: () => void; onChat: () => void }) {
   const tr = useTr();
   const t = useT();
   return (
-    <section className="st-hero" aria-label={tr("Zacznij od pierwszego projektu")}>
-      <h2>{tr("Zacznij od pierwszego projektu")}</h2>
-      <p className="st-ask">{tr("Wskaż folder, w którym agent ma pracować.")}</p>
+    <section className="st-hero st-first" aria-label={tr("Zacznij od pierwszego projektu")}>
+      <div className="st-first-who">
+        <AgentAvatar id={agent} size="xl" state="idle" />
+        <div className="st-grow">
+          <h2>{tr("Zacznij od pierwszego projektu")}</h2>
+          <p className="st-ask">{tr("Wskaż folder, w którym agent ma pracować.")}</p>
+        </div>
+      </div>
       <div className="st-acts">
         <button type="button" className="st-b is-big is-main" onClick={onNew}>{t("start.newProject")}</button>
         <button type="button" className="st-b is-big" onClick={onChat}>{tr("Porozmawiaj bez projektu")}</button>
@@ -236,7 +241,7 @@ function Limits({ list, now, failed, retry, onLink }: { list: Limit[]; now: numb
         <>
           <div className="st-lim">
             <div className="st-who">
-              <AgentAvatar id={first.agent} size={28} />
+              <AgentAvatar id={first.agent} size={28} state={first.left === 0 ? "error" : "idle"} />
               <span className="st-name st-cut st-grow" title={first.name}>{first.name}</span>
               {low && <span className="st-state"><Mark is={first.left ? "wait" : "bad"} />{first.left ? tr("kończy się") : tr("pusto")}</span>}
             </div>
@@ -308,6 +313,7 @@ function FinishedRow({ n, now, open }: { n: Notice; now: number; open: (chat: st
 export interface StartContentProps {
   onNewProject: () => void;
   ownerName?: string;
+  firstAgent?: string;
   keys?: KeyMap;
   features?: StartFeatureToggle[];
   onEnableAllFeatures?: () => void;
@@ -329,7 +335,7 @@ export interface StartContentProps {
 }
 
 /** Start: the one thing to decide first, then the rest of what waits, who works, and beside it limits, bots and what has finished. */
-export function NativeStartContent({ onNewProject, ownerName, keys, features = [], onEnableAllFeatures, bar, evening, morningActs, onError = () => {}, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
+export function NativeStartContent({ onNewProject, ownerName, firstAgent = "antigravity", keys, features = [], onEnableAllFeatures, bar, evening, morningActs, onError = () => {}, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
   const t = useT();
   const tr = useTr();
   const navigate = useNavigate();
@@ -380,9 +386,12 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
     <div className="scr desk-landing" inert={ending}>
       <div className="st-page">
         <header className="st-top">
-          <div>
-            <h1>{title()}</h1>
-            {page ? <MorningCounts m={page} /> : <p className="st-dim" aria-live="polite">{under()}</p>}
+          <div className={page ? "st-top-morning" : undefined}>
+            {page && <AgentAvatar id="bot-blob-blue" size={48} state={page.stopped.length > 0 ? "error" : "done"} />}
+            <div className="st-top-copy">
+              <h1>{title()}</h1>
+              {page ? <MorningCounts m={page} /> : <p className="st-dim" aria-live="polite">{under()}</p>}
+            </div>
           </div>
           <div className="st-acts">
             {evening && !night && !first && <button type="button" className="st-b is-end" onClick={() => setEnding(true)}><Moon size={14} aria-hidden="true" /><span>{tr("Kończę na dziś")}</span></button>}
@@ -396,7 +405,7 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
           {evening && night && <EveningHero evening={evening} waits={waits.length} stopped={stopped.length} finished={parts.finished.length} works={work.length > 0} onHour={() => setEnding(true)} onFailed={onError} />}
           {page && <MorningColumn m={page} onChat={() => go("rozmowa")} recent={last} />}
           {!night && !page && (queue.length > 0 || spent.length > 0) && <Queue list={queue} empty={spent} now={now} onAccounts={() => go("konta")} />}
-          {first && !night && !loading && <First onNew={onNewProject} onChat={() => go("rozmowa")} />}
+          {first && !night && !loading && <First agent={firstAgent} onNew={onNewProject} onChat={() => go("rozmowa")} />}
           {!night && !page && !loading && hasPendingSteps && steps && (
             <FirstSteps steps={steps} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />
           )}

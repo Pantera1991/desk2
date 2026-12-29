@@ -118,7 +118,8 @@
 /* ── The finished change ─────────────────────────────────────────────────── */
 .rj-wynik{display:flex;flex-direction:column;gap:20px;padding:20px}
 .rj-gotowa{display:flex;flex-direction:column;gap:20px;padding:20px 24px;border-radius:var(--radius-2xl)}
-.rj-zdanie{display:flex;flex-direction:column;gap:4px;max-width:620px}
+.rj-gotowa-head{display:flex;align-items:center;gap:16px}
+.rj-zdanie{display:flex;flex-direction:column;gap:4px;max-width:620px;min-width:0}
 .rj-zdanie h2{font-size:var(--text-body);line-height:20px;font-weight:600;overflow-wrap:anywhere;user-select:text}
 .rj-zdanie p{font-size:13px;line-height:20px}
 .rj-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:8px 24px;font-size:13px;line-height:20px}

@@ -32,7 +32,7 @@ Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-pro
 - Przezroczystość stanu: `color-mix(in oklab, var(--amber) 12%, transparent)`, nie własne `rgba`.
 - Kolor nigdy nie jest jedyną wskazówką. Obok stoi kształt albo słowo.
 - Tekst ma kontrast co najmniej 4,5 : 1. Pilnuje tego `themeContrast.test.ts`.
-- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, prośba o zgodę, awatary, wiersz sesji i karty, przyciski, menu i okna). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
+- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, karta zgody, awatary, wiadomości, wiersz sesji i karty, przyciski, menu i okna). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
 - `--violet` to światło „Desk myśli”. Nie jest kolorem tekstu.
 
 ## Rogi
@@ -166,6 +166,18 @@ Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy, agent znak swojej
 - Kolory liczą się z jednego (`--av-base`), także z koloru bota wybranego przez człowieka. Ciepłe idą tylko w stronę czerwieni, bo obok żółci leży brudna zieleń.
 - Do 28 px twarz jest prostsza: bez krawędzi, ziarna i cienia, a światła obracają się z bryłą, zamiast ruszać się osobno. Twarz zmniejsza `zoom`, nie `scale()`, a ruszający się znak i oczy mają własną warstwę. Bez tego 40 pracujących twarzy brało do 78% rdzenia zamiast około 12%. Po zmianie mierz cały procesor razem z grafiką: główny wątek tego nie pokazuje.
 - Rozmiar podaje `size` albo `--av`. Ekran nie dodaje twarzy tła, ramki ani koloru.
+
+## Wiadomości
+
+Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, wariant „Poświata”, przyjęta 29.12.2026. Kod: `components/chat/RichMarkdown.tsx`, `components/chat/UserMessageText.tsx`, `components/chat/rich-chat.css`, `components/chat/attachments.css`, `components/chat/queue.css` i `styles/rozmowa.css`.
+
+- **Twoja wiadomość** stoi w dymku (`16px 16px 4px 16px`) z nieruchomym światłem Zorzy w prawym dolnym rogu (`::before`, bez dodatkowych węzłów DOM). Załączone obrazki mają róg 16 px, a pliki są pigułkami z ikoną dokumentu w kolorze akcentu. Cytat zaczynający się od `>` pokazuje się jako blok cytatu z pionowym paskiem koloru, nie jako surowy znak `>`.
+- **Wiadomość dosłana w trakcie pracy agenta** (`message_taken`) dostaje przy godzinie pigułkę „dosłane w trakcie” w kolorze pracującego agenta.
+- **Odpowiedź agenta** nie ma ramki. Listy numerowane mają kółka jak węzły Nici, linki do plików w projekcie są pigułkami w kolorze akcentu, a cytat ma pionowy pasek w kolorze odpowiadającego agenta.
+- **Kod i tabela** stoją na kartach o rogu 12 px z delikatnym światłem u góry. Blok kodu ma niekopiowalne numery wierszy (`user-select: none`) i przycisk kopiowania z przejściem w zielony ptaszek; zaznaczenie i „Kopiuj” nigdy nie biorą numerów wierszy.
+- **Pisanie na żywo**: nowe słowa pojawiają się czystym `opacity`, a za ostatnim słowem oddycha światło w kolorze pracującego agenta (`::after`, tylko `opacity`, zatrzymane przy `prefers-reduced-motion` i `data-page-hidden`).
+- **Przerwana** to pigułka ze znakiem stopu; **błąd** ma tło w odcieniu `--rose`, treść w `--fg` (kontrast co najmniej 4,5 : 1 w każdym motywie), ikonę w `--rose` i techniczny opis w monospacji pod spodem.
+- **Kolejka** nad polem pisania ma to samo podniesienie co dymek i karty, kropki w kolorze akcentu i podświetlony wybrany tryb.
 
 ## Czat
 

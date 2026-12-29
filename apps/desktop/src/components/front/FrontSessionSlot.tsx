@@ -99,12 +99,12 @@ export function FrontTreeRow({ projectPath, depth, more, active, onOpen }: Front
       type="button"
       className="se-helper row fr-tree-row"
       data-depth={depth}
-      data-more={more ? "true" : undefined}
+      data-rails={more ? "0" : undefined}
       aria-current={active ? "page" : undefined}
       onClick={onOpen}
     >
       <span className="se-knot" aria-hidden="true" />
-      <span className="grow cut">{tr("Ekrany")}</span>
+      <span className="se-hname grow cut">{tr("Ekrany")}</span>
       {summary.openCount > 0 && (
         <span className="fr-tab-cnt" aria-label={tr("Otwarte problemy")}>
           {summary.openCount}

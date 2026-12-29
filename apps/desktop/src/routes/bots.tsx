@@ -7,11 +7,11 @@ import {
   ArrowUp,
   Brain,
   Clock,
+  FileText,
   Globe,
   Info,
   LayoutGrid,
   Loader2,
-  Paperclip,
   Pencil,
   Play,
   Plus,
@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
+import { clipText, resolveAvatarSpec, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { listMotion } from "@/lib/listMotion";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -34,6 +34,7 @@ import { useTr } from "@/dc/useTr";
 import { AgentAvatar, avatarToneStyle } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { UserMessageText } from "@/components/chat/UserMessageText";
 import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
@@ -328,17 +329,24 @@ function ChatGptDotPane({
               )}
 
               {messages.map((m) => {
-                const files = m.files?.map((name, i) => (
-                  <div key={i} className="row mono muted bots-dot-file"><Paperclip size={13} aria-hidden="true" /> {name || tr("Plik bez nazwy")}</div>
-                ));
+                const files = m.files?.length ? (
+                  <div className="sent-files">
+                    {m.files.map((name, i) => (
+                      <span key={i} className="sent-file">
+                        <FileText size={14} aria-hidden="true" />
+                        <b>{name || tr("Plik bez nazwy")}</b>
+                      </span>
+                    ))}
+                  </div>
+                ) : null;
                 return m.role === "user" ? (
                   <div key={m.id} className="stack user-turn">
-                    {m.text && <div className="bubble say">{m.text}</div>}
+                    {m.text && <div className="bubble say"><UserMessageText text={m.text} /></div>}
                     {files}
                     <div className="msg-actions is-user"><span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span></div>
                   </div>
                 ) : (
-                  <div key={m.id} className="agent-turn">
+                  <div key={m.id} className="agent-turn" data-agent="codex">
                     <div className="row" style={{ gap: 6, alignItems: "center" }}>
                       <AgentAvatar id="codex" size="xs" />
                       <span className="ui-strong" style={{ fontSize: 12}}>{status.dotName || "Dot"}</span>
@@ -354,7 +362,7 @@ function ChatGptDotPane({
 
               {outgoing.map((m) => (
                 <div key={m.requestId} className="stack user-turn">
-                  <div className="bubble say is-pending">{m.text}</div>
+                  <div className="bubble say is-pending"><UserMessageText text={m.text} /></div>
                   {m.error ? (
                     <div className="row bots-dot-failed" role="alert">
                       <span>{tr("Nie wysłano.")} {m.error}</span>
@@ -839,7 +847,7 @@ export function BotsView() {
     ? visibleRuns.map((run) => ({
         at: run.startedMs,
         id: run.id,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
+        card: <RunCard key={run.id} run={run} botAvatar={activeBot.avatar} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
           fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onDiscuss={discussCase}
           onDiscussRun={() => discussRunInChat(run)} focus={focusForBot?.id === run.id ? focusForBot.at : undefined} />,
       }))
@@ -1511,7 +1519,7 @@ export function BotsView() {
           <div className="chat-host chat-none">
             {openList}
             <div className="stack bots-empty bots-empty--wide">
-              <AgentAvatar id="bot-pet-owl" size="xl" />
+              <AgentAvatar id="bot-blob-violet" size="xl" />
               <div className="hero-title">{tr("Twój zespół stałych botów")}</div>
               <p className="muted">
                 {tr("Każdy bot ma własną rolę, pamięć MEMORY.md, przeglądarkę, rutyny i automatyczny zapas przy limicie — na Twoich istniejących subskrypcjach.")}
@@ -1579,7 +1587,11 @@ export function BotsView() {
                           key={id}
                           type="button"
                           role="radio"
-                          aria-checked={avatar === id}
+                          aria-checked={
+                            avatar === id ||
+                            (!BOT_AVATARS.includes(avatar) &&
+                              resolveAvatarSpec(avatar).baseColor === resolveAvatarSpec(id).baseColor)
+                          }
                           onClick={() => {
                             setAvatar(id);
                             setShowAvatars(false);

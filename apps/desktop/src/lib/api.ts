@@ -1289,6 +1289,10 @@ export const api = {
   setTileView: async (slug: string, view: TileView): Promise<void> => {
     if (isTauriRuntime()) await invoke("set_tile_view", { slug, view });
   },
+  /** What the tiles show: under a chat the core does not count what the terminal says. */
+  tileViews: async (views: Record<string, TileView>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("tile_views", { views });
+  },
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
   /** Every conversation on this Mac, newest first. `count` also counts the messages (slow the first time). */
