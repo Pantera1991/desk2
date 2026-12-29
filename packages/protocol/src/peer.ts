@@ -25,6 +25,9 @@ export interface PeerLinkAsk { id: string; name: string; os: "macos" | "windows"
 /** A setting of a conversation. `perm` needs the right to give consents, the rest the one to sessions. */
 export const PEER_SETTINGS = ["modelIdx", "acpModel", "effort", "perm", "selectedModel", "autoModel", "managerMode", "account", "fastMode", "ultracode"] as const;
 
+/** `after` of a last `board`: the screen there no longer shows this computer. Answered at once, with nothing new. */
+export const PEER_AWAY = "away";
+
 export type PeerAsk =
   /** Answers `PeerBoard`, or `{ rev, same: true }`. `wait`: how many seconds it may hold the answer until something changes. */
   | { kind: "board"; after?: string | null; wait?: number }
@@ -58,6 +61,8 @@ export type PeerAsk =
 /** What the list of Sesje is drawn from, by the computer that has it. No accounts of others, no commands, no keys. */
 export interface PeerBoard {
   rev: string;
+  /** What the computer that asks may do now; a change comes as a new board. */
+  rights?: PeerRights;
   home: string;
   owner: string;
   projects: Project[];

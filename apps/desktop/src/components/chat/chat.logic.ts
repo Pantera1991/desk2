@@ -54,6 +54,8 @@ export interface ChatPeer {
   name: string;
   /** Why nothing can be sent or allowed now; empty when it can. */
   off: string;
+  /** Why requests cannot be answered from here at all; empty when they can. */
+  noConsents: string;
   /** Why a button that works only there does nothing here. */
   only: string;
   /** Models, agents and accounts of that computer. */
@@ -133,7 +135,8 @@ export interface ChatPaneProps {
     answerQuestion?: (id: string, answers: Record<string, string>) => Promise<boolean>;
     /** Only where the safety brake takes a consent from a question: see `onHold` in QuestionBar.tsx. */
     holdOption?: (id: string, question: string, option: string) => Promise<boolean>;
-    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
+    /** True: done. Words: why it was refused. */
+    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | string | Promise<boolean | string>;
     /** Asks which account the session of this tile goes on with. */
     switchSessionAccount?: () => void;
     /** When what was changed since `before` starts to work. */
@@ -1372,7 +1375,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (click.detail && !document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")) this.field?.focus();
     };
     const card = createElement(ConsentCard, {
-      key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
+      key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
       onAllow: (e) => answer(true, false, e), onAlways: (e) => answer(true, true, e), onDeny: (e) => answer(false, false, e), onReview: actions.openReview,
     });
@@ -1557,7 +1560,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       keepMenu = false,
     ) => {
       if (!keepMenu) this.setState({ menu: "" });
-      if (!await actions.configure(patch)) return this.props.toast(this.tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+      const done = await actions.configure(patch);
+      if (done !== true) return this.props.toast(done || this.tr("Tej zmiany nie da się zrobić w tej rozmowie."));
       const text = appliesText() || msg;
       if (text) this.props.toast(text);
     };
@@ -2020,7 +2024,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,
-            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false), onHold: actions.holdOption, off: this.props.peer?.off,
+            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false), onHold: actions.holdOption, off: this.props.peer?.off || this.props.peer?.noConsents,
           })
         : null,
       queueBar: actions.queue

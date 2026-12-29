@@ -95,6 +95,7 @@
 .kw-what pre { margin: 0; max-height: 132px; overflow: auto; padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-lg); background: var(--canvas); color: var(--fg); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .kw-what p { font-size: 12px; line-height: 18px; }
 .kw-answers { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3) var(--space-3); }
+.kw-why { flex: 0 0 100%; margin: 0; }
 .kw-aside { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; }
 .kw-quiet { min-height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-lg); font-size: 12px; font-weight: 500; color: var(--fg-muted); }
 .kw-quiet:hover { background: var(--elevated-2); color: var(--fg); }

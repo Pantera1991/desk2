@@ -67,14 +67,18 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
   const name = computer.name;
   const off = state.link === "on" ? "" : fill(tr("Brak połączenia z {name}. Tekst zostaje w polu."), { name });
 
-  const fail = useCallback((e: unknown) => {
+  const cannot = fill(tr("Ten komputer nie ma prawa odpowiadać na prośby. Zmienisz to na {name}: „Zdalnie i telefon”, „Twoje komputery”."), { name });
+  const noConsents = (board?.rights ?? state.about?.rights)?.approvals === false ? cannot : "";
+
+  const reason = useCallback((e: unknown, consent = false) => {
     const { code, message } = faultOf(e);
-    toast(code === "offline" ? fill(tr("Brak połączenia z {name}."), { name }) : code === "forbidden" ? fill(tr("{name} nie pozwala na to z tego komputera."), { name }) : message);
-  }, [name, toast, tr]);
+    return code === "offline" ? fill(tr("Brak połączenia z {name}."), { name }) : code === "forbidden" ? (consent ? cannot : fill(tr("{name} nie pozwala na to z tego komputera."), { name })) : message;
+  }, [name, tr, cannot]);
+  const fail = useCallback((e: unknown) => toast(reason(e)), [reason, toast]);
   const queue = useMemo(() => queueThere(link, slug, fail), [link, slug, fail]);
   const only = fill(tr("Na razie tylko na {name}"), { name });
   const peer = useMemo<ChatPeer>(() => ({
-    name, off, only,
+    name, off, only, noConsents,
     source: {
       id: link.id,
       load: async () => {
@@ -82,7 +86,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         return { catalog: there.catalog as Catalog | null, agents: there.agents as AgentInfo[], accounts: there.accounts.map((a) => ({ ...a, dir: "" })) as Account[] };
       },
     },
-  }), [link, name, off, only]);
+  }), [link, name, off, only, noConsents]);
 
   const session = board?.sessions.find((s) => s.slug === slug) ?? board?.hidden.find((s) => s.slug === slug);
   const branch = board?.branches.find(([path]) => path === session?.path)?.[1] ?? null;
@@ -112,7 +116,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         enqueue: (text, attachments) => void link.send(slug, text, attachments),
         queue,
         interrupt: () => void link.ask({ kind: "interrupt", slug }).catch(fail),
-        answer: (request, allow, always) => void link.answer(slug, request, allow, always).then((done) => { if (!done) toast(fill(tr("Ta prośba jest już nieaktualna. Ktoś odpowiedział wcześniej albo agent poszedł dalej."), { name })); }).catch(fail),
+        answer: (request, allow, always) => void link.answer(slug, request, allow, always).then((done) => { if (!done) toast(fill(tr("Ta prośba jest już nieaktualna. Ktoś odpowiedział wcześniej albo agent poszedł dalej."), { name })); }).catch((e) => toast(reason(e, true))),
         answerQuestion: async (request, answers) => {
           const done = await link.answer(slug, request, true, false, answers);
           if (!done) toast(tr("To pytanie jest już nieaktualne."));
@@ -120,7 +124,8 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         },
         // The press is seen by Desk here, and the brake there then takes the consent.
         holdOption: isMac() && takesConsents(threadModel(thread.meta).agent) ? (request, question, option) => link.hold(request, question, option) : undefined,
-        configure: (patch) => link.configure(slug, patch).catch((e) => { fail(e); return false; }),
+        // How much an agent may do without asking is a consent too.
+        configure: (patch) => link.configure(slug, patch).catch((e) => reason(e, "perm" in patch)),
         changeApplies: () => link.lastApplies(),
         setFolder: nowhere, openFolder: nowhere, workflow: nowhere,
         pickFiles: async () => {
@@ -141,7 +146,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
       lang, toast: (text: string) => toast(text),
       artifacts: [], liveNotice: <Outgoing link={link} slug={slug} name={name} />, ownerFirstName: board?.owner, root: cwd,
     } as ChatPaneProps;
-  }, [thread, shown, peer, branch, dirty, agents, view, changesOpen, layout.keys, off, only, queue, link, slug, name, board?.owner, fail, toast, tr, lang]);
+  }, [thread, shown, peer, branch, dirty, agents, view, changesOpen, layout.keys, off, only, queue, link, slug, name, board?.owner, fail, reason, toast, tr, lang]);
 
   // The picture of what was sent from here stands under another path there.
   useEffect(() => { for (const o of state.outgoing) o.sent.forEach((there, i) => samePreview(o.files[i]!, there)); }, [state.outgoing]);

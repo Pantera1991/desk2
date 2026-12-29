@@ -9,7 +9,7 @@ import { Mark } from "./bits";
  * An agent asks for a right: the question, exactly what will happen, the answers in one row. Long requests scroll inside, so the
  * answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
  */
-export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, disabled, onAllow, onAlways, onDeny, onReview }: {
+export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, disabled, why, onAllow, onAlways, onDeny, onReview }: {
   avatar: string;
   /** `askTitle`. */
   title: string;
@@ -29,6 +29,8 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
   enter?: boolean;
   /** Nobody can take the answer now. */
   disabled?: boolean;
+  /** Why not, when the person can change it. */
+  why?: string;
   onAllow: (e: MouseEvent) => void;
   onAlways?: (e: MouseEvent) => void;
   onDeny: (e: MouseEvent) => void;
@@ -60,6 +62,7 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
         {always && onAlways && <p className="kw-soft">{always}</p>}
       </div>
       <footer className="kw-answers">
+        {why && <p className="kw-soft kw-why" role="status">{why}</p>}
         <button type="button" className="btn-primary" disabled={disabled} onClick={onAllow}>{tr("Zezwól")}</button>
         {always && onAlways && <button type="button" className="btn-ghost" disabled={disabled} onClick={onAlways}>{tr("Zawsze")}</button>}
         <button type="button" className="btn-ghost" disabled={disabled} onClick={onDeny}>{tr("Odrzuć")}</button>

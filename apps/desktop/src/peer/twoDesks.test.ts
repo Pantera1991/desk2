@@ -14,6 +14,7 @@ import { TeamChannel } from "@/lib/teamChannel";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "@/phone/bridge";
 import { fitTurns, packTurn } from "@/phone/peerHost";
 import type { PeerTransport } from "./peerApi";
+import { lookers } from "./lookers";
 import { PeerLink } from "./peerLink";
 
 // The window of the computer with the agents is the real one: its store, queue and bridge. The asking side is the real one
@@ -42,9 +43,10 @@ function pc(disk = memory()) {
     accounts: [{ id: "acc", agent: "claude", name: "Moje", dir: "C:\\Users\\a\\.claude", builtin: true, isDefault: true }],
     agents: [{ id: "claude", name: "Claude", command: "claude", installed: true, installHint: "npm i" }] as AgentInfo[],
   } as unknown as PhoneDesk;
-  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now }, disk);
+  const qc = new QueryClient();
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc, desk: () => now }, disk);
   const says = (event: Record<string, unknown>) => { store.handleEvent({ chatId: "seschat:shop-claude-1", ...event } as never); store.flush(); };
-  return { backend, store, queue, bridge, now, says, disk };
+  return { backend, store, queue, qc, bridge, now, says, disk };
 }
 
 /** What `host.rs` makes of a request, over a cable that can be pulled out before or after the other side got it. */
@@ -165,6 +167,38 @@ describe("two Desks", () => {
     ask("r2");
     expect(await two.link.answer(SLUG, "r2", true, false)).toBe(true);
     expect(two.backend.answer).toHaveBeenLastCalledWith("seschat:shop-claude-1", "r2", true, false);
+  });
+
+  it("says that somebody works there only while their screen shows it, also when an old request ends late", async () => {
+    const two = await together();
+    expect([...lookers.getSnapshot()]).toEqual(["mac"]);
+    two.link.stop();
+    await vi.waitFor(() => expect(lookers.getSnapshot().size).toBe(0));
+
+    vi.useFakeTimers();
+    try {
+      const late = lookers.asks("mac");
+      lookers.left("mac");
+      const now = lookers.asks("mac");
+      late();
+      vi.advanceTimersByTime(60_000);
+      expect(lookers.getSnapshot().has("mac")).toBe(true);
+      now();
+      vi.advanceTimersByTime(60_000);
+      expect(lookers.getSnapshot().has("mac")).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("tells the other computer when its rights change, also when one is given back", async () => {
+    const { bridge, qc } = pc();
+    const read = (approvals: boolean, after?: string) => {
+      qc.setQueryData(["remote-devices"], [{ nodeId: "mac", rights: { sessions: true, approvals, files: true, screen: false, power: false, unlock: false } }]);
+      return bridge.answer({ kind: "peerBoard", from: "mac", after, wait: 0 }) as Promise<{ rev: string; same?: true; rights?: { approvals: boolean } }>;
+    };
+    const first = await read(false);
+    expect(first.rights?.approvals).toBe(false);
+    expect(await read(false, first.rev)).toEqual({ rev: first.rev, same: true });
+    expect((await read(true, first.rev)).rights?.approvals).toBe(true);
   });
 
   it("holds one request for all open conversations, and a newer one ends the one before", async () => {

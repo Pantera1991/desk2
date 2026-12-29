@@ -2180,6 +2180,9 @@ export class Component extends DCLogic {
       noClosed: !lastClosed,
       restoreText: !lastClosed ? this.tr('Przywróć zamkniętą') : this.tr(lastClosed.kind === 'project' ? 'Przywróć projekt {name}' : 'Przywróć sesję {name}', { name: lastClosed.name }),
       openNew,
+      // On another computer it opens a session in a project that is there.
+      newText: this.tr(this.props.peer ? 'Nowa sesja' : 'Nowy projekt'),
+      newTip: this.tr(this.props.peer ? 'Nowa sesja ⌘N' : 'Nowy projekt ⌘N'),
       openRun,
       openHistory: this.props.openHistory,
       afar: !!this.props.peer,

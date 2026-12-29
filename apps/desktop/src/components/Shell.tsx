@@ -660,7 +660,7 @@ function ShellInner() {
       ["call", "", () => { setPaletteOpen(false); setDlg(null); void callEngine.triggerIncoming(newSimulatedCall()); }],
       ["map", "", () => go("nowosci")],
     ] as [string, string, () => void][]
-  ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: t(`act.${id}` as MessageKey) }));
+  ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: id === "newp" && afar ? tr("Nowa sesja") : t(`act.${id}` as MessageKey) }));
   // The screens above have words of their own; these are found by the name they have in „Więcej”.
   for (const s of ["start", "przegladarka", "automaty", "konta", "serwery", "docker"] as const) actions.push({ id: `nav-${s}`, key: "", run: () => go(s), label: t(`nav.${s}`) });
 

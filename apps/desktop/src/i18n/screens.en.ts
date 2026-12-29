@@ -1517,6 +1517,7 @@ export const screensEn: Record<string, string> = {
   // Sessions
   "Drzewo pracy": "Work tree",
   "Nowy projekt ⌘N": "New project ⌘N",
+  "Nowa sesja ⌘N": "New session ⌘N",
   "Ukryj drzewo pracy": "Hide the work tree",
   "Ukryj listę": "Hide the list",
   "Pokaż listę": "Show the list",
