@@ -63,6 +63,11 @@ function Code({ className, children, streamingCard }: {className?: string; child
   if (lang === "html" || lang === "svg") return <div className="chat-visual"><details><summary>{tr("Kod HTML")}</summary><pre><code>{code}</code></pre></details><iframe title={tr("Podgląd HTML")} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlDocument(code)} /></div>;
   return <code className={className}>{children}</code>;
 }
+const NUMERIC_CELL_RE = /^[+\-−~$€£¥]?\d[\d\s.,:/→–—-]*\s*(?:%|ms|s|min|h|B|KB|MB|GB|zł|PLN|USD|EUR|px)?$/i;
+const isNumericCell = (children: ReactNode): boolean => {
+  const s = plain(children).trim();
+  return s.length > 0 && NUMERIC_CELL_RE.test(s);
+};
 /** A block of code: its language, non-copyable line numbers and a button that copies it. */
 function CodeBlock({ children }: {children?: ReactNode}) {
   const tr = useTr();
@@ -77,7 +82,7 @@ function CodeBlock({ children }: {children?: ReactNode}) {
   if (lang === "mermaid" || lang === "html" || lang === "svg") return <div className="rich-code">{children}</div>;
   const raw = plain(children).replace(/\n$/, "");
   const lineCount = raw ? raw.split("\n").length : 1;
-  const nums = useMemo(() => Array.from({ length: lineCount }, (_, i) => i + 1).join("\n"), [lineCount]);
+  const nums = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
   const label = copied === "done" ? tr("Skopiowano") : copied ? tr("Nie udało się skopiować") : tr("Kopiuj");
   return (
     <div className="rich-code">
@@ -400,7 +405,30 @@ export const RichMarkdown = memo(function RichMarkdown({
     code: (props) => <Code {...props} streamingCard={cardUnclosedRef.current} />,
     img: ChatImage,
     pre: CodeBlock,
+    ol: ({ node: _node, start, style, children, ...rest }) => (
+      <ol
+        {...rest}
+        start={start}
+        style={start != null ? { ...style, counterReset: `rm-n ${Number(start) - 1}` } : style}
+      >
+        {children}
+      </ol>
+    ),
+    li: ({ node: _node, value, style, children, ...rest }) => (
+      <li
+        {...rest}
+        value={value}
+        style={value != null ? { ...style, counterSet: `rm-n ${Number(value)}` } : style}
+      >
+        {children}
+      </li>
+    ),
     table: ({ children }) => <div className="rich-table"><table>{children}</table></div>,
+    td: ({ node: _node, children, style, ...rest }) => (
+      <td {...rest} style={style} data-num={isNumericCell(children) ? "true" : undefined}>
+        {children}
+      </td>
+    ),
     // An element of its own, made by `rehypeSessionSlugs`.
     ...({ [SLUG_TAG]: ({ children }: { children?: ReactNode }) => <SessionLink slug={plain(children)} /> } as Components),
     a: ({href = "", children}) => {

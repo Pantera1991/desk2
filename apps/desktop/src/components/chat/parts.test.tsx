@@ -215,6 +215,16 @@ describe("a block of code", () => {
     await click(button("Kopiuj"));
     expect(button("Nie udało się skopiować")).toBeTruthy();
   });
+
+  it("does not crash when a streaming fence grows into html or mermaid", async () => {
+    await act(async () => root.render(<RichMarkdown text={"```ht\n<b>hi</b>"} streaming />));
+    await act(async () => root.render(<RichMarkdown text={"```html\n<b>hi</b>\n```"} streaming={false} />));
+    expect(host.querySelector(".chat-visual")).toBeTruthy();
+
+    await act(async () => root.render(<RichMarkdown text={"```mer\ngraph TD\nA-->B"} streaming />));
+    await act(async () => root.render(<RichMarkdown text={"```mermaid\ngraph TD\nA-->B\n```"} streaming={false} />));
+    expect(host.querySelector(".rich-code")).toBeTruthy();
+  });
 });
 
 describe("owner shell command card", () => {

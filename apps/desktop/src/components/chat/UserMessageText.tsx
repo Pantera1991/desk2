@@ -1,4 +1,4 @@
-import { Fragment, memo } from "react";
+import { memo } from "react";
 
 type Segment = { kind: "quote" | "text"; text: string };
 
@@ -42,7 +42,7 @@ export const UserMessageText = memo(function UserMessageText({ text }: { text: s
       {segments.map((seg, idx) =>
         seg.kind === "quote"
           ? <blockquote key={idx}>{seg.text}</blockquote>
-          : <Fragment key={idx}>{seg.text}</Fragment>,
+          : <span key={idx}>{seg.text}</span>,
       )}
     </>
   );

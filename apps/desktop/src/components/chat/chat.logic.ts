@@ -918,12 +918,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       return { text: raw, raw: "" };
     }
     const { kind, minutes } = humanError(raw);
+    const serverErr = kind === "other" && raw.trim().length <= 400
+      && /\b(?:500|502|503|504|529)\b|internal server error|bad gateway|service unavailable|overloaded|server_error|api_error/i.test(raw);
     const said = kind === "silent" ? this.tr("Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.", { n: minutes })
       : kind === "limit"
         ? this.props.autoSwitchAccounts === false
           ? this.tr("Konto wyczerpało limit. Automatyczne przełączanie jest wyłączone — wybierz inne konto lub model w selektorze albo włącz je w Konta i limity.")
           : this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
       : kind === "login" ? this.tr("Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.")
+      : serverErr ? this.tr("Serwer modelu nie odpowiada. To, co powstało do tej pory, zostaje.")
       : "";
     return said ? { text: said, raw } : { text: raw, raw: "" };
   }
@@ -1330,7 +1333,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : null;
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
     const metaEnter = this.settledLiveTurns.has(t.id);
-    const agentColor = (t.agent ?? this.agent ?? "claude").toLowerCase();
+    const agentColor = (t.agent ?? this.agent ?? "").toLowerCase();
     return {
       key: t.id,
       agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
@@ -1492,7 +1495,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   user: true,
                   agentTurn: false,
                   userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
-                  agentColor: (this.agent ?? "claude").toLowerCase(),
+                  agentColor: (this.agent ?? "").toLowerCase(),
                   at: t.at,
                   text: t.text,
                   textSlot: t.text ? createElement(UserMessageText, { text: t.text }) : null,

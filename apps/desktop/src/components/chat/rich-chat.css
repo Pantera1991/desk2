@@ -4,9 +4,6 @@
   --m-c1: oklch(from var(--accent) var(--m-lum) min(calc(c * 2.5), .17) h);
   --m-c2: oklch(from var(--accent) var(--m-lum) min(calc(c * 2.5), .17) calc(h + 58));
   --m-c3: oklch(from var(--accent) calc(var(--m-lum) + .06) min(calc(c * 2.2), .14) calc(h - 52));
-  --m-agent: var(--agent-claude);
-  --m-ag: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .16) h);
-  --m-ag2: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .15) calc(h + 34));
   --m-lit-op: .62;
   --m-edge: color-mix(in oklab, white 7%, transparent);
   --m-shade: 60%;
@@ -17,10 +14,15 @@
   --m-edge: transparent;
   --m-shade: 28%;
 }
+/* Agent light is resolved on each turn so every agent keeps its own colour (unknown agents default to --accent). */
+.dc-talk :is(.agent-turn, .user-turn) {
+  --m-agent: var(--accent);
+  --m-ag: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .16) h);
+  --m-ag2: oklch(from var(--m-agent) var(--m-lum) min(calc(c * 2.5), .15) calc(h + 34));
+}
 .dc-talk :is(.agent-turn, .user-turn)[data-agent="claude"] { --m-agent: var(--agent-claude); }
 .dc-talk :is(.agent-turn, .user-turn)[data-agent="codex"] { --m-agent: var(--agent-codex); }
 .dc-talk :is(.agent-turn, .user-turn)[data-agent="grok"] { --m-agent: var(--agent-grok); }
-.dc-talk :is(.agent-turn, .user-turn):is([data-agent="gemini"], [data-agent="antigravity"], [data-agent="agy"], [data-agent="opencode"], [data-agent="vibe"], [data-agent="mistral-vibe"]) { --m-agent: var(--accent); }
 
 /* Baseline markdown styles shared everywhere (including bot reports, notes, and queue side-answers). */
 .rich-markdown {
@@ -114,6 +116,7 @@
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown ol { display: flex; flex-direction: column; gap: 8px; padding-left: 0; list-style: none; counter-reset: rm-n; }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown :is(ul, ol) > li + li { margin-top: 0; }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown ol > li { position: relative; padding-left: 32px; counter-increment: rm-n; }
+.dc-talk :is(.say, .turn-body, .md) > .rich-markdown ol > li[value] { counter-increment: none; }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown ol > li::before {
   content: counter(rm-n);
   position: absolute;
@@ -149,8 +152,8 @@
   box-shadow: inset 0 1px 0 var(--m-edge), 0 16px 36px -26px color-mix(in oklab, black var(--m-shade), transparent);
 }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown table { font-variant-numeric: tabular-nums; }
-.dc-talk :is(.say, .turn-body, .md) > .rich-markdown :is(th, td) { border: 0; padding: 8px 12px; text-align: right; white-space: nowrap; }
-.dc-talk :is(.say, .turn-body, .md) > .rich-markdown :is(th, td):first-child { text-align: left; }
+.dc-talk :is(.say, .turn-body, .md) > .rich-markdown :is(th, td) { border: 0; padding: 8px 12px; text-align: left; white-space: normal; overflow-wrap: break-word; vertical-align: top; }
+.dc-talk :is(.say, .turn-body, .md) > .rich-markdown td[data-num="true"] { text-align: right; white-space: nowrap; }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown th { font-weight: 500; font-size: 12px; color: var(--fg-muted); }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown tbody tr { border-top: 1px solid var(--hairline); }
 .dc-talk :is(.say, .turn-body, .md) > .rich-markdown td strong { color: var(--emerald); }
@@ -195,15 +198,19 @@
   background: color-mix(in oklab, var(--m-c1) 10%, var(--elevated));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--m-c1) 26%, var(--hairline));
 }
+.dc-talk :is(.say, .turn-body, .md) > .rich-markdown > :first-child { margin-top: 0; }
+.dc-talk :is(.say, .turn-body, .md) > .rich-markdown > :last-child { margin-bottom: 0; }
 
 /* Freshly streamed prose slice: pure opacity reveal with no baseline shift (alternating wave classes reuse 1 span). */
-.rich-markdown .rm-fresh-a { animation: rmWordInA var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both; }
-.rich-markdown .rm-fresh-b { animation: rmWordInB var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both; }
+.rich-markdown .rm-fresh-a { animation: rmWordInA var(--m-fast, 140ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both; }
+.rich-markdown .rm-fresh-b { animation: rmWordInB var(--m-fast, 140ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both; }
 @keyframes rmWordInA { from { opacity: 0; } to { opacity: 1; } }
 @keyframes rmWordInB { from { opacity: 0; } to { opacity: 1; } }
 /* Live typing indicator: breathing light in the active agent's color right after the last streamed word. */
-.dc-talk .rich-markdown[data-live="true"] > :is(p, li):last-child::after,
-.dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child::after {
+.dc-talk .rich-markdown[data-live="true"] > p:last-child::after,
+.dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child:not(:has(> p))::after,
+.dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child > p:last-child::after,
+.dc-talk .rich-markdown[data-live="true"] > blockquote:last-child > p:last-child::after {
   content: "";
   display: inline-block;
   vertical-align: -3px;
@@ -216,14 +223,18 @@
   animation: rmTailBreath 1.1s var(--m-ease-sway, cubic-bezier(0.45, 0.05, 0.55, 0.95)) infinite alternate;
 }
 @keyframes rmTailBreath { from { opacity: 1; } to { opacity: .45; } }
-[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > :is(p, li):last-child::after,
-[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child::after {
+[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > p:last-child::after,
+[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child:not(:has(> p))::after,
+[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child > p:last-child::after,
+[data-page-hidden="true"] .dc-talk .rich-markdown[data-live="true"] > blockquote:last-child > p:last-child::after {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
   .rich-markdown .rm-fresh { animation: none; }
-  .dc-talk .rich-markdown[data-live="true"] > :is(p, li):last-child::after,
-  .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child::after { animation: none; }
+  .dc-talk .rich-markdown[data-live="true"] > p:last-child::after,
+  .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child:not(:has(> p))::after,
+  .dc-talk .rich-markdown[data-live="true"] > :is(ul, ol):last-child > li:last-child > p:last-child::after,
+  .dc-talk .rich-markdown[data-live="true"] > blockquote:last-child > p:last-child::after { animation: none; }
   .rich-code-head .msg-copy > svg { transition: none; }
 }
 
