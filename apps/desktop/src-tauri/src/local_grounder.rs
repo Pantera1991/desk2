@@ -8,6 +8,7 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -184,26 +185,31 @@ fn desk_local_installed() -> bool {
         && file_valid(&mmproj_path(), MMPROJ_BYTES)
 }
 
-fn runtime_asset_url() -> Result<(&'static str, u64), String> {
+/// The address of the program, its size for the progress bar, and the SHA-256 it must have before Desk runs it.
+fn runtime_asset() -> Result<(&'static str, u64, &'static str), String> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Ok((
             "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-macos-arm64.tar.gz",
             17_890_014,
+            "f41d5c30f498f72d9551f9c2c83cbbb76d8cf76853989738395321b608c2c378",
         ))
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Ok((
             "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-win-cpu-x64.zip",
             27_746_821,
+            "170808bbd2649f78ea46c28efc00007aad06adfeb14788b779cdf9bcc071a752",
         ))
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Ok((
             "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-ubuntu-x64.tar.gz",
-            24_815_445,
+            24_813_339,
+            "8b3688661b5262ab53c9a639eae942e583f990a184730fc1b626ec4a0708f2f4",
         ))
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         Ok((
             "https://github.com/ggml-org/llama.cpp/releases/download/b13576/llama-b13576-bin-ubuntu-arm64.tar.gz",
             20_223_120,
+            "1c1918796a6ace9e20ee521a742c0847c9649c7adf4feb134d666dca5adc6355",
         ))
     } else {
         Err("Wbudowany serwer lokalny (llama-server) obsługuje macOS Apple Silicon, Windows x64 i Linux (x64 i ARM).".into())
@@ -358,6 +364,7 @@ fn download_file_with_progress(
 
 fn install_runtime(
     url: &str,
+    sha256: &str,
     base_done: u64,
     grand_total: u64,
     shared: &Arc<Mutex<PullState>>,
@@ -380,6 +387,12 @@ fn install_runtime(
         &format!("Pobieram wbudowany serwer Desk (llama.cpp {LLAMA_TAG})…"),
         shared,
     )?;
+
+    let digest = fs::read(&archive).map(|bytes| format!("{:x}", Sha256::digest(bytes))).map_err(|e| e.to_string())?;
+    if digest != sha256 {
+        let _ = fs::remove_file(&archive);
+        return Err("Pobrany serwer lokalny ma inną sumę kontrolną niż powinien. Desk go usunął i nie uruchomił.".into());
+    }
 
     let staging = root.join(format!(".runtime-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
@@ -532,7 +545,7 @@ impl LocalGrounder {
     }
 
     pub fn start_pull(&self, _model: Option<String>) -> Result<GrounderStatus, String> {
-        let (runtime_url, runtime_bytes) = runtime_asset_url()?;
+        let (runtime_url, runtime_bytes, runtime_sha256) = runtime_asset()?;
         if desk_local_installed() {
             let _ = self.ensure_server_running();
             return Ok(self.status());
@@ -554,7 +567,7 @@ impl LocalGrounder {
             .spawn(move || {
                 let total = runtime_bytes + MODEL_BYTES + MMPROJ_BYTES;
                 let res = (|| -> Result<(), String> {
-                    install_runtime(runtime_url, 0, total, &shared)?;
+                    install_runtime(runtime_url, runtime_sha256, 0, total, &shared)?;
                     if !file_valid(&model_path(), MODEL_BYTES) {
                         let url = format!(
                             "https://huggingface.co/{QWEN_HF_REPO}/resolve/{QWEN_HF_REV}/{MODEL_FILE}"
