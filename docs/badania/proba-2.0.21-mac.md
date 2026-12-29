@@ -123,6 +123,19 @@ W czasie czekania sprawdzono na `93026b4b` rzeczy spoza Sesji. Doszły dwa błę
 
 Działa poza tym: „!” pokazuje wynik i kod wyjścia, rozmowa tymczasowa odpowiada i ma przycisk „Zachowaj”.
 
+## Głośnik przy bezczynnym Desku
+
+`pmset -g assertions`, 29.12.2026 ok. 01:47, Desk na ekranie Start, nic nie gra.
+
+| Wersja | Wpis `coreaudiod` („audio-in audio-out”) |
+| --- | --- |
+| Bez Deska | nie ma |
+| 2.0.20 | jest, od ok. 3 s po starcie; trzyma go `com.apple.WebKit.GPU`. Po zamknięciu Deska znika |
+| `93026b4b` | jest tak samo; po 10 min 34 s bezczynności nadal trwa |
+| `22860663` | NIESPRAWDZONE, paczka nie trafiła do maszyny |
+
+Wpis nie pozwala Macowi zasnąć samemu. Naprawa `98e8df58` weszła już po paczce `22860663`, więc należy się go w niej spodziewać.
+
 ## Przed wydaniem
 
 - Gałąź `merge/desk2-2.0.21` jest już na `7b96fd25`, dalej niż paczka. Są tam poprawki do P-1 i P-2 (`8c991e5c`, `4ac05926`), dźwięku i tmux oraz przygotowanie numeru 2.0.21. Nie były próbowane na żywo. Do próby najlepiej zbudować paczkę z ostatniego commita, bo to on ma być wydany.
