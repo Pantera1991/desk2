@@ -18,7 +18,7 @@ const composer = field("s1", "a", true).replace('data-s="type" data-has="1"', 'd
 const app = `<section class="win app" data-v="a">${side("a")}<div class="main0">${strip}<div class="hd"><span data-sess>Lista zamówień</span><span class="muted">sklep-demo</span></div><div class="msgs"><div class="m" data-v="a">${mine("Czemu lista zamówień tak długo się wczytuje? Popraw to.", "21:33")}</div>${trail("a")}<div class="m" data-v="a">${theirs("<p>Lista pobierała wszystkie pozycje każdego zamówienia, choć pokazuje tylko ich liczbę. Poprawiam zapytanie.</p>", { part: true })}</div></div><div class="foot"><section class="z" data-v="a" data-ask hidden><div class="box0">${card("command")}</div></section>${composer}</div></div></section>`;
 mkdirSync(refs, { recursive: true });
 let html = page({
-  fonts: process.argv[2], title: "Własny UI 6: wiersz sesji i karty", lead: "Drzewo sesji, „Czeka na Ciebie”, karty u góry, wiersz rozmowy i wiersz bota. Kliknij stan na dole albo dowolny wiersz.",
+  fonts: process.argv[2], title: "Własny UI 6: wiersz sesji i karty, od Claude", lead: "Drzewo sesji, „Czeka na Ciebie”, karty u góry, wiersz rozmowy i wiersz bota. Kliknij stan na dole albo dowolny wiersz.",
   css: ["../pole-pisania/page.css", "../pole-pisania/field.css", "../kroki/steps.css", "../zgoda/consent.css", "../wiadomosci/messages.css", "../awatary/avatars.css"].map(read).join("") + `:root{${shapes()}}` + read("rows.css"),
   js: code("../awatary/avatars.mjs") + code("rows.mjs") + read("run.js"),
   variants: [["a", "Gałązka"], ["b", "Kartoniki"], ["c", "Rejestr"]], start: "day",
