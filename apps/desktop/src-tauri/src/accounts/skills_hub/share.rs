@@ -2,14 +2,21 @@
 //!
 //! What „Undo” takes back: the last thing a person changed on this screen in what agents have, whether with the big button,
 //! with the strip about a new connection, with a single switch, or by adding a connection. A click that changed nothing,
-//! also because saving failed, is not a change, and the window that shows it has nothing to undo. What Desk hands out by
-//! itself („Keep them the same”) belongs to the big click that asked for it and goes back only with that click, so it never
-//! stands in the place of something the person did later. The window names the change it means by its number: when there is
-//! a newer one, nothing is undone.
+//! also because saving failed, is not a change, and the window that shows it has nothing to undo. The window names the
+//! change it means by its number: when there is a newer one, nothing is undone.
+//!
+//! What Desk does by itself („Keep them the same”, `same.rs`) never stands in the place of something the person did. It
+//! has an „Undo” of its own, one for each time. Only taking back the consent takes back all that came of it too.
+//! Whatever is taken back stays so: Desk does not hand the same thing out by itself again.
 use super::*;
 mod links;
 mod rules;
+mod same;
 mod skills;
+mod watch;
+pub(crate) use same::{Keep, News, news, run, set};
+pub(crate) use watch::watch;
+use same::{Before, Deed, Names, Same, Trouble, of_link, of_skill};
 pub(super) use rules::{codex_allows, codex_text, vibe_dir};
 
 /// Agents that can take skills and servers from Claude, in the order of the screen.
@@ -26,9 +33,20 @@ struct Flip { kind: String, id: String, agent: String, was: bool }
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Op {
     id: u64,
-    /// Only of the big click: who was kept the same before it.
+    /// Only of a click that changed the consent: how it was before.
     #[serde(default)]
-    kept: Option<BTreeSet<String>>,
+    was: Option<Before>,
+    /// Only of what Desk did by itself: when, in seconds since 1970, and to what.
+    #[serde(default)]
+    at: u64,
+    #[serde(default)]
+    news: Names,
+    /// What was given to whom. After „Undo” Desk by itself leaves it alone.
+    #[serde(default)]
+    items: Vec<(String, String)>,
+    /// What the person decided for whom, and whether Desk had to leave it alone before.
+    #[serde(default)]
+    hands: Vec<(String, String, bool)>,
     /// Links and copies that were put there: agent, its folder, folder of the skill.
     #[serde(default)]
     skills: Vec<(String, String, String)>,
@@ -51,9 +69,9 @@ struct Op {
 }
 
 impl Op {
-    /// A consent alone is not a change: it goes together with an entry in the settings of an agent.
+    /// A consent to one key is not a change: it goes together with an entry in the settings of an agent.
     fn is_empty(&self) -> bool {
-        self.skills.is_empty() && self.taken.is_empty() && self.rules.is_empty() && self.links.is_empty() && self.flips.is_empty() && self.added.is_none()
+        self.was.is_none() && self.skills.is_empty() && self.taken.is_empty() && self.rules.is_empty() && self.links.is_empty() && self.flips.is_empty() && self.added.is_none()
     }
 
     fn names(&self) -> Vec<String> {
@@ -80,15 +98,34 @@ struct State {
     /// The number of the last change.
     #[serde(default)]
     last: u64,
-    /// „Keep them the same” was turned off.
+    /// The consent to keep the others the same as Claude. An earlier Desk asked only about new skills, and a consent to
+    /// the key of one connection is about that one, so neither of them counts as this.
     #[serde(default)]
-    apart: bool,
-    /// Who got everything with the last click. Nobody: there is nothing to keep the same.
+    same: Option<Same>,
+    /// „Keep them the same” was turned off: Desk by itself touches nothing.
     #[serde(default)]
-    agents: BTreeSet<String>,
-    /// Folders of skills and ids of connections that the person has already decided about.
+    off: bool,
+    /// The person has answered, in whatever way. Desk does not ask again.
     #[serde(default)]
-    known_skills: BTreeSet<String>,
+    asked: bool,
+    /// Agents that the person left out in the window „Give”.
+    #[serde(default)]
+    left_out: BTreeSet<String>,
+    /// What Desk by itself leaves alone, and at whom: turned off, removed there, or taken back.
+    #[serde(default)]
+    hands_off: BTreeSet<(String, String)>,
+    /// What Desk did by itself. It can hold a key too, like `done`.
+    #[serde(default)]
+    by_itself: Vec<Op>,
+    #[serde(default)]
+    trouble: Vec<Trouble>,
+    /// Connections that wait for a consent to their key: id and name.
+    #[serde(default)]
+    held: BTreeMap<String, String>,
+    /// What the window has already said.
+    #[serde(default)]
+    told: BTreeSet<String>,
+    /// Ids of connections that the person has already decided about.
     #[serde(default)]
     known_links: BTreeSet<String>,
     #[serde(default)]
@@ -177,7 +214,13 @@ pub struct Overview {
     /// What „Undo” would take back now.
     pub undo: Option<Undo>,
     pub keep: bool,
-    /// Connections that came to Claude after the others got the same.
+    /// The consent covers keys.
+    pub keys: bool,
+    /// The last thing that Desk did by itself.
+    pub deed: Option<Deed>,
+    /// Agents that could not be brought up to date, and are not `damaged`.
+    pub trouble: Vec<Trouble>,
+    /// Connections with a key that came to Claude later, when the consent does not cover keys.
     pub waiting: Vec<String>,
 }
 
@@ -321,9 +364,10 @@ pub(crate) fn overview(support: &Path, home: &Path, projects: &[String], here: &
         let file = settings_file(support, home, &bad.agent).unwrap_or_default();
         damaged.insert(bad.agent.clone(), files::Damaged { agent: bad.agent, why: bad.why, file });
     }
-    let waiting = if state.apart || state.agents.is_empty() { vec![] } else {
-        links.iter().filter(|row| row.kind == "claude" && row.claude && !row.only_claude && !state.known_links.contains(&row.id)).map(|row| row.id.clone()).collect()
+    let waiting = if state.same != Some(Same { keys: false }) { vec![] } else {
+        links.iter().filter(|row| row.kind == "claude" && row.claude && row.key && !row.only_claude && !state.known_links.contains(&row.id)).map(|row| row.id.clone()).collect()
     };
+    let trouble = state.trouble.iter().filter(|trouble| here.contains(&trouble.agent.as_str()) && !damaged.contains_key(&trouble.agent)).cloned().collect();
     Ok(Overview {
         agents: here.iter().map(|agent| agent.to_string()).collect(),
         missing: AGENTS.into_iter().filter(|agent| !here.contains(agent) && !matches!(*agent, "grok" | "gemini")).map(str::to_string).collect(),
@@ -332,8 +376,17 @@ pub(crate) fn overview(support: &Path, home: &Path, projects: &[String], here: &
         damaged: damaged.into_values().collect(),
         connectors: connectors(home),
         plugins: whole_plugins(home)?,
-        undo: state.done.last().map(|op| Undo { id: op.id, names: op.names() }),
-        keep: !state.apart,
+        undo: state.done.last().map(|op| {
+            let mut names = op.names();
+            if op.was.is_some() { names.extend(state.by_itself.iter().filter(|later| later.id > op.id).flat_map(|later| later.news.given.iter().chain(&later.news.changed).cloned())); }
+            names.sort();
+            names.dedup();
+            Undo { id: op.id, names }
+        }),
+        keep: state.same.is_some(),
+        keys: state.same.as_ref().is_some_and(|same| same.keys),
+        deed: state.by_itself.last().map(same::deed),
+        trouble,
         waiting,
     })
 }
@@ -344,9 +397,11 @@ fn settings_file(support: &Path, home: &Path, agent: &str) -> Option<String> {
 }
 
 /// Everything that Claude has and `agents` lack. An agent that cannot be changed does not stop the others.
-pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Choice]) -> Result<Done, String> {
+pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Choice], keep: &Keep) -> Result<Done, String> {
     let agents = agents.iter().map(|agent| known(agent)).collect::<Result<Vec<_>, _>>()?;
     with_store_lock(support, "accounts.json", || {
+        // Its files may have gone wrong since the window was opened.
+        files::check_claude(home)?;
         let mut state = State::read(support)?;
         let sources = skills::sources(support, home)?;
         let connections = links::sources(support, home)?;
@@ -362,7 +417,12 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
             }
             for source in sources.iter().filter(|source| source.claude) {
                 match skills::give(support, home, agent, source, &mut op) {
-                    Ok(changed) => row.skills += usize::from(changed),
+                    Ok(changed) => {
+                        row.skills += usize::from(changed);
+                        let item = of_skill(&source.folder);
+                        state.decide(&item, agent, false, &mut op);
+                        if changed { op.items.push((item, (*agent).into())); }
+                    }
                     Err(problem) => { row.error.get_or_insert(problem); }
                 }
             }
@@ -373,6 +433,9 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
                 match links::give(support, home, agent, source, &choice.place, choice.key, choice.replace.iter().any(|to| to == agent), &mut op) {
                     Ok(changed) => {
                         row.links += usize::from(changed);
+                        let item = of_link(&choice.id);
+                        state.decide(&item, agent, false, &mut op);
+                        if changed { op.items.push((item, (*agent).into())); }
                         if changed && choice.key { state.agree(&choice.id, &choice.place, agent, &mut op); }
                     }
                     Err(problem) => {
@@ -387,8 +450,13 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
         let failed = op.is_empty() && out.iter().any(|row| row.error.is_some());
         let mut undo = None;
         if !failed {
-            op.kept = Some(std::mem::replace(&mut state.agents, agents.iter().map(|agent| agent.to_string()).collect()));
-            state.known_skills.extend(sources.iter().filter(|source| source.claude).map(|source| source.folder.clone()));
+            let was = state.before();
+            state.agree_to(keep.on.then_some(Same { keys: keep.keys }));
+            if keep.on {
+                state.left_out = keep.left.iter().filter(|agent| known(agent).is_ok()).cloned().collect();
+                for id in &keep.skipped { for agent in &agents { state.decide(&of_link(id), agent, true, &mut op); } }
+                if was != state.before() { op.was = Some(was); }
+            }
             state.known_links.extend(connections.iter().filter(|source| source.claude).map(|source| source.spec.id()));
             undo = state.remember(op);
             state.write(support)?;
@@ -397,60 +465,90 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
     })
 }
 
-/// Take back the last change, which the window knows by its number. What somebody changed since then stays.
-pub(crate) fn undo(support: &Path, home: &Path, id: u64) -> Result<(), String> {
-    with_store_lock(support, "accounts.json", || {
-        let mut state = State::read(support)?;
-        let Some(op) = state.done.pop_if(|op| op.id == id) else {
-            return Err(tr!("Od tego czasu zmieniło się tu coś jeszcze. Desk nic nie cofnął. Odśwież i spróbuj ponownie.", "Something else has changed here since then. Desk undid nothing. Refresh and try again.").into());
-        };
-        let mut problems = Vec::new();
-        let mut left = Op { id, ..Op::default() };
-        for change in op.links.into_iter().rev() {
-            if let Err(problem) = files::check(support, home, &change.agent).and_then(|()| mcp_entry::undo(support, &change)) { problems.push(problem); left.links.insert(0, change); }
-        }
-        for (agent, dir, folder) in op.skills {
-            if let Err(problem) = skills::remove(support, &agent, &dir, &folder) { problems.push(problem); left.skills.push((agent, dir, folder)); }
-        }
-        for (agent, dir, folder, was) in op.taken {
-            if let Err(problem) = skills::put_back(support, &agent, &dir, &folder, &was) { problems.push(problem); left.taken.push((agent, dir, folder, was)); }
-        }
-        if !op.rules.is_empty() {
-            let sources = skills::sources(support, home)?;
-            for (agent, folder, was) in op.rules {
+/// Takes back one change. What somebody changed since then stays. What could not be taken back is returned.
+fn take_back(support: &Path, home: &Path, state: &mut State, op: Op, problems: &mut Vec<String>) -> Op {
+    let mut left = Op { id: op.id, at: op.at, news: op.news, ..Op::default() };
+    for change in op.links.into_iter().rev() {
+        if let Err(problem) = files::check(support, home, &change.agent).and_then(|()| mcp_entry::undo(support, &change)) { problems.push(problem); left.links.insert(0, change); }
+    }
+    for (agent, dir, folder) in op.skills {
+        if let Err(problem) = skills::remove(support, &agent, &dir, &folder) { problems.push(problem); left.skills.push((agent, dir, folder)); }
+    }
+    for (agent, dir, folder, was) in op.taken {
+        if let Err(problem) = skills::put_back(support, &agent, &dir, &folder, &was) { problems.push(problem); left.taken.push((agent, dir, folder, was)); }
+    }
+    if !op.rules.is_empty() {
+        match files::check_claude(home).and_then(|()| skills::sources(support, home)) {
+            Err(problem) => { problems.push(problem); left.rules = op.rules; }
+            Ok(sources) => for (agent, folder, was) in op.rules {
                 let Some(source) = sources.iter().find(|source| source.folder == folder) else { continue };
                 let done = files::check(support, home, &agent).and_then(|()| {
                     if rules::allows(support, home, &agent, &source.skill)? == was { Ok(()) } else { rules::set(support, home, &agent, &source.skill, was) }
                 });
                 if let Err(problem) = done { problems.push(problem); left.rules.push((agent, folder, was)); }
-            }
+            },
         }
-        for flip in op.flips.into_iter().rev() {
-            let done = match switched(support, home, &[], &flip.kind, &flip.id, &flip.agent) {
-                Ok(now) if now != flip.was => switch(support, home, &[], &flip.kind, &flip.id, &flip.agent, flip.was),
-                // It is so already, or it is gone.
-                _ => Ok(()),
-            };
-            if let Err(problem) = done { problems.push(problem); left.flips.insert(0, flip); }
+    }
+    for flip in op.flips.into_iter().rev() {
+        let done = match switched(support, home, &[], &flip.kind, &flip.id, &flip.agent) {
+            Ok(now) if now != flip.was => switch(support, home, &[], &flip.kind, &flip.id, &flip.agent, flip.was),
+            // It is so already, or it is gone.
+            _ => Ok(()),
+        };
+        if let Err(problem) = done { problems.push(problem); left.flips.insert(0, flip); }
+    }
+    for (link, agent, before) in op.consents.into_iter().rev() {
+        match before {
+            // Without the entry in its settings the agent has no use of the key, and Desk may not bring it back.
+            None => { state.withdraw(&link, &agent); }
+            Some(place) if left.links.is_empty() => state.consent(&link, &place, &agent),
+            Some(place) => left.consents.push((link, agent, Some(place))),
         }
-        for (link, agent, before) in op.consents.into_iter().rev() {
-            match before {
-                // Without the entry in its settings the agent has no use of the key, and Desk may not bring it back.
-                None => { state.withdraw(&link, &agent); }
-                Some(place) if left.links.is_empty() => state.consent(&link, &place, &agent),
-                Some(place) => left.consents.push((link, agent, Some(place))),
-            }
-        }
-        if let Some(name) = op.added {
-            if left.links.is_empty() {
-                let mut store = read_store(support)?;
+    }
+    if let Some(name) = op.added {
+        let done = if !left.links.is_empty() { Err(None) } else {
+            read_store(support).and_then(|mut store| {
                 store.servers.retain(|server| server.name != name);
-                write_store(&support.join("skills-hub.json"), &store)?;
-            } else { left.added = Some(name); }
+                write_store(&support.join("skills-hub.json"), &store)
+            }).map_err(Some)
+        };
+        if let Err(problem) = done { problems.extend(problem); left.added = Some(name); }
+    }
+    for (item, agent, was) in op.hands.into_iter().rev() {
+        if was { state.hands_off.insert((item, agent)); } else { state.hands_off.remove(&(item, agent)); }
+    }
+    // Otherwise Desk would hand it out again in half a minute.
+    if state.same.is_some() { state.hands_off.extend(op.items); }
+    left
+}
+
+/// Take back the last change of the person, or one thing that Desk did by itself. The window knows them by their numbers.
+pub(crate) fn undo(support: &Path, home: &Path, id: u64) -> Result<(), String> {
+    with_store_lock(support, "accounts.json", || {
+        let mut state = State::read(support)?;
+        let mut problems = Vec::new();
+        if let Some(mut op) = state.done.pop_if(|op| op.id == id) {
+            if let Some(was) = op.was.take() {
+                state.go_back(was);
+                // Everything that came of the consent, the latest first.
+                let from = state.by_itself.partition_point(|later| later.id < id);
+                let mut kept = Vec::new();
+                for later in state.by_itself.split_off(from).into_iter().rev() {
+                    let left = take_back(support, home, &mut state, later, &mut problems);
+                    if !left.is_empty() { kept.insert(0, left); }
+                }
+                state.by_itself.extend(kept);
+            }
+            let left = take_back(support, home, &mut state, op, &mut problems);
+            // What could not be taken back can be tried again.
+            state.remember(left);
+        } else if let Some(at) = state.by_itself.iter().position(|op| op.id == id) {
+            let op = state.by_itself.remove(at);
+            let left = take_back(support, home, &mut state, op, &mut problems);
+            if !left.is_empty() { state.by_itself.insert(at, left); }
+        } else {
+            return Err(tr!("Od tego czasu zmieniło się tu coś jeszcze. Desk nic nie cofnął. Odśwież i spróbuj ponownie.", "Something else has changed here since then. Desk undid nothing. Refresh and try again.").into());
         }
-        if let Some(kept) = op.kept { state.agents = kept; }
-        // What could not be taken back can be tried again.
-        state.remember(left);
         state.write(support)?;
         problems.dedup();
         if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
@@ -502,7 +600,8 @@ pub(super) fn added(support: &Path, name: &str, links: Vec<mcp_entry::Change>) -
 /// The switch of one skill, for one agent or for all of them at once. `claude` is the switch in Claude itself.
 pub(crate) fn set_skill(support: &Path, home: &Path, projects: &[String], id: &str, agents: &[String], enabled: bool) -> Result<(), String> {
     with_store_lock(support, "accounts.json", || {
-        let state = State::read(support)?;
+        files::check_claude(home)?;
+        let mut state = State::read(support)?;
         let (mut op, mut problems) = (Op::default(), Vec::new());
         let source = id.strip_prefix("skill::").map(|folder| source_of(support, home, folder)).transpose()?;
         for agent in agents {
@@ -514,7 +613,12 @@ pub(crate) fn set_skill(support: &Path, home: &Path, projects: &[String], id: &s
                     if enabled { skills::give(support, home, agent, source, &mut op).map(|_| ()) } else { skills::take(support, home, agent, source, &mut op) }
                 }),
             };
-            problems.extend(done.err());
+            if let Err(problem) = done { problems.push(problem); continue; }
+            if let Some(source) = source.as_ref().filter(|_| agent != "claude") {
+                let item = of_skill(&source.folder);
+                state.decide(&item, agent, !enabled, &mut op);
+                if enabled { op.items.push((item, agent.clone())); }
+            }
         }
         finish(support, state, op, problems)
     })
@@ -523,6 +627,7 @@ pub(crate) fn set_skill(support: &Path, home: &Path, projects: &[String], id: &s
 /// The switch of one connection. `key`: the person agreed to hand over its key now. `claude` is the switch in Claude itself.
 pub(crate) fn set_link(support: &Path, home: &Path, projects: &[String], choice: &Choice, agents: &[String], enabled: bool) -> Result<(), String> {
     with_store_lock(support, "accounts.json", || {
+        files::check_claude(home)?;
         let mut state = State::read(support)?;
         let (mut op, mut problems) = (Op::default(), Vec::new());
         let left = choice.id.strip_prefix("left::");
@@ -543,6 +648,11 @@ pub(crate) fn set_link(support: &Path, home: &Path, projects: &[String], choice:
                 files::check(support, home, agent)?;
                 if enabled { links::give(support, home, agent, source, &choice.place, choice.key, false, &mut op) } else { links::take(support, home, agent, source, &mut op).map(|()| true) }
             });
+            if done.is_ok() {
+                let item = of_link(&choice.id);
+                state.decide(&item, agent, !enabled, &mut op);
+                if enabled { op.items.push((item, agent.clone())); }
+            }
             match done {
                 Ok(changed) if enabled => if changed && choice.key { state.agree(&choice.id, &choice.place, agent, &mut op); },
                 Ok(_) => if let Some(place) = state.withdraw(&choice.id, agent) { op.consents.push((choice.id.clone(), agent.clone(), Some(place))); },
@@ -565,48 +675,6 @@ pub(crate) fn only_claude(support: &Path, id: &str) -> Result<(), String> {
         state.known_links.insert(id.into());
         state.only_claude.insert(id.into());
         state.write(support)
-    })
-}
-
-pub(crate) fn set_keep(support: &Path, keep: bool) -> Result<(), String> {
-    with_store_lock(support, "accounts.json", || {
-        let mut state = State::read(support)?;
-        state.apart = !keep;
-        state.write(support)
-    })
-}
-
-/// On the start of Desk and when the screen opens: links follow the plugins, a new skill goes to those who got the
-/// others, and a new key to those who have the old one with consent. A new connection waits for the person.
-pub(crate) fn refresh(support: &Path, home: &Path) -> Result<(), String> {
-    with_store_lock(support, "accounts.json", || {
-        let mut problems = Vec::new();
-        problems.extend(skills::refresh(support, home).err());
-        let mut state = State::read(support)?;
-        if !state.consents.is_empty() {
-            for source in links::sources(support, home)? {
-                let Some(consent) = state.consents.get(&source.spec.id()).filter(|consent| consent.place == mcp_entry::place(&source.spec)) else { continue };
-                for agent in &consent.agents { problems.extend(links::renew(support, home, agent, &source).err()); }
-            }
-        }
-        if !state.apart && !state.agents.is_empty() {
-            let new: Vec<_> = skills::sources(support, home)?.into_iter().filter(|source| source.claude && !state.known_skills.contains(&source.folder)).collect();
-            let mut op = Op::default();
-            for source in &new {
-                for agent in &state.agents {
-                    problems.extend(files::check(support, home, agent).and_then(|()| skills::give(support, home, agent, source, &mut op)).err());
-                }
-                state.known_skills.insert(source.folder.clone());
-            }
-            // It goes back together with the click that asked to keep them the same, and is no change of its own.
-            if let Some(click) = state.done.iter_mut().rev().find(|click| click.kept.is_some()) {
-                click.skills.extend(op.skills);
-                click.rules.extend(op.rules);
-            }
-            if !new.is_empty() { state.write(support)?; }
-        }
-        problems.dedup();
-        if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
     })
 }
 

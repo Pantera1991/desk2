@@ -82,6 +82,30 @@ pub(super) fn is_on(support: &Path, home: &Path, agent: &str, source: &Source) -
     Ok(present(support, home, agent, &source.folder) && rules::allows(support, home, agent, &source.skill)?)
 }
 
+/// Where one agent finds skills. Kept for a look at all of them, because the list of accounts is in a file.
+pub(super) struct Folders { own: Vec<PathBuf>, shared: Vec<PathBuf> }
+
+impl Folders {
+    pub fn of(support: &Path, home: &Path, agent: &str) -> Self {
+        Self { own: builtin::own_folders(support, home, agent), shared: builtin::also_reads(home, agent) }
+    }
+
+    /// There is room for the skill. Where something else stands under this name, Desk by itself does nothing.
+    pub fn lack(&self, folder: &str) -> bool {
+        !self.shared.iter().any(|dir| holds(dir, folder)) && self.own.iter().any(|dir| dir.join(folder).symlink_metadata().is_err())
+    }
+
+    /// Desk put the skill there and somebody else removed it or put another link in its place.
+    /// A folder that is gone as a whole is a new start.
+    pub fn taken_out(&self, manifest: &SyncManifest, folder: &str) -> bool {
+        self.own.iter().filter(|dir| dir.is_dir()).any(|dir| {
+            let dst = dir.join(folder);
+            manifest.skill_targets.get(&normalize_key(dir)).and_then(|skills| skills.get(folder))
+                .is_some_and(|managed| dst.symlink_metadata().is_err() || managed.symlink && !untouched(&dst, managed))
+        })
+    }
+}
+
 /// Still as Desk left it: a link to the same place, or a copy that nobody has changed.
 fn untouched(dst: &Path, managed: &ManagedSkill) -> bool {
     let Ok(kind) = dst.symlink_metadata().map(|meta| meta.file_type()) else { return false };
@@ -89,12 +113,13 @@ fn untouched(dst: &Path, managed: &ManagedSkill) -> bool {
     kind.is_dir() && dir_fingerprint(dst).is_ok_and(|now| now == managed.fingerprint)
 }
 
-pub(super) fn give(support: &Path, home: &Path, agent: &str, source: &Source, op: &mut Op) -> Result<bool, String> {
+/// The link or the copy alone, without the settings of the agent. `gentle`: a place that is taken is no error.
+pub(super) fn put(support: &Path, home: &Path, agent: &str, source: &Source, gentle: bool, op: &mut Op) -> Result<bool, String> {
     let mut changed = false;
     if !present(support, home, agent, &source.folder) {
         let mut manifest = load_manifest(support)?;
         for dir in builtin::own_folders(support, home, agent) {
-            if holds(&dir, &source.folder) { continue; }
+            if holds(&dir, &source.folder) || gentle && dir.join(&source.folder).symlink_metadata().is_ok() { continue; }
             files::check_writable(agent, &dir)?;
             std::fs::create_dir_all(&dir).map_err(|_| files::cannot_write(agent, &dir))?;
             let dst = dir.join(&source.folder);
@@ -109,6 +134,11 @@ pub(super) fn give(support: &Path, home: &Path, agent: &str, source: &Source, op
             changed = true;
         }
     }
+    Ok(changed)
+}
+
+pub(super) fn give(support: &Path, home: &Path, agent: &str, source: &Source, op: &mut Op) -> Result<bool, String> {
+    let mut changed = put(support, home, agent, source, false, op)?;
     if !rules::allows(support, home, agent, &source.skill)? {
         rules::set(support, home, agent, &source.skill, true)?;
         op.rules.push((agent.into(), source.folder.clone(), false));
@@ -180,15 +210,27 @@ fn plugin_of(home: &Path, dir: &Path) -> Option<PathBuf> {
     Some(version.parent()?.join(if synced { name.split("~g").next()? } else { "" }))
 }
 
+/// What `refresh` came to.
+#[derive(Default)]
+pub(super) struct Tidy {
+    /// Folders of the skills that went away with Claude's.
+    pub gone: BTreeSet<String>,
+    /// Agents whose folder could not be changed, and why.
+    pub problems: Vec<(String, String)>,
+}
+
 /// After an update of a plugin its folder has another number, and a copy may be older than its source. What is gone from
 /// Claude, or belongs to a plugin that is turned off, goes from the others too.
-pub(super) fn refresh(support: &Path, home: &Path) -> Result<(), String> {
+pub(super) fn refresh(support: &Path, home: &Path) -> Result<Tidy, String> {
     let mut manifest = load_manifest(support)?;
-    if manifest.skill_targets.values().all(BTreeMap::is_empty) { return Ok(()); }
+    let mut tidy = Tidy::default();
+    if manifest.skill_targets.values().all(BTreeMap::is_empty) { return Ok(tidy); }
     // A folder that cannot be read now is not a folder without skills.
     std::fs::read_dir(home.join(".claude")).map_err(|_| "Nie można odczytać folderu Claude.".to_string())?;
     let current = sources(support, home)?;
-    let mut problems = Vec::new();
+    let before = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
+    let whose: BTreeMap<String, &str> = super::AGENTS.into_iter()
+        .flat_map(|agent| builtin::own_folders(support, home, agent).into_iter().map(move |dir| (normalize_key(&dir), agent))).collect();
     for (dir, skills) in &mut manifest.skill_targets {
         for (folder, managed) in std::mem::take(skills) {
             let dst = Path::new(dir).join(&folder);
@@ -205,11 +247,16 @@ pub(super) fn refresh(support: &Path, home: &Path) -> Result<(), String> {
             };
             match done {
                 Ok(Some(managed)) => { skills.insert(folder, managed); }
-                Ok(None) => {}
-                Err(problem) => { problems.push(problem); skills.insert(folder, managed); }
+                Ok(None) => { tidy.gone.insert(folder); }
+                Err(_) => {
+                    let agent = whose.get(dir).copied().unwrap_or("agent");
+                    tidy.problems.push((agent.into(), files::cannot_write(agent, Path::new(dir))));
+                    skills.insert(folder, managed);
+                }
             }
         }
     }
-    save_manifest(support, &manifest)?;
-    if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
+    // A look that changed nothing writes nothing.
+    if serde_json::to_string(&manifest).map_err(|e| e.to_string())? != before { save_manifest(support, &manifest)?; }
+    Ok(tidy)
 }
