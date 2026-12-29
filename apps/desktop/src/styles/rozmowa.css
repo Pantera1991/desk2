@@ -406,15 +406,32 @@
 .dc-talk .composer[data-live-state="muted"] {
   transition: border-color .28s ease, box-shadow .35s ease;
 }
-/* A talk or a better prompt: one still line in the colour of the state. */
-.dc-talk .chat-appearance .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-improving="true"]):is(*, :focus-within) {
+/* A better prompt: one still line. */
+.dc-talk .chat-appearance .composer[data-improving="true"]:is(*, :focus-within) {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.dc-talk .chat-appearance .composer[data-live-state="speaking"]:is(*, :focus-within) {
-  border-color: var(--emerald);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--emerald) 12%, transparent);
+/* The glow of a live conversation (owner, 2026-12-29: it must stay). The light breathes by opacity alone, so the
+   browser draws the shadow once. */
+.dc-talk .chat-appearance .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-live-state="speaking"]):is(*, :focus-within) {
+  --live-glow: var(--accent);
+  border-color: color-mix(in oklab, var(--live-glow) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--live-glow) 30%, transparent), 0 0 22px color-mix(in oklab, var(--live-glow) 26%, transparent);
 }
+.dc-talk .chat-appearance .composer[data-live-state="thinking"]:is(*, :focus-within) { --live-glow: #a855f7; }
+.dc-talk .chat-appearance .composer[data-live-state="speaking"]:is(*, :focus-within) { --live-glow: var(--emerald); }
+.dc-talk .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-live-state="speaking"])::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 34px color-mix(in oklab, var(--live-glow) 46%, transparent), 0 0 60px color-mix(in oklab, var(--live-glow) 26%, transparent);
+  animation: live-glow-breath 2.6s ease-in-out infinite alternate;
+}
+.dc-talk .composer[data-live-state="thinking"]::after { animation-duration: 1.7s; }
+.dc-talk .composer[data-live-state="speaking"]::after { animation-duration: 1.2s; }
+@keyframes live-glow-breath { from { opacity: .35; } to { opacity: 1; } }
 .dc-talk .chat-appearance .composer[data-live-state="muted"]:is(*, :focus-within) {
   border-color: color-mix(in oklab, var(--amber) 50%, transparent);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--amber) 12%, transparent);
@@ -501,6 +518,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dc-talk .live-bars i,
+  .dc-talk .composer[data-live-state]::after,
   .dc-talk .user-turn:is(.is-sent, .is-new),
   .dc-talk .agent-turn.is-new .work-line,
   .dc-talk .msg-actions.is-agent.is-enter {

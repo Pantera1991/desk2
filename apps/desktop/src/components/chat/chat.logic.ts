@@ -35,7 +35,7 @@ import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCo
 import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { flushDrafts, keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
+import { flushDrafts, keepDraft, readDraft, registerComposer, touchComposer } from "@/lib/composerDrafts";
 import { canAskSwarm } from "@/lib/swarmAsk";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
@@ -273,6 +273,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private caretOf = "";
   /** The first focus in a conversation puts the cursor behind the draft. A click then moves it to its own place. */
   private onFieldFocus = () => {
+    touchComposer(this.id);
     if (this.caretOf === this.id) return;
     this.caretOf = this.id;
     this.field?.setSelectionRange(this.field.value.length, this.field.value.length);
@@ -745,7 +746,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.unregisterDraft = registerComposer(this.id, (edit) => {
       this.untypedDrafts.add(this.id);
       this.setDraft(edit(this.draft));
-    });
+    }, () => this.submit(false, true));
   }
 
   componentDidMount() {

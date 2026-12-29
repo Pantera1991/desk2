@@ -4183,6 +4183,7 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(serde_json::json!({ "app": seen.target_app, "window": seen.target_window, "image": seen.png_base64, "mimeType": "image/png" }))
     }
     fn note_for_session(&self, chat: &str, text: &str) -> Result<usize, String> { remarks::note(&self.app, chat, text) }
+    fn spoken(&self, usual: Option<&str>, said: &mcp::Spoken) -> Result<serde_json::Value, String> { phone_host::spoken(&self.app, usual, said) }
     fn api_bot_profiles(&self) -> Result<serde_json::Value, String> { api_bots::profiles_for_mcp() }
     fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::enqueue_web(requester, provider, prompt)?).map_err(|e| e.to_string())

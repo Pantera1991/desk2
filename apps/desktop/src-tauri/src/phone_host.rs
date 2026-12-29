@@ -532,6 +532,19 @@ pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, S
     }
 }
 
+/// Said in the live conversation. A session that shows its terminal gets it there, as from the phone.
+pub(crate) fn spoken(app: &AppHandle, usual: Option<&str>, said: &crate::mcp::Spoken) -> Result<Value, String> {
+    crate::unlocked(&app.state::<lock::Lock>())?;
+    let answer = phone_window::ask(app, &json!({ "kind": "spoken", "do": said.act, "slug": said.slug, "usual": usual, "text": said.text }), WRITE)?;
+    let Some(slug) = said.slug.as_deref().filter(|_| answer.is_null()) else { return Ok(answer) };
+    match said.act.as_str() {
+        "stop" => app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?,
+        "send" if !said.text.trim().is_empty() => mirror::say(&app.state::<App>(), slug, &said.text)?,
+        _ => return Err(tr!("Ta sesja pokazuje terminal, a nie czat. Możesz tam tylko wysłać tekst.", "This session shows its terminal, not a chat. You can only send a text there.").into()),
+    }
+    Ok(json!({ "slug": slug }))
+}
+
 /// The owner's decision about a mockup, or the failed tests of a branch (`ci_return`), for the queue of a conversation
 /// or for its terminal. `key`: the window
 /// takes one message only once. The error says whether it may have got there without a confirmation.
