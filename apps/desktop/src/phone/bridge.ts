@@ -12,7 +12,7 @@ import { preparePicked } from "@/lib/attachments";
 import { initialTileView, sessionTileViews } from "@/lib/chatUi";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
 import { earlierSlugs, forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
-import type { MessageQueue } from "@/lib/messageQueue";
+import type { MessageQueue, UnsafeInterruptReason } from "@/lib/messageQueue";
 import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
@@ -65,6 +65,8 @@ export interface PhoneParts {
   team: TeamChannel;
   qc: QueryClient;
   desk: () => PhoneDesk;
+  /** Short wait windows for `assign(when: "now")` to observe steer replay / interrupt settle; tests pass smaller values. */
+  assignWaitMs?: { steer?: number; interrupt?: number };
 }
 
 /** Files come from Rust with the bytes of the pictures. */
@@ -83,7 +85,8 @@ export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "keepAccount"; path: string; account: string }
   /** Answered once the session is on the list; an error when it does not get there. */
   | { kind: "shown"; slug: string }
-  | { kind: "assign"; slug: string; text: string }
+  | { kind: "assign"; slug: string; text: string; when?: "now" | "after" }
+  | { kind: "stopWork"; slug: string; clearQueue?: boolean }
   /** The owner's decision about a mockup; `key` names this one message. */
   | { kind: "decision"; slug: string; text: string; key: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
@@ -195,7 +198,8 @@ export class PhoneBridge {
       }
       case "rate": return this.rate(ask);
       case "fit": return this.fit(ask);
-      case "assign": return this.assign(ask.slug, ask.text);
+      case "assign": return this.assign(ask.slug, ask.text, ask.when ?? "now");
+      case "stopWork": return this.stopWork(ask.slug, !!ask.clearQueue);
       case "decision": return this.decision(ask);
       case "spoken": return this.spoken(ask);
       case "tune": return this.tune(ask);
@@ -484,6 +488,7 @@ ${said}` : said;
     if (slug.startsWith("dot:")) return {};
     const id = await this.thread(slug);
     if (!id) return null;
+    this.p.queue.cancelPreempt(id);
     void this.p.store.interrupt(id);
     return {};
   }
@@ -766,18 +771,138 @@ ${said}` : said;
   }
 
   /**
-   * A further task for a session, from the one that opened it. `waiting`: its place among what waits for the agent,
-   * 0 when the agent has it already. Null: the tile shows its terminal.
+   * A further task for a session, from the one that opened it. Null: the tile shows its terminal.
+   * `when === "now"` (default): delivers immediately (steer on Claude without interrupting; safe interrupt +
+   * front-of-queue + continuation note on agents without steer; front-of-queue without interrupting if unsafe).
+   * `when === "after"`: queues behind the current turn.
    */
-  private async assign(slug: string, text: string) {
-    const { queue } = this.p;
+  private async assign(slug: string, text: string, when: "now" | "after" = "now") {
+    const { queue, store } = this.p;
     const id = this.tile(slug);
     if (!id) return null;
-    const task = queue.add(id, text, [], "after");
-    // The queue gives a free agent its message right after this.
-    await Promise.resolve();
-    const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
-    return { waiting: waits.findIndex((m) => m.id === task) + 1 };
+    const positionOf = (taskId: string) =>
+      queue.list(id).filter((m) => m.mode === "after" || m.mode === "during").findIndex((m) => m.id === taskId) + 1;
+    if (when === "after") {
+      const task = queue.add(id, text, [], "after");
+      // The queue gives a free agent its message right after this.
+      await Promise.resolve();
+      const outcome = queue.outcomeOf(task);
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt" || outcome === "taken_by_steer") {
+        return { status: "delivered", via: "direct", waiting: 0 };
+      }
+      const position = positionOf(task);
+      return { status: "queued", waiting: position, position };
+    }
+    const added = queue.addNow(id, text, []);
+    if (added.action === "idle") {
+      await Promise.resolve();
+      const outcome = queue.outcomeOf(added.id);
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt" || outcome === "taken_by_steer") {
+        return { status: "delivered", via: "direct", waiting: 0 };
+      }
+      const position = positionOf(added.id);
+      return { status: "queued", waiting: position, position };
+    }
+    if (added.action === "blocked") {
+      const position = positionOf(added.id);
+      if (added.reason === "approval") {
+        return {
+          status: "waiting_for_approval",
+          waiting: position,
+          position,
+          reason: "approval",
+          note: "Session is waiting for the owner's approval or answer, so Desk did not interrupt it. The task is queued at the front and will start right after.",
+        };
+      }
+      return {
+        status: "queued",
+        waiting: position,
+        position,
+        reason: added.reason ?? "command",
+        note: blockedReasonNote(added.reason),
+      };
+    }
+    if (added.action === "steer") {
+      const waitMs = this.p.assignWaitMs?.steer ?? 1200;
+      const outcome = await queue.waitForDelivery(added.id, waitMs);
+      if (outcome === "taken_by_steer") return { status: "delivered", via: "steer", waiting: 0 };
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt") return { status: "delivered", via: "direct", waiting: 0 };
+      if (outcome === "removed") throw new Error("the task was removed from the queue before the agent read it");
+      const cur = queue.list(id).find((m) => m.id === added.id);
+      if (cur?.state === "sent") {
+        return {
+          status: "steering",
+          via: "steer",
+          waiting: 0,
+          note: "Sent to the running Claude turn; the agent has not confirmed reading it yet and will take it at its next step. Do not tell the owner it was applied yet.",
+        };
+      }
+      if (store.get(id)?.chat.pending) {
+        const position = positionOf(added.id);
+        return {
+          status: "waiting_for_approval",
+          waiting: position,
+          position,
+          reason: "approval",
+          note: "Session is waiting for the owner's approval or answer, so Desk did not interrupt it. The task is queued at the front and will start right after.",
+        };
+      }
+      const position = positionOf(added.id);
+      return { status: "queued", waiting: position, position, ...(cur?.held ? { held: true } : {}) };
+    }
+    // added.action === "interrupt"
+    const waitMs = this.p.assignWaitMs?.interrupt ?? 2500;
+    const outcome = await queue.waitForDelivery(added.id, waitMs);
+    if (outcome === "sent_after_interrupt") {
+      return { status: "delivered", via: "interrupt", interruptedPreviousTurn: true, waiting: 0 };
+    }
+    if (outcome === "sent_direct") {
+      return { status: "delivered", via: "direct", interruptedPreviousTurn: false, waiting: 0 };
+    }
+    if (outcome === "taken_by_steer") return { status: "delivered", via: "steer", waiting: 0 };
+    if (outcome === "removed") throw new Error("the task was removed from the queue before the agent read it");
+    const cur = queue.list(id).find((m) => m.id === added.id);
+    const position = positionOf(added.id);
+    if (cur?.held) {
+      return { status: "queued", waiting: position, position, held: true, note: "The task is paused in the queue." };
+    }
+    if (!queue.isPreempting(id)) {
+      return {
+        status: "queued",
+        waiting: position,
+        position,
+        note: "An earlier urgent task started first; this task waits next in the queue.",
+      };
+    }
+    return {
+      status: "interrupting",
+      via: "interrupt",
+      waiting: position,
+      position,
+      note: "Stopping the running turn; the task is at the front of the queue and will start automatically once the turn stops. Do not tell the owner it has started yet.",
+    };
+  }
+
+  /** Stops the running turn of a delegated session and either holds (default) or clears its waiting queue. */
+  private async stopWork(slug: string, clearQueue = false) {
+    const { queue, store } = this.p;
+    const id = this.tile(slug);
+    if (!id) return null;
+    const thread = store.get(id);
+    const wasBusy = !!thread?.chat.busy;
+    const hadPending = !!thread?.chat.pending;
+    const cleared = clearQueue ? queue.clearWaiting(id) : 0;
+    if (!clearQueue) queue.holdWaiting(id);
+    if (wasBusy) await store.interrupt(id);
+    const queued = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during").length;
+    return {
+      slug,
+      stopped: wasBusy,
+      ...(hadPending ? { cancelledPendingApproval: true } : {}),
+      queue: clearQueue ? (cleared > 0 ? "cleared" : "empty") : (queued > 0 ? "held" : "empty"),
+      queued,
+      ...(clearQueue && cleared > 0 ? { cleared } : {}),
+    };
   }
 
   /** Answers with the conversation it was done in; "look" also with its title and what its message field holds. Null: that session shows its terminal. */
@@ -795,7 +920,10 @@ ${said}` : said;
       const title = this.p.desk().model()?.sessions.find((s) => s.slug === place)?.title ?? this.p.store.get(id)?.meta.title;
       return { slug: place, text: readDraft(id).text, title: title ?? "" };
     }
-    if (act === "stop") void this.p.store.interrupt(id);
+    if (act === "stop") {
+      this.p.queue.cancelPreempt(id);
+      void this.p.store.interrupt(id);
+    }
     else if (act === "write") {
       if (!addToDraft(id, words, " ")) throw new Error(tr("Tekst nie trafił do pola wiadomości."));
     } else if (!words) {
@@ -1161,4 +1289,19 @@ function botTurnActivity(blocks: Block[], tr: (text: string) => string): string 
     if (b.kind === "thinking" && b.to === undefined) return tr("Analizuję");
   }
   return null;
+}
+
+function blockedReasonNote(reason?: UnsafeInterruptReason): string {
+  switch (reason) {
+    case "compaction":
+      return "Conversation compaction is in progress, so Desk did not interrupt it. The task is queued at the front and will start right after.";
+    case "mcp":
+      return "MCP servers are being updated in this session, so Desk did not interrupt it. The task is queued at the front and will start right after.";
+    case "suspended":
+      return "The session's disk is currently disconnected, so the task waits at the front of the queue.";
+    case "mirror":
+      return "This session mirrors a terminal, so Desk did not send an interrupt automatically. The task is queued at the front.";
+    default:
+      return "The task waits in the queue until the current turn finishes.";
+  }
 }

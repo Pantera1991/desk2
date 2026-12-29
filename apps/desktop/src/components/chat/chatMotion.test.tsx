@@ -503,6 +503,12 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
       root.render(<QueueBar queue={fakeQueue} threadId="q-thread" root="/p" busy onEdit={vi.fn()} />),
     );
     expect(host.querySelectorAll(".queue-item.is-enter")).toHaveLength(0);
+    // Even while busy, each waiting item shows that it waits and offers "Wyślij teraz".
+    expect(host.querySelector(".queue-item")?.textContent).toContain("Czeka w kolejce.");
+    const sendNowBtn = host.querySelector<HTMLButtonElement>(".queue-send");
+    expect(sendNowBtn?.textContent).toContain("Wyślij teraz");
+    await act(async () => sendNowBtn?.click());
+    expect(fakeQueue.sendNow).toHaveBeenCalledWith("q-thread", "q1");
 
     list = [...list, { id: "q2", text: "Świeżo dopisana", attachments: [], mode: "during" }];
     await act(async () => { for (const fn of listeners) fn(); });
