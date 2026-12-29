@@ -1,3 +1,4 @@
+import { skillsShareApi } from "./skillsShareApi";
 import { mirrorReady, mirrorStep } from "./mirrorOrder";
 import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
@@ -1211,6 +1212,7 @@ export interface HistoryListing {
 }
 
 export const api = {
+  ...skillsShareApi,
   bootstrap: async (): Promise<Bootstrap> => {
     if (!isTauriRuntime()) {
       return {

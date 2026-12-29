@@ -1083,14 +1083,14 @@ fn sanitize_toml_key(name: &str) -> String {
     }
 }
 
-fn fnv1a_64(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
     })
 }
 
 /// Assigns deterministic, TOML-safe, collision-free `[mcp_servers.<key>]` names.
-fn codex_server_keys(servers: &[McpSpec]) -> Vec<String> {
+pub(crate) fn codex_server_keys(servers: &[McpSpec]) -> Vec<String> {
     let mut sanitized_names: HashMap<String, BTreeSet<String>> = HashMap::new();
     for s in servers {
         sanitized_names
@@ -1200,6 +1200,17 @@ fn ref_pairs(cfg: &Value, key: &str) -> Vec<(String, String)> {
 fn header_refs(cfg: &Value) -> Vec<(String, String)> {
     let literal = |k: &str| cfg["headers"][k].as_str().is_some_and(|v| !v.starts_with("${"));
     ref_pairs(cfg, "headers").into_iter().filter(|(k, _)| !literal(k)).collect()
+}
+
+/// The first header, or variable of a local server, whose value stands in the settings of Claude itself. An export
+/// carries only references, so the server would miss it. `known`: the variable is in the environment of Desk anyway.
+pub(crate) fn literal_value(cfg: &Value, known: impl Fn(&str) -> bool) -> Option<&str> {
+    let (field, remote) = if is_remote(cfg) { ("headers", true) } else { ("env", false) };
+    cfg.get(field)?
+        .as_object()?
+        .iter()
+        .find(|(name, value)| value.as_str().is_some_and(|v| !v.starts_with("${")) && (remote || !known(name)))
+        .map(|(name, _)| name.as_str())
 }
 
 fn toml_str(s: &str) -> String {

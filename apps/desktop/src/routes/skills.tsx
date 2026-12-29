@@ -1,51 +1,236 @@
-import { useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { api } from "@/lib/api";
-import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
-import { DcView } from "@/dc/logic";
-import { useTr } from "@/dc/useTr";
-import { useDesk } from "@/state/deskContext";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, FileText, Minus, Plus, RefreshCw, Search, Undo2, X } from "lucide-react";
+import { AgentAvatar } from "@/components/AgentAvatar";
+import { Dialog } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { Component } from "./dc/skills.logic";
-import template from "./dc/skills.tpl.html?raw";
-import { buildServerRows, buildSkillRows, type ProjectSource } from "./skillsModel";
-import { isBrowserPreview } from "@/lib/runtime";
-import { skillsDataApi, type AddMcpInput } from "@/lib/skillsDataApi";
+import { api } from "@/lib/api";
+import { skillsDataApi } from "@/lib/skillsDataApi";
+import type { GivenRow, LinkChoice, SharedLink, SharedSkill } from "@/lib/skillsShareApi";
+import { useDesk } from "@/state/deskContext";
+import { useT } from "@/state/prefs";
+import { AddDialog } from "./skillsAdd";
+import { GiveDialog, OneDialog, ResultDialog } from "./skillsGive";
+import { cannot, conflicts, everybodyHas, givenLinks, givenSkills, lacksLinks, lacksSkills, split } from "./skillsShare";
+import { KeyBadge, nameOf, namesOf, Place, useBoth } from "./skillsParts";
 
-/** Native configuration is read on entry and refreshed after explicit actions. */
+const KEY = "skills-share";
+type Tested = "wait" | "ok" | { error: string };
+const agentOf = (id: string) => (id === "antigravity" ? "agy" : id);
+
+/** Skills and connections (MCP): who has what, and giving the others the same as Claude. */
 export function SkillsHubView() {
-  const qc = useQueryClient();
+  const t = useT();
+  const both = useBoth();
   const toast = useToast();
-  const tr = useTr();
-  const navigate = useNavigate();
-  const { layout, projects } = useDesk();
-  const extra = useMemo(() => [...new Set([...(layout?.extraFolders ?? []), ...projects.map(project => project.path)])],
-    [layout?.extraFolders, projects]);
+  const qc = useQueryClient();
+  const { layout, projects, sessions } = useDesk();
+  const extra = useMemo(() => [...new Set([...(layout?.extraFolders ?? []), ...projects.map((p) => p.path)])], [layout?.extraFolders, projects]);
+  const { data: all, error, isFetching, refetch } = useQuery({ queryKey: [KEY, extra], queryFn: () => api.skillsShareLoad(extra) });
 
-  const read = async () => isBrowserPreview()
-    ? { summary: await api.claudeDiscoverAll(extra), plugins: [] }
-    : skillsDataApi.load(extra);
-  const { data, error } = useQuery({ queryKey: ["skills-hub", extra], queryFn: read });
-  const skills = useMemo(() => buildSkillRows(data?.summary.skills ?? []), [data]);
-  const servers = useMemo(() => buildServerRows(data?.summary.mcpServers ?? []), [data]);
-  const reload = () => qc.invalidateQueries({ queryKey: ["skills-hub"] });
-  const onToggle = async (kind: "skill" | "mcp", id: string, agent: string, enabled: boolean) => {
-    await skillsDataApi.toggle(kind, id, agent, enabled, extra);
-    await reload();
+  const [tab, setTab] = useState<"skills" | "links">("skills");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<"give" | "add" | null>(null);
+  const [one, setOne] = useState<{ link: SharedLink; agents: string[] } | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [result, setResult] = useState<{ rows: GivenRow[]; trouble: string[] | null; again: () => void } | null>(null);
+  const [tests, setTests] = useState<Record<string, Tested>>({});
+
+  /** One change at a time; the screen shows what is on the disk afterwards, also after an error. */
+  const change = useMutation({
+    mutationFn: (run: () => Promise<void>) => run(),
+    onError: (e) => toast(String(e)),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: [KEY] }), qc.invalidateQueries({ queryKey: ["chat-shared-mcp"] })]),
+  });
+  const busy = change.isPending;
+  const run = (action: () => Promise<void>) => change.mutate(action);
+
+  const give = (agents: string[], links: LinkChoice[]) => run(async () => {
+    const rows = await api.skillsShareGive(agents, links);
+    setOpen(null);
+    const again = () => give(agents, links);
+    const tried = links.length > 0 && rows.some((r) => r.links > 0);
+    setResult({ rows, trouble: tried ? null : [], again });
+    if (!tried) return;
+    // The window does not wait: a program may take seconds to start.
+    void Promise.all(links.map((l) => api.skillsShareTest(l.id, extra).then(() => "", () => all?.links.find((x) => x.id === l.id)?.name ?? l.id)))
+      .then((names) => setResult((was) => (was?.rows === rows ? { ...was, trouble: names.filter(Boolean) } : was)));
+  });
+  const undo = () => run(async () => { await api.skillsShareUndo(); setResult(null); toast(t("sks.undone")); });
+  const setSkill = (s: SharedSkill, agents: string[], on: boolean) => run(() => api.skillsShareSkill(s.id, agents, on, extra));
+  /** `key`: only from the window that asked for it. Without it Desk refuses to hand a key over. */
+  const linkOn = (link: SharedLink, agents: string[], on: boolean, key = false) =>
+    run(async () => { await api.skillsShareLink({ id: link.id, place: link.place, key, replace: [] }, agents, on, extra); setOne(null); });
+  const setLink = (link: SharedLink, agents: string[], on: boolean) => {
+    // Turning on again what the agent has of its own hands over nothing.
+    const fresh = agents.filter((a) => !link.conflicts.some((c) => c.agent === a));
+    if (on && link.key && fresh.length) setOne({ link, agents });
+    else linkOn(link, agents, on);
   };
-  const onAdd = async (input: AddMcpInput) => { await skillsDataApi.add(input, extra); await reload(); };
-  const onTest = (id: string) => skillsDataApi.test(id, extra);
-  const onEditSource = ({ projectPath, file }: ProjectSource) => api.openFile(projectPath, file);
-
-  const onSync = async () => {
-    if (!isBrowserPreview()) throw new Error("Synchronizacja podglądu nie jest dostępna w aplikacji.");
-    const report = await api.skillsMcpSync(extra);
-    await reload();
-    return report;
+  const test = async (link: SharedLink) => {
+    const put = (is: Tested) => setTests((was) => ({ ...was, [link.id]: is }));
+    put("wait");
+    await api.skillsShareTest(link.id, extra).then(() => put("ok"), (e) => put({ error: String(e) }));
   };
-  const onRefresh = async () => { await qc.fetchQuery({ queryKey: ["skills-hub", extra], queryFn: read, staleTime: 0 }); };
-  const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
+  const openFile = (path: string) => void api.openFile(...split(path)).catch((e) => toast(String(e)));
 
-  return <DcView template={template} logic={Component} props={{ skills, servers, plugins: data?.plugins ?? [], error: error ? String(error) : "", onSync, onRefresh, onToggle, onAdd, onTest, onEditSource, go, toast, tr }} tr={tr} />;
+  const head = (
+    <header className="page-head">
+      <div className="stack">
+        <h1 className="hero-title">{t("sks.title")}</h1>
+        <div className="muted">{t("sks.lead")}</div>
+      </div>
+      <button type="button" className="btn-ghost" disabled={isFetching} onClick={() => void refetch()}><RefreshCw size={14} className={isFetching ? "is-loading-icon" : ""} aria-hidden />{t("sks.refresh")}</button>
+    </header>
+  );
+  if (!all) {
+    return (
+      <div className="scr stage-bg skills"><div className="page">{head}
+        <section className="surface sk-card">{error ? <><h2>{t("sks.failed")}</h2><p role="alert">{String(error)}</p></> : <p role="status">{t("sks.loading")}</p>}</section>
+      </div></div>
+    );
+  }
+
+  const agents = all.agents, skills = givenSkills(all), links = givenLinks(all);
+  const empty = !skills.length && !links.length;
+  const same = everybodyHas(all), clash = conflicts(all);
+  const waiting = all.links.find((l) => all.waiting.includes(l.id));
+  const keep = <div className="sk-keep"><span className="sk-two"><b>{t("sks.keep")}</b><span>{t("sks.keepHint")}</span></span><Switch label={t("sks.keep")} checked={all.keep} disabled={busy} onChange={(v) => run(() => api.skillsShareKeep(v))} /></div>;
+  const canGet = (l: SharedLink) => agents.filter((a) => !cannot(l, a));
+  const rows = all.skills.filter((s) => (s.name + s.about).toLowerCase().includes(query.trim().toLowerCase()));
+  const picked = all.skills.find((s) => s.id === shown);
+  const got = result ? sessions.map((s) => agentOf(s.agent)).filter((a) => result.rows.some((r) => r.agent === a && (r.skills || r.links))) : [];
+
+  const title = waiting ? t("sks.new", { name: waiting.name }) : same ? t("sks.same") : t("sks.differ");
+  const undoButton = all.canUndo && <button type="button" className="btn-ghost" disabled={busy} onClick={undo}><Undo2 size={14} aria-hidden />{t("sks.undo")}</button>;
+  const card = empty ? (
+    <section className="surface sk-card is-empty">
+      <h2>{t("sks.empty")}</h2><p>{t("sks.emptyHint")}</p>
+      <button type="button" className="btn-primary" onClick={() => setOpen("add")}>{t("sks.add")}</button>
+    </section>
+  ) : !agents.length ? (
+    <section className="surface sk-card"><h2>{t("sks.claudeHas", { what: both(skills.length, links.length) })}</h2><p>{t("sks.nobody")}</p></section>
+  ) : (
+    <section className="surface sk-card" aria-label={t("sks.card")}>
+      <div className="sk-top">
+        <div className="sk-say">
+          <h2>{same && !waiting && <Check size={18} className="t-emerald" aria-hidden />}{title}</h2>
+          {waiting ? <p>{t("sks.newHint")}</p> : !same && <p>{t("sks.claudeHas", { what: both(skills.length, links.length) })}</p>}
+        </div>
+        <span className="row wrap">
+          {waiting ? <>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => run(() => api.skillsShareOnlyClaude(waiting.id))}>{t("sks.onlyClaude")}</button>
+            <button type="button" className="btn-primary" onClick={() => setOne({ link: waiting, agents: canGet(waiting).filter((a) => !waiting.on.includes(a)) })}>{t("sks.seeGive")}</button>
+          </> : <>
+            {undoButton}
+            {!same ? <button type="button" className="btn-primary sk-main" onClick={() => setOpen("give")}>{t("sks.give")}</button>
+              : clash.length > 0 && <button type="button" className="btn-ghost" onClick={() => setOpen("give")}>{t("sks.compare")}</button>}
+          </>}
+        </span>
+      </div>
+      {!waiting && <ul className="sk-agents">{agents.map((a) => {
+        const s = lacksSkills(all, a).length, c = lacksLinks(all, a).length, bad = all.damaged.find((d) => d.agent === a);
+        return (
+          <li key={a}><AgentAvatar id={a} size="sm" />
+            <span className="sk-two"><b>{nameOf(a)}</b><span>{bad ? <span className="t-rose">{bad.why}</span> : !s && !c ? t("sks.hasAll") : t("sks.has", { s: skills.length - s, ss: skills.length, c: links.length - c, cc: links.length })}</span></span></li>
+        );
+      })}</ul>}
+      {(same || waiting) && keep}
+      {all.missing.length > 0 && <p className="sk-soft">{t("sks.missing", { agents: namesOf(all.missing) })}</p>}
+    </section>
+  );
+
+  const badge = (row: { project: string | null }) => row.project && <span className="badge" title={row.project}>{t("sks.ofProject", { name: split(row.project)[1] })}</span>;
+  return (
+    <div className="scr stage-bg skills">
+      <div className="grow sk-scroll">
+        <div className="page">
+          {head}
+          {card}
+          {(all.skills.length > 0 || all.links.length > 0) && <>
+            <div className="between wrap sk-bar">
+              <div className="tabs">
+                <button type="button" className="row" aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>{t("sks.tabSkills")}<span className="sk-count">{all.skills.length}</span></button>
+                <button type="button" className="row" aria-pressed={tab === "links"} onClick={() => setTab("links")}>{t("sks.tabLinks")}<span className="sk-count">{all.links.length}</span></button>
+              </div>
+              {tab === "skills"
+                ? <label className="row surface sk-search"><Search size={14} aria-hidden /><input type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} aria-label={t("sks.search")} placeholder={t("sks.searchHint")} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+                : <button type="button" className="btn-ghost" onClick={() => setOpen("add")}><Plus size={14} aria-hidden />{t("sks.add")}</button>}
+            </div>
+            {tab === "skills" ? (
+              <div className="surface sk-table">
+                {rows.length > 0 ? (
+                  <table aria-label={t("sks.table")}>
+                    <thead><tr>
+                      <th>{t("sks.skill")}</th>
+                      {["claude", ...agents].map((a) => <th key={a}><span><AgentAvatar id={a} size="xs" />{nameOf(a)}</span></th>)}
+                      {agents.length > 1 && <th className="sk-all">{t("sks.all")}</th>}
+                    </tr></thead>
+                    <tbody>{rows.map((s) => {
+                      const free = agents.filter((a) => !s.locked.includes(a));
+                      const why = s.kind === "project" ? t("sks.lockProject") : t("sks.lockGrok");
+                      return (
+                        <tr key={s.id}>
+                          <td><span className="sk-two"><b><button type="button" className="sk-name" aria-label={t("sks.show", { name: s.name })} onClick={() => setShown(s.id)}>{s.name}</button>
+                            {s.scripts && <span className="badge">{t("sks.scripts")}</span>}{s.kind === "builtin" && <span className="badge">{t("sks.ofDesk")}</span>}{badge(s)}</b><span className="sk-about">{s.about}</span></span></td>
+                          <td>{s.claude ? <Check size={14} className="t-emerald" aria-label={t("sks.inClaude")} /> : <Minus size={14} className="muted" aria-label={t("sks.notInClaude")} />}</td>
+                          {agents.map((a) => <td key={a} title={free.includes(a) ? undefined : why}><Switch label={t("sks.switch", { name: s.name, agent: nameOf(a) })} checked={s.on.includes(a)} disabled={busy || !free.includes(a)} onChange={(v) => setSkill(s, [a], v)} /></td>)}
+                          {agents.length > 1 && <td className="sk-all"><Switch label={t("sks.switchAll", { name: s.name })} checked={free.length > 0 && free.every((a) => s.on.includes(a))} disabled={busy || free.length < 2} onChange={(v) => setSkill(s, free, v)} /></td>}
+                        </tr>
+                      );
+                    })}</tbody>
+                  </table>
+                ) : <div className="stack sk-empty"><div className="section">{t("sks.none")}</div>{query && <button type="button" className="btn-ghost btn-sm" onClick={() => setQuery("")}>{t("sks.clear")}</button>}</div>}
+              </div>
+            ) : all.links.length ? (
+              <div className="sk-grid">{all.links.map((l) => {
+                const free = canGet(l), tested = tests[l.id];
+                return (
+                  <article className="surface sk-link" key={l.id}>
+                    <div className="between"><h3>{l.name}</h3><span className="row">{badge(l)}{l.kind === "left" && <span className="badge">{t("sks.left")}</span>}{l.key && <KeyBadge />}</span></div>
+                    <Place link={l} />
+                    {l.conflicts.map((c) => <p className="sk-soft" key={c.agent}>{c.key ? t("sks.otherKey", { agent: nameOf(c.agent) }) : t("sks.otherPlace", { agent: nameOf(c.agent), place: c.theirs })}</p>)}
+                    <div className="sk-link-agents">
+                      {(l.kind === "claude" || l.kind === "desk") && <div className="between"><span className="row"><AgentAvatar id="claude" size="xs" />Claude</span><Switch label={t("sks.switch", { name: l.name, agent: "Claude" })} checked={l.claude} disabled={busy} onChange={(v) => run(() => skillsDataApi.toggle("mcp", l.id, "claude", v, extra))} /></div>}
+                      {agents.map((a) => {
+                        const no = cannot(l, a);
+                        return <div className="between" key={a} title={no?.why}><span className="row"><AgentAvatar id={a} size="xs" />{nameOf(a)}</span><Switch label={t("sks.switch", { name: l.name, agent: nameOf(a) })} checked={l.on.includes(a)} disabled={busy || !!no} onChange={(v) => setLink(l, [a], v)} /></div>;
+                      })}
+                    </div>
+                    {typeof tested === "object" && <p className="t-rose" role="alert">{tested.error}</p>}
+                    <div className="between sk-link-all">
+                      <span className="row">
+                        {l.kind !== "left" && <button type="button" className="btn-ghost btn-sm" disabled={tested === "wait"} onClick={() => void test(l)}>{t(tested === "wait" ? "sks.testing" : "sks.test")}</button>}
+                        {tested === "ok" && <span className="t-emerald row" role="status"><Check size={14} aria-hidden />{t("sks.testOk")}</span>}
+                        {l.kind === "project" && l.project && <button type="button" className="btn-ghost btn-sm" onClick={() => openFile(`${l.project}/${l.id.startsWith("grok::") ? ".grok/config.toml" : ".mcp.json"}`)}><FileText size={12} aria-hidden />{t("sks.editSource")}</button>}
+                      </span>
+                      {free.length > 1 && <span className="row"><b>{t("sks.all")}</b><Switch label={t("sks.switchAll", { name: l.name })} checked={free.every((a) => l.on.includes(a))} disabled={busy} onChange={(v) => setLink(l, v ? free.filter((a) => !l.on.includes(a)) : free, v)} /></span>}
+                    </div>
+                  </article>
+                );
+              })}</div>
+            ) : <div className="surface sk-table"><div className="stack sk-empty"><div className="section">{t("sks.noLinks")}</div></div></div>}
+          </>}
+        </div>
+      </div>
+
+      {open === "give" && <GiveDialog all={all} busy={busy} keep={keep} onGive={give} onClose={() => setOpen(null)} />}
+      {open === "add" && <AddDialog taken={all.links.map((l) => l.name)} agents={agents.filter((a) => ["codex", "gemini", "opencode"].includes(a))} onClose={() => setOpen(null)}
+        onAdd={async (input) => { await skillsDataApi.add(input, extra); await qc.invalidateQueries({ queryKey: [KEY] }); setOpen(null); setTab("links"); toast(t("sks.added", { name: input.name })); }} />}
+      {one && <OneDialog link={one.link} agents={one.agents} busy={busy} onClose={() => setOne(null)} onGive={() => linkOn(one.link, one.agents, true, one.link.key)} />}
+      {result && <ResultDialog rows={result.rows} trouble={result.trouble} open={{ n: got.length, agents: [...new Set(got)] }} busy={busy} onUndo={undo} onAgain={result.again} onFile={openFile} onClose={() => setResult(null)} />}
+      {picked && (
+        <Dialog modal className="sk-dialog" label={t("sks.preview")} onClose={() => setShown(null)}>
+          <header className="sk-head"><h2>{picked.name}</h2><button type="button" className="icon-btn" aria-label={t("sks.close")} onClick={() => setShown(null)}><X size={16} aria-hidden /></button></header>
+          <div className="sk-body">
+            <p>{picked.about}</p>
+            {picked.content ? <pre className="code sk-text">{picked.content}</pre> : <div className="mono caption muted sk-path">{picked.path}</div>}
+            {picked.kind === "claude" && <div className="sk-keep"><span className="sk-two"><b>{t("sks.useInClaude")}</b></span><Switch label={t("sks.useInClaude")} checked={picked.claude} disabled={busy} onChange={(v) => setSkill(picked, ["claude"], v)} /></div>}
+          </div>
+          {picked.kind !== "builtin" && <footer><span /><button type="button" className="btn-primary" onClick={() => openFile(picked.path)}><FileText size={14} aria-hidden />{t("sks.edit")}</button></footer>}
+        </Dialog>
+      )}
+    </div>
+  );
 }

@@ -2785,6 +2785,7 @@ fn hands_out_skills() -> bool {
 fn install_builtin_skills() {
     if !hands_out_skills() { return; }
     if let Err(e) = accounts::skills_hub::builtin::install(&env::support_dir(), &env::home()) { eprintln!("Built-in skills: {e}"); }
+    if let Err(e) = accounts::skills_hub::share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
 }
 
 /// The design skills that come with Desk, for Options → Agents.
@@ -2848,6 +2849,58 @@ async fn accounts_usage(app: State<'_, App>, agents: Vec<String>, fresh: Option<
 #[tauri::command]
 fn skills_mcp_sync(extra_projects: Vec<String>) -> Result<accounts::SyncReport, String> {
     accounts::sync_shared(&env::support_dir(), &env::home(), &extra_projects)
+}
+
+/// Who has the skills of Claude, for the screen „Skills and connections”.
+#[tauri::command(async)]
+async fn skills_share_load(lock: State<'_, lock::Lock>, extra_projects: Vec<String>) -> Result<accounts::skills_hub::share::Overview, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use accounts::skills_hub::share;
+        // Only what this Desk gave before; without a click on „Give” there is nothing to bring up to date.
+        if let Err(e) = share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
+        share::overview(&env::support_dir(), &env::home(), &extra_projects, &share::installed())
+    }).await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
+}
+
+#[tauri::command(async)]
+async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>) -> Result<Vec<accounts::skills_hub::share::Given>, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links))
+        .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+
+#[tauri::command(async)]
+async fn skills_share_undo(lock: State<'_, lock::Lock>) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(|| accounts::skills_hub::share::undo(&env::support_dir(), &env::home()))
+        .await.map_err(|_| "Nie udało się cofnąć zmiany.".to_string())?
+}
+
+#[tauri::command(async)]
+async fn skills_share_skill(lock: State<'_, lock::Lock>, extra_projects: Vec<String>, id: String, agents: Vec<String>, enabled: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::set_skill(&env::support_dir(), &env::home(), &extra_projects, &id, &agents, enabled))
+        .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+
+#[tauri::command(async)]
+async fn skills_share_link(lock: State<'_, lock::Lock>, extra_projects: Vec<String>, link: accounts::skills_hub::share::Choice, agents: Vec<String>, enabled: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::set_link(&env::support_dir(), &env::home(), &extra_projects, &link, &agents, enabled))
+        .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+
+#[tauri::command(async)]
+async fn skills_share_only_claude(lock: State<'_, lock::Lock>, id: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    accounts::skills_hub::share::only_claude(&env::support_dir(), &id)
+}
+
+#[tauri::command(async)]
+async fn skills_share_keep(lock: State<'_, lock::Lock>, keep: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    accounts::skills_hub::share::set_keep(&env::support_dir(), keep)
 }
 
 #[tauri::command(async)]
@@ -5896,6 +5949,13 @@ pub fn run() {
             accounts_usage,
             skills_mcp_sync,
             skills_hub_load,
+            skills_share_load,
+            skills_share_give,
+            skills_share_undo,
+            skills_share_skill,
+            skills_share_link,
+            skills_share_only_claude,
+            skills_share_keep,
             skills_hub_toggle,
             skills_hub_add,
             skills_hub_test,

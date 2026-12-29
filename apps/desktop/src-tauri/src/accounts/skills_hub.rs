@@ -3,6 +3,8 @@
 use super::*;
 use crate::claude_import::{ClaudeImportSummary, DiscoveredSkill, McpScope};
 mod grok;
+mod mcp_entry;
+pub(crate) mod share;
 pub(crate) mod builtin;
 
 const AGENT_TARGETS: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
@@ -101,28 +103,12 @@ fn config_paths(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>
     Ok(paths)
 }
 
-fn codex_key(spec: &McpSpec) -> Result<String, String> {
-    let generated = claude_import::try_to_codex_toml(std::slice::from_ref(spec))?;
-    let value: toml::Value = toml::from_str(&generated).map_err(|_| "Niepoprawna konfiguracja MCP.".to_string())?;
-    value.get("mcp_servers").and_then(toml::Value::as_table).and_then(|v| v.keys().next()).cloned()
-        .ok_or_else(|| "Brak konfiguracji MCP.".into())
-}
-
 fn config_has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, String> {
     if agent == "claude" {
         let root = read_json_object(path)?;
         return Ok(spec.source != "desk" && spec.config["enabled"].as_bool() != Some(false) && spec.config["disabled"].as_bool() != Some(true) && !claude_denied(&root,spec));
     }
-    if agent == "codex" {
-        let text = read_optional_text(path)?;
-        if text.trim().is_empty() { return Ok(false); }
-        let root: toml::Value = toml::from_str(&text).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-        let key = codex_key(spec)?;
-        return Ok(root.get("mcp_servers").and_then(|v| v.get(&key)).is_some_and(|v| v.get("enabled").and_then(toml::Value::as_bool) != Some(false)));
-    }
-    let root = read_json_object(path)?;
-    let section = if agent == "opencode" { "mcp" } else { "mcpServers" };
-    Ok(root.get(section).and_then(|v| v.get(&spec.name)).is_some_and(|v| v.get("enabled").and_then(Value::as_bool) != Some(false) && v.get("disabled").and_then(Value::as_bool) != Some(true)))
+    mcp_entry::has(path, agent, spec)
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {
@@ -173,57 +159,10 @@ fn backup(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Remove just one selected server table, preserving comments and unrelated config.
-fn without_codex_table(text: &str, key: &str) -> Result<String, String> {
-    let prefix = format!("mcp_servers.{key}");
-    let mut dropping = false;
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        let trim = line.trim();
-        if trim.starts_with('[') {
-            let header = trim.split('#').next().unwrap_or(trim).trim().trim_start_matches('[').trim_end_matches(']');
-            dropping = header == prefix || header.starts_with(&format!("{prefix}."));
-        }
-        if !dropping { out.push_str(line); }
-    }
-    let root: toml::Value = toml::from_str(&out).map_err(|_| "Nie można bezpiecznie zmienić konfiguracji Codex.".to_string())?;
-    if root.get("mcp_servers").and_then(|v| v.get(key)).is_some() {
-        return Err("Ten zapis serwera w TOML wymaga zmiany w edytorze konfiguracji.".into());
-    }
-    Ok(out)
-}
-
-fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool) -> Result<(), String> {
+fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool, key: bool) -> Result<(), String> {
     if !spec.is_global() { return Err("Serwer projektu pozostaje przypisany do projektu. Zmień jego plik .mcp.json.".into()); }
     if agent == "claude" { return set_claude_mcp(home,spec,enabled); }
-    claude_import::validate_exportable(std::slice::from_ref(spec))?;
-    let paths = config_paths(support, home, agent)?;
-    let mut edits = McpEdits::default();
-    for path in &paths {
-        if agent == "codex" {
-            let old = read_optional_text(path)?;
-            if !old.trim().is_empty() { let _: toml::Value = toml::from_str(&old).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?; }
-            let key = codex_key(spec)?;
-            let mut next = without_codex_table(&old, &key)?;
-            if enabled {
-                next.push('\n');
-                next.push_str(&claude_import::try_to_codex_toml(std::slice::from_ref(spec))?);
-            }
-            let _: toml::Value = toml::from_str(&next).map_err(|_| "Niepoprawna nowa konfiguracja Codex.".to_string())?;
-            edits.toml.push((path.clone(), next));
-        } else {
-            let section = if agent == "opencode" { "mcp" } else { "mcpServers" };
-            let converted = if agent == "opencode" { claude_import::try_to_opencode_json(std::slice::from_ref(spec))? } else { claude_import::try_to_gemini_json(std::slice::from_ref(spec))? };
-            let mut root = read_json_object(path)?;
-            let map = root.entry(section).or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("Niepoprawna sekcja MCP w konfiguracji agenta.")?;
-            if enabled { map.insert(spec.name.clone(), converted.get(&spec.name).cloned().ok_or("Brak serwera MCP.")?); }
-            else { map.remove(&spec.name); }
-            edits.json.push((path.clone(), Value::Object(root), BTreeSet::new()));
-        }
-    }
-    for path in &paths { backup(path)?; }
-    edits.commit(None)?;
-    Ok(())
+    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false }, &mut vec![])
 }
 
 fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, String> {
@@ -233,21 +172,19 @@ fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, 
     Ok(paths.into_iter().map(|p| p.parent().unwrap().join("skills")).collect())
 }
 
+/// Where the skill lies, and where Codex has the link to it.
+fn codex_places(config: &Path, skill: &DiscoveredSkill) -> Result<Vec<PathBuf>, String> {
+    let source = Path::new(&skill.path).parent().ok_or("Brak folderu skilla.")?;
+    let target = config.parent().unwrap_or(config).join("skills").join(source.file_name().unwrap_or_default());
+    Ok(vec![source.to_path_buf(), target])
+}
+
 fn skill_config(support: &Path, home: &Path, skill: &claude_import::DiscoveredSkill, agent: &str, enabled: bool) -> Result<(), String> {
     let paths = config_paths(support, home, agent)?;
     let mut edits = McpEdits::default();
     for path in &paths {
         if agent == "codex" {
-            let old = read_optional_text(path)?;
-            let _: toml::Value = toml::from_str(&old).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-            // A stable path-specific block does not overwrite unrelated skill preferences.
-            let source = Path::new(&skill.path).parent().ok_or("Brak folderu skilla.")?;
-            let name = source.file_name().unwrap_or_default().to_string_lossy();
-            let begin = format!("# >>> desk skill {name}"); let end = format!("# <<< desk skill {name}");
-            let target = path.parent().unwrap().join("skills").join(name.as_ref());
-            let block = [source, target.as_path()].into_iter().map(|dir| format!("[[skills.config]]\npath = {}\nenabled = {enabled}\n",serde_json::to_string(&dir.display().to_string()).unwrap())).collect::<String>();
-            let next = replace_named_block(&old,&block,&begin,&end)?;
-            let _: toml::Value = toml::from_str(&next).map_err(|_| "Niepoprawna konfiguracja skilli Codex.".to_string())?;
+            let next = share::codex_text(path, &skill.name, &codex_places(path, skill)?, enabled)?;
             edits.toml.push((path.clone(),next));
         } else {
             let mut root = read_json_object(path)?;
@@ -293,19 +230,7 @@ pub(crate) fn opencode_skill_rules(support: &Path) -> Option<serde_json::Map<Str
 
 fn skill_allowed(path: &Path, skill: &claude_import::DiscoveredSkill, agent: &str) -> Result<bool, String> {
     if agent == "codex" {
-        let text = read_optional_text(path)?;
-        let root: toml::Value = toml::from_str(&text).map_err(|_| "Niepoprawny plik konfiguracji Codex.".to_string())?;
-        let source = Path::new(&skill.path).parent().unwrap();
-        let target = path.parent().unwrap().join("skills").join(source.file_name().unwrap());
-        let mut allowed = true;
-        if let Some(entries) = root.get("skills").and_then(|v|v.get("config")).and_then(toml::Value::as_array) {
-            for entry in entries {
-                if entry.get("path").and_then(toml::Value::as_str).is_some_and(|v| Path::new(v)==source || Path::new(v)==target) {
-                    allowed = entry.get("enabled").and_then(toml::Value::as_bool).unwrap_or(true);
-                }
-            }
-        }
-        return Ok(allowed);
+        return share::codex_allows(path, &skill.name, &codex_places(path, skill)?);
     }
     let root = read_json_object(path)?;
     if agent == "claude" { return Ok(root.get("skillOverrides").and_then(|v|v.get(&skill.name)).and_then(Value::as_str) != Some("off")); }
@@ -379,7 +304,7 @@ pub fn toggle(support: &Path, home: &Path, projects: &[String], kind: &str, id: 
                     backup(&path)?;
                     return write_store(&path, &store);
                 }
-                set_mcp(support, home, &spec, agent, enabled)
+                set_mcp(support, home, &spec, agent, enabled, false)
             }
             "skill" => {
                 let skill = skills(support, home, projects, claude_import::discover_all(home, projects).skills)?
@@ -468,7 +393,7 @@ pub fn add(support: &Path, home: &Path, projects: &[String], input: AddInput) ->
         backup(&path)?;
         write_store(&path, &store)?;
         if input.agent != "claude"
-            && let Err(error) = set_mcp(support, home, &added_spec(&entry), &input.agent, true)
+            && let Err(error) = set_mcp(support, home, &added_spec(&entry), &input.agent, true, true)
         {
             write_store(&path, &previous)?;
             return Err(error);
@@ -569,7 +494,8 @@ pub fn load(support: &Path, home: &Path, projects: &[String]) -> Result<Inventor
 }
 
 pub fn test_config(support: &Path, home: &Path, projects: &[String], id: &str) -> Result<Value, String> {
-    specs(support, home, projects)?.into_iter().find(|s| s.id() == id).map(|s| s.config).ok_or_else(|| "Nie znaleziono serwera MCP. Odśwież listę.".into())
+    let shared = share::specs(support, home)?;
+    specs(support, home, projects)?.into_iter().chain(shared).find(|s| s.id() == id).map(|s| s.config).ok_or_else(|| "Nie znaleziono serwera MCP. Odśwież listę.".into())
 }
 
 #[cfg(test)]
@@ -644,7 +570,7 @@ url = "https://example.test/mcp"
         toggle(&s,&h,&[],"mcp","local::global","codex",true).unwrap();
         assert!(std::fs::read_to_string(&c).unwrap().contains("[mcp_servers.local]"));
         assert!(load(&s,&h,&[]).unwrap().summary.mcp_servers[0].synced_agents.contains(&"codex".into()));
-        assert!(std::fs::read_dir(c.parent().unwrap()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("desk-backup")));
+        assert_eq!(std::fs::read_dir(s.join("agent-settings-copies")).unwrap().count(), 1);
         toggle(&s,&h,&[],"mcp","local::global","codex",false).unwrap();
         let txt = std::fs::read_to_string(&c).unwrap(); assert!(!txt.contains("[mcp_servers.local]")); assert!(txt.contains("[mcp_servers.other]")); assert!(txt.contains("model = \"test\""));
         assert!(h.join(".claude.json").exists());
@@ -656,6 +582,45 @@ url = "https://example.test/mcp"
         toggle(&s,&h,&[],"mcp","local::global","gemini",true).unwrap();
         toggle(&s,&h,&[],"mcp","local::global","gemini",false).unwrap();
         let v = read_json_object(&g).unwrap(); assert_eq!(v["theme"],"dark"); assert!(v["mcpServers"].get("other").is_some()); assert!(v["mcpServers"].get("local").is_none());
+    }
+    #[test]
+    fn a_server_of_the_person_under_the_same_name_is_only_switched_and_never_replaced_or_removed() {
+        let (_t,s,h) = fixture();
+        let c = h.join(".codex/config.toml"); let own = "# mine\n[mcp_servers.local]\ncommand = \"mine\"\nstartup_timeout_sec = 9\n";
+        write_atomic(&c,own.as_bytes()).unwrap();
+        toggle(&s,&h,&[],"mcp","local::global","codex",false).unwrap();
+        let off = std::fs::read_to_string(&c).unwrap(); assert!(off.starts_with(own) && off.contains("enabled = false"), "{off}");
+        toggle(&s,&h,&[],"mcp","local::global","codex",true).unwrap();
+        let on = std::fs::read_to_string(&c).unwrap(); assert!(on.starts_with(own) && on.contains("enabled = true"), "{on}");
+        let g = h.join(".gemini/settings.json"); write_json(&g,&serde_json::json!({"mcpServers":{"local":{"command":"mine"}}})).unwrap();
+        let before = std::fs::read(&g).unwrap();
+        assert!(toggle(&s,&h,&[],"mcp","local::global","gemini",false).is_err());
+        toggle(&s,&h,&[],"mcp","local::global","gemini",true).unwrap();
+        assert_eq!(std::fs::read(&g).unwrap(), before);
+    }
+    #[test]
+    fn what_desk_wrote_can_be_removed_after_claude_changed_its_own_entry() {
+        let (_t,s,h) = fixture();
+        toggle(&s,&h,&[],"mcp","local::global","opencode",true).unwrap();
+        write_json(&h.join(".claude.json"), &serde_json::json!({"mcpServers":{"local":{"command":"node","args":["newer.js"]}}})).unwrap();
+        toggle(&s,&h,&[],"mcp","local::global","opencode",false).unwrap();
+        assert!(read_json_object(&opencode_file(&s)).unwrap()["mcp"].get("local").is_none());
+    }
+    #[test]
+    fn a_server_whose_key_cannot_be_handed_over_is_refused_and_does_not_look_turned_on() {
+        let (_t,s,h) = fixture(); let c = h.join(".codex/config.toml");
+        write_json(&h.join(".claude.json"), &serde_json::json!({"mcpServers":{
+            "crm":{"type":"http","url":"https://crm.example/mcp","headers":{"Authorization":"Bearer fixture-secret"}},
+            "in-args":{"command":"node","args":["--token","fixture-secret-in-args-0123456789"]}}})).unwrap();
+        // As an earlier Desk left it: without the header.
+        write_atomic(&c,b"[mcp_servers.crm]\nurl = \"https://crm.example/mcp\"\n").unwrap();
+        let error = toggle(&s,&h,&[],"mcp","crm::global","opencode",true).unwrap_err();
+        assert!(!error.contains("fixture-secret") && !opencode_file(&s).exists());
+        // A server that cannot be exported does not take the whole screen down.
+        let rows = load(&s,&h,&[]).unwrap().summary.mcp_servers;
+        assert!(rows.iter().all(|row| row.synced_agents == ["claude"]));
+        toggle(&s,&h,&[],"mcp","crm::global","codex",false).unwrap();
+        assert!(std::fs::read_to_string(&c).unwrap().contains("enabled = false"));
     }
     #[test]
     fn add_persists_reference_only_and_does_not_run_process() {

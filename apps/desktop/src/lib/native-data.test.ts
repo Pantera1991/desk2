@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Component as Skills } from "@/routes/dc/skills.logic";
 import { Component as Accounts } from "@/routes/dc/accounts.logic";
 import { Component as Workflow } from "@/routes/dc/workflow.logic";
 import { seedFixtureThreads } from "./chatSeed";
@@ -16,12 +15,6 @@ describe("installed app never reads browser samples", () => {
     const store = { seed: vi.fn() };
     seedFixtureThreads(store as never);
     expect(store.seed).not.toHaveBeenCalled();
-  });
-  it("does not invent installed plugins or successful MCP handshakes", () => {
-    const logic = new Skills({ tr: makeTr("pl") });
-    expect(logic.state.plugins).toEqual([]);
-    logic.test("my-mcp");
-    expect(logic.state.tests).toEqual({});
   });
   it("does not invent usage history when accounts have no history", () => {
     const days = new Accounts({ tr: makeTr("en"), rows: [] }).renderVals().days;

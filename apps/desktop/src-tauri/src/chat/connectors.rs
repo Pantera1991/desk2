@@ -34,15 +34,26 @@ pub(crate) fn chat_shared_mcp(
         .collect())
 }
 
+/// `{env:NAME}` as OpenCode reads it. `None` when a variable is missing.
+fn resolved(text: &str, env: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{env:") {
+        out.push_str(&rest[..at]);
+        let end = at + rest[at..].find('}')?;
+        out.push_str(&env(&rest[at + 5..end])?);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// A key that the person handed over stands in the file itself, others are references.
 fn env_fields(spec: &Value, env: &impl Fn(&str) -> Option<String>) -> Vec<Value> {
     spec.as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(name, value)| {
-            // The sync file contains environment references. Only resolve whole references.
-            let key = value.as_str()?.strip_prefix("{env:")?.strip_suffix('}')?;
-            Some(json!({"name": name, "value": env(key)?}))
-        })
+        .filter_map(|(name, value)| Some(json!({"name": name, "value": resolved(value.as_str()?, env)?})))
         .collect()
 }
 
@@ -52,6 +63,7 @@ fn acp_servers(
     caps: &Value,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<Value>, String> {
+    let text = |raw: &str| resolved(raw, &env).unwrap_or_else(|| raw.to_string());
     servers
         .into_iter()
         .filter(|(name, _)| !disabled.contains(name))
@@ -66,14 +78,14 @@ fn acp_servers(
                         .and_then(|(command, args)| Some((command.as_str()?, args)));
                     let (command, args) =
                         command.ok_or_else(|| format!("Brak polecenia serwera MCP {name}."))?;
-                    Ok(json!({"name":wire_name,"command":command,"args":args,
+                    Ok(json!({"name":wire_name,"command":text(command),"args":args.iter().filter_map(Value::as_str).map(&text).collect::<Vec<_>>(),
                     "env":env_fields(&spec["environment"], &env)}))
                 }
                 Some("remote") if caps["http"] == true => {
                     let url = spec["url"]
                         .as_str()
                         .ok_or_else(|| format!("Brak adresu serwera MCP {name}."))?;
-                    Ok(json!({"type":"http","name":wire_name,"url":url,
+                    Ok(json!({"type":"http","name":wire_name,"url":text(url),
                     "headers":env_fields(&spec["headers"], &env)}))
                 }
                 _ => Err(format!(

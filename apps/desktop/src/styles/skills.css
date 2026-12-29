@@ -1,73 +1,97 @@
-/* Restore the shared controls after the shell's button reset. */
-.skills button:disabled{opacity:.48;cursor:default;transform:none}
-.skills .overline{font-size:11px}
-.skills .mono{font-variant-numeric:tabular-nums}
-.skills .notice{position:absolute;z-index:65;bottom:14px;right:16px;max-width:90%}
-.skills .page{gap:16px;padding:24px 24px 28px}
-.skills .kpis{padding:16px 4px 16px;gap:12px;align-items:center}
-.skills .sk-metric{display:flex;align-items:center;gap:12px;flex:1}
-.skills .sk-metric+.sk-metric{padding-left:clamp(16px,2.4vw,36px);border-left:1px solid var(--hairline)}
-.skills .sk-icon{height:39px;width:39px;border-radius:12px;display:grid;place-items:center;flex:none;color:var(--accent);border:1px solid var(--hairline);background:color-mix(in oklab,var(--accent) 8%,var(--elevated))}
-.skills .sk-metric b{font:600 24px/30px var(--font-mono);letter-spacing:-.05em}
-.skills .sk-metric span{color:var(--fg-muted)}
-.skills .sk-metric .sk-lock{font:600 14px/21px var(--font-sans);color:var(--fg);letter-spacing:-.015em}
-.skills .sk-bar{align-items:flex-end;gap:12px;border-bottom:1px solid var(--hairline);padding-top:1px}
-.skills .tabs{border:0}
-.skills .sk-search{width:min(310px,100%);border-radius:8px;padding:6px 10px;margin-bottom:8px;gap:8px}
-.skills .sk-search:focus-within{border-color:var(--accent)}
-.skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
-.skills .sk-table{border-radius:12px;overflow:auto}
-.skills .sk-empty{align-items:center;padding:var(--space-8)}
-.skills .matrix{width:100%;table-layout:auto}
-.skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
-.skills .matrix th{color:var(--fg-muted);text-transform:none;letter-spacing:0;font-weight:600;background:var(--elevated-2);height:45px}
-.skills .matrix th:first-child,.skills .matrix td:first-child{padding-left:16px;max-width:260px}
-.skills .matrix th:last-child,.skills .matrix td:last-child{padding-right:12px}
-.skills .matrix th .row{justify-content:center;gap:6px;white-space:nowrap}
-.skills .matrix tbody tr{position:relative}
-.skills .matrix tbody tr:last-child td{border-bottom:0}
-.skills .matrix tbody tr:hover td,.skills .matrix tr:focus-within td{background:color-mix(in oklab,var(--accent) 4%,transparent)}
-.skills .sk-name{font:500 12px var(--font-mono);color:var(--accent);text-align:left}
-.skills .sk-name::after{content:"";position:absolute;inset:0;z-index:1;cursor:pointer}
-.skills .sk-access{text-align:center}
-.skills .matrix select{position:relative;z-index:2;vertical-align:middle}
-.skills .matrix .switch{z-index:2;vertical-align:middle}
-.skills .matrix .field{font-size:11px;padding:6px}
-.skills .sk-path{max-width:240px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-.skills .sk-overlay{align-items:center;padding:0}
-.skills .sk-back{position:absolute;inset:0;width:100%;height:100%}
-.skills .dialog{position:relative;max-height:calc(100% - 32px)}
-.skills .sk-drawer{width:min(490px,94%);height:100%;max-height:100%;border-radius:0;padding:0;gap:0;animation:pSlideIn .24s ease-out}
-.skills .sk-drawer header,.skills .sk-drawer footer{padding:16px 20px}
-.skills .sk-drawer .doc{padding:24px}
-.skills .sk-drawer .doc li{margin-bottom:6px}
-.skills .sk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(325px,100%),1fr));gap:16px}
-.skills .sk-box{min-width:0;padding:16px;gap:12px}
-.skills .sk-box .section{overflow-wrap:anywhere}
-.skills .sk-agents{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;border-top:1px solid var(--hairline);padding-top:12px}
-.skills .sk-agents .between{gap:4px}
-.skills .sk-agents .row{gap:6px;font-size:11px}
-.skills .sk-plugin{min-height:188px;padding:20px;gap:12px}
-.skills .sk-plugin .btn-ghost[aria-pressed="true"]{color:var(--emerald)}
-.skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:8px;background:var(--hairline)}
-.skills .sk-add{margin-bottom:8px}
-.skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;align-items:center}
-@media (prefers-reduced-motion:reduce){.skills .sk-drawer{animation:none}}
+/* „Skills and connections”. The mockup: docs/mockups/wspolne-skille. */
+.skills { overflow: hidden; }
+.skills .sk-scroll { overflow: auto; min-height: 0; }
+.skills .page { gap: 16px; padding: 24px 24px 28px; }
+.skills .page-head { align-items: center; }
+.skills .page-head .stack { gap: 6px; }
+.skills .hero-title { margin: 0; }
+.skills .sk-bar { align-items: flex-end; gap: 12px; border-bottom: 1px solid var(--hairline); }
+.skills .tabs { border: 0; }
+.skills .sk-bar > .btn-ghost { margin-bottom: 8px; }
+.skills .sk-count { font: 11px var(--font-mono); padding: 2px 6px; border-radius: 8px; background: var(--hairline); }
+.skills .sk-search { width: min(310px, 100%); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; gap: 8px; }
+.skills .sk-search:focus-within { border-color: var(--accent); }
+.skills .sk-search input { font: inherit; outline: 0; border: 0; background: transparent; color: var(--fg); min-width: 0; flex: 1; }
+.skills .sk-table { border-radius: 12px; overflow: auto; }
+.skills .sk-empty { align-items: center; padding: 32px; }
+.skills .sk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(325px, 100%), 1fr)); gap: 16px; }
+.skills .sk-name { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.skills .sk-name:hover { text-decoration: underline; }
+/* Descriptions of real skills are long: two lines say enough, the whole is in the preview. */
+.sk-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sk-text { white-space: pre-wrap; border-radius: 8px; margin: 0; padding: 12px; background: var(--canvas); line-height: 20px; }
+.sk-path { overflow-wrap: anywhere; }
+.skills .t-rose { overflow-wrap: anywhere; }
+.sk-link p { margin: 0; font-size: 12px; line-height: 18px; }
+.sk-card { border-radius: 12px; padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+.sk-card h2, .sk-dialog h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.sk-card p, .sk-dialog p { margin: 0; color: var(--fg-muted); font-size: 13px; line-height: 20px; }
+.sk-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.sk-say { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sk-main { min-height: 36px; padding-inline: 16px; font-size: 13px; }
+.sk-agents { list-style: none; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--hairline); display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 20px; }
+.sk-agents li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sk-card.is-empty { align-items: flex-start; padding: 32px; gap: 8px; }
+.sk-card.is-empty button { margin-top: 8px; }
+.sk-two { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 18px; }
+.sk-two > b { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--fg); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.sk-two > span { color: var(--fg-muted); overflow-wrap: anywhere; }
+.sk-soft { color: var(--fg-muted); font-size: 12px !important; line-height: 18px; }
+.sk-faces { display: inline-flex; gap: 4px; flex: none; }
+.sk-place { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--fg-muted); }
+.sk-place svg { flex: none; margin-top: 2px; }
+.sk-place .mono { color: var(--fg); overflow-wrap: anywhere; }
+.sk-keep { display: flex; align-items: center; gap: 16px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 
-/* Put the source under the skill and the avatar above the agent name on small screens. */
-@media (max-width: 1220px) {
-  .skills .matrix{table-layout:fixed}
-  .skills .matrix th:nth-child(2),.skills .matrix td:nth-child(2){display:none}
-  .skills .matrix th:nth-child(n+3):not(:last-child){width:auto!important}
-  .skills .matrix th:first-child{width:21%!important}
-  .skills .matrix th:last-child{width:23%!important}
-  .skills .matrix th .row{flex-direction:column;gap:var(--space-1)}
-  .skills .matrix th,.skills .matrix td{padding-inline:var(--space-1)}
-  .skills .matrix td:first-child .row{flex-wrap:wrap}
-  .skills .sk-name{overflow-wrap:anywhere}
-  .skills .matrix .field{width:100%;min-width:0}
-  .skills .sk-inline-source{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sk-table th { height: 44px; padding: 8px 6px; font-weight: 500; font-size: 11px; color: var(--fg-muted); background: var(--elevated-2); text-align: center; }
+.sk-table th > span { display: inline-flex; align-items: center; gap: 6px; }
+.sk-table td { padding: 10px 6px; border-top: 1px solid var(--hairline); text-align: center; }
+.sk-table td > svg { display: inline-block; vertical-align: middle; }
+.skills .sk-table :is(th, td):first-child { text-align: left; padding-left: 16px; width: 34%; }
+.sk-table .sk-all { border-left: 1px solid var(--hairline); }
+.sk-table .switch { vertical-align: middle; }
+.sk-link { border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sk-link h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.sk-link-agents { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; border-top: 1px solid var(--hairline); padding-top: 12px; font-size: 12px; }
+.sk-link-all { border-top: 1px solid var(--hairline); padding-top: 12px; margin-top: auto; font-size: 12px; }
+.sk-link-all b { font-weight: 500; }
+
+.scrim:has(> .sk-dialog) { align-items: center; padding: 16px 0; }
+.dialog.sk-dialog { width: 640px; max-height: 100%; padding: 0; gap: 0; overflow: hidden; }
+.dialog.sk-dialog.is-small { width: 480px; }
+.sk-dialog > header { padding: 20px 20px 12px; display: flex; flex-direction: column; gap: 4px; }
+.sk-dialog > footer { padding: 12px 20px; border-top: 1px solid var(--hairline); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.sk-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 20px 20px; display: flex; flex-direction: column; gap: 20px; }
+.sk-body section { display: flex; flex-direction: column; gap: 8px; }
+.sk-body h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.sk-who, .sk-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sk-who label, .sk-pair label { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 8px; cursor: pointer; }
+.sk-dialog label:has(input:checked) { border-color: var(--hairline-strong); background: var(--elevated-2); }
+.sk-dialog input:is([type="checkbox"], [type="radio"]) { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.sk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sk-rows li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--hairline); }
+.sk-rows li:first-child { border-top: 0; }
+.sk-rows li[data-off] .sk-two { opacity: .72; }
+.sk-rows li > svg { flex: none; }
+.sk-consent { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; cursor: pointer; }
+.sk-consent input { margin-top: 1px !important; }
+.sk-conflict { padding: 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; }
+.sk-conflict .sk-pair label { align-items: flex-start; }
+.sk-fold summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 13px; line-height: 20px; }
+.sk-fold summary::-webkit-details-marker { display: none; }
+.sk-fold summary svg { flex: none; rotate: -90deg; }
+.sk-fold[open] summary svg { rotate: none; }
+.sk-fold summary b { flex: none; font-weight: 500; }
+.sk-fold summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.sk-fold-in { padding: 8px 0 0 20px; display: flex; flex-direction: column; gap: 8px; }
+.sk-plain { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; color: var(--fg-muted); font-size: 13px; line-height: 20px; }
+.sk-trouble { display: flex; gap: 8px; }
+.sk-trouble > svg { flex: none; margin-top: 1px; }
+@media (max-width: 1000px) {
+  .sk-table th > span { flex-direction: column; gap: 4px; }
+  .skills .sk-table :is(th, td) { padding-inline: 4px; }
 }
-@media (min-width: 1221px) {
-  .skills .sk-inline-source{display:none}
-}
+.sk-dialog > header.sk-head { flex-direction: row; align-items: flex-start; justify-content: space-between; }
+.sk-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.sk-dialog > footer > :last-child { margin-left: auto; }

@@ -38,7 +38,7 @@ export const DESK = {
   /** The names of the menu, in its order. */
   screens: {
     start: "Start", sesje: "Sesje", rozmowa: "Rozmowy", makiety: "Makiety", boty: "Boty", pliki: "Pliki i podgląd", przegladarka: "Przeglądarka agenta",
-    workflow: "Workflow", przeglad: "Przegląd i git", automaty: "Automatyzacje", glos: "Głos, gesty i połączenia", skille: "Skille i MCP", konta: "Konta i limity",
+    workflow: "Workflow", przeglad: "Przegląd i git", automaty: "Automatyzacje", glos: "Głos, gesty i połączenia", skille: "Skille i połączenia", konta: "Konta i limity",
     zdalnie: "Zdalnie i telefon", serwery: "Serwery i połączenia", docker: "Docker i kontenery", nowosci: "Co nowego", opcje: "Opcje", onboarding: "Pierwsze kroki",
   },
   wall: {

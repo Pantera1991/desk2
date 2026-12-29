@@ -5,6 +5,7 @@ import { nativePl } from "./native";
 import { onboardingPl } from "./onboarding";
 import { optionsBrowserPl } from "./options-browser";
 import { designSkillsPl } from "./design-skills";
+import { skillsSharePl } from "./skills-share";
 // Polish is the default language. Copy is taken from the mockup (Artboard-k8x5, Start, Opcje).
 // en.ts must contain every key below (checked by i18n.test.ts and by the type of `en`).
 export const pl = {
@@ -93,7 +94,7 @@ export const pl = {
   "nav.makietyWait": "czekają na ocenę: {n}",
   "act.mockups": "Otwórz Makiety",
   "nav.glos": "Głos, gesty i połączenia",
-  "nav.skille": "Skille i MCP",
+  "nav.skille": "Skille i połączenia",
   "nav.konta": "Konta i limity",
   "nav.zdalnie": "Zdalnie i telefon",
   "nav.serwery": "Serwery i połączenia",
@@ -596,6 +597,7 @@ export const pl = {
   "opt.systemBrowser": "Przeglądarka systemowa",
   ...optionsBrowserPl,
   ...designSkillsPl,
+  ...skillsSharePl,
   "opt.polishTitle": "Poprawianie promptu",
   "opt.polish": "Skrót poprawia prompt zamiast otwierać edytor (nowe sesje)",
   "opt.server": "Serwer",

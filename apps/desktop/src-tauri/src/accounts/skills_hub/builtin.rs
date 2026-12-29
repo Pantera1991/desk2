@@ -123,11 +123,10 @@ fn ours(dst: &Path, name: &str, placed: Option<&ManagedSkill>) -> Option<Managed
     placed.filter(|p| !p.symlink && dir_fingerprint(dst).is_ok_and(|now| now == p.fingerprint)).cloned()
 }
 
-/// The skills folders of `agent`, only where the agent has already been set up.
-fn folders(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
-    let custom = |var: &str| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute() && home == crate::env::home());
+/// The folders with the settings of `agent`, one for each account.
+fn roots(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
     let accounts = |agent: &str| list(support, home).into_iter().filter(|a| a.agent == agent).map(|a| PathBuf::from(a.dir)).collect::<Vec<_>>();
-    let roots = match agent {
+    match agent {
         "claude" | "codex" => accounts(agent),
         "gemini" => accounts(agent).into_iter().map(|dir| dir.join(".gemini")).collect(),
         "agy" => vec![home.join(".gemini/config")],
@@ -135,13 +134,26 @@ fn folders(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
         // An API account has a configuration folder of its own.
         "opencode" => std::iter::once(home.join(".config/opencode"))
             .chain(accounts(agent).into_iter().map(|dir| dir.join("config/opencode"))).collect(),
-        "mistral-vibe" => vec![custom("VIBE_HOME").unwrap_or_else(|| home.join(".vibe"))],
+        "mistral-vibe" => vec![share::vibe_dir(home)],
         _ => vec![],
-    };
-    let mut dirs: Vec<PathBuf> = roots.into_iter().filter(|root| root.is_dir()).map(|root| root.join("skills")).collect();
+    }
+}
+
+fn skills_in(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = roots.into_iter().map(|root| root.join("skills")).collect();
     dirs.sort();
     dirs.dedup();
     dirs
+}
+
+/// The skills folders of `agent`, only where the agent has already been set up.
+fn folders(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
+    skills_in(roots(support, home, agent).into_iter().filter(|root| root.is_dir()).collect())
+}
+
+/// The same, also before the first start of the agent.
+pub(super) fn own_folders(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
+    skills_in(roots(support, home, agent))
 }
 
 fn all_folders(support: &Path, home: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
@@ -150,12 +162,11 @@ fn all_folders(support: &Path, home: &Path) -> Vec<(&'static str, Vec<PathBuf>)>
 
 /// Folders that `agent` reads besides its own. Next to a skill of the person there,
 /// one of Desk with the same name would double it or take its place.
-fn also_reads(home: &Path, agent: &str) -> Vec<PathBuf> {
+pub(super) fn also_reads(home: &Path, agent: &str) -> Vec<PathBuf> {
     let (claude, shared) = (home.join(".claude/skills"), home.join(".agents/skills"));
     match agent {
-        "codex" | "gemini" => vec![shared],
-        "opencode" => vec![claude, shared],
-        "grok" => vec![claude],
+        "codex" | "gemini" | "agy" | "mistral-vibe" => vec![shared],
+        "opencode" | "grok" => vec![claude, shared],
         _ => vec![],
     }
 }
@@ -556,11 +567,11 @@ mod tests {
             set_design(&support, &home, true, None, enabled).unwrap();
             for file in [&mine, &shared] { assert_eq!(std::fs::read_to_string(file).unwrap(), "mine"); }
         }
-        // OpenCode and Grok read the folder of Claude too, and the shared folder is read by three.
+        // OpenCode and Grok read the folder of Claude too, and the shared folder is read by all but Claude.
         let row = design_row(&support, &home, "apple-design");
         assert_eq!((row.taken, row.agents), (vec!["claude", "grok", "opencode"], vec!["codex", "gemini", "agy", "mistral-vibe"]));
         let row = design_row(&support, &home, "gestures");
-        assert_eq!((row.taken, row.agents), (vec!["codex", "gemini", "opencode"], vec!["claude", "agy", "grok", "mistral-vibe"]));
+        assert_eq!((row.taken, row.agents), (vec!["codex", "gemini", "agy", "grok", "opencode", "mistral-vibe"], vec!["claude"]));
         assert!(toggle(&support, &home, &[], "skill", "desk-builtin::apple-design", "opencode", true).is_err());
     }
 
