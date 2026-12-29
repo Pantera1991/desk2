@@ -10,6 +10,7 @@ use crate::screen::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::{
+    cell::Cell,
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     sync::Mutex,
@@ -505,7 +506,20 @@ pub fn run(app: &AppHandle, id: u64, check: Check) -> Result<Json, String> {
                 return Ok(report("gone", tr!("Nie udało się wejść w to pole. Nic nie wpisano.", "Could not enter this field. Nothing was typed.")));
             }
         }
-        backend.type_text(text, check)?;
+        // Every character comes after a check that let it go. An error from then on may have left a part of the text, so it
+        // is told as such: an error alone means that nothing was done, and the command may be given again.
+        let begun = Cell::new(false);
+        let counted = || {
+            check()?;
+            begun.set(true);
+            Ok(())
+        };
+        if let Err(why) = backend.type_text(text, &counted) {
+            if !begun.get() {
+                return Err(why);
+            }
+            return Ok(report("unsure", tr!(format!("Przerwano wpisywanie w pole {label}. Sprawdź, co w nim jest."), format!("Typing into the field {label} was cut short. Check what is in it."))));
+        }
         let typed = effect(&before, target, SOON, |view| of(view).is_some_and(|now| now != thing.value));
         // An empty field should hold these very words now: some programs lose keys that come too fast.
         let was_empty = matches!(thing.value, Value::Field { len: 0, .. });

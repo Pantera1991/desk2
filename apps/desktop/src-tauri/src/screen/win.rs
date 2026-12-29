@@ -456,10 +456,6 @@ fn tap(vk: VIRTUAL_KEY) -> [INPUT; 2] {
     [key_input(vk, 0, Default::default()), key_input(vk, 0, KEYEVENTF_KEYUP)]
 }
 
-fn moved_on() -> String {
-    tr!("Aktywne okno się zmieniło. Nic więcej nie wpisano.", "The active window changed. Nothing more was typed.").into()
-}
-
 fn other(button: Button) -> Button {
     match button {
         Button::Left => Button::Right,
@@ -610,24 +606,38 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
     }
 }
 
-/// What has the keyboard. A program that does not answer in time is `Unknown`.
-fn focus() -> keys::Focus {
-    let read = || -> Result<bool, String> {
+/// Tells what has the keyboard; kept while a text is typed, so that it can be asked before every character.
+struct FocusReader {
+    uia: IUIAutomation,
+    req: IUIAutomationCacheRequest,
+    /// Last, because the two above must go before COM does.
+    _com: ComGuard,
+}
+impl FocusReader {
+    fn new() -> Result<Self, String> {
         let _com = ComGuard::init()?;
         let uia = create_uia(FOCUS_LIMIT)?;
         let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| e.to_string())?;
         unsafe {
             req.SetTreeScope(TreeScope_Element).map_err(|e| e.to_string())?;
             req.AddProperty(UIA_IsPasswordPropertyId).map_err(|e| e.to_string())?;
-            let focused = uia.GetFocusedElementBuildCache(&req).map_err(|e| e.to_string())?;
-            focused.CachedIsPassword().map(|b| b.as_bool()).map_err(|e| e.to_string())
         }
-    };
-    match read() {
-        Ok(true) => keys::Focus::Secret,
-        Ok(false) => keys::Focus::Field,
-        Err(_) => keys::Focus::Unknown,
+        Ok(Self { uia, req, _com })
     }
+
+    /// A program that does not answer in time is `Unknown`.
+    fn look(&self) -> keys::Focus {
+        let password = unsafe { self.uia.GetFocusedElementBuildCache(&self.req) }.and_then(|focused| unsafe { focused.CachedIsPassword() });
+        match password {
+            Ok(password) if password.as_bool() => keys::Focus::Secret,
+            Ok(_) => keys::Focus::Field,
+            Err(_) => keys::Focus::Unknown,
+        }
+    }
+}
+
+fn focus() -> keys::Focus {
+    FocusReader::new().map_or(keys::Focus::Unknown, |reader| reader.look())
 }
 
 fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bool), String> {
@@ -959,35 +969,30 @@ impl ScreenPlatform for WindowsPlatform {
         if text.chars().count() > MAX_TYPED {
             return Err("Text is too long".into());
         }
-        let (hwnd, pid) = foreground_window()?;
-        for part in keys::parts(text) {
-            // This may take a moment, so whether to go on and the window are looked at after it.
-            keys::refuse_unless_field(focus())?;
+        let (hwnd, _) = foreground_window()?;
+        let reader = FocusReader::new()?;
+        // One character at a time: Notepad of Windows 11 writes the last character of a batch in place of all of them.
+        for character in text.chars() {
+            // The caret may go to another field between any two characters, and a stop holds at once.
+            keys::refuse_unless_field(reader.look())?;
             check()?;
-            let (now_hwnd, now_pid) = foreground_window()?;
-            if now_hwnd != hwnd || now_pid != pid {
-                return Err(moved_on());
+            if unsafe { GetForegroundWindow() } != hwnd {
+                return Err(tr!("Aktywne okno się zmieniło. Nic więcej nie wpisano.", "The active window changed. Nothing more was typed.").into());
             }
-            // One character at a time: Notepad of Windows 11 writes the last character of a batch in place of all of them.
-            for character in part.chars() {
-                if unsafe { GetForegroundWindow() } != hwnd {
-                    return Err(moved_on());
+            let mut units = [0u16; 2];
+            let mut keys = Vec::with_capacity(4);
+            for &unit in character.encode_utf16(&mut units).iter() {
+                match unit {
+                    0x000D | 0x000A => keys.extend(tap(VIRTUAL_KEY(0x0D))),
+                    0x0009 => keys.extend(tap(VIRTUAL_KEY(0x09))),
+                    code => keys.extend([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), code, flags))),
                 }
-                let mut units = [0u16; 2];
-                let mut keys = Vec::with_capacity(4);
-                for &unit in character.encode_utf16(&mut units).iter() {
-                    match unit {
-                        0x000D | 0x000A => keys.extend(tap(VIRTUAL_KEY(0x0D))),
-                        0x0009 => keys.extend(tap(VIRTUAL_KEY(0x09))),
-                        code => keys.extend([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key_input(VIRTUAL_KEY(0), code, flags))),
-                    }
-                }
-                send_inputs(&keys)?;
-                sleep(BETWEEN_KEYS);
-                // Answers once the program has come to its messages; a busy one gets the next key later.
-                let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
             }
-            if part.ends_with(['\t', '\n', '\r']) {
+            send_inputs(&keys)?;
+            sleep(BETWEEN_KEYS);
+            // Answers once the program has come to its messages; a busy one gets the next key later.
+            let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
+            if matches!(character, '\t' | '\n' | '\r') {
                 sleep(MOVES_ON);
             }
         }
