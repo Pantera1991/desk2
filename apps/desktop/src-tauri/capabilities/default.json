@@ -281,6 +281,7 @@
     "allow-work-status",
     "allow-work-power",
     "allow-work-shared-clear",
+    "allow-work-shared-usage",
     "allow-cloud-status",
     "allow-cloud-rules",
     "allow-cloud-consent",

@@ -61,6 +61,7 @@ pub mod front;
 pub mod git;
 mod gesture_environment;
 pub mod github;
+mod gpu;
 pub mod guardian;
 pub mod heavy;
 mod shells;
@@ -2609,8 +2610,23 @@ fn cpu_details(
 
 /// What the guard against overheating is doing (thermal.rs).
 #[tauri::command(async)]
-fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
-    guard.status()
+fn thermal_status(guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Heat {
+    heat(guard.status(), &cpu)
+}
+
+/// The status with what may be the reason: a hot Mac is not always a busy processor.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Heat {
+    #[serde(flatten)]
+    status: thermal::Status,
+    /// %, the last 10 s; None where Desk cannot tell.
+    cpu_busy: Option<f32>,
+    gpu_busy: Option<f32>,
+}
+
+fn heat(status: thermal::Status, cpu: &cpu::Monitor) -> Heat {
+    Heat { status, cpu_busy: cpu.cpu(), gpu_busy: cpu.gpu() }
 }
 
 /// The tiles, chats and running bots with their first process.
@@ -2637,9 +2653,15 @@ fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -
 
 /// Clears Desk's saved Rust target templates (APFS CoW store). Returns freed bytes.
 #[tauri::command(async)]
-fn work_shared_clear(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<u64, String> {
+fn work_shared_clear(lock: State<lock::Lock>) -> Result<u64, String> {
     unlocked(&lock)?;
-    Ok(guard.clear_shared())
+    Ok(heavy::shared::clear())
+}
+
+/// How much space the shared compilation takes. Only the open Options ask: it may start counting.
+#[tauri::command(async)]
+fn work_shared_usage() -> heavy::shared::SharedUsage {
+    heavy::shared::usage()
 }
 
 /// Options → Płynna praca → Chmura. `paths`: the projects on the screen.
@@ -2685,9 +2707,9 @@ fn cloud_run_action(lock: State<lock::Lock>, cloud: State<AppCloud>, id: String,
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
 #[tauri::command(async)]
-fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
+fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Result<Heat, String> {
     unlocked(&lock)?;
-    guard.resume().map_err(|why| match why {
+    guard.resume().map(|status| heat(status, &cpu)).map_err(|why| match why {
         thermal::Refusal::Hot(avg) => {
             let (c, at) = (avg.round(), guard.status().emergency as f32 - thermal::RESUME_MARGIN);
             tr!(
@@ -5976,7 +5998,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, work_status, work_power, work_shared_clear, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, work_shared_clear, work_shared_usage, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             chat_carry_session,

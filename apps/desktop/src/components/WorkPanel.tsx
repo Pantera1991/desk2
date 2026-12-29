@@ -4,7 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Settings2 } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { LEVEL_COLOR, actionText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
+import { LEVEL_COLOR, actionText, cardText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
 import { cpuWord, fill, heatWord, kindName, memoryWord, onOpenWorkPanel, reasonText, smoothOf, timeText, workState, type Tone, type WorkStatus, type WorkTask } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
@@ -34,7 +34,8 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
   const doing = !state.lead && heat ? actionText(heat, tr) : "";
   const nothing = !state.lead && celsius === null && !doing;
   const color = LEVEL_COLOR[heat?.halted ? "hot" : levelOf(celsius, colorsOf(heatOf(layout)))];
-  const text = [state.lead || tr("Płynna praca wyłączona"), state.more, celsius !== null && `${celsius}°C`, doing].filter(Boolean).join(" · ");
+  const card = heat ? cardText(heat, colorsOf(heatOf(layout)), tr) : "";
+  const text = [state.lead || tr("Płynna praca wyłączona"), state.more, celsius !== null && `${celsius}°C`, card, doing].filter(Boolean).join(" · ");
   return (
     <>
       {!nothing && (
@@ -46,7 +47,7 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
               <span>{state.lead}{state.more && <span className="pp-more"> · {state.more}</span>}</span>
             </>
           )}
-          {celsius !== null && <span style={{ color }}>{celsius}°</span>}
+          {celsius !== null && <span style={{ color }}>{celsius}°{card && ` ${card}`}</span>}
           {doing && <span>{doing}</span>}
         </button>
       )}

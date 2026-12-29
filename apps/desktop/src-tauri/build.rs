@@ -297,6 +297,7 @@ const COMMANDS: &[&str] = &[
     "work_status",
     "work_power",
     "work_shared_clear",
+    "work_shared_usage",
     "cloud_status",
     "cloud_rules",
     "cloud_consent",
