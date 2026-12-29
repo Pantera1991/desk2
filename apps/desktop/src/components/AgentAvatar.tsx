@@ -250,8 +250,7 @@ export function AgentAvatar({
           <span className="desk-av__turn">
             {(!small || voice) && <span className="desk-av__rim" />}
             <span className="desk-av__skin">
-              {(!small || moves) && <><span className="desk-av__light" /><span className="desk-av__light" /><span className="desk-av__light" /></>}
-              {!small && <span className="desk-av__grain" />}
+              {!small && <><span className="desk-av__light" /><span className="desk-av__light" /><span className="desk-av__light" /><span className="desk-av__grain" /></>}
             </span>
           </span>
           <span className="desk-av__face">

@@ -307,7 +307,7 @@
 <div class="surface list opt-list">
 <sc-for list="{{chat.agents}}" as="agent">
 <div class="between" style="gap: 16px">
-<div class="row" style="gap: 12px; min-width: 0"><span class="av av--{{agent.art}}" aria-hidden="true"></span><div class="stack" style="gap: 4px; min-width: 0">
+<div class="row" style="gap: 12px; min-width: 0"><desk-avatar id="{{agent.art}}" size="32"></desk-avatar><div class="stack" style="gap: 4px; min-width: 0">
 <span class="ui-strong">{{agent.name}}</span>
 <sc-if value="{{agent.hint}}"><span class="opt-hint">{{agent.hint}}</span></sc-if>
 </div></div>

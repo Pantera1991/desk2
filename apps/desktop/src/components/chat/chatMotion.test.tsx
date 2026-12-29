@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileChange } from "@desk2/protocol";
 import { DcView } from "@/dc/logic";
+import { api } from "@/lib/api";
 import { answerParts } from "@/lib/answerParts";
 import { emptyChat, type Block, type ToolBlock } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
@@ -432,6 +433,21 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     await renderPane();
     expect(host.querySelector(".kw-consent")).toBeNull();
     expect(host.querySelector(".turns .kw-answered")?.textContent).toBe("Zezwolono: ls");
+
+    // A request to write a file warns, and until it is allowed nothing looks at the path that the agent chose.
+    const spies = (Object.keys(api) as (keyof typeof api)[]).filter((key) => typeof api[key] === "function").map((key) => vi.spyOn(api, key as "projectDir"));
+    for (const [i, path] of [
+      "/p/chosen.ts", "chosen.ts", "../chosen.ts", "/p/../etc/chosen.ts", "/p/link/chosen.ts", "C:\\other\\chosen.ts",
+      "\\\\host\\share\\chosen.ts", "//host/share/chosen.ts", "\\\\?\\UNC\\host\\share\\chosen.ts", "\\\\.\\pipe\\chosen.ts",
+    ].entries()) {
+      thread = makeThread(thread.chat.turns, { busy: true, pending: { id: `write-${i}`, tool: "Write", summary: JSON.stringify({ file_path: path, content: i ? "a" : "" }), cwd: "/p" } });
+      await renderPane();
+      expect(host.querySelector(".kw-consent .kw-replaces")?.textContent, path).toBe("Może zastąpić cały plik");
+    }
+    expect(spies.flatMap((spy) => spy.mock.calls).filter((args) => JSON.stringify(args).includes("chosen"))).toEqual([]);
+    thread = makeThread(thread.chat.turns, { busy: true, pending: { id: "edit", tool: "Edit", summary: '{"file_path":"/p/a.ts","old_string":"a","new_string":"b"}' } });
+    await renderPane();
+    expect(host.querySelector(".kw-consent .kw-replaces")).toBeNull();
 
     // 5. The face works and one mark moves beside it, however many steps are running.
     const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];
