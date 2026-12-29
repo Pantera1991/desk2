@@ -16,7 +16,7 @@ use super::transcription_flow::{AudioFrame, CaptureGate};
 use super::vad::{Block, N as VAD_BLOCK_N, Vad};
 use base64::Engine as _;
 use cpal::traits::StreamTrait;
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1812,7 +1812,7 @@ fn spawn_warm_pty(
         })
         .map_err(|e| format!("Nie udało się utworzyć PTY dyktowania: {e}"))?;
 
-    let mut cmd = CommandBuilder::new(bin);
+    let mut cmd = crate::background::pty_command(bin);
     cmd.cwd(&work_dir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("LANG", "pl_PL.UTF-8");

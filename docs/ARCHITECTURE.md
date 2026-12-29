@@ -581,6 +581,7 @@ Ustala katalog wsparcia, gniazdo tmux oraz tryb `dev`/`stable` na podstawie iden
 Ustala dom i powłokę użytkownika.
 Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_from_identifier`, `is_dev`, `is_dev_build`, `data_dir_name`, `tmux_socket_name`, `tmux_socket`, `identifier_for`, `single_instance_lock_id`.
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
+Desk z AppImage zostawia sobie środowisko paczki (bez jej folderów w `PATH`), ale nie oddaje go dalej: `front_check::background::command` i `background::pty_command` zdejmują je z każdego programu spoza `$APPDIR`, a `Tmux::clean_global_env` z działającego serwera tmux. Nowe programy uruchamiaj tylko przez te funkcje.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
 Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
