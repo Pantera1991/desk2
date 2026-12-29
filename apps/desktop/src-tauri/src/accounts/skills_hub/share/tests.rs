@@ -159,6 +159,12 @@ fn a_connection_turned_off_in_a_conversation_is_found_wherever_the_agent_reads_i
     assert!(check("agy").is_err());
     servers(&h, "https://crm.example/mcp", KEY);
     assert!(check("grok").is_err() && check("mistral-vibe").is_ok());
+    // Only of this project, and written down another way than the folder of the conversation.
+    let other = t.path().join("project").join("deep").join("..");
+    write_json(&h.join(".claude.json"), &serde_json::json!({"projects": {(other.display().to_string()): {"mcpServers": {"crm": {"command": "node"}}}}})).unwrap();
+    assert!(check("grok").is_err());
+    write_json(&h.join(".claude.json"), &serde_json::json!({"projects": {(h.display().to_string()): {"mcpServers": {"crm": {"command": "node"}}}}})).unwrap();
+    assert!(check("grok").is_ok());
 }
 
 #[test]
