@@ -2,6 +2,39 @@
 
 29.12.2026, od 10:41. Maszyna OSMates „Desk Windows” (Windows 11 Pro 26H2, ARM, 4 rdzenie, 8 GB, do 11:19 bez internetu). Instalatory x64 z `8a83d68f`, sumy SHA-256 zgodne ze zleceniem. Desk działa przez emulację, więc liczby służą tylko do porównania 2.0.20 z 2.0.21. Agentem był udawany `claude.exe`, żadnego konta nie użyto.
 
+## Aktualizacja z wnętrza Deska, 2.0.20 → 2.0.21 z GitHuba: DZIAŁA
+
+29.12.2026, 12:25–12:33, ta sama maszyna, wydanie `v2.0.21`. Najpierw kopia profilu z 2.0.21, potem 2.0.20 instalatorem na te same dane.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Cofnięcie do 2.0.20 | DZIAŁA | Dane z 2.0.21 pasują: 9 sesji, nazwa „Koszyk żółty” i szkic. Kopia profilu z 2.0.20 nie była potrzebna |
+| Dymek | DZIAŁA | „Nowa wersja: Desk 2.0.21” sam, w ciągu pół minuty od startu |
+| Aktualizacja przy otwartym Desku | DZIAŁA, 1 z 1 | 9 otwartych sesji, jeden agent w trakcie pracy. „Pobierz i uruchom ponownie”, potem „Zainstaluj mimo to i uruchom ponownie” z listą sesji. Od zamknięcia do nowego okna 14 s, bez klikania w instalatorze |
+| D-5, „Insufficient permissions to close Desk 2” | NIE WYSTĘPUJE | Desk kończy agentów i siebie, zanim ruszy instalator (12:31:08 `claude` 0, 12:31:12 instalator, `desk` już nie ma). Tak robi `put_in_place` w `update.rs`. D-5 dotyczy tylko instalatora uruchomionego ręcznie |
+| Po aktualizacji | DZIAŁA | 2.0.21 w pliku i w Windowsie; 9 sesji, nazwy, 3 szkice, Alfa 220 z 220. Przerwany agent wznowiony, „Po restarcie Deska” |
+| „Co nowego” | DZIAŁA | 2.0.21 na górze listy, „Masz Deska 2.0.21, a jego nowości są już przeczytane”: na tym profilu były już otwarte. Nieprzeczytane sprawdzono przy pierwszej aktualizacji, niżej |
+| Zacięcia i awarie | BRAK | |
+
+Drobne: okno aktualizacji mówi „Sesje w terminalach działają dalej”. Na Windowsie to nieprawda, terminale kończą się razem z Deskiem. Tekst `upd.note`, `apps/desktop/src/i18n/pl.ts:625`, jest też w 2.0.21.
+
+### D-6: „Odrzuć wszystkie” tuż po starcie usuwa sesje z listy — PRZESZKADZA
+
+Sprawdzone na 2.0.21, 1 raz, ok. 3,5 s po uruchomieniu; profil przywrócono potem z kopii.
+
+- Z 9 sesji zostało 6. Zniknęły 3, których Desk nie zdążył jeszcze wznowić, a na dysku nie ma już ich zapisów w `restore`, więc same nie wrócą.
+- **Treść rozmów nie ginie**: `chat-history` ma tyle samo rozmów, a zniknięta sesja otwiera się z Historii sesji. **Jej szkic przepada.**
+- Desk pokazuje „Autostart nie powiódł się dla …: no saved session …”, a karta zostaje z 4 pozycjami, choć jedna z tych sesji (terminal) już działa.
+- Karta pojawia się na Windowsie przy każdym starcie z sesjami, bo sesje kończą się tu razem z Deskiem. Kod jest ten sam w 2.0.20.
+
+Przyczyna: `apps/desktop/src/state/deskContext.tsx:354` pokazuje kartę (`setRestored(pending)`) przed automatycznym wznawianiem (`:387`–`:412`). „Odrzuć” kasuje zapis (`restore_discard`, `src-tauri/src/lib.rs:2377`), a trwająca pętla próbuje go potem wczytać.
+
+Propozycja: nie pokazywać karty, dopóki `startupRestoring` jest włączone (`RestoredSessions.tsx:42`), i zostawiać na niej tylko to, czego nie udało się wznowić. Na czas wznawianego startu zamiast „Nie ma tu jeszcze żadnej sesji” dać „Wznawiam sesje”. Trzeba uważać na blokadę Deska: wtedy `startupRestoring` trwa dłużej. Poprawka nie była próbowana.
+
+**Nie sprawdzono:** aktualizacji przy zablokowanym Desku, przy zerwanej sieci, z wersji starszych niż 2.0.20 i na komputerze x64; „Wznów” kliknięte w pierwszych sekundach.
+
+Stan maszyny: Desk 2.0.21 z GitHuba działa, 9 sesji, sterowanie zwolnione. Kopie: `C:\build\proba-2021\profile`.
+
 ## Końcowa paczka `9a9a2ca8`: WYDAĆ
 
 29.12.2026, 11:52–12:09, ta sama maszyna, z internetem. Instalator SHA-256 `4ae90c1e…3431`, zgodny z plikiem na Macu. Udawany `claude`, żadnego konta nie użyto.
