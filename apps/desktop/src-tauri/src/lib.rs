@@ -61,6 +61,7 @@ pub mod front;
 pub mod git;
 mod gesture_environment;
 pub mod github;
+mod gpu;
 pub mod guardian;
 pub mod heavy;
 mod shells;
@@ -2609,8 +2610,23 @@ fn cpu_details(
 
 /// What the guard against overheating is doing (thermal.rs).
 #[tauri::command(async)]
-fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
-    guard.status()
+fn thermal_status(guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Heat {
+    heat(guard.status(), &cpu)
+}
+
+/// The status with what may be the reason: a hot Mac is not always a busy processor.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Heat {
+    #[serde(flatten)]
+    status: thermal::Status,
+    /// %, the last 10 s; None where Desk cannot tell.
+    cpu_busy: Option<f32>,
+    gpu_busy: Option<f32>,
+}
+
+fn heat(status: thermal::Status, cpu: &cpu::Monitor) -> Heat {
+    Heat { status, cpu_busy: cpu.busy(), gpu_busy: cpu.gpu() }
 }
 
 /// The tiles, chats and running bots with their first process.
@@ -2691,9 +2707,9 @@ fn cloud_run_action(lock: State<lock::Lock>, cloud: State<AppCloud>, id: String,
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
 #[tauri::command(async)]
-fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
+fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Result<Heat, String> {
     unlocked(&lock)?;
-    guard.resume().map_err(|why| match why {
+    guard.resume().map(|status| heat(status, &cpu)).map_err(|why| match why {
         thermal::Refusal::Hot(avg) => {
             let (c, at) = (avg.round(), guard.status().emergency as f32 - thermal::RESUME_MARGIN);
             tr!(

@@ -1,6 +1,8 @@
 # Karta graficzna: co da się odczytać
 
-Podstawa do budowy panelu „Procesor i karta graficzna”. Budowa czeka na przyjęcie makiety (`docs/mockups/karta-graficzna`).
+Podstawa panelu „Procesor i karta graficzna”. Makieta (`docs/mockups/karta-graficzna`) przyjęta 29.12.2026.
+
+Zbudowane: macOS (`src-tauri/src/gpu.rs`, `cpu.rs`, `components/CpuPanel.tsx`). Na Windowsie i Linuksie panel pisze „brak odczytu”, bo odczytu jeszcze tam nie ma; niżej jest opis, skąd go wziąć.
 
 ## macOS: sprawdzone 29.12.2026 na Apple M5 Pro, bez hasła administratora
 
@@ -14,7 +16,7 @@ Podstawa do budowy panelu „Procesor i karta graficzna”. Budowa czeka na przy
 - Procent programu = przyrost `accumulatedGPUTime` / czas między odczytami. Pomiar przez 5 s: suma programów 21%, całość z 10 odczytów 0 do 26%, średnio 17%. Jednostka i sposób się zgadzają.
 - Jeden program ma kilka klientów i kilka wpisów w `AppUsage`: sumować po pid. Klient, który zniknął, zmniejsza sumę, więc ujemny przyrost to 0.
 - Pojedynczy odczyt całości skacze (od 0 do 26%). Pokazywać średnią z ok. 10 s, tak jak `Monitor::busy` w `cpu.rs`.
-- Czytać przez IOKit: `IOServiceGetMatchingServices` i `IORegistryEntryCreateCFProperty`. Klienci są dziećmi usługi, więc trzeba przejść po nich przez `IORegistryEntryGetChildIterator`; samo dopasowanie po klasie może ich nie zwrócić, bo są `!registered`. Nie uruchamiać `ioreg`. Tutaj użyto go tylko do sprawdzenia, że dane są dostępne; odczyt z Rusta nie był jeszcze próbowany.
+- Czytać przez IOKit: `IOServiceGetMatchingServices` i `IORegistryEntryCreateCFProperty`. Klienci są dziećmi usługi, więc trzeba przejść po nich przez `IORegistryEntryGetChildIterator`; samo dopasowanie po klasie może ich nie zwrócić, bo są `!registered`. Te same wywołania sprawdzone na tym Macu z Pythona: 74 klientów, 1,3 ms na odczyt. Kod w Ruście ma sprawdzone typy dla macOS, ale na żywo ruszy dopiero w Desk Dev. `ioreg` nie jest uruchamiane.
 - Procesy czytać tylko przy otwartym panelu, jak dziś `ps`. Całość co 5 s razem z temperaturą.
 - Maki z Intelem mają inną klasę klienta: tam pokazać całość, a przy programach nic. Nie sprawdzone.
 

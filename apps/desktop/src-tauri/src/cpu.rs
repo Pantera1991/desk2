@@ -1,7 +1,8 @@
 //! The processor in the status bar: how hot and how busy it is, and which tile keeps it busy.
 //! The temperature comes from the sensor thread (thermal.rs). How busy the processor is, is read on macOS only;
-//! elsewhere the panel shows the temperature alone.
+//! elsewhere the panel shows the temperature alone. The graphics card heats the same chip, so it stands beside (gpu.rs).
 
+use crate::gpu;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
@@ -30,6 +31,8 @@ pub struct Sample {
     at: u64,
     user: f32,
     system: f32,
+    /// The graphics card, in %. None where Desk cannot tell, here and below.
+    gpu: Option<f32>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -37,6 +40,8 @@ pub struct Process {
     name: String,
     /// % of one core, as Activity Monitor counts.
     percent: f32,
+    /// % of the graphics card.
+    gpu: Option<f32>,
     /// The tile or the chat it runs in.
     owner: Option<String>,
 }
@@ -56,8 +61,11 @@ pub struct Details {
     cores: usize,
     /// The last 1, 5 and 15 minutes.
     load: [f64; 3],
+    /// % of the graphics card, the last 10 s: one reading jumps between 0 and 26 on a quiet Mac.
+    gpu: Option<f32>,
     /// One for every 5 s, oldest first.
     history: Vec<Sample>,
+    /// The busiest for the processor, the busiest first, then those that are among the busiest only for the card.
     top: Vec<Process>,
     busiest: Option<Busiest>,
 }
@@ -76,11 +84,12 @@ struct Proc {
 struct Reading {
     at: Instant,
     procs: Vec<Proc>,
+    gpu: Option<gpu::Times>,
 }
 
 impl Reading {
     fn now() -> Self {
-        Self { procs: parse_ps(&os::ps()), at: Instant::now() }
+        Self { procs: parse_ps(&os::ps()), gpu: gpu::times(), at: Instant::now() }
     }
 }
 
@@ -133,15 +142,16 @@ fn compare(before: &Reading, after: &Reading, roots: &[Root]) -> (Vec<Process>, 
     let secs = after.at.duration_since(before.at).as_secs_f32();
     let old: HashMap<u32, Duration> = before.procs.iter().map(|p| (p.pid, p.time)).collect();
     let owners = owners(roots, &after.procs);
-    let mut used: Vec<(&Proc, f32)> = after
+    let card = |pid: u32| Some(gpu::share(before.gpu.as_ref()?, after.gpu.as_ref()?, pid, secs));
+    let mut used: Vec<(&Proc, f32, Option<f32>)> = after
         .procs
         .iter()
-        .filter_map(|p| Some((p, p.time.saturating_sub(*old.get(&p.pid)?).as_secs_f32() / secs * 100.0)))
-        .filter(|(_, percent)| *percent >= 0.5)
+        .filter_map(|p| Some((p, p.time.saturating_sub(*old.get(&p.pid)?).as_secs_f32() / secs * 100.0, card(p.pid))))
+        .filter(|(_, percent, card)| *percent >= 0.5 || card.is_some_and(|c| c >= 0.5))
         .collect();
     used.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut tiles: Vec<Busiest> = vec![];
-    for (p, percent) in &used {
+    for (p, percent, _) in &used {
         let Some(owner) = owners.get(&p.pid) else { continue };
         match tiles.iter_mut().find(|t| t.owner == *owner) {
             Some(tile) => tile.percent += percent,
@@ -149,9 +159,12 @@ fn compare(before: &Reading, after: &Reading, roots: &[Root]) -> (Vec<Process>, 
             None => tiles.push(Busiest { owner: owner.to_string(), program: p.name.clone(), percent: *percent }),
         }
     }
-    let top = used.iter().take(TOP).map(|(p, percent)| Process {
+    let mut by_card: Vec<&(&Proc, f32, Option<f32>)> = used.iter().skip(TOP).filter(|u| u.2.is_some_and(|c| c >= 0.5)).collect();
+    by_card.sort_by(|a, b| b.2.unwrap_or(0.0).total_cmp(&a.2.unwrap_or(0.0)));
+    let top = used.iter().take(TOP).chain(by_card.into_iter().take(TOP)).map(|(p, percent, card)| Process {
         name: p.name.clone(),
         percent: *percent,
+        gpu: *card,
         owner: owners.get(&p.pid).map(|o| o.to_string()),
     });
     (top.collect(), tiles.into_iter().max_by(|a, b| a.percent.total_cmp(&b.percent)))
@@ -160,21 +173,29 @@ fn compare(before: &Reading, after: &Reading, roots: &[Root]) -> (Vec<Process>, 
 #[derive(Default)]
 struct State {
     celsius: Option<f32>,
+    /// The last two readings.
+    gpu: [Option<f32>; 2],
     ticks: Option<Ticks>,
     history: VecDeque<Sample>,
     last: Option<Reading>,
 }
 
 impl State {
-    fn add(&mut self, celsius: Option<f32>, ticks: Option<Ticks>, at: u64) {
+    fn add(&mut self, celsius: Option<f32>, ticks: Option<Ticks>, gpu: Option<f32>, at: u64) {
         self.celsius = celsius;
+        self.gpu = [self.gpu[1], gpu];
         if let Some((user, system)) = self.ticks.zip(ticks).and_then(|(a, b)| usage(a, b)) {
-            self.history.push_back(Sample { at, user, system });
+            self.history.push_back(Sample { at, user, system, gpu });
             if self.history.len() > HISTORY {
                 self.history.pop_front();
             }
         }
         self.ticks = ticks;
+    }
+
+    fn gpu(&self) -> Option<f32> {
+        let [before, now] = self.gpu;
+        Some(before.map_or(now?, |b| (b + now.unwrap_or(b)) / 2.0)).filter(|_| now.is_some())
     }
 }
 
@@ -185,7 +206,8 @@ impl Monitor {
     /// One reading of the sensor thread (thermal.rs), every 5 s.
     pub fn add(&self, celsius: Option<f32>) {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        self.state().add(celsius, os::ticks(), at);
+        let (ticks, gpu) = (os::ticks(), gpu::busy());
+        self.state().add(celsius, ticks, gpu, at);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -204,6 +226,11 @@ impl Monitor {
         (!last.is_empty()).then(|| last.iter().sum::<f32>() / last.len() as f32)
     }
 
+    /// How busy the graphics card is, %: the last 10 s. None where Desk cannot tell.
+    pub fn gpu(&self) -> Option<f32> {
+        self.state().gpu()
+    }
+
     /// For the open panel. `processes`: also what uses the processor most; without it no process is looked at.
     /// The first look at the processes has nothing to compare with, so it takes `WINDOW`.
     pub fn details(&self, roots: &[Root], processes: bool) -> Details {
@@ -213,6 +240,7 @@ impl Monitor {
             celsius: state.celsius,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
             load: os::load(),
+            gpu: state.gpu(),
             history: state.history.iter().cloned().collect(),
             top,
             busiest,
@@ -298,10 +326,13 @@ mod tests {
 
         let mut state = State::default();
         for i in 0..=(HISTORY as u64 + 5) {
-            state.add(Some(50.0), Some(Ticks { user: i * 3, system: i, idle: i * 6 }), i);
+            state.add(Some(50.0), Some(Ticks { user: i * 3, system: i, idle: i * 6 }), Some(if i % 2 == 0 { 10.0 } else { 30.0 }), i);
         }
         assert_eq!(state.history.len(), HISTORY);
-        assert_eq!(state.history.back(), Some(&Sample { at: HISTORY as u64 + 5, user: 30.0, system: 10.0 }));
+        assert_eq!(state.history.back(), Some(&Sample { at: HISTORY as u64 + 5, user: 30.0, system: 10.0, gpu: Some(30.0) }));
+        assert_eq!(state.gpu(), Some(20.0), "one reading jumps");
+        state.add(None, None, None, 0);
+        assert_eq!(state.gpu(), None);
     }
 
     #[test]
@@ -321,6 +352,7 @@ mod tests {
         let reading = |secs: u64, rows: &[(u32, u32, &str, u64)]| Reading {
             at: start + Duration::from_secs(secs),
             procs: rows.iter().map(|&(pid, parent, name, ms)| Proc { pid, parent, name: name.into(), time: Duration::from_millis(ms) }).collect(),
+            gpu: None,
         };
         let before = reading(0, &[(1, 0, "launchd", 0), (100, 1, "zsh", 0), (110, 100, "cargo", 0), (111, 110, "rustc", 0), (200, 1, "claude", 0), (300, 1, "WindowServer", 0)]);
         // 112 started in between.
@@ -330,6 +362,15 @@ mod tests {
         assert_eq!(top, [("WindowServer", 60.0, None), ("claude", 50.0, Some("chat")), ("rustc", 40.0, Some("shop")), ("cargo", 30.0, Some("shop"))]);
         let busiest = busiest.unwrap();
         assert_eq!((busiest.owner.as_str(), busiest.program.as_str(), busiest.percent.round()), ("shop", "rustc", 70.0));
+
+        // Eight programs on the processor, and one that works only on the graphics card: it is in the list too.
+        let many = |secs: u64, card: u64| {
+            let rows: Vec<(u32, u32, &str, u64)> = (1..=9).map(|pid| (pid, 0, if pid == 9 { "game" } else { "cc" }, if pid == 9 { 0 } else { secs * 500 })).collect();
+            Reading { gpu: Some([(9, card)].into()), ..reading(secs, &rows) }
+        };
+        let (top, _) = compare(&many(0, 0), &many(2, 1_200_000_000), &[]);
+        assert_eq!(top.len(), 9);
+        assert_eq!((top[8].name.as_str(), top[8].gpu.map(f32::round), top[0].gpu), ("game", Some(60.0), Some(0.0)));
     }
 
     #[cfg(target_os = "macos")]

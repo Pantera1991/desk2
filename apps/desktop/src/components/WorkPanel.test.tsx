@@ -126,7 +126,7 @@ describe("smooth work in the status bar", () => {
     await act(async () => void expect(openWorkPanel()).toBe(true));
     expect(panel()!.getAttribute("aria-label")).toBe("Płynna praca");
     await click(button("Szczegóły procesora"));
-    expect(panel()!.getAttribute("aria-label")).toBe("Procesor");
+    expect(panel()!.getAttribute("aria-label")).toBe("Procesor i karta graficzna");
   });
 
   it("shows queued bot tasks with their reason", async () => {
@@ -278,7 +278,11 @@ describe("Options → Płynna praca", () => {
     await open(calm);
     expect(host.textContent).toContain("Wspólna kompilacja");
     expect(host.textContent).toContain("pomijanego przez Spotlight");
-    expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
+    // Asked only once Desk knows that this computer shares the builds.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
+    });
     expect(host.textContent).toContain("Dziś użyto gotowych zależności 3 razy");
     await click(button("Więcej miejsca"));
     expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, sharedLimitGb: 60 } });
