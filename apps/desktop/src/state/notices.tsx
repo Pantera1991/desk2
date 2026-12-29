@@ -22,7 +22,7 @@ export interface Notices {
   boxOpen: boolean;
   setBoxOpen: (open: boolean) => void;
   act: (act: NoticeAct) => void;
-  /** Shows the conversation; the other cards fold into one row. `runId` opens one run card of a bot. */
+  /** Shows the conversation; the other cards leave the corner and stay at the bell. `runId` opens one run card of a bot. */
   open: (chat: string, runId?: string) => void;
   /** Answers exactly this request; an older or a settled one does nothing. `quiet`: the caller tells why it was not sent. */
   answer: (n: Notice, how: Answer, quiet?: boolean) => Promise<Answered>;

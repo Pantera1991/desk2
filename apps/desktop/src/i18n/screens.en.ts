@@ -318,7 +318,6 @@ export const screensEn: Record<string, string> = {
   "Zamknij podsumowanie": "Close the summary",
   "Skończone: {n}": "Finished: {n}",
   "Czeka: {n}": "Waiting: {n}",
-  "skończone: {n}": "finished: {n}",
   "Jeszcze {n} w skrzynce": "{n} more in the list",
   "Zamknij skończone": "Close the finished ones",
   "Odłóż do skrzynki": "Put away in the list",

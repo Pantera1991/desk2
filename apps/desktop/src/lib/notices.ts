@@ -74,14 +74,15 @@ export interface Stack {
   /** One: a card. More: one card with a list, or in a small window a row. */
   finished: Notice[];
   finishedRow: boolean;
-  /** Cards that were there when the owner opened another one. */
-  folded: { waiting: number; finished: number } | null;
 }
 
-/** `folded`: ids of the cards that the owner left for another one. */
+/**
+ * `folded`: ids of the cards that the owner left for another one. They are only at the bell, which counts them: a row that
+ * stayed here for them could not be closed, and lay over the buttons at the top of every screen.
+ */
 export function stackOf(view: NoticeView, folded: ReadonlySet<string>, narrow: boolean): Stack {
   const cards = view.rows.filter((r) => r.card);
-  const none: Stack = { waiting: [], more: [], finished: [], finishedRow: false, folded: null };
+  const none: Stack = { waiting: [], more: [], finished: [], finishedRow: false };
   const { back } = view;
   // What has come since then is a card again.
   if (back && !cards.some((r) => r.at > back[1])) {
@@ -89,17 +90,14 @@ export function stackOf(view: NoticeView, folded: ReadonlySet<string>, narrow: b
     return { ...none, back: { away: back[1] - back[0], waiting: parts.waiting.length, finished: parts.finished.length } };
   }
   const up = cards.filter((r) => !folded.has(r.id));
-  const away = cards.filter((r) => folded.has(r.id));
   const waiting = byUrgency(up.filter((r) => r.part === "waiting"));
   const finished = up.filter((r) => r.part !== "waiting");
   const whole = narrow ? 1 : 2;
-  const left = away.filter((r) => r.part === "waiting").length;
   return {
     waiting: waiting.slice(0, whole),
     more: waiting.slice(whole),
     finished,
     finishedRow: narrow && waiting.length > 0 && finished.length > 0,
-    folded: away.length ? { waiting: left, finished: away.length - left } : null,
   };
 }
 

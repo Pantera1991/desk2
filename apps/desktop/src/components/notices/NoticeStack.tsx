@@ -63,10 +63,6 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
       {s.finishedRow ? row(false, doneText(finished.length), names(finished))
         : finished.length === 1 ? <Card key={finished[0].id} n={finished[0]} ready onSettings={onSettings} />
           : finished.length > 1 && <Finished list={finished} title={doneText(finished.length)} onMore={showBox} />}
-      {s.folded && row(s.folded.waiting > 0, [
-        s.folded.waiting ? tr("Czeka: {n}").replace("{n}", String(s.folded.waiting)) : "",
-        s.folded.finished ? (s.folded.waiting ? tr("skończone: {n}").replace("{n}", String(s.folded.finished)) : doneText(s.folded.finished)) : "",
-      ].filter(Boolean).join(", "))}
       {/* Said once, when the number changes: a card that is there already is not read out again. */}
       <span className="sr-only" aria-live="polite">{parts.waiting.length ? tr("Czeka: {n}").replace("{n}", String(parts.waiting.length)) : ""}</span>
     </section>

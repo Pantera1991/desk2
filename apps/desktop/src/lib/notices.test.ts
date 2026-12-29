@@ -30,16 +30,16 @@ describe("the stack of cards", () => {
     expect(stackOf(view(rows), NOBODY, true)).toMatchObject({ waiting: [rows[0]], more: [rows[1]], finishedRow: true });
     expect(stackOf(view([rows[2]]), NOBODY, true).finishedRow).toBe(false);
   });
-  it("folds the other cards after one is opened; a new event is a card again", () => {
+  it("leaves the other cards to the bell after one is opened; a new event is a card again", () => {
     const old = [note("approval"), note("finished"), note("finished")];
     const fresh = note("question");
     const s = stackOf(view([...old, fresh]), new Set(old.map((n) => n.id)), false);
     expect(s.waiting).toEqual([fresh]);
     expect(s.finished).toEqual([]);
-    expect(s.folded).toEqual({ waiting: 1, finished: 2 });
+    expect(s.more).toEqual([]);
   });
   it("leaves out what has no card any more", () => {
-    expect(stackOf(view([note("approval", { card: false })]), NOBODY, false)).toMatchObject({ waiting: [], more: [], folded: null });
+    expect(stackOf(view([note("approval", { card: false })]), NOBODY, false)).toMatchObject({ waiting: [], more: [] });
   });
   it("shows one summary after an absence, until something new comes", () => {
     const rows = [note("approval"), note("finished")];
