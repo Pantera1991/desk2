@@ -422,8 +422,8 @@
         <span>Checki</span>
         <span class="mono">{{selectedPr.checksText}}</span>
       </div>
-      <div class="row" style="justify-content:flex-end;gap:8px">
-        <button type="button" class="btn-ghost" onClick="{{hidePrDialog}}">Zamknij</button>
+      <div class="dlg-foot">
+        <button type="button" class="btn-quiet" onClick="{{hidePrDialog}}">Zamknij</button>
         <button type="button" class="btn-primary btn-sm" onClick="{{openSelectedPrUrl}}">Otwórz w GitHub ↗</button>
       </div>
     </section>
@@ -433,14 +433,14 @@
 <sc-if value="{{discardDialog}}" hint-placeholder-val="{{false}}">
   <div class="scrim" style="padding:0;align-items:center">
     <button type="button" class="rv-backdrop" onClick="{{cancelDiscard}}" aria-label="Zamknij"></button>
-    <section class="dialog glass" role="dialog" aria-modal="true" aria-labelledby="rv-discard-title">
+    <section class="dialog" data-tone="bad" data-small="true" role="dialog" aria-modal="true" aria-labelledby="rv-discard-title">
       <div class="between">
         <h2 class="subheading" id="rv-discard-title">Odrzucić zmiany w pliku?</h2>
         <button type="button" class="icon-btn" onClick="{{cancelDiscard}}" aria-label="Zamknij">✕</button>
       </div>
       <p class="muted">{{discardBody}}</p>
-      <div class="row" style="justify-content:flex-end;gap:8px">
-        <button type="button" class="btn-ghost" onClick="{{cancelDiscard}}">Anuluj</button>
+      <div class="dlg-foot">
+        <button type="button" class="btn-quiet" onClick="{{cancelDiscard}}">Anuluj</button>
         <button type="button" class="btn-danger-solid" onClick="{{confirmDiscard}}">Odrzuć zmiany</button>
       </div>
     </section>

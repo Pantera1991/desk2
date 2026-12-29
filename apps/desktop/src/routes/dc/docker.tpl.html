@@ -459,7 +459,7 @@
 
 <sc-if value="{{dlg.isRemoveContainer}}" hint-placeholder-val="{{false}}">
 <div class="scrim" onClick="{{closeDlg}}">
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dkr-rm-c-title" onClick="{{stop}}">
+<div class="dialog" data-tone="bad" data-small="true" role="dialog" aria-modal="true" aria-labelledby="dkr-rm-c-title" onClick="{{stop}}">
 <div class="between">
 <h2 class="subheading" id="dkr-rm-c-title">{{dlg.title}}</h2>
 <button type="button" class="icon-btn" onClick="{{closeDlg}}" aria-label="Zamknij">
@@ -467,9 +467,9 @@
 </button>
 </div>
 <p class="muted">{{dlg.body}}</p>
-<div class="row" style="justify-content: flex-end; gap: 8px">
-<button type="button" class="btn-ghost" onClick="{{closeDlg}}">Anuluj</button>
-<button type="button" class="btn-danger-solid btn-sm" style="padding: 8px 12px; border-radius: 8px; font-size: 13px" onClick="{{confirmRemoveContainer}}" disabled="{{dlg.blocked}}">Usuń kontener</button>
+<div class="dlg-foot">
+<button type="button" class="btn-quiet" onClick="{{closeDlg}}">Anuluj</button>
+<button type="button" class="btn-danger-solid" onClick="{{confirmRemoveContainer}}" disabled="{{dlg.blocked}}">Usuń kontener</button>
 </div>
 </div>
 </div>

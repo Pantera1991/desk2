@@ -247,7 +247,7 @@
 <div class="between"><h2 class="heading" id="remote-dialog-title">{{dialogTitle}}</h2><button class="icon-btn" aria-label="Zamknij okno" onClick="{{cancel}}">✕</button></div>
 <sc-if value="{{confirming}}" hint-placeholder-val="{{false}}">
 <p class="muted" style="line-height: 19px">Urządzenie straci dostęp do terminala i powiadomień. Aby połączyć je ponownie, trzeba będzie zeskanować nowy kod.</p>
-<div class="row" style="justify-content: flex-end"><button class="btn-ghost" autoFocus="{{true}}" onClick="{{cancel}}">Anuluj</button><button class="btn-primary remote-danger" onClick="{{disconnect}}">Odłącz</button></div>
+<div class="row" style="justify-content: flex-end"><button class="btn-quiet" autoFocus="{{true}}" onClick="{{cancel}}">Anuluj</button><button class="btn-danger-solid remote-danger" onClick="{{disconnect}}">Odłącz</button></div>
 </sc-if>
 <sc-if value="{{addingSSH}}" hint-placeholder-val="{{false}}">
 <label class="lbl">Host<input class="field mono" autoFocus="{{true}}" value="{{host}}" onChange="{{typeHost}}" spellCheck="{{false}}"></label>
@@ -256,7 +256,7 @@
 <sc-for list="{{identities}}" as="identityItem" hint-placeholder-count="2"><option value="{{identityItem}}">{{identityItem}}</option></sc-for>
 </select></label>
 <sc-if value="{{hostError}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose">{{hostError}}</div></sc-if>
-<div class="row" style="justify-content: flex-end"><button class="btn-ghost" onClick="{{cancel}}">Anuluj</button><button class="btn-primary" onClick="{{addHost}}">Dodaj host</button></div>
+<div class="row" style="justify-content: flex-end"><button class="btn-quiet" onClick="{{cancel}}">Anuluj</button><button class="btn-primary" onClick="{{addHost}}">Dodaj host</button></div>
 </sc-if>
 </div>
 </div>

@@ -7,6 +7,14 @@ interface Taken { el: HTMLElement; text: string; lent: string }
 const WAIT = 500, WARM = 400;
 const ID = "kit-tip";
 const TITLED = '[title]:not([title=""])';
+/** Splits a trailing keyboard shortcut ("Nowa sesja ⌘N", "Autostart (⌘↵)", "Nowa sesja Ctrl+N") while preserving exact textContent. */
+const SHORTCUT_RE = /^(.+?)(\s+)(\(?(?:[⌘⌥⌃⇧]+[^\s)]*|(?:Ctrl|Alt|Shift)(?:\+[A-Za-z0-9,./\-=]+)+)\)?)$/;
+
+function splitTip(text: string): [string, string, string] | null {
+  if (text.includes("\n")) return null;
+  const m = text.match(SHORTCUT_RE);
+  return m ? [m[1], m[2], m[3]] : null;
+}
 
 /** Whether the element is called something without its `title`. */
 const named = (el: HTMLElement) => el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby") || el.hasAttribute("alt") || Boolean(el.textContent?.trim());
@@ -96,5 +104,10 @@ export function Tooltips() {
     const above = tip.box.top - height - 6;
     el.style.translate = `${Math.round(x)}px ${Math.round(above < 8 ? tip.box.bottom + 6 : above)}px`;
   }, [tip]);
-  return tip && <div ref={box} id={ID} key={tip.text} className="kit-tip" data-instant={tip.instant} role="tooltip">{tip.text}</div>;
+  const parts = tip ? splitTip(tip.text) : null;
+  return tip && (
+    <div ref={box} id={ID} key={tip.text} className="kit-tip" data-instant={tip.instant} role="tooltip">
+      {parts ? <><span>{parts[0]}</span>{parts[1]}<kbd>{parts[2]}</kbd></> : tip.text}
+    </div>
+  );
 }
