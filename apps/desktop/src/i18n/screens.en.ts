@@ -2504,4 +2504,5 @@ export const screensEn: Record<string, string> = {
   "wezwał pomocnika": "called a helper",
   "wezwał pomocników: {n}": "called helpers: {n}",
   "Pracuje {n} z {all} pomocników": "{n} of {all} helpers work",
+  "dosłane w trakcie": "sent while working",
 };

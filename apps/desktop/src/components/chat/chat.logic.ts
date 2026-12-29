@@ -8,6 +8,7 @@ import { ModelPicker, type PickerSource } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { CopyButton } from "./CopyButton";
+import { UserMessageText } from "./UserMessageText";
 import { DictationWaveform } from "./DictationWaveform";
 import { ComposerCaption, ComposerLight, ComposerWork } from "@/components/kit/composer/Composer";
 import { lightState, workStep } from "@/lib/composerLight";
@@ -1329,11 +1330,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : null;
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
     const metaEnter = this.settledLiveTurns.has(t.id);
+    const agentColor = (t.agent ?? this.agent ?? "claude").toLowerCase();
     return {
       key: t.id,
       agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
+      agentColor,
       model: turnModel,
       hasModelTag: Boolean(turnModel),
       avatarState,
@@ -1482,21 +1485,28 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               }),
             }
           : t.role === "user"
-            ? {
-                key: t.id,
-                user: true,
-                agentTurn: false,
-                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
-                at: t.at,
-                text: t.text,
-                hasText: !!t.text,
-                files: t.attachments.filter((p) => !previewOf(p)).map(base),
-                images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-                hasImages: t.attachments.some(previewOf),
-                time: hhmm(t.at),
-                copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
-                quote: () => this.quote(t.text),
-              }
+            ? (() => {
+                const files = t.attachments.filter((p) => !previewOf(p)).map(base);
+                return {
+                  key: t.id,
+                  user: true,
+                  agentTurn: false,
+                  userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
+                  agentColor: (this.agent ?? "claude").toLowerCase(),
+                  at: t.at,
+                  text: t.text,
+                  textSlot: t.text ? createElement(UserMessageText, { text: t.text }) : null,
+                  hasText: !!t.text,
+                  files,
+                  hasFiles: files.length > 0,
+                  images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+                  hasImages: t.attachments.some(previewOf),
+                  mid: !!t.mid,
+                  time: hhmm(t.at),
+                  copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
+                  quote: () => this.quote(t.text),
+                };
+              })()
             : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, who, flowCards[i]),
       ];
     });

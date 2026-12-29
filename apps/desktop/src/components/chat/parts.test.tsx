@@ -204,9 +204,10 @@ describe("how much is shown", () => {
 });
 
 describe("a block of code", () => {
-  it("names its language and copies the code as it was written", async () => {
+  it("names its language, numbers lines without putting them on the clipboard, and copies the code as written", async () => {
     await act(async () => root.render(<RichMarkdown text={"```ts\nconst a = 1;\nrun(a);\n```\n\n```\nplain\n```"} />));
     expect(all(".rich-code-head").map((el) => text(el))).toEqual(["ts", "Kod"]);
+    expect(all(".rich-code-nums").map((el) => el.textContent)).toEqual(["1\n2", "1"]);
     await click(button("Kopiuj"));
     expect(copy).toHaveBeenCalledWith("const a = 1;\nrun(a);");
     expect(button("Skopiowano")).toBeTruthy();
