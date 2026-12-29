@@ -26,13 +26,13 @@
 .desk-landing :is(h1, h2, h3, h4, p, pre, ul, ol) { margin: 0; }
 .desk-landing button { text-align: left; }
 .desk-landing :is(button, pre):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.desk-landing :is(.st-hero, .kd-field, .kd-window) .desk-av__badge {
+:is(.desk-landing .st-hero, .desk-landing .kd-field, .kd-window) .desk-av__badge {
   color: var(--elevated);
   box-shadow: 0 0 0 clamp(1.5px, calc(var(--av) * .04), 4px) var(--elevated);
 }
 
 .st-grow { flex: 1; min-width: 0; }
-.st-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.st-acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
 .st-dim { color: var(--fg-muted); }
 .st-s { font-size: 11px; line-height: 16px; color: var(--fg-muted); }
 .st-em { flex: none; font-size: 12px; line-height: 16px; color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -49,13 +49,19 @@
   padding: 4px 12px;
   font-size: 12px;
   line-height: 16px;
+  min-width: 0;
   max-width: 100%;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
 }
+.desk-landing :is(.st-top, .st-head, .kd-asks) .st-b,
+.kd-window > footer .st-b,
+.desk-landing .st-more,
+.desk-landing .st-foot { white-space: nowrap; }
 .desk-landing .st-b.is-big {
   min-height: 32px;
-  padding: 6px 16px;
+  padding: 4px 16px;
   font-size: 13px;
   line-height: 20px;
 }
@@ -755,8 +761,8 @@
   }
   .st-side > .st-foot { grid-column: 1 / -1; }
   .st-functions { grid-template-columns: minmax(0, 1fr); }
-  .desk-landing .st-top .st-b:not(:first-child) { width: 28px; padding: 0; justify-content: center; }
-  .st-top .st-acts .st-b:not(:first-child) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .desk-landing .st-top .st-b:not(.is-end) { width: 28px; padding: 0; justify-content: center; }
+  .st-top .st-acts .st-b:not(.is-end) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container start (max-width: 619px) {
   .st-page { padding: 20px 16px; }
@@ -767,7 +773,7 @@
   .st-work-sec > .st-head::after { bottom: -8px; }
 }
 
-[data-page-hidden] :is(.desk-landing, .kd-window) * { animation-play-state: paused !important; }
+[data-page-hidden="true"] :is(.desk-landing, .kd-window) * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   .desk-landing .st-row,
   .desk-landing summary > svg:last-child,

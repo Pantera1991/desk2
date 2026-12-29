@@ -431,9 +431,9 @@ export function NativeStartContent({ onNewProject, ownerName, firstAgent = "anti
           </div>
           <div className="st-acts">
             {evening && !night && !first && <button type="button" className="st-b is-end" onClick={() => setEnding(true)}><Moon size={14} aria-hidden="true" /><span>{tr("Kończę na dziś")}</span></button>}
-            {!first && <button type="button" className="st-b" title={hint(t("start.newProject"), displayCombo("newProject", keys))} onClick={onNewProject}><Plus size={14} aria-hidden="true" /><span>{t("start.newProject")}</span></button>}
-            <button type="button" className="st-b" title={hint(t("start.chat"), displayCombo("chat", keys))} onClick={() => go("rozmowa")}><MessageSquare size={14} aria-hidden="true" /><span>{t("start.chat")}</span></button>
-            {bar && <button type="button" className="st-b" title={hint(t("start.barHint"), bar.keys)} onClick={bar.open}><AudioLines size={14} aria-hidden="true" /><span>{t("nav.bar")}</span></button>}
+            {!first && <button type="button" className="st-b" aria-label={t("start.newProject")} title={hint(t("start.newProject"), displayCombo("newProject", keys))} onClick={onNewProject}><Plus size={14} aria-hidden="true" /><span>{t("start.newProject")}</span></button>}
+            <button type="button" className="st-b" aria-label={t("start.chat")} title={hint(t("start.chat"), displayCombo("chat", keys))} onClick={() => go("rozmowa")}><MessageSquare size={14} aria-hidden="true" /><span>{t("start.chat")}</span></button>
+            {bar && <button type="button" className="st-b" aria-label={t("nav.bar")} title={hint(t("start.barHint"), bar.keys)} onClick={bar.open}><AudioLines size={14} aria-hidden="true" /><span>{t("nav.bar")}</span></button>}
           </div>
         </header>
 
