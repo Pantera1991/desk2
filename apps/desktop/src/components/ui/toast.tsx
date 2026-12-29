@@ -2,10 +2,12 @@ import * as React from "react";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 
+export type ToastTone = "ok" | "bad";
+
 interface ToastItem {
   id: number;
   text: string;
-  tone: "ok" | "bad";
+  tone: ToastTone;
   actLabel?: string;
   run?: () => void;
   more?: ToastAction;
@@ -16,8 +18,8 @@ export interface ToastAction {
   run: () => void;
 }
 
-/** `more`: a second thing to do, after the first one. */
-type ToastFn = (text: string, actLabel?: string, run?: () => void, more?: ToastAction) => void;
+/** `more`: a second thing to do, after the first one. `tone`: explicit tone override, falling back to PL/EN error detection. */
+type ToastFn = (text: string, actLabel?: string, run?: () => void, more?: ToastAction, tone?: ToastTone) => void;
 
 const ToastContext = React.createContext<ToastFn>(() => {});
 
@@ -25,8 +27,13 @@ export function useToast(): ToastFn {
   return React.useContext(ToastContext);
 }
 
-const BAD_TOAST = /^(nie udało|błąd|nie można|nie skopiowano|nie da się|failed|error|couldn't|cannot)/i;
-const toastTone = (text: string): "ok" | "bad" => (BAD_TOAST.test(text.trim()) ? "bad" : "ok");
+const BAD_TOAST_START = /^(nie udało|nie można|nie da się|nie skopiowano|nie znaleziono|nie ma już|nieprawidłow|błąd\b|brak połączenia|brak działającej|could not\b|couldn't\b|cannot\b|can't\b|failed\b|error\b|unable to\b|invalid\b|no connection\b|search error\b|docker error\b)/i;
+const BAD_TOAST_PHRASE = /\b(could not be|couldn't be|failed to|timed out|permission denied|connection refused|przez błąd|niedozwolone znaki|jest już nieaktualn|no longer waiting|nie powiodł)/i;
+
+export const toastTone = (text: string): ToastTone => {
+  const clean = text.trim();
+  return BAD_TOAST_START.test(clean) || BAD_TOAST_PHRASE.test(clean) ? "bad" : "ok";
+};
 
 /** Toast stack (.toast-stack > .toast.surface): last 3, each fades after 5 s. Place it inside `.app2`. */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -38,9 +45,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const dismiss = React.useCallback((id: number) => setItems((s) => s.filter((x) => x.id !== id)), []);
 
-  const toast = React.useCallback<ToastFn>((text, actLabel, run, more) => {
+  const toast = React.useCallback<ToastFn>((text, actLabel, run, more, tone) => {
     const id = ++nextId.current;
-    setItems((s) => [...s, { id, text, tone: toastTone(text), actLabel, run, more }].slice(-3));
+    setItems((s) => [...s, { id, text, tone: tone ?? toastTone(text), actLabel, run, more }].slice(-3));
     timers.current.push(window.setTimeout(() => dismiss(id), 5000));
   }, [dismiss]);
 
@@ -69,12 +76,12 @@ function ToastStack({
           {n.tone === "bad" ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
           <span>{n.text}</span>
           {n.actLabel ? (
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.run)}>
+            <button type="button" className="btn-ghost" onClick={() => onAction(n.id, n.run)}>
               {n.actLabel}
             </button>
           ) : null}
           {n.more ? (
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.more?.run)}>
+            <button type="button" className="btn-ghost" onClick={() => onAction(n.id, n.more?.run)}>
               {n.more.label}
             </button>
           ) : null}

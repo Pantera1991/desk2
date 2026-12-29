@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BellOff, Check, CircleAlert, HardDrive, MessageSquare, MoreHorizontal, ShieldCheck } from "lucide-react";
+import { BellOff, Check, CircleAlert, Download, HardDrive, MessageSquare, MoreHorizontal, RotateCw, ShieldCheck } from "lucide-react";
 import type { AvatarState, Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { answersOf, canMute, KINDS, nameOf, noticeTone, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
@@ -30,6 +30,8 @@ const THINGS: [string, ReactNode][] = [
   ["flow:", <IconWorkflow key="f" width={16} height={16} />],
   ["disk:", <HardDrive key="d" size={16} />],
   ["guardian:", <ShieldCheck key="g" size={16} />],
+  ["update:", <Download key="u" size={16} />],
+  ["restart:", <RotateCw key="r" size={16} />],
 ];
 
 /** Whose notice it is: the agent, the bot with its own face, or a thing: a mockup, a workflow, a disk, Guardian. */
@@ -71,13 +73,18 @@ const SETTLE_MS = 700;
 /** Whether these requests, in this order, have stood still long enough to be answered. */
 export function useSettled(list: readonly Notice[], shown = true): boolean {
   const now = shown ? list.map((n) => n.id).join("\n") : "";
-  const [still, setStill] = useState("");
+  const [state, setState] = useState(() => ({ key: now, token: 0, settled: -1 }));
+  let { token } = state;
+  if (state.key !== now) {
+    token = state.token + 1;
+    setState({ key: now, token, settled: state.settled });
+  }
   useEffect(() => {
-    if (!now) return setStill("");
-    const id = window.setTimeout(() => setStill(now), SETTLE_MS);
+    if (!now) return;
+    const id = window.setTimeout(() => setState((s) => (s.token === token ? { ...s, settled: token } : s)), SETTLE_MS);
     return () => window.clearTimeout(id);
-  }, [now]);
-  return now !== "" && still === now;
+  }, [now, token]);
+  return now !== "" && state.key === now && state.settled === token;
 }
 
 export interface NoticeButton { text: string; does: "allow" | "deny" | "ready" | "run" | "open"; disabled: boolean; press: () => void }
@@ -123,7 +130,11 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
   const buttons = useNoticeButtons(n, ready);
   const cut = useCutText(n);
   const order = spokenOrder(n);
-  const primary = (b: NoticeButton) => b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question");
+  const kindOf = (b: NoticeButton): "btn-primary" | "btn-ghost" | "btn-quiet" => {
+    if (b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question")) return "btn-primary";
+    if (b.does === "open" && buttons.length > 1 && ((n.kind === "approval" && !cut) || (n.kind === "question" && buttons.some((x) => x.does === "ready")))) return "btn-quiet";
+    return "btn-ghost";
+  };
   return (
     <>
       <KindLine n={n} />
@@ -138,7 +149,7 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
       {cut && <p className="nz-cut" role="note">{cut}</p>}
       {actions && (
         <div className="row nz-acts">
-          {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${primary(b) ? "btn-primary" : "btn-ghost"} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
+          {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${kindOf(b)} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
         </div>
       )}
     </>

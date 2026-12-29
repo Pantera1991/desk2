@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode } from "react";
-import { Check, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type ReactNode } from "react";
+import { Check, MoreHorizontal, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { hasCssTransition, MOTION_MS, prefersReducedMotion } from "@/lib/chatMotion";
-import { awayText, moreText, nameOf, NARROW, noticeTone, openNotice, placeOf, stackOf, waitsForYou } from "@/lib/notices";
+import { awayText, moreText, nameOf, NARROW, noticeTone, openNotice, placeOf, SHORT_MS, stackOf, waitsForYou } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
 import { AgentAvatar } from "../AgentAvatar";
@@ -158,11 +158,13 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
 
 function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings: () => void }) {
   const tr = useTr();
-  const { act, holdShort } = useNotices();
+  const { act, holdShort, shortLeft } = useNotices();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
   const heldRef = useRef(false);
   const isShort = n.kind === "short";
+  const [clockElapsed] = useState(() => (isShort && shortLeft ? Math.max(0, Math.min(SHORT_MS, SHORT_MS - shortLeft(n.id))) : 0));
+  const clockStyle = isShort && clockElapsed > 0 ? ({ "--nz-clock-delay": `-${clockElapsed}ms` } as CSSProperties) : undefined;
 
   const syncHold = () => {
     if (!isShort) return;
@@ -217,13 +219,13 @@ function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings:
         </div>
         <div className="nz-body"><Body n={n} ready={ready} /></div>
         {/* How long the card of a short answer still stays. */}
-        {isShort && <i className="nz-clock" aria-hidden="true" />}
+        {isShort && <i className="nz-clock" style={clockStyle} aria-hidden="true" />}
       </article>
     </div>
   );
 }
 
-/** Inert copy drawn beside the list while an answered or closed card slides out. */
+/** Inert copy drawn beside the list while an answered or closed card slides out, matching its full height. */
 function LeavingNoticeCard({ n }: { n: Notice }) {
   const tr = useTr();
   const tone = noticeTone(n);
@@ -236,8 +238,12 @@ function LeavingNoticeCard({ n }: { n: Notice }) {
           <Face n={n} size={32} once />
           <div className="nz-who"><strong className="cut">{name}</strong><span className="muted cut">{placeOf(n, tr)}</span></div>
           <Age at={n.at} />
+          <span className="nz-tools">
+            <span className="icon-btn" aria-hidden="true"><MoreHorizontal size={14} aria-hidden="true" /></span>
+            <span className="icon-btn" aria-hidden="true"><X size={14} aria-hidden="true" /></span>
+          </span>
         </div>
-        <div className="nz-body"><p>{n.text}</p></div>
+        <div className="nz-body"><Body n={n} ready={false} /></div>
       </div>
     </div>
   );
@@ -251,7 +257,7 @@ function Finished({ list, title, onMore }: { list: Notice[]; title: string; onMo
       <article className="surface nz" role="status" data-tone="ok" data-kind="finished-list">
         <i className="nz-lamp" aria-hidden="true" />
         <div className="nz-head">
-          <span className="nz-face nz-face-ok" data-tone="ok" aria-hidden="true"><Check size={16} /></span>
+          <span className="nz-face nz-face-ok" data-tone="ok" style={{ "--nz-s": "32px" } as CSSProperties} aria-hidden="true"><Check size={16} /></span>
           <div className="nz-who"><strong>{title}</strong></div>
           <span className="nz-tools">
             <button type="button" className="icon-btn" aria-label={tr("Zamknij skończone")} title={tr("Zamknij")} onClick={() => act({ act: "close", ids: list.map((n) => n.id) })}><X size={14} aria-hidden="true" /></button>

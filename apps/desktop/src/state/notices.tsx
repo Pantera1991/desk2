@@ -34,6 +34,8 @@ export interface Notices {
   mute: (chat: string, on: boolean) => void;
   /** Pauses or resumes the auto-hide countdown of a short-answer card while hovered or focused. */
   holdShort?: (id: string, held: boolean) => void;
+  /** Remaining ms before a short-answer card leaves, so its bar stays in sync across remounts. */
+  shortLeft?: (id: string) => number;
 }
 
 const Context = createContext<Notices | null>(null);
@@ -41,7 +43,7 @@ const Context = createContext<Notices | null>(null);
 /** Outside the main window (a test, a window of one session) there is no list. */
 const NONE: Notices = {
   view: EMPTY_VIEW, parts: { waiting: [], finished: [], earlier: [] }, folded: new Set(), boxOpen: false,
-  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => "old", asked: () => null, mute: () => {}, holdShort: () => {},
+  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => "old", asked: () => null, mute: () => {}, holdShort: () => {}, shortLeft: () => SHORT_MS,
 };
 export const useNotices = (): Notices => useContext(Context) ?? NONE;
 
@@ -195,6 +197,12 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
       startTimer(id, entry);
     }
   }, [startTimer]);
+  const shortLeft = useCallback((id: string): number => {
+    const entry = timers.current.get(id);
+    if (!entry) return SHORT_MS;
+    if (entry.held || entry.startedAt === null) return entry.remaining;
+    return Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
+  }, []);
   useEffect(() => {
     const ids = short ? short.split("\n") : [];
     for (const [id, entry] of timers.current) {
@@ -218,6 +226,6 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (locked) setBoxOpen(false); }, [locked]);
 
   const parts = useMemo(() => partsOf(view), [view]);
-  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, asked, mute, holdShort }), [view, parts, folded, boxOpen, act, open, answer, asked, mute, holdShort]);
+  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, asked, mute, holdShort, shortLeft }), [view, parts, folded, boxOpen, act, open, answer, asked, mute, holdShort, shortLeft]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
