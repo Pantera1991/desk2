@@ -2482,6 +2482,8 @@ export const screensEn: Record<string, string> = {
   "Skraca rozmowę": "Shortens the conversation",
   "Pisze odpowiedź": "Writes the answer",
   "Dopisz coś, a trafi do kolejki": "Write more and it joins the queue",
+  "Desk nie usłyszał od Ciebie tego polecenia.": "Desk did not hear this order from you.",
+  "Do sesji": "To session",
   "zmienił {what}": "changed {what}",
   "zmienił {n} {w}": "changed {n} {w}",
   "uruchomił {what}": "ran {what}",
@@ -2498,5 +2500,7 @@ export const screensEn: Record<string, string> = {
   "Uruchomił polecenie": "Ran a command",
   "Wynik": "Result",
   "Wcześniejsze kroki: {n}": "Earlier steps: {n}",
+  "wezwał pomocnika": "called a helper",
+  "wezwał pomocników: {n}": "called helpers: {n}",
   "Pracuje {n} z {all} pomocników": "{n} of {all} helpers work",
 };
