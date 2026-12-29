@@ -47,6 +47,12 @@ pub(crate) trait ScreenPlatform: Sync {
         skip_app: Option<&str>,
     ) -> Result<Option<WindowRead>, String>;
 
+    /// While Desk itself is in front: gives the front back to this window, or to the one right under Desk (which
+    /// `read_front_window` reads then). False: nothing was given back.
+    fn bring_forward(&self, _window: Option<u64>) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// Accessibility snapshot for `screen_ax`.
     fn ax_snapshot(&self) -> Result<Snapshot, String>;
 

@@ -214,6 +214,10 @@ Zadzwoń teraz (test)
 <button class="sl-stop" onClick="{{stopLive}}" aria-label="Zatrzymaj agenta">Stop</button>
 </div>
 
+<sc-if value="{{liveWrites}}" hint-placeholder-val="{{false}}">
+<input class="field sl-order" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Napisz polecenie" placeholder="Napisz polecenie, na przykład: kliknij Zapisz" value="{{liveOrder}}" onChange="{{typeLiveOrder}}" onKeyDown="{{liveOrderKey}}">
+</sc-if>
+
 <sc-if value="{{liveWaiting}}" hint-placeholder-val="{{false}}">
 <div class="sl-wait" role="status">
 <span class="sl-wait-text">{{liveWaiting}}</span>
@@ -275,9 +279,9 @@ Zadzwoń teraz (test)
   <sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" style="color: var(--rose)" onClick="{{stopLive}}">Zatrzymaj klikanie</button></sc-if>
 </div>
 <span class="muted caption">Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:</span>
-<div class="seg" role="group" aria-label="Model, który klika">
+<sc-if value="{{clicksBySight}}" hint-placeholder-val="{{true}}"><div class="seg" role="group" aria-label="Model, który klika">
 <sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="2"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
-</div>
+</div></sc-if>
 <div class="hr"></div>
 <div class="between">
   <span class="stack" style="gap: 2px">

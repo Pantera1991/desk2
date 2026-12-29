@@ -459,6 +459,17 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it("says what it cannot do where no agent sees the screen, and goes on listening", async () => {
+    const r = rules({});
+    const t = setup([], { rules: r.deps, blind: async () => true, capture: async () => { throw new Error("no pictures"); } });
+    await t.session.start(opts);
+    t.session.say("kliknij Nieznane");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.session.getState()).toMatchObject({ phase: "running", status: "listening", outcome: { acted: 0, done: false, speak: "trouble" } });
+    expect(t.prompts).toEqual([]);
+    t.session.stop();
+  });
+
   it("asks before a press it found itself, and shows the place", async () => {
     const r = rules({ click: planned({ asks: "click", label: "Zapisz", x: 80, y: 120, app: "Notatki", window: "Lista" }) });
     const t = setup([], { rules: r.deps });

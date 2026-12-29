@@ -250,6 +250,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
 
   const state = useSyncExternalStore(session.subscribe, session.getState);
 
+  // Without the bar of macOS a question stands only in Desk's window, which may lie under the program it is about.
+  const asking = !fixture && !isMac() && !!state.consent;
+  useEffect(() => {
+    if (!asking) return;
+    void navigate({ to: SCREEN_ROUTE.glos });
+    void api.showDesk().catch(() => {});
+  }, [asking, navigate]);
+
   const mic = useMemo(
     () =>
       new LiveMic({
@@ -395,7 +403,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(cleaned).catch(() => {});
         }
-        toast("Skopiowano do schowka — włącz Dostępność w macOS, aby wpisywać w inne aplikacje.");
+        toast(isMac()
+          ? "Skopiowano do schowka — włącz Dostępność w macOS, aby wpisywać w inne aplikacje."
+          : `Skopiowano do schowka. ${String(e instanceof Error ? e.message : e)}`);
       }
     };
 
@@ -530,7 +540,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       mutedRef.current = false;
       setMutedState(false);
       // The agent starts with the session, so that the first question does not wait for the program.
-      if (!fixture) {
+      // Where Desk takes no pictures, short commands work without any agent.
+      if (!fixture && isMac()) {
         threadRef.current = chats.create(liveThreadOptions(chatDir.current));
         void chats.warm(threadRef.current);
       }

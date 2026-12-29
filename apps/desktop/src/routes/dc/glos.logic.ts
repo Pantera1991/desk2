@@ -64,8 +64,13 @@ export class Component extends DCLogic {
       if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openTranscriptionTab") === "1") {
         window.sessionStorage.removeItem("desk.openTranscriptionTab");
         initialTab = 4;
+      } else if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openLiveTab") === "1") {
+        window.sessionStorage.removeItem("desk.openLiveTab");
+        initialTab = 3;
       }
     } catch {}
+    // Desk comes to the front with a question, which stands on this tab.
+    if (props.screenLive?.state.consent) initialTab = 3;
     const startMode = props.gestureMode?.mode ?? loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
     this.savedMode = startMode;
     this.state = {
@@ -96,6 +101,7 @@ export class Component extends DCLogic {
       clickSpeech: getClickSpeechMode(),
       liveWithScreen: getLiveScreen(),
       liveAsk: true,
+      liveOrder: "",
       liveTakeover: true,
       liveDraw: true,
       autoDl: true,
@@ -160,6 +166,9 @@ export class Component extends DCLogic {
   }
 
   componentDidUpdate(prevProps) {
+    if (this.props.screenLive?.state.consent && !prevProps.screenLive?.state.consent && this.state.tab !== 3 && !(this.props.isMac ?? isMac())) {
+      this.setState({ tab: 3 });
+    }
     const gm = this.props.gestureMode;
     if (gm && (gm.seq !== prevProps?.gestureMode?.seq || gm.mode !== prevProps?.gestureMode?.mode) && gm.mode !== this.state.mode) {
       this.setState({ mode: gm.mode });
@@ -513,6 +522,7 @@ export class Component extends DCLogic {
           : this.tr("Wzrok wybiera cel, a palec prowadzi kursor.");
 
     const sl = this.props.screenLive;
+    const mac = this.props.isMac ?? isMac();
     const liveMuted = sl ? sl.muted : s.liveMuted;
     const live = sl ? sl.state : IDLE_LIVE;
     const liveOpts = live.options || { model: "", ask: s.liveAsk, takeover: s.liveTakeover, draw: s.liveDraw };
@@ -667,6 +677,17 @@ export class Component extends DCLogic {
         text: l.text,
       })),
       // Heard while it worked and not taken up yet: one line, which the person may take back.
+      // The bar, in which commands are written on macOS, is not there on other systems.
+      liveWrites: live.phase !== "idle" && !mac,
+      liveOrder: s.liveOrder,
+      typeLiveOrder: (e) => this.setState({ liveOrder: e.target.value }),
+      liveOrderKey: (e) => {
+        if (e.key !== "Enter" || e.nativeEvent?.isComposing || !s.liveOrder.trim()) return;
+        e.preventDefault();
+        if (sl) sl.say(s.liveOrder);
+        this.setState({ liveOrder: "" });
+      },
+      clicksBySight: mac,
       liveWaiting: live.phase === "idle" ? "" : waitingLine(live.waiting, (text, vars) => this.tr(text, vars)),
       forgetWaiting: () => {
         if (sl) sl.forget();

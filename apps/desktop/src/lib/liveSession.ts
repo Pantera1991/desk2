@@ -297,6 +297,9 @@ const noPicture = (plan: QuickPlan): ScreenCapture => ({
   path: `words:${plan.id}`, width: 1, height: 1, screenX: plan.x, screenY: plan.y, screenWidth: 1, screenHeight: 1, pngBase64: "",
 });
 
+/** What Desk says where no agent can take over a command that Desk cannot do itself. */
+const NOT_ALONE = "Nie widzę tego w oknie na wierzchu albo nie umiem tego zrobić. Nic nie wykonano. Działa na przykład „kliknij Zapisz” i „wpisz dzień dobry”.";
+
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
 const proofIn = (a: LiveAssessment | null): string | null => (a && "local" in a ? a.local : null);
@@ -431,6 +434,8 @@ export class LiveSession {
   /** Tasks said while another one ran, in the order they were said. */
   private queue: { id: number; text: string }[] = [];
   private heardCount = 0;
+  /** Why Desk did not do the last command itself, when the core told. */
+  private unable = "";
   /** The person said "stop": the task that runs is over, whatever the loop was doing. */
   private dropTask = false;
   private wake: (() => void) | null = null;
@@ -864,12 +869,16 @@ export class LiveSession {
   private async command(
     id: number, epoch: number, text: string, task: LiveTask,
   ): Promise<"done" | "agent" | "interrupted"> {
+    this.unable = "";
     const rules = this.deps.rules;
     const command = rules && parseQuick(text);
     if (!rules || command?.kind !== "do") return "agent";
     // Reading the window takes a moment too: the person sees it at once, not silence.
     this.set({ status: "looking", doing: null, source: "Desk" });
-    const found = await rules.plan(command.intent).catch(() => null);
+    const found = await rules.plan(command.intent).catch((e) => {
+      this.unable = message(e);
+      return null;
+    });
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
@@ -927,9 +936,10 @@ export class LiveSession {
       this.ownHand = true;
       try {
         report = await rules.run(plan.id);
-      } catch {
+      } catch (e) {
         // An error means that nothing was done.
         if (!this.alive(id)) return "done";
+        this.unable = message(e);
         this.set({ doing: null });
         return this.current(id, epoch) ? "agent" : "interrupted";
       } finally {
@@ -943,6 +953,7 @@ export class LiveSession {
         continue;
       }
       if (report.state === "gone") {
+        this.unable = report.text;
         this.set({ doing: null });
         return this.current(id, epoch) ? "agent" : "interrupted";
       }
@@ -1060,6 +1071,15 @@ export class LiveSession {
           }
           if (ran === "interrupted") {
             if (!(await goOn())) return;
+            continue;
+          }
+          // An agent would only fail without a picture, and that would end the session.
+          if (await this.deps.blind?.().catch(() => false)) {
+            if (!this.alive(id)) return;
+            const say = this.unable || NOT_ALONE;
+            unsent = null;
+            this.line("Desk", say, "ln-a");
+            this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, false, say, "trouble") }) });
             continue;
           }
         }

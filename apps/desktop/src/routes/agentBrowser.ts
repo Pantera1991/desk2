@@ -206,7 +206,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
       todo,
       lacking: broken ? 1 : 0,
       permissions: t("opt.computer.winReady"),
-      access: t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff"),
+      access: t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
       capabilities,
     };
   }
@@ -285,7 +285,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     permissions: broken
       ? `${sessionLabel} · ${lacking === 1 ? t("opt.computer.systemMissing1") : t("opt.computer.systemMissing", { n: lacking })}`
       : `${sessionLabel} · ${t("opt.computer.systemOk")}`,
-    access: t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff"),
+    access: t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
     capabilities,
   };
 }

@@ -51,6 +51,7 @@
 .dv .sl-spk[aria-pressed="true"]{color:var(--fg-subtle)}
 .dv .sl-stop{padding:6px 16px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600}
 .dv .sl-stop:disabled{opacity:.35;cursor:default}
+.dv .sl-order{width:100%;max-width:620px}
 .dv .sl-wait{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline);max-width:620px;font-size:12px;line-height:16px;color:var(--fg-muted)}
 .dv .sl-wait-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dv .sl-screen{position:relative;height:280px;border-radius:12px;overflow:hidden;border:1px solid var(--hairline);background:var(--canvas)}

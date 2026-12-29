@@ -808,6 +808,8 @@ export const screensEn: Record<string, string> = {
   "Przejmij mysz (pauza)": "Take the mouse (pause)",
   "Zatrzymaj agenta": "Stop the agent",
   "Propozycja kliknięcia": "Suggested click",
+  "Napisz polecenie": "Write a command",
+  "Napisz polecenie, na przykład: kliknij Zapisz": "Write a command, for example: kliknij Zapisz",
   "Agent proponuje:": "The agent suggests:",
   "Kliknij (Zezwól)": "Click (allow)",
   "Podgląd tego, co widzi agent": "What the agent sees",

@@ -3,6 +3,8 @@ use crate::screen::guard;
 use tauri::{AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
 
 fn with_guard_error(mut status: Status) -> Status {
+    // Outside macOS no agent controls the computer, so there is nothing to show, to stop or to ask about here.
+    status.enabled &= cfg!(target_os = "macos");
     if status.enabled {
         status.guard_error = guard::require_computer_guard().err();
     }
@@ -200,7 +202,11 @@ pub fn computer_answer(
 }
 pub fn pause(app: &AppHandle) {
     guard::stop_live();
-    if let Some(c) = app.try_state::<Controller>() {
+    // The pause holds agents, which work on macOS only, and only a gesture seen by macOS lifts it. Elsewhere it would
+    // hold the short commands for good; there the stop above ends the work.
+    if cfg!(target_os = "macos")
+        && let Some(c) = app.try_state::<Controller>()
+    {
         c.pause();
         publish(app, c.status());
     }

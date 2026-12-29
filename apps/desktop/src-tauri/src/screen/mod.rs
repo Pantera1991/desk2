@@ -73,6 +73,12 @@ pub struct Ocr {
     confidence: f32,
 }
 
+/// Before Desk shows a question over another program.
+#[cfg(target_os = "windows")]
+pub(crate) fn may_take_front() {
+    win::may_take_front();
+}
+
 /// Where the pointer is and how long the keyboard has been quiet.
 pub fn idle_secs() -> u64 {
     platform::backend().idle_secs()

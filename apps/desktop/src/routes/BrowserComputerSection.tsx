@@ -181,6 +181,12 @@ export function BrowserComputerSection() {
   const connected = BROWSER_CLIENTS.filter(([id]) => status?.agents[id]);
   const canControl = pc.supported;
   const mac = pc.supported && pc.isMac;
+  /** No agent looks at the screen here: Desk clicks and types only what the person tells it to. */
+  const words = canControl && !pc.isMac && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
+  const openLive = () => {
+    if (words) sessionStorage.setItem("desk.openLiveTab", "1");
+    void navigate({ to: SCREEN_ROUTE.glos });
+  };
 
   return (
     <section className="opt-panel opt-browser" aria-label={t("opt.t.browser")}>
@@ -194,9 +200,12 @@ export function BrowserComputerSection() {
             facts={[[t("opt.browser.program"), web.program], [t("opt.browser.profile"), web.profile], [t("opt.browser.access"), web.access]]}
           />
           <Card
-            icon={SCREEN} title={t("opt.computer.use")} card={pc} on={pc.on} busy={false} canToggle={canControl && !!perms.data}
+            icon={SCREEN} title={t(words ? "opt.computer.useWords" : "opt.computer.use")} card={pc} on={pc.on} busy={false} canToggle={canControl && !!perms.data}
             onToggle={() => void patch({ computerUse: !pc.on })} onTodo={onComputerTodo}
             facts={[
+              ...(words ? [
+                [t("opt.computer.can"), t("opt.computer.canText")], [t("opt.computer.cannot"), t("opt.computer.cannotText")], [t("opt.computer.dictate"), t("opt.computer.dictateText")],
+              ] as [string, ReactNode][] : []),
               ...(mac ? [[t("opt.computer.perms"), pc.permissions]] as [string, ReactNode][] : []),
               ...(!mac && canControl ? [[t("opt.computer.systemStatus"), pc.permissions]] as [string, ReactNode][] : []),
               [t("opt.browser.access"), pc.access],
@@ -205,7 +214,8 @@ export function BrowserComputerSection() {
           >
             {pc.on && (
               <div className="can-opts">
-                <div className="between"><span>{t("opt.computer.ask")}</span><Switch label={t("opt.computer.ask")} checked={layout.computerAsk !== false} onChange={(v) => void patch({ computerAsk: v })} /></div>
+                {/* About agents, which do not act here. */}
+                {!words && <div className="between"><span>{t("opt.computer.ask")}</span><Switch label={t("opt.computer.ask")} checked={layout.computerAsk !== false} onChange={(v) => void patch({ computerAsk: v })} /></div>}
                 <div className="between"><span>{t("opt.computer.pause")}</span><Switch label={t("opt.computer.pause")} checked={layout.computerPause !== false} onChange={(v) => void patch({ computerPause: v })} /></div>
               </div>
             )}
@@ -281,8 +291,8 @@ export function BrowserComputerSection() {
             )}
             {canControl && (
               <div className="between">
-                <div><span className="section">{t("opt.live.title")}</span><span className="opt-hint">{t("opt.live.hint")}</span></div>
-                <Btn about={t("opt.live.title")} onClick={() => void navigate({ to: SCREEN_ROUTE.glos })}>{t("opt.live.open")}</Btn>
+                <div><span className="section">{t(words ? "opt.live.wordsTitle" : "opt.live.title")}</span><span className="opt-hint">{t(words ? "opt.live.wordsHint" : "opt.live.hint")}</span></div>
+                <Btn about={t(words ? "opt.live.wordsTitle" : "opt.live.title")} onClick={openLive}>{t("opt.live.open")}</Btn>
               </div>
             )}
             <Fold title={t("opt.browser.limitsTitle")}>

@@ -177,6 +177,14 @@ pub fn plan(app: &AppHandle, intent: &Intent) -> Result<Json, String> {
         _ => return Ok(Json::Null),
     };
 
+    // The command was written in Desk: which field of the program has the caret shows only once it is in front.
+    if matches!(effective, Intent::Type { field: None, .. }) && backend.desk_is_frontmost() {
+        match backend.bring_forward(None) {
+            Ok(true) => {}
+            Ok(false) => return Ok(Json::Null),
+            Err(why) => return Ok(refused(why)),
+        }
+    }
     let read = match backend.read_front_window(READ_LIMIT, None) {
         Ok(Some(read)) => read,
         Ok(None) => return Ok(Json::Null),
@@ -427,6 +435,15 @@ pub fn run(app: &AppHandle, id: u64, check: Check) -> Result<Json, String> {
     };
 
     check()?;
+    // The person has written the command or agreed to it in Desk's window. The step belongs to the window it was planned
+    // for, and what is there is compared below as always.
+    if backend.desk_is_frontmost() {
+        let window = plan.view.windows[plan.view.things[plan.target].window].key;
+        if !backend.bring_forward(Some(window))? {
+            return Ok(gone());
+        }
+        check()?;
+    }
     let Some(read) = backend.read_front_window(READ_LIMIT, None)? else {
         return Ok(gone());
     };

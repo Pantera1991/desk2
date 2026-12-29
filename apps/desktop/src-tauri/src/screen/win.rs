@@ -25,6 +25,7 @@ use std::{
 use tauri::AppHandle;
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     System::{
@@ -57,10 +58,11 @@ use windows::Win32::{
             VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON,
         },
         WindowsAndMessaging::{
-            EnumChildWindows, GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
-            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+            EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos,
+            GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+            GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-            WindowFromPoint,
+            SetForegroundWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WindowFromPoint,
         },
     },
 };
@@ -80,6 +82,9 @@ const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
 const MOVES_ON: Duration = Duration::from_millis(150);
 const FOCUS_LIMIT: Duration = Duration::from_millis(700);
 const PRESS_LIMIT: Duration = Duration::from_millis(1500);
+/// How long a window may take to come to the front, and its caret to come back.
+const FORWARD_LIMIT: Duration = Duration::from_millis(800);
+const SETTLES: Duration = Duration::from_millis(150);
 
 fn taken() -> String {
     tr!(
@@ -264,6 +269,63 @@ fn foreground_window() -> Result<(HWND, u32), String> {
     }
     let (pid, _) = verify_window(hwnd)?;
     Ok((hwnd, pid))
+}
+
+fn is_ours(hwnd: HWND) -> bool {
+    !hwnd.0.is_null() && window_pid(hwnd) == std::process::id()
+}
+
+struct Under {
+    /// Desk's window in front, until the list has come to it.
+    above: Option<HWND>,
+    found: Option<HWND>,
+}
+unsafe extern "system" fn find_under(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `under` passes its own `Under`, alive for the whole call.
+    let under = unsafe { &mut *(data.0 as *mut Under) };
+    if let Some(above) = under.above {
+        if above == hwnd {
+            under.above = None;
+        }
+        return BOOL(1);
+    }
+    if is_ours(hwnd) || !could_be_in_front(hwnd) {
+        return BOOL(1);
+    }
+    under.found = Some(hwnd);
+    BOOL(0)
+}
+
+/// A window that a person works in: seen, and not a palette, a hidden Store application or the desktop with its bar.
+fn could_be_in_front(hwnd: HWND) -> bool {
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() || unsafe { IsIconic(hwnd) }.as_bool() || window_title(hwnd).is_empty() {
+        return false;
+    }
+    let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+        return false;
+    }
+    let mut cloaked = 0u32;
+    let told = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32) };
+    if told.is_ok() && cloaked != 0 {
+        return false;
+    }
+    let mut class = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    !matches!(String::from_utf16_lossy(&class[..len]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// The window right under Desk's window in front: the one the person has come from.
+fn under(desk: HWND) -> Option<HWND> {
+    let mut under = Under { above: Some(desk), found: None };
+    let _ = unsafe { EnumWindows(Some(find_under), LPARAM((&raw mut under) as isize)) };
+    under.found
+}
+
+/// Windows lets a program take the front only when the last input was its own. An empty movement of the mouse is enough;
+/// without it the window library taps Alt, which opens the menu of the program that the person works in.
+pub(super) fn may_take_front() {
+    let _ = send_inputs(&[mouse_input(0, 0, Default::default())]);
 }
 
 fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
@@ -673,7 +735,11 @@ impl ScreenPlatform for WindowsPlatform {
         limit: Duration,
         skip_app: Option<&str>,
     ) -> Result<Option<WindowRead>, String> {
-        let hwnd = unsafe { GetForegroundWindow() };
+        let mut hwnd = unsafe { GetForegroundWindow() };
+        if is_ours(hwnd) {
+            let Some(below) = under(hwnd) else { return Ok(None) };
+            hwnd = below;
+        }
         if hwnd.0.is_null() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             return Ok(None);
         }
@@ -697,6 +763,35 @@ impl ScreenPlatform for WindowsPlatform {
             app: app_name,
             view,
         }))
+    }
+
+    fn bring_forward(&self, window: Option<u64>) -> Result<bool, String> {
+        let desk = unsafe { GetForegroundWindow() };
+        if !is_ours(desk) {
+            return Ok(false);
+        }
+        let hwnd = match window {
+            Some(id) => HWND(id as usize as *mut c_void),
+            None => match under(desk) {
+                Some(hwnd) => hwnd,
+                None => return Ok(false),
+            },
+        };
+        // A window that has gone has no process, which is refused too.
+        verify_window(hwnd)?;
+        if !could_be_in_front(hwnd) {
+            return Ok(false);
+        }
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        let until = Instant::now() + FORWARD_LIMIT;
+        while unsafe { GetForegroundWindow() } != hwnd {
+            if Instant::now() > until {
+                return Ok(false);
+            }
+            sleep(STEP);
+        }
+        sleep(SETTLES);
+        Ok(unsafe { GetForegroundWindow() } == hwnd)
     }
 
     fn ax_snapshot(&self) -> Result<Snapshot, String> {
@@ -946,8 +1041,7 @@ impl ScreenPlatform for WindowsPlatform {
     }
 
     fn desk_is_frontmost(&self) -> bool {
-        let hwnd = unsafe { GetForegroundWindow() };
-        !hwnd.0.is_null() && window_pid(hwnd) == std::process::id()
+        is_ours(unsafe { GetForegroundWindow() })
     }
 
     fn activity(&self) -> Result<Activity, String> {

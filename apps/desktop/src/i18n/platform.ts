@@ -46,6 +46,14 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", "{model} · TinyASR + Piper · {steps} kroków · {actions} akcji"],
   ["TinyASR + Reverb-TTS", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
   ["TinyASR + Reverb", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
+  // Off macOS Desk takes no pictures of the screen, so it clicks on a command and no agent looks.
+  ["Klikanie i ekran (wymaga zgód macOS)", { pl: "Klikanie i pisanie na polecenie", en: "Clicking and typing on your command" }],
+  ["Agent proponuje:", { pl: "Czy zrobić to?", en: "Do this?" }],
+  ["Kto klika (gdy mu każesz)", { pl: "Klikanie na polecenie", en: "Clicking on your command" }],
+  ["Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:", {
+    pl: "Uruchom klikanie, a potem powiedz albo napisz: „kliknij Zapisz”. Desk klika w oknie na wierzchu, a gdy na wierzchu jest Desk, w oknie tuż pod nim.",
+    en: "Start clicking, then say or write in Polish: “kliknij Zapisz” (click Save). Desk clicks in the window in front, or in the one right under it when Desk is in front.",
+  }],
   // Saving in an editor, where ⌘S is not the shortcut of the side panel.
   ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
   ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],
