@@ -5,12 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Windows: control of the computer on your command. Turn it on under "Browser and computer" in Options (off by default), start clicking under "Live" in Voice, and say or write in Polish "kliknij Zapisz" or "wpisz dzień dobry". Desk clicks and types in the program in front, or in the one right under it when you write the command in Desk. It asks before it clicks or types, and always before it sends, buys or deletes, by the name of the button and of the window. It stays out of password fields, password managers, the questions of the system about passwords and administrator rights, the lock screen and its own windows. Esc Esc stops it at once. What does not work there yet: an agent that looks at the screen by itself. Options say both.
+
+### Fixed
+- When dictation into another program is refused on Windows or Linux, Desk says why instead of pointing to the settings of macOS.
+
 ## [2.0.22] - 2026-12-29
 
 ### Added
 - One click gives the other agents the same skills and connections (MCP) that Claude has: Codex, Antigravity, OpenCode, Vibe, Grok and Gemini CLI, those that are on this computer. The screen "Skills & MCP" is now "Skills & connections" and shows who lacks what. Before anything is written you see what each agent gets, which connection starts a program here and which one connects to a site. A connection that uses your key goes to another agent only after you agree to that connection, and Desk never shows the key. "Undo" takes back your last change on this screen, whether you made it with the big button or with one switch, and leaves what you changed elsewhere since. A key goes away with it, also from the copies of settings that Desk keeps. When an agent has something else under the same name, its own stays unless you choose otherwise. Every skill and connection also has its own switches, with one for everybody. When the settings of one agent are damaged or read-only, Desk leaves them alone and says whose they are and where, and the other agents work as usual.
 - "Keep them the same": say yes once, and what you add, change or remove in Claude follows to the other agents by itself, skills and connections alike, at the start of Desk and while it runs. An agent that you install later gets the same. Desk asks once when it sees that the others lack something; "Not now" ends it. You choose whether the consent covers keys, also those of future connections. Without the consent nothing goes out. What belongs to a project never does, an entry of your own is not touched, and what you turned off or took back stays so. A short message says what Desk did, with an "Undo" of its own, and one switch stops all of it. A skill is one file for all, a link to the folder of Claude; on Windows, where links need an administrator, it is a copy that Desk refreshes.
-- Windows: control of the computer on your command. Turn it on under "Browser and computer" in Options (off by default), start clicking under "Live" in Voice, and say or write in Polish "kliknij Zapisz" or "wpisz dzień dobry". Desk clicks and types in the program in front, or in the one right under it when you write the command in Desk. It asks before it clicks or types, and always before it sends, buys or deletes, by the name of the button and of the window. It stays out of password fields, password managers, the questions of the system about passwords and administrator rights, the lock screen and its own windows. Esc Esc stops it at once. What does not work there yet: an agent that looks at the screen by itself. Options say both.
 - What cannot be moved is said so: connectors of your claude.ai account, and plugins that work only in Claude.
 - Desk for Linux on ARM processors, as a .deb package and as an AppImage, with speech recognition and the Polish voice built in. The installer for Intel and AMD does not open on such a computer. The download page says which file is for which processor.
 
@@ -35,7 +40,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.
 - When a new version has no file for this system and processor, Desk says so plainly.
-- When dictation into another program is refused on Windows or Linux, Desk says why instead of pointing to the settings of macOS.
 - Turning a connection on or off no longer replaces or removes an entry of your own with the same name.
 - A request of Mistral Vibe for a permission says which connection and which tool it is about, and with what data. Before, it said only "tool". The answer that stays in the chat names it too.
 - The tab of a conversation shows the sign of its agent. It used to show the one of Claude for Antigravity, Vibe and OpenCode.

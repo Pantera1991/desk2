@@ -11,6 +11,8 @@ Paczki z tymczasowego workflow na gałęzi `test/klikanie-windows`, bez sekretó
 
 Dowodem są dziennik własnego okna próbnego (każde naciśnięcie i każda zmiana pola z godziną), zapis rozmowy w Desku i zrzuty. Bez mikrofonu polecenia były pisane w Desku. „Odczyt” znaczy, że zapytano wprost komendę Deska, która układa polecenie, bez klikania w kartę zgody.
 
+**Ocena 29.12.2026, 16:55: NIE wchodzi do 2.0.22.** Paczka 4 (`ff1c2b71`, SHA-256 `a44c3d0b…b682`), Notatnik, zajęte wszystkie rdzenie: podczas wpisywania polskiego tekstu Notatnik otworzył „Zapisz jako”, a dalszy tekst poszedł w nazwę pliku. Litery z AltGr są wysyłane jako Ctrl+Alt+klawisz, a zajęty program odczytał samo Ctrl. Tak samo mogłyby zadziałać Ctrl+A, Ctrl+X albo Ctrl+Z, czyli można stracić czyjś tekst. Poprawka: nigdy nie wysyłać Ctrl ani Alt; takie znaki tylko jako znak Unicode, z przytrzymaniem i przerwą.
+
 ## Czego nie dało się sprawdzić
 
 - Mówienie poleceń i dyktowanie głosem: maszyna nie ma mikrofonu.
