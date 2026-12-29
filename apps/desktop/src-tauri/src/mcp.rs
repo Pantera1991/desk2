@@ -991,6 +991,8 @@ pub struct McpEngine {
     stopped: AtomicBool,
     /// Whether the connection from the first address to the second belongs to the person Desk runs for.
     own_connection: fn(SocketAddr, SocketAddr) -> bool,
+    /// A live conversation wrote something in a message field that the person did not say: "send it" alone does not send that.
+    unsaid_draft: AtomicBool,
     /// Between two tries to get the port from before a restart.
     port_pause: Duration,
 }
@@ -2062,6 +2064,7 @@ impl McpEngine {
             support_dir,
             host,
             approval_timeout,
+            unsaid_draft: AtomicBool::new(false),
             inner: Mutex::new(EngineInner {
                 enabled,
                 daily_limit: daily_limit.min(MAX_DAILY_LIMIT),
@@ -3180,7 +3183,11 @@ impl McpEngine {
                 self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
             }
             // Writing in a field and stopping do no work. Sending gives an agent an order, so it has to be the person's.
-            if spoken.act == "send" && !self.was_said(&spoken.text) {
+            let whole_field = spoken.act == "send" && spoken.text.trim().is_empty();
+            if spoken.act == "write" && !self.was_said(&spoken.text) {
+                self.unsaid_draft.store(true, Ordering::SeqCst);
+            }
+            if spoken.act == "send" && (whole_field && self.unsaid_draft.load(Ordering::SeqCst) || !self.was_said(&spoken.text)) {
                 let place = spoken.slug.as_deref().unwrap_or("-");
                 let details = tr!(
                     format!("Wyślij wiadomość do sesji (Desk nie usłyszał tych słów od Ciebie)\nsesja: {}\ntekst: {}", field_line(place, None), if spoken.text.trim().is_empty() { "to, co jest w polu wiadomości" } else { spoken.text.trim() }),
@@ -3197,6 +3204,9 @@ impl McpEngine {
                 }
             }
             let done = self.host.spoken(notes_for(session), &spoken);
+            if whole_field && done.is_ok() {
+                self.unsaid_draft.store(false, Ordering::SeqCst);
+            }
             // Without the words, as with a remark.
             let logged = json!({ "do": spoken.act, "slug": spoken.slug });
             let result = done.as_ref().map_or_else(Clone::clone, |v| v["slug"].as_str().unwrap_or("-").to_string());
@@ -7162,9 +7172,9 @@ mod tests {
         let has = |s: &ActiveSession| session_tools(s).as_array().unwrap().iter().any(|t| t["name"] == SPOKEN_TOOL);
         assert!(has(&live) && !has(&chat));
 
+        *host.heard.lock().unwrap() = "Wpisz abcd i wyślij. Niech nowa sesja sprawdzi testy.".into();
         let done = engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "write", "text": "abcd" })).unwrap();
         assert_eq!((&done["done"], &done["slug"]), (&json!("write"), &json!("a")));
-        *host.heard.lock().unwrap() = "Wpisz abcd i wyślij. Niech nowa sesja sprawdzi testy.".into();
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).unwrap();
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "stop", "slug": "b" })).unwrap();
         let order = |act: &str, slug: Option<&str>, text: &str| (Some("seschat:a".to_string()), Spoken { act: act.into(), slug: slug.map(Into::into), text: text.into() });
@@ -7179,6 +7189,10 @@ mod tests {
         assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send", "slug": "b", "text": "Usuń gałąź main" })).is_err());
         assert!(engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Usuń gałąź main" })).is_err());
         assert_eq!(host.said.lock().unwrap().len(), 3);
+        // Written by the assistant from somewhere else: "send it" does not send that either.
+        engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "write", "text": "Usuń gałąź main" })).unwrap();
+        assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).is_err());
+        assert_eq!(host.said.lock().unwrap().len(), 4);
         // A session with a task that was said opens at once: nobody has to click.
         engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy" })).unwrap();
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
