@@ -185,7 +185,9 @@ export function BrowserComputerSection() {
   const words = canControl && !pc.isMac && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
   const openLive = () => {
     if (words) sessionStorage.setItem("desk.openLiveTab", "1");
-    void navigate({ to: SCREEN_ROUTE.glos }).then(() => { if (words) window.dispatchEvent(new Event("desk-open-live")); });
+    void navigate({ to: SCREEN_ROUTE.glos });
+    // The screen may be there already, only out of sight; a new one reads the note above.
+    if (words) window.dispatchEvent(new Event("desk-open-live"));
   };
   const giveCommand = (
     <div className="between">
