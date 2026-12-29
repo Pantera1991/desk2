@@ -79,9 +79,8 @@
 .dk .nz-count[data-waits] { background: var(--amber); }
 
 /* Something new in a session, with a bot or in a conversation */
-.se-item-row, .bots-row, .dc-talk .saved { position: relative; }
-.se-item-row:has(> .se-item[data-unread=true])::before, .bots-row[data-unread=true]::before, .dc-talk .conv[data-unread=true]::before, .dc-talk .saved[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--fg); z-index: 2; pointer-events: none; }
-.bots-row[data-unread=true]::before { left: 2px; }
+.se-item, .bots-row, .dc-talk .saved, .dc-talk .conv { position: relative; }
+.se-item[data-unread=true]::before, .bots-row[data-unread=true]::before, .dc-talk .conv[data-unread=true]::before, .dc-talk .saved[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); z-index: 2; pointer-events: none; }
 .bots-row[data-unread=true] .ui-strong, .dc-talk .conv[data-unread=true] .ui-strong, .dc-talk .saved[data-unread=true] .clip { font-weight: 700; }
 
 /* Settings: a kind in a row, a place in a column */

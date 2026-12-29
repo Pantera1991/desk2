@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement, Fragment } from "react";
+import { avatarToneStyle } from "@/components/AgentAvatar";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { WaitingList } from "@/components/kit/work/WaitingList";
 import { SWARM } from "../sessionsWaiting";
@@ -33,6 +34,7 @@ const IC_SPIN = 'M21 12a9 9 0 1 1-6.219-8.56';
 /** Work in the background: two arcs, so it differs from work by its shape as well. */
 const IC_BEHIND = 'M3.54 8.92a9 9 0 0 1 16.92 0M20.46 15.08a9 9 0 0 1-16.92 0';
 const IC_CLOCK = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2';
+const IC_MOON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z';
 const IC_CHECK = 'm5 12 4 4L19 6';
 const IC_DOT = 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0';
 const IC_CHEV_DOWN = 'm6 9 6 6 6-6';
@@ -1735,9 +1737,10 @@ export class Component extends DCLogic {
           const pSwarms = this.swarmsOf(p.id);
           // One that a Manager started stands under it, like its sessions; when that one is closed, above the rest.
           const leads = new Set(pSess.map((x) => x.slug));
-          const swarmRows = (of, depth) => {
-            const rows = pSwarms.flatMap((x, i) => ((leads.has(x.manager) ? x.manager : null) === of
-              ? [this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth)] : []));
+          const swarmsFor = (of) => pSwarms.map((x, i) => ({ x, i })).filter(({ x }) => (leads.has(x.manager) ? x.manager : null) === of);
+          const swarmRows = (of, depth, hasMoreAfter = false) => {
+            const list = swarmsFor(of);
+            const rows = list.map(({ x, i }, idx) => this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth, hasMoreAfter || idx < list.length - 1));
             return rows.length ? createElement(Fragment, null, rows) : null;
           };
           const here = swarm?.projId === p.id;
@@ -1748,12 +1751,22 @@ export class Component extends DCLogic {
             wt.missing || (wt.main ? hasSessions : !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess))).map(({ wt, ids }) => {
             const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
-            const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
-            const wtColor = wtStatus === 'waiting' ? 'var(--amber)' : wtStatus === 'working' ? 'var(--emerald)' : 'var(--fg-subtle)';
+            const wLooks = wSess.map((x) => this.queueOf(x) ? 'queued' : this.lookOf(x));
+            const wtStatus = wLooks.includes('waiting') ? 'waiting'
+              : wLooks.includes('error') ? 'error'
+                : (wLooks.includes('working') || wLooks.includes('background')) ? 'working' : 'idle';
+            const wtColor = wtStatus === 'waiting' ? 'var(--amber)' : wtStatus === 'error' ? 'var(--rose)' : wtStatus === 'working' ? 'var(--emerald)' : 'var(--fg-subtle)';
             // Folders on one branch share the row, and which of them is the first can change.
             const keys = [...ids].map((id) => 'branch:' + id);
             const shut = keys.some((key) => s.folds.has(key));
             const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), at);
+            const summaryMarks = ['waiting', 'error', 'working']
+              .map((st) => ({ status: st, count: wSess.filter((x) => x.status === st).length }))
+              .filter((m) => m.count > 0)
+              .map((m) => {
+                const tm = treeStatusMeta(m.status);
+                return { status: m.status, icon: tm.icon, stateText: this.tr(tm.stateText), count: m.count };
+              });
             return {
               branch: wt.label ?? wt.branch,
               missing: !!wt.missing && !wt.main,
@@ -1765,26 +1778,59 @@ export class Component extends DCLogic {
               on: wSess.some((x) => x.id === at) || (here && ids.has(p.id)),
               open: !shut,
               holds: shut && (wSess.some((x) => x.id === at) || (here && ids.has(p.id))),
+              hasSummary: shut && wSess.length > 0,
+              summaryCount: wSess.length,
+              summaryMarks,
               // A swarm works in copies of its own and brings its change here.
-              swarms: ids.has(p.id) ? swarmRows(null, 0) : null,
+              swarms: ids.has(p.id) ? swarmRows(null, 0, shown.length > 0) : null,
               toggle: (e) => this.fold(keys, !shut, e),
-              sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
+              sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }, idx) => {
                 const queue = this.queueOf(en);
                 const status = queue ? 'queued' : this.lookOf(en);
                 const tm = treeStatusMeta(status);
                 const behind = this.props.background?.[en.slug];
                 const bg = behind?.row;
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
-                const helpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] })).map((h) => ({
+                const d = Math.min(depth, 3);
+                const entrySwarmList = swarmsFor(en.slug);
+                const hasMoreSibling = d <= 1
+                  ? idx < shown.length - 1
+                  : (() => {
+                      for (let k = idx + 1; k < shown.length; k++) {
+                        const kd = Math.min(shown[k].depth, 3);
+                        if (kd < d) return false;
+                        if (kd === d) return true;
+                      }
+                      return false;
+                    })();
+                const afterSubs = d === 0 ? idx < shown.length - 1 : (shown[idx + 1] ? Math.min(shown[idx + 1].depth, 3) > d : false);
+                const rawHelpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] }));
+                const hasSwarms = entrySwarmList.length > 0;
+                const hasAfterQueue = !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
+                const hasAfterBg = !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
+                const hasAfterCloud = closed || rawHelpers.length > 0 || hasSwarms || afterSubs;
+                const hasAfterUnder = rawHelpers.length > 0 || hasSwarms || afterSubs;
+                const hasSubRows = !!queue || !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms;
+                const helpers = rawHelpers.map((h, hIdx) => ({
                   name: h.name,
                   task: [h.model && modelTitle(h.model), h.task].filter(Boolean).join(' · '),
                   price: createElement(PriceMark, { model: h.model && helperModel(h.model) }),
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: this.tr(h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony'),
+                  more: hIdx < rawHelpers.length - 1 || hasSwarms || afterSubs,
                 }));
+                const word = en.slept ? '' : status === 'waiting' ? this.tr('czeka') : status === 'error' ? this.tr('błąd') : '';
                 return {
-                  depth: Math.min(depth, 3),
+                  depth: d,
+                  more: d === 0 ? (hasSubRows || hasMoreSibling) : hasMoreSibling,
+                  tone: avatarToneStyle(en.agent),
+                  word,
+                  hasWord: !!word,
+                  queueMore: hasAfterQueue,
+                  bgMore: hasAfterBg,
+                  cloudHintMore: hasAfterCloud,
+                  underMore: hasAfterUnder,
                   child: depth > 0,
                   manager: !!en.manager,
                   lead: depth === 0 && !en.manager && under.count > 0,
@@ -1792,7 +1838,7 @@ export class Component extends DCLogic {
                   hasUnder: under.count > 0,
                   fold: this.foldButton(under, closed, holds, 'session:' + en.id),
                   helperDepth: Math.min(depth + 1, 4),
-                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3)),
+                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3), afterSubs),
                   id: en.id,
                   slug: en.slug,
                   path: en.wtId,
@@ -1817,14 +1863,14 @@ export class Component extends DCLogic {
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,
-                  bg: bg ? { ...bg, price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
+                  bg: bg ? { ...bg, status: bg.status || 'background', price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
                   price: createElement(PriceMark, { model: en.priced }),
                   isCloud: !!en.cloud,
                   hasCloudHint: !!cloudHint,
                   cloudHint,
                   status,
-                  stateText: this.lookText(en, status, tm),
-                  icon: tm.icon,
+                  stateText: en.slept ? this.tr('uśpiona') : this.lookText(en, status, tm),
+                  icon: en.slept ? IC_MOON : tm.icon,
                   active: en.id === at,
                   key: this.sessionKey(en),
                   // Numbers of the other projects work after ⌘← / ⌘→.
@@ -1837,6 +1883,7 @@ export class Component extends DCLogic {
                   frontRow: !this.props.peer && depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
                     projectPath: p.path,
                     depth: Math.min(depth + 1, 4),
+                    more: idx < shown.length - 1,
                     active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[p.path]),
                     onOpen: () => {
                       this.focusSession(en.id);
@@ -1912,10 +1959,12 @@ export class Component extends DCLogic {
         projPath: (p && p.path) || en.projId,
         active: en.id === s.focusedSess,
         agent: en.agent,
+        tone: avatarToneStyle(en.agent),
+        face: en.slept ? 'asleep' : undefined,
         working: tm.working,
         status: look,
-        stateText: this.lookText(en, look, tm),
-        icon: tm.icon,
+        stateText: en.slept ? this.tr('uśpiona') : this.lookText(en, look, tm),
+        icon: en.slept ? IC_MOON : tm.icon,
         title: en.title,
         naming: this.naming(en, 'tab'),
         still: !this.naming(en, 'tab'),
