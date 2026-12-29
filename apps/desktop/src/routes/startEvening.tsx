@@ -160,20 +160,20 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   ].filter(Boolean).join(" ");
 
   return (
-    <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} modal>
-      <header>
+    <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} tone="plain" modal>
+      <header className="dlg-head">
         <AgentAvatar id="bot-blob-blue" size={52} state="asleep" />
-        <div className="st-grow">
-          <h1>{tr("Kończę na dziś")}</h1>
-          <p className="st-dim">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
+        <div className="dlg-head-copy">
+          <h1 className="dlg-title">{tr("Kończę na dziś")}</h1>
+          <p className="dlg-sub">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
         </div>
         <label className="kd-hour">
-          {tr("Cisza do")}
-          <select aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
+          <span className="kd-hour-label">{tr("Cisza do")}</span>
+          <select className="field" aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
             {HOURS.map((h) => <option key={h} value={h}>{h}:00</option>)}
           </select>
         </label>
-        <button type="button" className="kd-x" aria-label={tr("Zamknij")} disabled={busy} onClick={onClose}><X size={16} aria-hidden="true" /></button>
+        <button type="button" className="icon-btn kd-x" aria-label={tr("Zamknij")} title={tr("Zamknij")} disabled={busy} onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
       <div className="kd-body">
         {drains && (
@@ -225,13 +225,13 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           {said.map((e) => <p key={e.from} className="kd-line"><TriangleAlert size={16} aria-hidden="true" /><span>{endText(e, now, (id) => accounts.find((a) => a.id === id)?.name ?? id, tr)}</span></p>)}
         </section>
       </div>
-      <footer>
+      <footer className="dlg-foot">
         {failed ? <p className="st-grow kd-failed" role="alert">{failed}</p> : (
           <p className="st-dim st-grow">{summary ? summary : drains ? tr("Możesz skończyć mimo baterii.") : going ? tr("Wszystkie sesje mają to, czego potrzebują.") : tr("Włączy się sama cisza.")}</p>
         )}
         <div className="st-acts">
-          <button type="button" className="st-b is-big" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
-          <button ref={main} type="button" className="st-b is-big is-main" disabled={busy} onClick={() => void start()}>{tr("Kończę na dziś")}</button>
+          <button type="button" className="st-b is-text" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
+          <button ref={main} type="button" className="st-b is-main" disabled={busy} onClick={() => void start()}>{tr("Kończę na dziś")}</button>
         </div>
       </footer>
     </Dialog>
@@ -279,9 +279,10 @@ export function EveningHero({ evening, waits, stopped, finished, works, onHour, 
     evening.end().catch((e: unknown) => onFailed(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
   };
   return (
-    <section className="st-hero" aria-label={title}>
+    <section className="st-hero s-plain s-calm" aria-label={title}>
+      <i className="s-lamp" aria-hidden="true" />
       <div className="st-who">
-        <AgentAvatar id="bot-blob-blue" size={40} state="asleep" />
+        <AgentAvatar id="bot-blob-blue" size={48} state="asleep" />
         <div className="st-grow"><h2>{title}</h2><span className="st-dim">{counts}</span></div>
         <span className="st-state">{fill(tr("od {time}"), { time: clock(night.since * 1000) })}</span>
       </div>
