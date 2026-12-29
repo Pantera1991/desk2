@@ -623,6 +623,7 @@ export const pl = {
   "lock.failed": "Nie udało się odblokować: {e}",
   "upd.title": "Nowa wersja: Desk {v}",
   "upd.note": "Sesje w terminalach działają dalej, a rozmowy, które teraz pracują, po ponownym uruchomieniu same dokończą odpowiedź.",
+  "upd.noteEnds": "Terminale i działające w nich polecenia zakończą się razem z Deskiem. Karty wrócą po ponownym uruchomieniu, a rozmowy, które teraz pracują, same dokończą odpowiedź.",
   "upd.later": "Później",
   "upd.notice": "Zobacz, co się zmieniło, i zainstaluj, kiedy chcesz. Później znajdziesz ją w menu „Więcej”.",
   "upd.show": "Zobacz",

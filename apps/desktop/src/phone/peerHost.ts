@@ -203,7 +203,7 @@ export class PeerHost {
   /** Read again only when something in it is another object than before; the words of agents are not in it. */
   private readBoard(): PeerBoard | null {
     const desk = this.p.desk();
-    const { sessions, hiddenSessions, layout, projects, agents, flows, states, branches, dirtyCounts, missingFolders, home, owner } = desk;
+    const { sessions, hiddenSessions, layout, projects, agents, flows, states, branches, dirtyCounts, missingFolders, home, owner, restoring } = desk;
     if (!layout) return null;
     const threads = this.quiet();
     const all = [...sessions, ...hiddenSessions];
@@ -211,7 +211,7 @@ export class PeerHost {
     const kept = this.p.kept.tileNames();
     const names = all.map((s) => kept.get(s.slug));
     const flowNames = all.map((s) => flows.get(s.slug)?.title);
-    const from = [sessions, hiddenSessions, layout, projects, agents, states, branches, dirtyCounts, missingFolders, threads, home, owner, JSON.stringify([names, flowNames])];
+    const from = [sessions, hiddenSessions, layout, projects, agents, states, branches, dirtyCounts, missingFolders, threads, home, owner, restoring, JSON.stringify([names, flowNames])];
     if (this.board && this.board.from.every((part, i) => part === from[i])) return this.board.board;
     const looks = sessionOverrides(threads, agents, { sessions: all, layout, flows });
     const chats = all.map((s, i): PeerTile => {
@@ -225,7 +225,7 @@ export class PeerHost {
       };
     });
     const body = {
-      home, owner, projects, sessions, hidden: hiddenSessions, states, branches: [...branches], dirty: [...dirtyCounts], missing: [...(missingFolders ?? [])],
+      ...(restoring && { restoring }), home, owner, projects, sessions, hidden: hiddenSessions, states, branches: [...branches], dirty: [...dirtyCounts], missing: [...(missingFolders ?? [])],
       layout: Object.fromEntries(LAYOUT.flatMap((k) => (layout[k as keyof Layout] === undefined ? [] : [[k, layout[k as keyof Layout]]]))) as Partial<Layout>,
       agents: agents.map(aboutAgent), chats,
     };

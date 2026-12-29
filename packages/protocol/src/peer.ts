@@ -63,6 +63,8 @@ export interface PeerBoard {
   rev: string;
   /** What the computer that asks may do now; a change comes as a new board. */
   rights?: PeerRights;
+  /** Desk there has just started and still brings its sessions back. */
+  restoring?: boolean;
   home: string;
   owner: string;
   projects: Project[];

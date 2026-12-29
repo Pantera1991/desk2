@@ -807,7 +807,7 @@ export function SessionsView() {
         props={{
           hostHead: several ? hostHead : undefined,
           model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
-          startupRestoring,
+          startupRestoring, startupLocked: locked,
           browserOpen,
           swarms: {
             list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects), manager: run.manager })),

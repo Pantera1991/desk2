@@ -260,6 +260,9 @@ export function NativeRemoteView() {
                   <p className="muted caption">
                     {tr("Bez haseł i konta w chmurze: klucze zostają w pęku kluczy iOS i w Android Keystore.")}
                   </p>
+                  <p className="muted caption">
+                    {tr("Po awarii Deska, który był zablokowany, telefony i inne komputery połączą się dopiero, gdy odblokujesz Deska albo otworzysz ten ekran.")}
+                  </p>
                   <PhoneApps />
                 </div>
               </section>

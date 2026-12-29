@@ -7,8 +7,9 @@ const one = (id, state, steps = [pass(1500)], more = {}) => ({ id: `drugi komput
 export const PEERS = [
   one("pracuję na PC", "on"),
   { ...one("wybór komputera", "mac"), states: [{ name: "lista", steps: [pass(1000), click("css:.pk-head .se-host")] }] },
+  one("Desk tam startuje", "starting"),
   one("słabe łącze", "slow"),
-  one("rozłączenie", "lost"),
+  { ...one("rozłączenie", "lost"), states: [{ name: "główny", steps: [pass(1500)] }, { name: "dlaczego nie wraca", steps: [pass(1500), click("Nie wraca?")] }] },
   one("powrót", "back", [pass(1000), pass(3000)]),
   one("wyłączony", "off"),
   one("za stary Desk", "old"),

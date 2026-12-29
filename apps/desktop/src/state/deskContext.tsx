@@ -114,7 +114,7 @@ export interface DeskContextValue {
   setWorkflowFocus: (role: WorkflowRoleFocus) => void;
   autostartNotice: AutostartNotice;
   clearAutostartNotice: () => void;
-  /** Sessions a restart took: saved and auto-resumed on launch (failed entries stay here for manual action). */
+  /** Sessions a restart took that did not come back by themselves on launch. Empty until all were tried. */
   restored: RestoredSession[];
   /** True while startup auto-restore & autostart are still bringing sessions back. */
   startupRestoring?: boolean;
@@ -184,7 +184,6 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const clearAutostartNotice = useCallback(() => setAutostartNotice(null), []);
   const [restored, setRestored] = useState<RestoredSession[]>([]);
   const restoredLoadedRef = useRef<RestoredSession[] | null>(null);
-  const autoResumingRef = useRef(false);
   const [startupRestoring, setStartupRestoring] = useState(() => isTauriRuntime());
   const [hiddenSlugs, setHiddenSlugs] = useState<Set<string>>(new Set());
   const closedSessionsRef = useRef(new Map<string, { session: SessionInfo; resume?: string }>());
@@ -338,23 +337,19 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   bootstrapLayoutRef.current = bootstrap?.layout ?? null;
   const bootstrapReady = Boolean(bootstrap);
 
-  // Startup restore & autostart: on launch (or immediately after unlock), automatically resume
-  // every interrupted session snapshot from before shutdown/reboot, then launch any remaining
-  // saved/autostart tiles that had no snapshot. Failed items stay in `restored` for manual retry.
+  // Startup restore & autostart: on launch (or after unlock), bring back every session that ended with the last Desk,
+  // then launch the remaining saved/autostart tiles that had no snapshot. Until all of them were tried, `restored`
+  // stays empty: a session that is still to come must not be offered as one to discard. One pass runs at a time; a
+  // lock or unlock meanwhile only asks it to look again.
+  const startup = useRef({ alive: false, busy: false, again: false, over: false });
   useEffect(() => {
     if (!isTauriRuntime() || !bootstrapReady) return;
-    let alive = true;
-    void (async () => {
-    const layoutNow = bootstrapLayoutRef.current;
-    if (!layoutNow) return;
-    if (!restoredLoadedRef.current) {
-      const pending = await api.restorePending().catch(() => [] as RestoredSession[]);
-      if (!alive) return;
-      restoredLoadedRef.current = pending;
-      setRestored(pending);
-    }
-    if (!autostartSchedulerRef.current) {
-      autostartSchedulerRef.current = createAutostartScheduler({
+    const at = startup.current;
+    const pass = async () => {
+      const layoutNow = bootstrapLayoutRef.current;
+      if (!layoutNow) return;
+      restoredLoadedRef.current ??= await api.restorePending().catch(() => [] as RestoredSession[]);
+      autostartSchedulerRef.current ??= createAutostartScheduler({
         listSessions: () => api.listSessions(),
         isRunning: (key, live) => startupSessionExists(key, bootstrapLayoutRef.current ?? layoutNow, live),
         openSession: (key) => {
@@ -378,52 +373,59 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           await qc.invalidateQueries({ queryKey: ["sessions"] });
         },
       });
-    }
-    autostartSchedulerRef.current.init(autostartKeys(layoutNow, restoredLoadedRef.current));
-    if (locked) return;
+      autostartSchedulerRef.current.init(autostartKeys(layoutNow, restoredLoadedRef.current));
+      const cut = () => !at.alive || lockedRef.current || at.again;
+      if (cut()) return;
 
-    // 1. Auto-resume every session interrupted by shutdown/reboot (respecting lock between each).
-    const pendingNow = restoredLoadedRef.current ?? [];
-    if (pendingNow.length > 0 && !autoResumingRef.current) {
-      autoResumingRef.current = true;
-      try {
-        const done: string[] = [];
-        for (const entry of pendingNow) {
-          if (lockedRef.current) break;
-          try {
-            const opened = await api.restoreResume(entry.slug);
-            if (opened !== entry.slug && activeRef.current === entry.slug) setActiveSlug(opened);
-            done.push(entry.slug);
-          } catch (err) {
-            if (lockedRef.current) break;
-            console.warn("auto-restore failed:", entry.slug, err);
-            setAutostartNotice({ kind: "failed", path: entry.path || entry.slug, error: String(err) });
-          }
+      // 1. The sessions that ended with the last Desk. What failed stays for the card.
+      const pendingNow = at.over ? [] : restoredLoadedRef.current;
+      const done: string[] = [];
+      for (const entry of pendingNow) {
+        if (cut()) break;
+        try {
+          const opened = await api.restoreResume(entry.slug);
+          if (opened !== entry.slug && activeRef.current === entry.slug) setActiveSlug(opened);
+          done.push(entry.slug);
+        } catch (err) {
+          // Refused because of the lock: it is tried again after it.
+          if (cut()) break;
+          console.warn("auto-restore failed:", entry.slug, err);
+          setAutostartNotice({ kind: "failed", path: entry.path || entry.slug, error: String(err) });
         }
-        if (done.length > 0) {
-          const remaining = pendingNow.filter((r) => !done.includes(r.slug));
-          restoredLoadedRef.current = remaining;
-          if (alive) setRestored(remaining);
-          await qc.refetchQueries({ queryKey: ["sessions"] });
-        }
-      } finally {
-        autoResumingRef.current = false;
       }
-    }
+      if (done.length > 0) {
+        restoredLoadedRef.current = pendingNow.filter((r) => !done.includes(r.slug));
+        await qc.refetchQueries({ queryKey: ["sessions"] });
+      }
+      if (cut()) return;
 
-    // 2. Open any remaining saved lanes / autostart projects that had no snapshot.
-    if (!lockedRef.current) {
-      await autostartSchedulerRef.current.kick();
+      // 2. The remaining saved lanes / autostart projects that had no snapshot.
+      await autostartSchedulerRef.current.kick().catch((err) => console.warn("autostart failed:", err));
       await qc.refetchQueries({ queryKey: ["sessions"] });
-    }
-    if (alive && !lockedRef.current && !autoResumingRef.current) {
+      if (cut() || at.over) return;
+      at.over = true;
+      setRestored(restoredLoadedRef.current);
       setStartupRestoring(false);
-    }
-    })();
-    return () => {
-      alive = false;
     };
-  }, [bootstrapReady, locked, qc]);
+    at.alive = true;
+    at.again = true;
+    if (!at.busy) {
+      at.busy = true;
+      void (async () => {
+        try {
+          while (at.alive && at.again) {
+            at.again = false;
+            await pass();
+          }
+        } finally {
+          at.busy = false;
+        }
+      })();
+    }
+    return () => {
+      at.alive = false;
+    };
+  }, [bootstrapReady, locked, qc, setActiveSlug]);
 
   // Select another tab if the active session closed or ended (wait until startup restore finishes so saved tab stays intact).
   const activePlace = useRef<ActivePlace | undefined>(undefined);

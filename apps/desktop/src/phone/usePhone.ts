@@ -36,7 +36,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
     const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, missingFolders, dirtyCounts } = desk;
     const flows = flowSessions(runs ?? []);
     return {
-      sessions, hiddenSessions, layout, agents, accounts, projects, states, branches, missingFolders, dirtyCounts, home, flows, tr, owner: named || desk.ownerFirstName,
+      sessions, hiddenSessions, layout, agents, accounts, projects, states, branches, missingFolders, dirtyCounts, home, flows, tr, owner: named || desk.ownerFirstName, restoring: desk.startupRestoring,
       switchAccount: desk.switchAccount,
       keepAccount: async (path, account) => {
         const picked = pickedAccountLayout(layout ?? {}, path, account, currentClaudeAccount(layout ?? {}, path, accounts));

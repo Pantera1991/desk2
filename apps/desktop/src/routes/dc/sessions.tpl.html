@@ -118,7 +118,7 @@
 <header class="se-bar row">
 <button class="icon-btn se-open-tree" data-hidden="{{showTree}}" data-waits="{{waitCount}}" title="{{openTree}}" aria-label="{{openTree}}" onClick="{{unhideTree}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
 <sc-if value="{{full}}" hint-placeholder-val="{{true}}">
-<div class="ftabs grow row">
+<div class="ftabs grow row" onWheel="{{wheelTabs}}">
 <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="5">
 <div class="ftab" data-drag="session" data-drag-id="{{tab.id}}" data-drag-name="{{tab.title}}" data-drag-scope="{{tab.projPath}}" data-drop="session" data-drop-id="{{tab.id}}" data-drop-scope="{{tab.projPath}}" data-drop-axis="x" data-on="{{tab.active}}" data-tab="{{tab.id}}" data-ctx-kind="session" data-ctx-id="{{tab.id}}" data-ctx-path="{{tab.path}}" data-ctx-project="{{tab.projPath}}" data-ctx-name="{{tab.title}}" data-ctx-slug="{{tab.slug}}">
 <sc-if value="{{tab.naming}}" hint-placeholder-val="{{false}}">
@@ -202,12 +202,20 @@
 </sc-if>
 <div class="{{boardClass}}" ref="{{boardRef}}">
 <sc-if value="{{noFrames}}">
+<sc-if value="{{bringingBack}}" hint-placeholder-val="{{false}}">
+<div class="stack se-empty-board" role="status">
+  <h2 class="heading">{{backTitle}}</h2>
+  <p class="muted">{{backText}}</p>
+</div>
+</sc-if>
+<sc-if value="{{noneYet}}" hint-placeholder-val="{{true}}">
 <div class="stack se-empty-board">
   <span class="se-empty-sign" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></span>
   <h2 class="heading">Nie ma tu jeszcze żadnej sesji</h2>
   <p class="muted">Otwórz projekt lub wybierz sesję z listy.</p>
   <button class="btn-primary" onClick="{{openNew}}">{{newText}}</button>
 </div>
+</sc-if>
 </sc-if>
 <sc-for list="{{lanes}}" as="lane" hint-placeholder-count="2">
 <div class="lane" data-drop-lane="{{lane.lane}}">

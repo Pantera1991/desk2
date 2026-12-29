@@ -293,26 +293,55 @@ export class Component extends DCLogic {
   revealTab() {
     const tab = this.rootEl?.querySelector('.ftabs > .ftab[data-on=true]');
     const id = tab?.dataset.tab ?? null;
+    this.holdTab(tab ?? null);
     if (id === this.shownTab) return;
     // A strip that has just come stands at once where it should.
     const glide = this.shownTab !== null && !isReducedMotion();
     this.shownTab = id;
     cancelAnimationFrame(this.tabFrame);
     if (!tab) return;
-    this.tabFrame = requestAnimationFrame(() => {
-      const strip = tab.parentElement;
-      if (!strip) return;
-      const at = tab.getBoundingClientRect();
-      const room = strip.getBoundingClientRect();
-      const by = at.left < room.left || at.width > room.width ? at.left - room.left : Math.max(0, at.right - room.right);
-      if (by) strip.scrollTo({ left: strip.scrollLeft + by, behavior: glide ? 'smooth' : 'auto' });
-    });
+    this.tabFrame = requestAnimationFrame(() => this.bringTab(tab, glide));
   }
+
+  bringTab(tab, glide) {
+    const strip = tab.parentElement;
+    if (!strip) return;
+    const at = tab.getBoundingClientRect();
+    const room = strip.getBoundingClientRect();
+    const by = at.left < room.left || at.width > room.width ? at.left - room.left : Math.max(0, at.right - room.right);
+    if (by) strip.scrollTo({ left: strip.scrollLeft + by, behavior: glide ? 'smooth' : 'auto' });
+  }
+
+  /** The chosen tab stays whole also when its name comes later (a session from History) or the window gets narrower. */
+  holdTab(tab) {
+    if (tab === this.heldTab) return;
+    this.heldTab = tab;
+    this.tabSize?.disconnect();
+    this.tabSize = null;
+    if (!tab?.parentElement || typeof ResizeObserver === 'undefined') return;
+    // The first call only tells the sizes of now; `revealTab` sees to those.
+    let first = true;
+    this.tabSize = new ResizeObserver(() => {
+      if (first) first = false;
+      else this.bringTab(tab, false);
+    });
+    this.tabSize.observe(tab);
+    this.tabSize.observe(tab.parentElement);
+  }
+
+  /** An ordinary wheel only turns up and down; over the tabs it goes along them. */
+  wheelTabs = (e) => {
+    const strip = e.currentTarget;
+    if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+    // Lines and pages instead of pixels, as some mice count.
+    strip.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? strip.clientWidth : 1);
+  };
 
   componentWillUnmount() {
     this.alive = false;
     cancelAnimationFrame(this.tabFrame);
     cancelAnimationFrame(this.revealing);
+    this.holdTab(null);
     this.pvLoadingProj = '';
     this.lastNativeKey = '';
     this.props.bindShortcutRef?.(null);
@@ -2190,7 +2219,7 @@ export class Component extends DCLogic {
       afarTip: this.afarTip || undefined,
       historyTip: this.afarTip || this.tr('Historia sesji'),
       hasChanges: !!this.props.toggleChanges, changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
-      tabs,
+      tabs, wheelTabs: this.wheelTabs,
       minis,
       barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),
       gearHasSession: !!curSess,
@@ -2215,6 +2244,10 @@ export class Component extends DCLogic {
       gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
       boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
       noFrames: !lanes.some(lane => lane.frames.length),
+      // After a start the sessions come back one by one. A locked Desk waits with it for its owner.
+      bringingBack: !!this.props.startupRestoring, noneYet: !this.props.startupRestoring,
+      backTitle: this.tr(this.props.startupLocked ? 'Sesje wrócą po odblokowaniu Deska' : 'Wznawiam sesje'),
+      backText: this.props.startupLocked ? '' : this.tr('Za chwilę będą tu sesje, które były otwarte przed zamknięciem Deska.'),
       lanes,
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),

@@ -31,6 +31,8 @@ const NAMES: Record<string, string> = {
   "/": "Start", "/rozmowa": "Rozmowy", "/makiety": "Makiety", "/bots": "Boty", "/pliki": "Pliki", "/browser": "Przeglądarka", "/workflow": "Workflow", "/przeglad": "Przegląd",
   "/automations": "Automatyzacje", "/skills": "Skille", "/accounts": "Konta i limity", "/serwery": "Serwery", "/docker": "Docker",
 };
+/** `Lock::owner_is_here` in the core: a Desk that ended while locked starts open, so nobody gets in from afar before its owner. */
+const AFTER_CRASH = "Jeśli Desk skończył tam pracę przez awarię, gdy był zablokowany, dostęp wróci dopiero, gdy ktoś go tam odblokuje albo otworzy „Zdalnie i telefon”.";
 const usePath = () => useRouterState({ select: (s) => s.location.pathname });
 
 /** What one can do on another computer in this version. Its session screen has the rest. */
@@ -49,6 +51,7 @@ function OnStrip() {
   const path = usePath();
   const { on, link, choose } = usePeers();
   const state = usePeerState(link);
+  const [why, setWhy] = useState(false);
   if (!on) return null;
   const name = on.name;
   const back = <button type="button" className="btn-ghost btn-sm" onClick={() => choose(null)}>{backHere(tr)}</button>;
@@ -60,9 +63,11 @@ function OnStrip() {
   }
   const works = fill(tr("Pracujesz na: {name}"), { name });
   const retry = <button type="button" className="btn-ghost btn-sm" onClick={() => link?.retry()}>{tr("Połącz teraz")}</button>;
+  // From here it looks the same as a computer that is off.
+  const ask = <button type="button" className="btn-ghost btn-sm" aria-expanded={why} onClick={() => setWhy(!why)}>{tr("Nie wraca?")}</button>;
   switch (state.link) {
     case "lost": return strip(<Icon os={on.os} off />, fill(tr("Brak połączenia z {name}"), { name }),
-      fill(tr("Widzisz stan z {time}. Jeśli Desk tam działa, praca idzie dalej. Wysłanie i zgody wrócą z połączeniem. Łączę ponownie."), { time: whenText(state.lostAt ?? Date.now(), tr, lang) }), true, retry);
+      why ? tr(AFTER_CRASH) : fill(tr("Widzisz stan z {time}. Jeśli Desk tam działa, praca idzie dalej. Wysłanie i zgody wrócą z połączeniem. Łączę ponownie."), { time: whenText(state.lostAt ?? Date.now(), tr, lang) }), true, <>{ask}{retry}</>);
     case "off": return strip(<Icon os={on.os} off />, fill(tr("{name} nie odpowiada"), { name }), on.lastSeen ? fill(tr("Ostatnio widziany {time}"), { time: whenText(on.lastSeen * 1000, tr, lang) }) : "", true);
     case "gone": return strip(<Icon os={on.os} off />, fill(tr("{name} odłączył ten komputer"), { name }), "", true);
     case "locked": return strip(<Icon os={on.os} />, fill(tr("Desk na {name} jest zablokowany"), { name }), tr("Praca tam idzie dalej"));
@@ -120,6 +125,7 @@ export function PeerScreen({ children, sessions, version }: { children: ReactNod
         <ul>
           <li><b>{tr("Komputer")}</b><span>{tr("Włącz go albo wybudź. Desk nie zrobi tego jeszcze z daleka.")}</span></li>
           <li><b>Desk</b><span>{tr("Musi być uruchomiony i odblokowany. Sam system może być zablokowany.")}</span></li>
+          <li><b>{tr("Zdalny dostęp")}</b><span>{tr(AFTER_CRASH)}</span></li>
           <li><b>{tr("Rozmowy")}</b><span>{fill(tr("Są zapisane na {name}. Praca przerwana wyłączeniem nie rusza sama."), { name })}</span></li>
         </ul>
       </State>

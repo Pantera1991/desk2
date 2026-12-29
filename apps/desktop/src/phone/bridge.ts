@@ -41,6 +41,8 @@ export interface PhoneDesk {
   branches: Map<string, string | null>;
   dirtyCounts: Map<string, number | null>;
   missingFolders?: Map<string, string | null>;
+  /** The start still brings sessions back. */
+  restoring?: boolean;
   home: string;
   /** How the owner wants to be called. */
   owner: string;

@@ -134,7 +134,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   // Whatever inside asks for the sessions of Desk gets the ones that are on the screen.
   const desk = useMemo<DeskContextValue>(() => ({
     ...own, home: board.home, layout, projects: board.projects, sessions: board.sessions, hiddenSessions: board.hidden, states: board.states, agents: board.agents as AgentInfo[], accounts,
-    branches: new Map(board.branches), dirtyCounts: new Map(board.dirty), missingFolders: new Map(board.missing), activeSlug: active, setActiveSlug: setActive,
+    branches: new Map(board.branches), dirtyCounts: new Map(board.dirty), missingFolders: new Map(board.missing), activeSlug: active, setActiveSlug: setActive, startupRestoring: !!board.restoring,
     switchAccount: refuse, moveAccount: refuse, openProjectSession: refuse, restoreSessionTiles: refuse, hideSessions: refuse, killSession: refuse, updateLayout: refuse,
   }), [own, board, layout, accounts, active, setActive]); // eslint-disable-line react-hooks/exhaustive-deps
   // Until somebody chooses one, the screen shows the first.
@@ -157,7 +157,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
           model, actions, toast, tr, activeSlug: active, fontSize: layout.fontSize, home: board.home, layout, tileViews: views, place, keys: layout.keys, isTauri: false, overlayOpen: overlay,
           peer: { only }, hostHead: (head: { count: number; open: boolean; toggle: (e: unknown) => void }) => <HostHead {...head} />,
           go: (s: Screen) => { window.location.hash = `#${SCREEN_ROUTE[s]}`; },
-          closed: [], waiting, workflows: [], workflowStatus: "ready", worktreesOnDisk: () => false, changesOpen, browserOpen: false,
+          startupRestoring: !!board.restoring, closed: [], waiting, workflows: [], workflowStatus: "ready", worktreesOnDisk: () => false, changesOpen, browserOpen: false,
           toggleChanges: openSlug && hosts[openSlug] ? () => toggleChanges(activeChat) : undefined,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcuts.current = fn; },
           bindKeysRef: (fn: ((e: React.KeyboardEvent) => void) | null) => { keys.current = fn; },

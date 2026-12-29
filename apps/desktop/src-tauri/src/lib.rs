@@ -2372,10 +2372,12 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
     Ok(opened)
 }
 
-/// Drop a paused session the human does not want back.
-#[tauri::command]
-fn restore_discard(saver: State<restore::Saver>, slug: String) {
-    saver.forget(&slug);
+/// Drop a paused session the human does not want back. One that runs again by now keeps its record.
+#[tauri::command(async)]
+fn restore_discard(app: State<App>, saver: State<restore::Saver>, slug: String) {
+    if !app.sessions.has(&slug) {
+        saver.forget(&slug);
+    }
 }
 
 /// Starts a program, so not on the main thread.
