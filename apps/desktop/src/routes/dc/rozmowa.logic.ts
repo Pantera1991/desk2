@@ -128,6 +128,8 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
       av: threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled),
       state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
+      // The face alone shows it on the card, so it is also said in words.
+      says: t.chat.error ? this.tr("błąd") : t.chat.pending ? this.tr("czeka na Ciebie") : t.chat.busy ? this.tr("pracuje") : "",
       on: t.meta.id === activeId,
       canClose: true,
       pick: () => actions.pick(t.meta.id),

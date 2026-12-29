@@ -47,8 +47,9 @@
 .desk-av--lg { --av: 56px; }
 .desk-av--xl { --av: 88px; }
 
-/* `tan(atan2())` turns the length into a number, also when a screen gives `--av` of its own. */
-.desk-av__box { position: absolute; left: 0; top: 0; width: 100px; height: 100px; transform: scale(tan(atan2(var(--av), 100px))); transform-origin: 0 0; }
+/* `tan(atan2())` turns the length into a number, also when a screen gives `--av` of its own. With `transform: scale()` the
+   browser drew every moving layer at 100 px and made it smaller in each frame: twice the work for 40 faces. */
+.desk-av__box { position: absolute; left: 0; top: 0; width: 100px; height: 100px; zoom: tan(atan2(var(--av), 100px)); }
 .desk-av :is(.desk-av__body, .desk-av__turn, .desk-av__skin, .desk-av__rim, .desk-av__grain, .desk-av__face) { position: absolute; inset: 0; display: block; }
 .desk-av__body { transition: rotate .42s var(--m-ease-out); }
 
@@ -103,6 +104,9 @@
 .desk-av[data-state="waiting-for-approval"] .desk-av__badge { --sig: var(--amber); }
 .desk-av[data-state="done"] .desk-av__badge { --sig: var(--emerald); }
 .desk-av[data-state="error"] .desk-av__badge { --sig: var(--rose); }
+
+/* A moving mark or eye is drawn once: without this the mark was painted anew in every frame. */
+.desk-av:is([data-state="working"], [data-state="background"], [data-state="thinking"]) :is(.desk-av__brand, .desk-av__eye) { will-change: transform; }
 
 /* Works: the body goes on by one petal, the face stands straight and reads line by line. In the background the same, slowly. */
 .desk-av[data-state="working"] .desk-av__turn { animation: avCog 1.6s cubic-bezier(.65, 0, .35, 1) var(--av-lag, 0s) infinite; }
