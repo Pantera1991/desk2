@@ -193,7 +193,7 @@ Na Linuksie i Windowsie workflow najpierw kompiluje aplikację, a potem przekazu
 ### Biblioteki systemowe na Linuksie
 
 - `.deb`: Tauri sam wpisuje WebKitGTK, GTK i wskaźnik w zasobniku. W `tauri.conf.json` (`bundle.linux.deb.depends`) dopisane są `libasound2t64 | libasound2` (dźwięk; pierwsza nazwa od Ubuntu 24.04 i Debiana 13, druga wcześniej), `libegl1` (grafika) i `libgomp1` (polski głos).
-- AppImage celowo nie zawiera `libasound.so.2` ani `libEGL.so.1`. Muszą pochodzić z systemu, bo ładują jego wtyczki dźwięku i sterowniki grafiki. Zwykły pulpit je ma. W gołym kontenerze albo na minimalnej Fedorze trzeba doinstalować `alsa-lib` i `mesa-libEGL`.
+- AppImage celowo nie zawiera `libasound.so.2`, `libEGL.so.1` ani `libGLESv2.so.2`. Muszą pochodzić z systemu, bo ładują jego wtyczki dźwięku i sterowniki grafiki. Zwykły pulpit je ma. W gołym kontenerze albo na minimalnej Fedorze trzeba doinstalować `alsa-lib`, `mesa-libEGL` i `libglvnd-gles` (sprawdzone na Fedorze 45, na obu procesorach).
 
 ## Zachowanie bez sekretów podpisu
 
