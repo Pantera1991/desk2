@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The tab "Plugins" is gone from this screen: nothing could be changed there.
 
 ### Fixed
+- Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
 - Linux: the .deb installs on a computer with the first Desk (package `desk` 0.x). Both have the same files, so the installation ended with an error; now the old program gives way, and its data in the home folder stays.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.
