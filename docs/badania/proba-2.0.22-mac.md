@@ -143,7 +143,28 @@ Uśpiona, sterowanie zwolnione, Desk Dev `6cd0cac4` zainstalowany i zamknięty. 
 
 29.12.2026, 16:44–17:09, ta sama maszyna. Desk Dev 2.0.22 z `8e85cab8`, suma paczki `06ad942f…` w maszynie i podpis zgodne. Agenci, klucze i makiety są zmyślone; OpenCode, Codex, Gemini i Vibe to prawdziwe programy. Zrzuty: `/Volumes/agents/build/proba-2022-mac/zrzuty/tura-3`.
 
-## Ocena: NIE WYDAWAĆ, dopóki nie wejdzie poprawka K-1
+## Powtórka na `814c3940`: NIE WYDAWAĆ jeszcze, brakuje L-1 i próby głosu
+
+29.12.2026, 19:38–19:46. Suma paczki `1c6479b0…` w maszynie i podpis zgodne. K-1 naprawione. Pozostałych punktów z `8e85cab8` nie powtarzano, poza wymienionymi niżej.
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| „Bez kluczy”, 46 połączeń | DZIAŁA | 0 kluczy w plikach pięciu agentów, w folderze Deska i w wyjściu; 9 zwykłych połączeń przeszło samo. Dwa bez klucza, z nietypowym słowem w poleceniu, też czekają na zgodę: reguła celowo pyta za często |
+| Klucze na kartach „Połączenia” | DZIAŁA | Nie widać żadnego, host z kluczem to `….localhost` (`12`) |
+| „Daj” ze zgodą na klucze i „Cofnij” | DZIAŁA | Pięciu agentów, potem 0 kopii z kluczem, pliki Codeksa i Vibe z sumami sprzed zmian (`13`) |
+| Terminal, git, czat, hamulec | DZIAŁA | `git status` w terminalu, panel Git, karta „Hamulec” i odmowa |
+| Rozmowa na żywo, zwykłe polecenia | DZIAŁA na podstawionym Claude | „wpisz abcd”, „wyślij”, „napisz test”, „wpisz dzień dobry i wyślij”, „zatrzymaj to”, „powiedz sesji…”, własny tekst na „wyślij”: bez karty, każde raz (`14`) |
+| Polecenie, którego właściciel nie wydał | DZIAŁA, uwaga L-1 | Karta przy zdaniu znikąd, doklejonym „usuń main”, „nie usuwaj main”, cudzym tekście w polu, „nie wysyłaj jeszcze” i nowej sesji z obcym zadaniem. Po odmowie nic nie wyszło (`16`) |
+| Poświata | DZIAŁA | Niebieska słucha, fioletowa myśli, zielona mówi |
+| Głos lokalny i dyktowanie | NIE SPRAWDZONO | W tej kompilacji Dev zabrakło `desk-stt-helper` i `zonos3-tts-helper`; czeka na osobną paczkę |
+| Prawdziwy Claude w rozmowie, mikrofon | NIE SPRAWDZONO | Podstawiony program sprawdza drogę poleceń, a nie rozumienie mowy |
+| Awarie i zacięcia | BRAK | Bez nowych wpisów |
+
+**Jak działa zabezpieczenie rozmowy.** „Wpisz” i „zatrzymaj” idą od razu. Wysłanie i nowa sesja z zadaniem idą bez pytania tylko wtedy, gdy Desk znajdzie to polecenie słowo po słowie, w jednym zdaniu i bez „nie”, w zapisie mowy właściciela z ostatnich dwóch minut. W innym razie pokazuje kartę zgody. Zapis pochodzi z rozmowy Claude; w Antigravity i Codeksie wysłanie zawsze pyta (z kodu).
+
+**L-1. Karta nie mówi, dokąd pójdzie wiadomość — PRZESZKADZA.** Gdy asystent wysyła tekst bez wskazania sesji, na karcie jest puste „sesja:” (`15`). Po „Zezwól” wiadomość trafiła do otwartej rozmowy. Przyczyna: `apps/desktop/src-tauri/src/mcp.rs:3214`. Drobne obok: na karcie nowej sesji zadanie widać dopiero po przewinięciu.
+
+## Ocena `8e85cab8`: NIE WYDAWAĆ, dopóki nie wejdzie poprawka K-1
 
 Zgoda „bez kluczy” przepuszcza część kluczy do wszystkich agentów i pokazuje je na ekranie. Obietnica w oknie zgody jest więc nieprawdziwa. Zgłoszone o 16:46, poprawka powstaje w `merge/desk2-2.0.22`. Poza tym nie znaleziono błędu, który wstrzymuje wydanie. Po poprawce trzeba powtórzyć próbę „bez kluczy” z `klucze.js` i `klucze2.js` oraz obejrzeć kartę „Połączenia”.
 
