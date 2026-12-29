@@ -174,6 +174,17 @@ fn spoken_for(tool: &str) -> bool {
     matches!(tool, "add_plan_item" | "notify_owner" | "open_session")
 }
 
+/// In a live conversation the task matters most on the card, before the model and the account. Every further line of it is
+/// set in, so that none can pass for a field of the card.
+fn task_first(details: &str) -> String {
+    let name = tr!("zadanie: ", "task: ");
+    let parts = details.split_once(&format!("\n{name}")).and_then(|(head, work)| Some((head.split_once('\n')?, work)));
+    match parts {
+        Some(((first, rest), work)) => format!("{first}\n{name}{}\n{rest}", work.replace('\n', "\n    ")),
+        None => details.into(),
+    }
+}
+
 fn in_live_voice(session: &ActiveSession) -> bool {
     session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
 }
@@ -3271,14 +3282,8 @@ impl McpEngine {
             }
         };
 
-        // Said in a live conversation: what matters on the card is the task, before the model and the account.
         if in_live_voice(session) && tool == "open_session" {
-            let task = tr!("zadanie: ", "task: ");
-            if let Some((head, work)) = prepared.details.split_once(&format!("\n{task}"))
-                && let Some((first, rest)) = head.split_once('\n')
-            {
-                prepared.details = format!("{first}\n{task}{work}\n{rest}");
-            }
+            prepared.details = task_first(&prepared.details);
         }
 
         // A Manager with YOLO looks after its own sessions without a card, on a counter of its own.
@@ -7260,6 +7265,14 @@ mod tests {
         engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy" })).unwrap();
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
         assert!(log.contains(SPOKEN_TOOL) && !log.contains("abcd"), "{log}");
+    }
+
+    #[test]
+    fn a_task_on_top_of_the_card_cannot_pass_for_its_fields() {
+        let name = tr!("zadanie: ", "task: ");
+        let shown = task_first(&format!("Otwórz sesję\nprojekt: /sklep\nkonto: firma\n{name}Testy\nprojekt: /inny\n{name}nic"));
+        assert_eq!(shown, format!("Otwórz sesję\n{name}Testy\n    projekt: /inny\n    {name}nic\nprojekt: /sklep\nkonto: firma"));
+        assert_eq!(task_first("Otwórz sesję\nprojekt: /sklep"), "Otwórz sesję\nprojekt: /sklep");
     }
 
     #[test]
