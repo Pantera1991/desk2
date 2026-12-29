@@ -1,0 +1,82 @@
+name: Linux trial
+
+# Opens the released packages of Desk on real Linux desktops, so that the trial does not run in a machine on the owner's
+# Mac. Ubuntu 26.04 on purpose: the packages are built on 22.04, and there a package with wrong libraries still works.
+on:
+  push:
+    branches: [ci/linux-trial]
+    paths: ['scripts/linux-trial/**', '.github/workflows/linux-trial.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to try, for example v2.0.21 (empty means the latest one)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: ${{ matrix.package }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+        package: [deb, AppImage]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          tag="${TAG:-$(gh release view --json tagName --jq .tagName)}"
+          case "$PACKAGE-$(uname -m)" in
+            deb-x86_64) file='*_amd64.deb' ;;
+            deb-aarch64) file='*_arm64.deb' ;;
+            AppImage-x86_64) file='*_amd64.AppImage' ;;
+            AppImage-aarch64) file='*_aarch64.AppImage' ;;
+          esac
+          echo "$tag, $file"
+          if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -q -- "${file#\*}\$"; then
+            echo "::notice::$tag has no $file, nothing to try here."
+            exit 0
+          fi
+          gh release download "$tag" --pattern "$file" --dir package
+          echo "HAS_PACKAGE=1" >> "$GITHUB_ENV"
+      - name: Virtual screen and driver
+        if: env.HAS_PACKAGE == '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox dbus-x11 webkit2gtk-driver tmux
+      - name: Install Desk
+        if: env.HAS_PACKAGE == '1'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          if [ "$PACKAGE" = deb ]; then
+            sudo apt-get install -y ./package/*.deb
+            echo "DESK_APP=/usr/bin/desk-2" >> "$GITHUB_ENV"
+          else
+            sudo apt-get install -y libfuse2t64
+            chmod +x package/*.AppImage
+            echo "DESK_APP=$(ls "$PWD"/package/*.AppImage)" >> "$GITHUB_ENV"
+          fi
+      - name: Trial
+        if: env.HAS_PACKAGE == '1'
+        run: >-
+          xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
+          bash -c 'openbox & node scripts/linux-trial/trial.mjs "$DESK_APP" results'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && env.HAS_PACKAGE == '1'
+        with:
+          name: trial-${{ matrix.package }}-${{ matrix.os }}
+          path: results
+          retention-days: 7
