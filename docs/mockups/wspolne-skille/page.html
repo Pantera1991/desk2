@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk: to samo u wszystkich agentów</title>
+<style>
+:root { --app:#0A0A0B; --canvas:#0E0E10; --rail:#121215; --surface:#17171B; --surface2:#1F1F24; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.15); --fg:#F2F2F5; --fg2:#B8B8C2; --fg3:#9A9AA6; --accent:#8EA8CF; --cta:#F2F2F5; --ctafg:#0A0A0B; color-scheme:dark }
+:root[data-theme="light"] { --app:#ECECEF; --canvas:#F7F7F8; --rail:#F1F1F4; --surface:#FFFFFF; --surface2:#EFEFF3; --line:rgba(15,23,42,.09); --line2:rgba(15,23,42,.17); --fg:#111114; --fg2:#44444D; --fg3:#5E5E68; --accent:#365694; --cta:#111114; --ctafg:#FFFFFF; color-scheme:light }
+* { box-sizing:border-box }
+body { margin:0; background:var(--app); color:var(--fg); font:14px/21px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+h1,h3,p { margin:0 }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 20px; background:var(--rail); border-bottom:1px solid var(--line) }
+h1 { font-size:16px; line-height:24px; font-weight:600; flex:1 1 260px }
+main { padding:16px 20px 32px }
+.seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:var(--surface2) }
+.seg button { min-height:28px; padding:2px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--fg2); white-space:nowrap }
+.seg button[aria-pressed="true"] { background:var(--cta); color:var(--ctafg) }
+.screens { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin-bottom:12px }
+.screens span { font-size:12px; line-height:28px; color:var(--fg3) }
+.screens div { display:flex; flex-wrap:wrap; gap:4px }
+.screens button { min-height:28px; padding:2px 10px; border-radius:8px; font-size:13px; color:var(--fg2); background:var(--surface) }
+.screens button:hover { color:var(--fg) }
+.screens button[aria-pressed="true"] { background:var(--accent); color:var(--app); font-weight:600 }
+.view { position:relative; overflow:hidden; border:1px solid var(--line2); border-radius:12px; background:var(--canvas) }
+.view iframe { position:absolute; left:0; top:0; border:0; transform-origin:0 0; background:var(--canvas) }
+.wait { position:absolute; inset:0; z-index:1; display:grid; place-items:center; color:var(--fg2); font-size:13px; background:var(--canvas) }
+.wait img { width:100%; height:100%; object-fit:contain }
+.notes { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:8px; margin-top:12px }
+.note { padding:12px 16px; border-radius:12px; background:var(--surface) }
+.note h3 { font-size:14px; line-height:20px; font-weight:600; margin-bottom:4px }
+.note p, .hint { color:var(--fg2) } .hint { font-size:13px; margin-top:12px }
+.ask { margin-top:20px; max-width:860px } .ask h2 { margin:0 0 8px; font-size:16px; line-height:24px } .ask ol { margin:0; padding-left:20px; display:grid; gap:8px }
+@media (max-width:720px) { main { padding:12px } .screens { grid-template-columns:1fr; gap:2px } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Desk: to samo u wszystkich agentów</h1>
+  <div class="seg" id="theme"><button data-to="obsidian" aria-pressed="true">Ciemny</button><button data-to="light" aria-pressed="false">Jasny</button></div>
+  <div class="seg" id="lang"><button data-to="pl" aria-pressed="true">Polski</button><button data-to="en" aria-pressed="false">English</button></div>
+  <div class="seg" id="size"><button data-to="1440x900" aria-pressed="true">Szerokie okno</button><button data-to="900x700" aria-pressed="false">Wąskie okno</button></div>
+</header>
+<main>
+  <div class="screens" id="screens"></div>
+  <div class="view" id="stage" style="aspect-ratio:16/10"><div class="wait"><!--COVER--></div></div>
+  <div class="notes" id="notes"></div>
+  <section class="ask">
+    <h2>Do decyzji</h2>
+    <ol>
+      <li><b>Góra ekranu:</b> z listą agentów („1. Ekran”) czy krótsza („Krótsza góra”)? Proponuję z listą, bo od razu widać, komu czego brakuje.</li>
+      <li><b>Nazwa:</b> „Połączenia (MCP)” czy jak dziś „Serwery MCP”? Proponuję „Połączenia (MCP)”: zrozumie ją ktoś, kto nie zna skrótu, a kto zna, też ją znajdzie.</li>
+      <li><b>„Trzymaj takie same”:</b> na początku włączone czy wyłączone? Proponuję włączone. Dotyczy tylko skilli, o połączenia Desk i tak zawsze pyta.</li>
+      <li><b>Zakładka „Wtyczki”:</b> usunąć z tego ekranu? Proponuję tak, bo tylko pokazuje listę. Czego z wtyczek nie da się przenieść, mówi podgląd.</li>
+    </ol>
+  </section>
+  <p class="hint">To prawdziwe okno Deska na zmyślonych danych. Można klikać: przycisk na górze, zgoda na klucze, „Daj”, „Cofnij” i przełączniki działają. „Odśwież”, „Dodaj połączenie” i „Pokaż plik” nic tu nie robią.</p>
+</main>
+<!--BOX-->
+<script>(() => {
+/*SCENES*/
+})();</script>
+<script>
+const FRAME = /*FRAME*/;
+const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
+const state = { scene: SCENES[0].id, theme: "obsidian", size: "1440x900", lang: "pl" };
+let built = null;
+window.LOG = [];
+async function unpack() {
+  const raw = Uint8Array.from(atob($("#box").textContent.trim()), (c) => c.charCodeAt(0));
+  built = JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  $("#box").remove();
+}
+const inScript = (js) => js.replace(/<\/script/gi, "<\\/script").replace(/<(?=!--)/g, "\\x3c");
+const scene = () => SCENES.find((s) => s.id === state.scene);
+const view = $("#stage");
+function fit() {
+  const [w, h] = state.size.split("x").map(Number), scale = Math.min(1, view.clientWidth / w), f = $("iframe", view);
+  view.style.aspectRatio = "auto"; view.style.height = Math.round(h * scale) + "px";
+  if (f) { f.style.width = w + "px"; f.style.height = h + "px"; f.style.transform = `translateX(${Math.max(0, (view.clientWidth - w * scale) / 2)}px) scale(${scale})`; }
+}
+function show() {
+  const s = scene();
+  for (const id of ["theme", "size", "lang"]) for (const b of $$(`#${id} button`)) b.setAttribute("aria-pressed", b.dataset.to === state[id]);
+  for (const b of $$("#screens button")) b.setAttribute("aria-pressed", b.dataset.to === state.scene);
+  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+  $("#notes").innerHTML = s.notes.map(([h, p]) => `<div class="note"><h3>${h}</h3><p>${p}</p></div>`).join("");
+  if (!built) return;
+  $("iframe", view)?.remove(); $(".wait", view).style.display = "";
+  const f = document.createElement("iframe");
+  f.title = "Desk: " + s.name;
+  const about = { ...s, notes: undefined, steps: [...(s.steps ?? []), ...(state.size === "900x700" ? s.narrow ?? [] : [])], version: "po", theme: state.theme, lang: state.lang };
+  const win = s.pc ? "Object.defineProperty(navigator,'platform',{value:'Win32',configurable:true});" : "Object.defineProperty(navigator,'platform',{value:'MacIntel',configurable:true});";
+  f.srcdoc = `<!doctype html><html lang="${state.lang}" data-theme="${state.theme}"><head><meta charset="utf-8"><style>${built.css.replace(/<\/style/gi, "<\\/style")}</style></head><body><div id="root"></div><script>${win}window.__scene=${JSON.stringify(about).replaceAll("<", "\\u003c")};window.ORIGIN=[];window.SETS={};${inScript(FRAME)}<\/script><script>${inScript(built.js)};window.__run()<\/script></body></html>`;
+  view.append(f); fit();
+}
+const groups = [...new Set(SCENES.map((s) => s.group))];
+$("#screens").innerHTML = groups.map((g) => `<span>${g}</span><div>${SCENES.filter((s) => s.group === g).map((s) => `<button data-to="${s.id}">${s.name}</button>`).join("")}</div>`).join("");
+const pick = (id) => { if (SCENES.some((s) => s.id === id)) { state.scene = id; show(); } };
+$("#screens").onclick = (e) => pick(e.target.closest("button")?.dataset.to);
+$("#size").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.size = to; show(); } };
+$("#lang").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.lang = to; show(); } };
+$("#theme").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.theme = to; show(); } };
+addEventListener("message", (e) => { if (e.data?.peerGo) return pick(e.data.peerGo); if (!e.data?.look) return; window.LOG.push(e.data); if (e.data.ready) $(".wait", view).style.display = "none"; });
+addEventListener("resize", fit);
+show();
+unpack().then(show, (error) => { $(".wait", view).textContent = "Nie udało się otworzyć podglądu: " + error; });
+</script>
+</body>
+</html>
