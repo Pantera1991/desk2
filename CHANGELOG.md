@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Claude in a chat is told to read and change files with its own tools instead of `cat`, `sed` and Python, and not to begin commands with `cd`. A sub-session is told which folder it already works in.
 
 ### Fixed
+- Linux, Desk from an AppImage: agents, terminals, git and hooks no longer get the libraries of the package. With them `ls`, `cat`, `python3` and `curl` of a newer system did not start in the sessions, and the safety brake did not ask. Terminals that a Desk from an older AppImage has left open must be opened again.
 - Linux: the .deb installs next to the first Desk (package `desk` 0.x), and both stay and work. They had four files of the same name, so the installation ended with an error; the program of Desk 2 is now `desk-2`. The menu entry stays where it was. When you update Desk 2 and have no first Desk, the command `desk` still opens Desk 2. If you install the first Desk after that update, first close the terminals that were open before it and open them again (or restart the computer): their safety brake still calls the old path.
 - Linux: while the first Desk is running, Desk 2 leaves the slowing and stopping of hot sessions to it, as on the Mac. Both see the same terminals.
 - Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.

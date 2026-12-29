@@ -160,7 +160,7 @@ pub fn run(
         .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
         .unwrap_or_else(|| home.join(".claude"));
     let id = crate::mirror::launch::uuid_v4();
-    let mut cmd = CommandBuilder::new(bin);
+    let mut cmd = crate::background::pty_command(bin);
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("LANG", "pl_PL.UTF-8");

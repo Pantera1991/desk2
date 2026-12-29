@@ -16,7 +16,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use futures_util::{SinkExt, StreamExt};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -586,7 +586,7 @@ fn run_pty_voice(
 
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let cwd = resolve_voice_cwd(&app, requested_cwd, &home);
-    let mut cmd = CommandBuilder::new(&bin);
+    let mut cmd = crate::background::pty_command(&bin);
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("LANG", "pl_PL.UTF-8");
