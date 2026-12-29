@@ -55,7 +55,7 @@ use windows::Win32::{
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
             MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
             MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL,
-            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON, VK_RMENU, VkKeyScanExW,
+            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON, VkKeyScanExW,
         },
         WindowsAndMessaging::{
             EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos,
@@ -492,12 +492,12 @@ impl Layout {
         Self { keys: unsafe { GetKeyboardLayout(thread) }, caps }
     }
 
-    /// What this key writes with Shift and AltGr. None for nothing, for more than one character and for a dead key,
+    /// What this key writes, with Shift or without. None for nothing, for more than one character and for a dead key,
     /// which would wait for the next one.
-    fn writes(&self, vk: u16, scan: u16, shift: bool, altgr: bool) -> Option<u16> {
+    fn writes(&self, vk: u16, scan: u16, shift: bool) -> Option<u16> {
         let mut state = [0u8; 256];
-        for (code, down) in [(0x10, shift), (0xA0, shift), (0x11, altgr), (0xA2, altgr), (0x12, altgr), (0xA5, altgr)] {
-            state[code] = if down { 0x80 } else { 0 };
+        for code in [0x10, 0xA0] {
+            state[code] = if shift { 0x80 } else { 0 };
         }
         state[usize::from(VK_CAPITAL.0)] = u8::from(self.caps);
         let mut out = [0u16; 8];
@@ -513,27 +513,20 @@ impl Layout {
         }
         let vk = (found & 0xFF) as u16;
         let with = found >> 8;
-        // Ctrl and Alt go only together, as AltGr: alone they would be a shortcut.
-        let altgr = match with & !1 {
-            0 => false,
-            6 => true,
-            _ => return None,
-        };
+        // Never Ctrl or Alt, not even together as AltGr: a busy Notepad has taken a Polish letter for Ctrl with that key
+        // and opened "Save as". Ctrl+A and the next letter would erase the person's text.
+        if with & !1 != 0 {
+            return None;
+        }
         let scan = unsafe { MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC, Some(self.keys)) } as u16;
         // With Caps Lock on, a letter needs Shift the other way round.
-        let shift = [with & 1 != 0, with & 1 == 0].into_iter().find(|&shift| self.writes(vk, scan, shift, altgr) == Some(unit))?;
-        let mut held = Vec::new();
-        if shift {
-            held.push((VK_LSHIFT, 0x2A, Default::default()));
-        }
-        if altgr {
-            held.push((VK_LCONTROL, 0x1D, Default::default()));
-            held.push((VK_RMENU, 0x38, KEYEVENTF_EXTENDEDKEY));
-        }
-        let mut down: Vec<INPUT> = held.iter().map(|&(vk, scan, flags)| key_input(vk, scan, flags)).collect();
-        down.push(key_input(VIRTUAL_KEY(vk), scan, Default::default()));
+        let shift = [with & 1 != 0, with & 1 == 0].into_iter().find(|&shift| self.writes(vk, scan, shift) == Some(unit))?;
+        let mut down = vec![key_input(VIRTUAL_KEY(vk), scan, Default::default())];
         let mut up = vec![key_input(VIRTUAL_KEY(vk), scan, KEYEVENTF_KEYUP)];
-        up.extend(held.iter().rev().map(|&(vk, scan, flags)| key_input(vk, scan, flags | KEYEVENTF_KEYUP)));
+        if shift {
+            down.insert(0, key_input(VK_LSHIFT, 0x2A, Default::default()));
+            up.push(key_input(VK_LSHIFT, 0x2A, KEYEVENTF_KEYUP));
+        }
         Some((down, up))
     }
 }
