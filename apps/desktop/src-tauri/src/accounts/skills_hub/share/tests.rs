@@ -133,6 +133,19 @@ fn a_key_goes_nowhere_without_consent_and_never_to_the_window() {
 }
 
 #[test]
+fn text_that_another_agent_would_fill_with_a_variable_or_a_file_does_not_go_there() {
+    let (_t, s, h) = fixture();
+    for (text, agent) in [("{file:~/.ssh/id_ed25519}", "opencode"), ("{env:OTHER_SECRET}", "opencode"), ("x$OTHER_SECRET", "gemini")] {
+        write_json(&h.join(".claude.json"), &serde_json::json!({"mcpServers": {"tool": {"command": "node", "args": [text]}}})).unwrap();
+        let row = link(&s, &h, "tool::global");
+        assert!(row.cannot.iter().any(|no| no.agent == agent), "{text}");
+        let choice = Choice { id: row.id, place: row.place, key: true, replace: vec![] };
+        assert!(set_link(&s, &h, &[], &choice, &[agent.into()], true).is_err());
+    }
+    assert!(!opencode_file(&s).exists());
+}
+
+#[test]
 fn every_agent_gets_the_connections_and_undo_brings_back_each_file() {
     let (_t, s, h) = fixture();
     servers(&h, "https://crm.example/mcp", KEY);

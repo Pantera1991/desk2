@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { NewProjectDialog } from "./dialogs";
-import skillsTpl from "@/routes/dc/skills.tpl.html?raw";
+import { AddDialog } from "@/routes/skillsAdd";
 import accountsTpl from "@/routes/dc/accounts.tpl.html?raw";
 import automationsTpl from "@/routes/dc/automations.tpl.html?raw";
 import sessionsTpl from "@/routes/dc/sessions.tpl.html?raw";
@@ -55,31 +55,15 @@ describe("M-4: technical inputs disable OS autocorrect and autocapitalize", () =
     assertNoAutocorrect(input, "NewProjectDialog name");
   });
 
-  it("renders autocorrect/autocapitalize/spellcheck off through dc/render for MCP command and search fields", async () => {
-    await act(async () => {
-      root.render(
-        <>{renderTemplate(parseTemplate(skillsTpl), {
-          showSearch: true,
-          adding: true,
-          query: "",
-          form: { name: "", command: "", agent: "claude" },
-          keys: [{ id: "k1", label: "Klucz", name: "", change: vi.fn(), removeLabel: "Usuń", remove: vi.fn() }],
-          search: vi.fn(),
-          typeName: vi.fn(),
-          typeCommand: vi.fn(),
-        })}</>,
-      );
-    });
+  it("renders autocorrect off in the window that adds a connection", async () => {
+    await act(async () => root.render(<AddDialog taken={[]} agents={[]} onAdd={vi.fn()} onClose={vi.fn()} />));
     const inputs = [...box.querySelectorAll<HTMLInputElement>("input")];
-    expect(inputs.length).toBeGreaterThanOrEqual(4);
-    for (const input of inputs) {
-      assertNoAutocorrect(input, input.placeholder || input.getAttribute("aria-label") || "input");
-    }
+    expect(inputs).toHaveLength(3);
+    for (const input of inputs) assertNoAutocorrect(input, input.placeholder);
   });
 
   it("sets autocorrect=off and autocapitalize=none on technical template inputs", () => {
     for (const [name, tpl] of [
-      ["skills.tpl.html", skillsTpl],
       ["accounts.tpl.html", accountsTpl],
       ["automations.tpl.html", automationsTpl],
       ["sessions.tpl.html", sessionsTpl],

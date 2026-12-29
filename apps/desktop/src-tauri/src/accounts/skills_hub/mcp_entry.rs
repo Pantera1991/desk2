@@ -211,6 +211,16 @@ impl Settings {
 #[derive(Clone, Copy, PartialEq)]
 enum Refs { Shell, OpenCode, None }
 
+/// Plain text for Claude that another agent would read as an order to put in a variable or a whole file. Handing it over
+/// would send out something that nobody has seen or agreed to.
+fn means_more(raw: &str, agent: &str) -> bool {
+    match agent {
+        "opencode" => raw.contains("{env:") || raw.contains("{file:"),
+        "gemini" => raw.split('$').skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) || cfg!(windows) && raw.matches('%').count() > 1,
+        _ => false,
+    }
+}
+
 /// `${NAME}` as the agent writes it. An agent without such a way gets the value that Desk sees now.
 fn fill(raw: &str, refs: Refs) -> Result<String, String> {
     let mut out = String::new();
@@ -245,6 +255,11 @@ fn pairs(config: &Value, field: &str) -> Vec<(String, String)> {
 /// The entry with everything that the server needs, in the form of the agent.
 fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
     let config = &spec.config;
+    let words = ["url", "command", "cwd"].iter().filter_map(|field| config[*field].as_str()).chain(config["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    let given = pairs(config, if config["url"].is_string() { "headers" } else { "env" });
+    if words.chain(given.iter().map(|(_, value)| value.as_str())).any(|text| means_more(text, agent)) {
+        return Err(tr!("Ustawienia tego połączenia znaczyłyby u tego agenta coś innego niż w Claude.", "The settings of this connection would mean something else for this agent than for Claude.").into());
+    }
     let kind = config["type"].as_str().unwrap_or("").to_ascii_lowercase();
     let refs = match agent { "opencode" => Refs::OpenCode, "grok" | "gemini" => Refs::Shell, _ => Refs::None };
     let plain = if refs == Refs::Shell && agent == "gemini" { Refs::None } else { refs };
@@ -298,7 +313,7 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
             let env = filled("env")?;
             if !env.is_empty() { let field = if agent == "opencode" { "environment" } else { "env" }; entry.insert(field.into(), env.into()); }
         }
-        if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), cwd.into()); }
+        if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), fill(cwd, plain)?.into()); }
         if agent == "mistral-vibe" { entry.insert("transport".into(), "stdio".into()); }
     }
     match agent {
@@ -432,6 +447,15 @@ pub(super) fn has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, Stri
 
 /// Why the agent cannot have this server at all.
 pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(spec, agent, &key(spec, agent)).err() }
+
+/// The first of these names that the agent reaches by its own settings, where Desk cannot turn it off for one conversation.
+pub(super) fn reachable<'a>(support: &Path, home: &Path, agent: &str, names: &'a [String]) -> Result<Option<&'a String>, String> {
+    for path in files(support, home, agent)? {
+        let settings = Settings::open(&path, agent)?;
+        for name in names { if settings.get(agent, name)?.is_some_and(|entry| is_on(&entry)) { return Ok(Some(name)); } }
+    }
+    Ok(None)
+}
 
 /// One change of one file, with what stood there before.
 #[derive(Clone, Serialize, Deserialize)]

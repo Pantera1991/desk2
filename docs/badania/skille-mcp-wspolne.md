@@ -176,8 +176,18 @@ Przy okazji:
 | Etap | Stan |
 | --- | --- |
 | 0 | gotowy, testy zielone |
-| 1, Rust | napisany, czeka na kompilację: `accounts/skills_hub/share.rs`, `share/skills.rs`, `share/rules.rs`, polecenia `skills_share_*` |
-| 2–5 | niezaczęte. Zapis tego, co dodał Desk, jest w `share.json` (`Op`), etap 2 dopisuje do niego połączenia |
+| 1 | skompilowany; poprawki po przeglądzie bezpieczeństwa czekają na kompilację |
+| 2, 4, 5, Rust | napisane, czekają na kompilację |
+| 3, ekran | gotowy, obejrzany na danych pokazowych we wszystkich stanach |
+
+Zostaje próba na żywo w Desk Dev na kopii ustawień:
+
+1. Czy czat z Antigravity i Vibe widzi połączenia z ich własnych plików. Dla Antigravity próba była tylko w terminalu.
+2. Kopie skilli i odświeżanie na Windowsie.
+3. Vibe, Grok i Gemini z prawdziwym serwerem z kluczem.
+4. Mac właściciela, gdzie skrypt `agent-parity` już coś dodał: ekran ma pokazać „ma wszystko” albo różnice, bez zmian w plikach.
+
+Różnice wobec makiety: na karcie połączenia jest też przełącznik Claude i przycisk „Sprawdź”, a nazwa skilla otwiera jego podgląd. Te rzeczy były na starym ekranie, a makieta nie mówiła, że znikają.
 
 ## Decyzje właściciela
 

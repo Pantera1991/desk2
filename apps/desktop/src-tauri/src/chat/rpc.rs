@@ -434,6 +434,13 @@ impl Client {
             // The others read their own settings, where a connection stands only when the person gave it to them.
             if cfg.agent == Agent::Opencode {
                 servers.extend(super::connectors::for_session(cfg, init)?);
+            } else {
+                let agent = match (&cfg.acp, cfg.agent) {
+                    (Some(acp), _) => acp.id.as_str(),
+                    (None, Agent::Gemini) if super::is_agy(&cfg.program) => "agy",
+                    _ => "gemini",
+                };
+                crate::accounts::skills_hub::share::check_turned_off(&crate::env::support_dir(), &crate::env::home(), agent, &cfg.disabled_mcp)?;
             }
             let mut params = json!({"cwd":cfg.cwd,"mcpServers":servers});
             let method = if let Some(id) = session {

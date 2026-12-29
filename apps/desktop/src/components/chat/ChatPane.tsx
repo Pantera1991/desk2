@@ -173,7 +173,9 @@ export function ChatPane({
   const extra = layout?.extraFolders ?? [];
   const { data: files = [] } = useQuery({ queryKey: ["project-files", cwd], queryFn: () => api.projectFiles(cwd), enabled: !!cwd, staleTime: 60_000 });
   const { data: discover } = useQuery({ queryKey: ["claude-discover", extra], queryFn: () => api.claudeDiscoverAll(extra), staleTime: 60_000 });
-  const usesSharedMcp = !!thread && !thread.meta.mirror && isAcp(threadModel(thread.meta).agent);
+  const acpAgent = !!thread && !thread.meta.mirror && isAcp(threadModel(thread.meta).agent) ? threadModel(thread.meta).agent : "";
+  // Only OpenCode gets its connections from Desk, chat by chat. The others read their own settings.
+  const usesSharedMcp = acpAgent === "opencode";
   const { data: sharedMcp } = useQuery({
     queryKey: ["chat-shared-mcp"],
     queryFn: () => isTauriRuntime() ? invoke<string[]>("chat_shared_mcp") : Promise.resolve([]),
@@ -242,6 +244,8 @@ export function ChatPane({
       skills: (discover?.skills ?? []).map((s) => s.name),
       mcp: thread.meta.mirror && thread.meta.tileAgent !== "claude" ? [] : usesSharedMcp
         ? (sharedMcp ?? []).map((name) => ({ id: name, name }))
+        // What was turned off here before stays on the list, so that it can be turned on again.
+        : acpAgent ? (thread.meta.disabledMcp ?? []).map((name) => ({ id: name, name }))
         : (discover?.mcpServers ?? [])
           .filter((m) => !m.projectPath || m.projectPath === thread.meta.cwd)
           .map((m) => ({ id: m.id, name: m.name })),

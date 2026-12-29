@@ -84,8 +84,8 @@ test("English screens show translated controls, including labels supplied by vie
   const views = new Map([
     ["przegląd", ["actions"]], ["sesje", ["siatka"]], ["sesje: bez sesji", ["pusty"]],
     ["zdalnie", ["główny", "tunel cloudflare", "tailscale", "podgląd: bus"]], ["konta", ["główny"]], ["konta: bez kont", ["pusty"]],
-    ["opcje", ["główny", "Skróty"]], ["skille", ["główny", "serwery MCP", "wtyczki"]],
-    ["skille: bez skilli", ["pusty"]], ["boty: bez botów", ["pusty"]], ["głos", ["na żywo"]],
+    ["opcje", ["główny", "Skróty"]], ["skille", ["główny", "połączenia", "podgląd"]],
+    ["skille: pusto", ["pusty"]], ["boty: bez botów", ["pusty"]], ["głos", ["na żywo"]],
   ]);
   const variants = ["narrow-en-dark", "normal-en-light"];
   const chosen = SCENES.filter(s => views.has(s.id)).map(s => ({
@@ -112,8 +112,8 @@ test("English screens show translated controls, including labels supplied by vie
       const text = scene === "sesje" && variant === "normal-en-light" ? result.sidebar.join("\n") : result.text;
       assert.ok(text, key);
       if (key === "skille / główny") assert.deepEqual(result.matrixFits, [true], variant);
-      if (scene === "skille: bez skilli") {
-        assert.match(text, /No skills/);
+      if (scene === "skille: pusto") {
+        assert.match(text, /Claude has no skills or connections yet/);
         assert.doesNotMatch(text, /Clear the search/);
       }
       if (scene === "sesje: bez sesji") assert.match(text, /Open a project/);

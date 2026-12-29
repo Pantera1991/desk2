@@ -5,6 +5,7 @@ import { nativeEn } from "./native";
 import { onboardingEn } from "./onboarding";
 import { optionsBrowserEn } from "./options-browser";
 import { designSkillsEn } from "./design-skills";
+import { skillsShareEn } from "./skills-share";
 import type { MessageKey } from "./pl";
 
 export const en: Record<MessageKey, string> = {
@@ -93,7 +94,7 @@ export const en: Record<MessageKey, string> = {
   "nav.makietyWait": "waiting for review: {n}",
   "act.mockups": "Open Mockups",
   "nav.glos": "Voice, gestures & calls",
-  "nav.skille": "Skills & MCP",
+  "nav.skille": "Skills & connections",
   "nav.konta": "Accounts & limits",
   "nav.zdalnie": "Remote & phone",
   "nav.serwery": "Servers & connections",
@@ -596,6 +597,7 @@ export const en: Record<MessageKey, string> = {
   "opt.systemBrowser": "System browser",
   ...optionsBrowserEn,
   ...designSkillsEn,
+  ...skillsShareEn,
   "opt.polishTitle": "Prompt polishing",
   "opt.polish": "The shortcut polishes the prompt instead of opening the editor (new sessions)",
   "opt.server": "Server",

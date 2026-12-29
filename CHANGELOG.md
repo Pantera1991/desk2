@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- One click gives the other agents the same skills and connections (MCP) that Claude has: Codex, Antigravity, OpenCode, Vibe, Grok and Gemini CLI, those that are on this computer. The screen "Skills & MCP" is now "Skills & connections" and shows who lacks what. Before anything is written you see what each agent gets, which connection starts a program here and which one connects to a site. A connection that uses your key goes to another agent only after you agree to that connection, and Desk never shows the key. "Undo" takes back exactly what Desk added and leaves what you added since. When an agent has something else under the same name, its own stays unless you choose otherwise. Every skill and connection also has its own switches, with one for everybody.
+- "Keep them the same": a new skill in Claude goes to the others by itself, and leaves them when you remove it from Claude. Desk asks about every new connection. A skill is one file for all, a link to the folder of Claude; on Windows, where links need an administrator, it is a copy that Desk refreshes.
+- What cannot be moved is said so: connectors of your claude.ai account, and plugins that work only in Claude.
+
+### Changed
+- A connection that an agent has without its key is now shown as off, because it did not work. Desk used to leave the key out without a word and show the switch as on. Give it again, with your consent to the key.
+- Antigravity and Gemini CLI use in a chat the connections from their own settings, as in the terminal. Before, a chat quietly gave them those switched on for OpenCode. Give them the connections once on the new screen. When you had turned a connection off for one conversation, that conversation now asks you to decide, because these agents cannot turn it off only there.
+- The tab "Plugins" is gone from this screen: nothing could be changed there.
+
+### Fixed
+- Turning a connection on or off no longer replaces or removes an entry of your own with the same name.
+- Turning a skill off in Codex works also when Codex finds it in the shared folder `~/.agents/skills`.
+- Skills of plugins that are turned off, and of their old versions, are no longer offered.
+- One server with a password in its command no longer keeps the whole screen from opening.
+
 ## [2.0.21] - 2026-12-29
 
 ### Added

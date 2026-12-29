@@ -87,8 +87,8 @@ export const SCREENS = [
   tabs("głos: gesty", "glos", "/glos", byName(["Okna i aplikacje", "Pozy dłoni", "Wzrok i usta", "Pisanie w powietrzu", "Kawa i blokada"])),
   tabs("głos", "glos", "/glos", [["głos", "Głos"], ["agent dzwoni", "Agent dzwoni do Ciebie"], ["na żywo", "Na żywo"], ["transkrypcja", "Transkrypcja"], ["tryb nasłuch", "Nasłuch"], ["tryb desk", "Tryb desk"]], { noFirst: true }),
 
-  tabs("skille", "skille", "/skills", [["serwery MCP", "Serwery MCP"], ["wtyczki", "Wtyczki"], ["treść skilla", "css:.scr button.row >> Skille", "css:.sk-name"]]),
-  empty("skille: bez skilli", "skille", "/skills", { claudeDiscoverAll: { claudeConfigFound: false, scannedAtMs: 0, mcpServers: [], skills: [] } }),
+  tabs("skille", "skille", "/skills", [["treść skilla", "css:.sk-name"], ["podgląd", "Zamknij", "Daj innym to samo co Claude"], ["połączenia", "Anuluj", "Połączenia (MCP)"]]),
+  empty("skille: pusto", "skille", "/skills", { skillsShareLoad: { agents: ["codex", "agy"], missing: ["opencode"], skills: [], links: [], damaged: [], connectors: [], plugins: [], canUndo: false, keep: true, waiting: [] } }),
 
   tabs("konta", "konta", "/accounts", [["menu konta", "Opcje konta Claude"]]),
   tabs("konta: boty API", "konta", "/accounts", [["boty API i czaty", "Boty API i czaty"]], { noFirst: true }),

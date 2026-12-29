@@ -9,10 +9,8 @@ import { Component as Remote } from "@/routes/dc/remote.logic";
 import { Component as Voice } from "@/routes/dc/glos.logic";
 import { Component as Servers } from "@/routes/dc/servers.logic";
 import { Component as Options } from "@/routes/dc/options.logic";
-import { Component as Skills } from "@/routes/dc/skills.logic";
 import { Component as Workflow } from "@/routes/dc/workflow.logic";
 import remoteTemplate from "@/routes/dc/remote.tpl.html?raw";
-import skillsTemplate from "@/routes/dc/skills.tpl.html?raw";
 import workflowTemplate from "@/routes/dc/workflow.tpl.html?raw";
 import { newSimulatedCall } from "./callModel";
 import { NativeStartContent } from "@/routes/start";
@@ -82,10 +80,7 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
     expect(logic.state.demo).toBeNull();
     expect(() => newSimulatedCall()).toThrow("Browser preview");
   });
-  it("plugins and subagents use localized empty states", () => {
-    const skills = new Skills(props());
-    skills.setState({tab: 2});
-    expect(render(skillsTemplate, skills, lang)).toContain(copy["native.plugins"]);
+  it("subagents use localized empty states", () => {
     const workflow = new Workflow(props());
     workflow.setState({viewMode: "sub"});
     const values = workflow.renderVals();

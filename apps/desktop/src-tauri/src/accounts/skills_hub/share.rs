@@ -138,6 +138,8 @@ pub struct Given {
     pub skills: usize,
     pub links: usize,
     pub error: Option<String>,
+    /// The settings file that could not be changed, for „Show the file”.
+    pub file: Option<String>,
 }
 
 /// Agents whose program is on this computer.
@@ -155,6 +157,15 @@ fn known(agent: &str) -> Result<&'static str, String> {
 /// Connections that Desk can test, also those of plugins.
 pub(super) fn specs(support: &Path, home: &Path) -> Result<Vec<McpSpec>, String> {
     Ok(links::sources(support, home)?.into_iter().map(|source| source.spec).collect())
+}
+
+/// A conversation where a connection was turned off must not start while the agent has it in its own settings.
+pub(crate) fn check_turned_off(support: &Path, home: &Path, agent: &str, names: &[String]) -> Result<(), String> {
+    if names.is_empty() || !AGENTS.contains(&agent) { return Ok(()); }
+    match mcp_entry::reachable(support, home, agent, names)? {
+        None => Ok(()),
+        Some(name) => Err(tr!("W tej rozmowie wyłączono połączenie {name}, a ten agent nie umie wyłączyć go tylko tutaj. Włącz je w tej rozmowie albo wyłącz temu agentowi na ekranie „Skille i połączenia”.", "The connection {name} is turned off in this conversation, and this agent cannot turn it off only here. Turn it on in this conversation, or turn it off for this agent on the screen “Skills & connections”.").replace("{name}", name)),
+    }
 }
 
 /// What an account of claude.ai has, as Claude itself wrote it down.
@@ -248,7 +259,7 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
         let mut out = Vec::new();
         for agent in agents {
             let agent = known(agent)?;
-            let mut row = Given { agent: agent.into(), skills: 0, links: 0, error: None };
+            let mut row = Given { agent: agent.into(), skills: 0, links: 0, error: None, file: None };
             for source in sources.iter().filter(|source| source.claude) {
                 match skills::give(support, home, agent, source, &mut op) {
                     Ok(changed) => row.skills += usize::from(changed),
@@ -264,7 +275,10 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
                         row.links += usize::from(changed);
                         if choice.key { state.agree(&choice.id, &choice.place, agent); }
                     }
-                    Err(problem) => { row.error.get_or_insert(problem); }
+                    Err(problem) => {
+                        if row.file.is_none() { row.file = mcp_entry::files(support, home, agent)?.into_iter().find(|file| file.is_file()).map(|file| file.display().to_string()); }
+                        row.error.get_or_insert(problem);
+                    }
                 }
             }
             out.push(row);
