@@ -623,6 +623,7 @@ export const en: Record<MessageKey, string> = {
   "lock.failed": "Could not unlock: {e}",
   "upd.title": "New version: Desk {v}",
   "upd.note": "Sessions in terminals keep running, and conversations that work now finish their answer by themselves after the restart.",
+  "upd.noteEnds": "Terminals and the commands running in them end together with Desk. The tabs come back after the restart, and conversations that work now finish their answer by themselves.",
   "upd.later": "Later",
   "upd.notice": "See what changed and install it when you like. Later you find it in the “More” menu.",
   "upd.show": "See it",

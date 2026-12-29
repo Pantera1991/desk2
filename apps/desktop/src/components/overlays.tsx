@@ -112,11 +112,14 @@ function dedupeSessions(list: SessionInfo[]): SessionInfo[] {
 /** "Nowa wersja" dialog (dlg.isUpd). Never automatic; confirms running sessions before restarting. */
 export function UpdateDialog({
   update,
+  persistent,
   sessions = [],
   onClose,
   toast,
 }: {
   update: Update;
+  /** Terminals live in tmux and outlive Desk; on Windows they never do. */
+  persistent: boolean;
   sessions?: SessionInfo[];
   onClose: () => void;
   toast: (text: string) => void;
@@ -172,7 +175,7 @@ export function UpdateDialog({
     <Dialog onClose={onClose} label={t("upd.title", { v: update.version })}>
       <div className="subheading">{t("upd.title", { v: update.version })}</div>
       <div className="muted" style={{ fontSize: 11 }}>
-        {update.installable ? t("upd.note") : (update.manualReason || t("upd.manual"))}
+        {update.installable ? t(persistent ? "upd.note" : "upd.noteEnds") : (update.manualReason || t("upd.manual"))}
       </div>
       {noteLines.length > 0 ? (
         <ul className="muted" tabIndex={0} style={{ margin: 0, paddingLeft: 16, lineHeight: "20px", maxHeight: "44vh", overflow: "hidden auto" }}>

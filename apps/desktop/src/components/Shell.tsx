@@ -785,7 +785,7 @@ function ShellInner() {
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
-      {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
+      {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} persistent={desk.persistent} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
       {dlg?.kind === "quit" && !locked && (
         <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
       )}
