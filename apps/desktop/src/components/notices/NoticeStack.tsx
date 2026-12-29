@@ -1,9 +1,10 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Bell, Check, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { awayText, moreText, nameOf, NARROW, openNotice, placeOf, stackOf, waitsForYou } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
+import { AgentAvatar } from "../AgentAvatar";
 import { Age, Body, Face, NoticeMenu, useSettled } from "./parts";
 import "./notices.css";
 
@@ -36,7 +37,7 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
     return (
       <article className="surface nz" data-waits={s.back.waiting > 0 || undefined} role="status">
         <div className="nz-head">
-          <span className="nz-face" aria-hidden="true"><Bell size={16} /></span>
+          <span className="nz-face-agent" data-once={s.back.waiting > 0 || undefined} aria-hidden="true"><AgentAvatar id="bot-blob-blue" size={28} state={s.back.waiting > 0 ? "waiting-for-approval" : "done"} /></span>
           <div className="nz-who"><strong>{tr("Gdy Cię nie było")}</strong><span className="muted">{awayText(s.back.away, tr)}</span></div>
           <button type="button" className="icon-btn" aria-label={tr("Zamknij podsumowanie")} title={tr("Zamknij")} onClick={() => act({ act: "back" })}><X size={14} aria-hidden="true" /></button>
         </div>
@@ -80,7 +81,7 @@ function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings:
     <article className={asks ? "surface nz kw-lit" : "surface nz"} data-waits={waits || undefined} data-kind={n.kind} data-id={n.id} role={waits ? "alert" : "status"}>
       {asks && <div className="kw-lamp" aria-hidden="true"><i /><i /><i /></div>}
       <div className="nz-head">
-        <Face n={n} />
+        <Face n={n} once />
         <div className="nz-who"><strong className="cut">{name}</strong><span className="muted cut">{placeOf(n, tr)}</span></div>
         <Age at={n.at} />
         <span className="nz-tools">

@@ -1,7 +1,7 @@
 .scr.se{container:deskSessions / inline-size;min-width:0;outline:none;--se-tint:var(--accent-soft,color-mix(in srgb,var(--accent) 12%,transparent));--se-line:var(--accent-line,color-mix(in srgb,var(--accent) 36%,transparent))}
 .main .scr.se{height:auto;background:transparent}
 .se *{scrollbar-width:thin;scrollbar-color:var(--hairline-strong) transparent}
-.se svg:not(.chat-tile svg){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.se svg:not(.chat-tile svg, :where(.desk-av svg)){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .se .se-col{display:flex;flex-direction:column;min-height:0;min-width:0}
 .se .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .se button{white-space:nowrap}
@@ -463,9 +463,4 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-split-item:hover{background:var(--elevated-2)}
 .se .se-split-item svg{color:var(--fg-muted);flex:none}
 
-.se .se-empty-sign{position:relative;display:grid;place-items:center;width:36px;height:36px;margin-bottom:var(--space-2);border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
-/* Three sheets under one sign (coss ui, Empty). */
-.se .se-empty-sign::before,.se .se-empty-sign::after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
-.se .se-empty-sign::before{transform-origin:bottom left;transform:translateX(-2px) rotate(-10deg) scale(.84)}
-.se .se-empty-sign::after{transform-origin:bottom right;transform:translateX(2px) rotate(10deg) scale(.84)}
 .se .se-empty-board{isolation:isolate;margin:auto;align-items:center;gap:var(--space-3);text-align:center}

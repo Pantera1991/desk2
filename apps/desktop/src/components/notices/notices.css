@@ -16,6 +16,8 @@
 .nz-age { font-size: 11px; flex: none; white-space: nowrap; }
 .nz-face { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); background: var(--elevated-2); color: var(--fg-muted); }
 .nz-face-agent { flex: none; display: inline-flex; }
+/* Waiting face in a corner notice card nods once after entry, then stands still. */
+:is(.nz, .nz-face-agent[data-once]) .desk-av[data-state="waiting-for-approval"] .desk-av__body { animation-delay: .2s; animation-iteration-count: 1; }
 .nz-face-ok, .nz-ok { color: var(--emerald); }
 .nz-ok { display: flex; }
 

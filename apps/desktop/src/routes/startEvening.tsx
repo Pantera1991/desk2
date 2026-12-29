@@ -138,10 +138,10 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   };
   const waiting = (n: Notice) => {
     const own = requests.filter((x) => x.chat === n.chat && !answered(x.id));
-    if (!own.length) return { is: "work" as const, says: tr("pracuje") };
-    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, says: tr("czeka do rana") };
+    if (!own.length) return { is: "work" as const, avatar: "background" as const, says: tr("pracuje") };
+    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, avatar: "asleep" as const, says: tr("czeka do rana") };
     const consent = (x: Notice) => x.kind === "approval" || cards.some((c) => c.id === x.id && c.kind === "question" && c.consent);
-    return { is: "wait" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
+    return { is: "wait" as const, avatar: "waiting-for-approval" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
   };
   const working = (r: WorkRow) => {
     const end = stops.find((e) => e.slugs.includes(r.slug));
@@ -162,6 +162,7 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   return (
     <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} modal>
       <header>
+        <AgentAvatar id="bot-blob-blue" size={52} state="asleep" />
         <div className="st-grow">
           <h1>{tr("Kończę na dziś")}</h1>
           <p className="st-dim">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
@@ -190,10 +191,13 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           {any ? (
             <ul className="kd-plan">
               {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
-              {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...waiting(n)} />)}
-              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} live />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
+              {stands.map((n) => {
+                const { avatar, is, says } = waiting(n);
+                return <Row key={n.id} face={<Face n={n} size={28} state={avatar} />} name={nameOf(n, tr)} place={placeOf(n, tr)} is={is} says={says} />;
+              })}
+              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} state="background" />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
               {starts.map((s) => (
-                <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
+                <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} state="asleep" /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
                   is="idle" says={fill(tr("start o {time}"), { time: clock(s.at) })} />
               ))}
             </ul>
@@ -249,7 +253,7 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 }
 
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
-  return <Row face={<AgentAvatar id={r.agent} size={28} live />} name={r.title} place={r.place} is="work" says={says} />;
+  return <Row face={<AgentAvatar id={r.agent} size={28} state="background" />} name={r.title} place={r.place} is="work" says={says} />;
 }
 
 function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {
@@ -277,7 +281,7 @@ export function EveningHero({ evening, waits, stopped, finished, works, onHour, 
   return (
     <section className="st-hero" aria-label={title}>
       <div className="st-who">
-        <span className="kd-moon"><Moon size={20} aria-hidden="true" /></span>
+        <AgentAvatar id="bot-blob-blue" size={40} state="asleep" />
         <div className="st-grow"><h2>{title}</h2><span className="st-dim">{counts}</span></div>
         <span className="st-state">{fill(tr("od {time}"), { time: clock(night.since * 1000) })}</span>
       </div>
