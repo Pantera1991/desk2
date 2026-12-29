@@ -38,10 +38,12 @@ export interface SharedOverview {
   missing: string[];
   skills: SharedSkill[];
   links: SharedLink[];
-  damaged: { agent: string; why: string }[];
+  /** Agents whose settings cannot be read. Their switches are locked, the others work. */
+  damaged: { agent: string; why: string; file: string }[];
   connectors: string[];
   plugins: string[];
-  canUndo: boolean;
+  /** The last change of the person, which „Undo” takes back: its number, and what it was about. */
+  undo: { id: number; names: string[] } | null;
   keep: boolean;
   /** Connections that came to Claude after the others got the same. */
   waiting: string[];
@@ -60,6 +62,12 @@ export interface GivenRow {
   links: number;
   error: string | null;
   file: string | null;
+}
+
+export interface GivenResult {
+  rows: GivenRow[];
+  /** The number of this change; null when nothing was saved. */
+  undo: number | null;
 }
 
 /** Made-up data for the browser and for the pictures of screens. */
@@ -88,7 +96,7 @@ let demo: SharedOverview = {
   damaged: [],
   connectors: ["Gmail", "Google Drive"],
   plugins: ["biuro"],
-  canUndo: false,
+  undo: null,
   keep: true,
   waiting: [],
 };
@@ -100,28 +108,30 @@ const change = <T extends { id: string; on: string[] }>(rows: T[], id: string, a
 export const skillsShareApi = {
   skillsShareLoad: async (extraProjects: string[]): Promise<SharedOverview> =>
     isTauriRuntime() ? invoke("skills_share_load", { extraProjects }) : { ...structuredClone(demo), skills: demo.skills.map(inLanguage) },
-  skillsShareGive: async (agents: string[], links: LinkChoice[]): Promise<GivenRow[]> => {
+  skillsShareGive: async (agents: string[], links: LinkChoice[]): Promise<GivenResult> => {
     if (isTauriRuntime()) return invoke("skills_share_give", { agents, links });
     before.push(demo);
     const was = demo;
     demo = structuredClone(demo);
     for (const skill of demo.skills) if (skill.kind === "claude") demo.skills = change(demo.skills, skill.id, agents, true);
     for (const link of links) demo.links = change(demo.links, link.id, agents, true);
-    demo.canUndo = true;
+    demo.undo = { id: before.length, names: [...links.map((l) => l.id.split("::")[0])] };
     const more = (now: { on: string[] }[], old: { on: string[] }[], agent: string) => now.filter((row, i) => row.on.includes(agent) && !old[i].on.includes(agent)).length;
-    return agents.map((agent) => ({ agent, skills: more(demo.skills, was.skills, agent), links: more(demo.links, was.links, agent), error: null, file: null }));
+    return { rows: agents.map((agent) => ({ agent, skills: more(demo.skills, was.skills, agent), links: more(demo.links, was.links, agent), error: null, file: null })), undo: before.length };
   },
-  skillsShareUndo: async (): Promise<void> => {
-    if (isTauriRuntime()) return invoke("skills_share_undo");
+  skillsShareUndo: async (id: number): Promise<void> => {
+    if (isTauriRuntime()) return invoke("skills_share_undo", { id });
     demo = before.pop() ?? demo;
   },
   skillsShareSkill: async (id: string, agents: string[], enabled: boolean, extraProjects: string[]): Promise<void> => {
     if (isTauriRuntime()) return invoke("skills_share_skill", { id, agents, enabled, extraProjects });
-    demo = { ...demo, skills: change(demo.skills, id, agents, enabled) };
+    before.push(demo);
+    demo = { ...demo, skills: change(demo.skills, id, agents, enabled), undo: { id: before.length, names: [id.split("::")[1]] } };
   },
   skillsShareLink: async (link: LinkChoice, agents: string[], enabled: boolean, extraProjects: string[]): Promise<void> => {
     if (isTauriRuntime()) return invoke("skills_share_link", { link, agents, enabled, extraProjects });
-    demo = { ...demo, links: change(demo.links, link.id, agents, enabled), waiting: demo.waiting.filter((id) => id !== link.id) };
+    before.push(demo);
+    demo = { ...demo, undo: { id: before.length, names: [link.id.split("::")[0]] }, links: change(demo.links, link.id, agents, enabled), waiting: demo.waiting.filter((id) => id !== link.id) };
   },
   skillsShareOnlyClaude: async (id: string): Promise<void> => {
     if (isTauriRuntime()) return invoke("skills_share_only_claude", { id });

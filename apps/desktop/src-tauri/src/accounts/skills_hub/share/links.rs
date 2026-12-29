@@ -109,7 +109,6 @@ pub(super) fn rows(support: &Path, home: &Path, projects: &[String], here: &[&st
                         Found::Works => {}
                     }
                 }
-                // One damaged file does not take the screen down: its agent has a message instead of switches.
                 Err(why) => { unreadable.insert(agent, why); }
             }
         }
@@ -151,9 +150,9 @@ pub(super) fn give(support: &Path, home: &Path, agent: &str, source: &Source, pl
     Ok(op.links.len() > before)
 }
 
-pub(super) fn take(support: &Path, home: &Path, agent: &str, source: &Source) -> Result<(), String> {
+pub(super) fn take(support: &Path, home: &Path, agent: &str, source: &Source, op: &mut Op) -> Result<(), String> {
     if agent == "grok" && source.grok { return Err(tr!("Grok sam czyta połączenia Claude. Wyłącz to w Grok.", "Grok reads the connections of Claude by itself. Turn it off in Grok.").into()); }
-    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: false, key: false, replace: false }, &mut vec![])
+    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: false, key: false, replace: false }, &mut op.links)
 }
 
 /// A new key of a server that this agent has with consent, at the same place.
