@@ -15,11 +15,20 @@ const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [], se
 const crmLink = (id, more) => ({ id: `${id}::global`, name: id, kind: "claude", project: null, program: false, place: `${id}.example.com`, key: false, claude: true, on: [], conflicts: [], cannot: [], onlyClaude: false, ...more });
 /** One agent with a damaged file, one that lacks only a connection with a key, and one that cannot have a connection. */
 const SKILLS_TROUBLE = {
-  agents: ["codex", "agy", "mistral-vibe", "grok"], missing: [], connectors: [], plugins: [], keep: true, waiting: [], undo: { id: 1, names: ["kalendarz"] },
+  agents: ["codex", "agy", "mistral-vibe", "grok"], missing: [], connectors: [], plugins: [], keep: true, keys: false, asked: true, deed: null, trouble: [{ agent: "mistral-vibe", why: "Vibe: Desk nie może tu nic zapisać ani usunąć: /Users/adam/.vibe/config.toml. Sprawdź prawa zapisu i wolne miejsce na dysku." }], waiting: [], undo: { id: 1, names: ["kalendarz"] },
   damaged: [{ agent: "agy", why: "Antigravity: plik ustawień jest uszkodzony. Desk go nie ruszył, żeby niczego nie stracić: /Users/adam/.gemini/config/mcp_config.json.", file: "/Users/adam/.gemini/config/mcp_config.json" }],
   skills: [{ id: "skill::faktury", name: "faktury", about: "Odczytuje kwoty z faktur", path: "~/.claude/skills/faktury/SKILL.md", scripts: false, kind: "claude", project: null, claude: true, on: ["mistral-vibe", "grok"], locked: ["agy"], content: null }],
   links: [crmLink("company-crm", { key: true, on: ["grok"] }), crmLink("magazyn", { on: ["grok"], cannot: [{ agent: "mistral-vibe", why: "Ten agent nie obsługuje takiego połączenia." }] })],
 };
+/** After the consent: everybody has the same, and Desk says what it did last. */
+const SKILLS_SAME = {
+  ...SKILLS_TROUBLE, keys: true, damaged: [], trouble: [], undo: null, waiting: [],
+  deed: { id: 4, at: 1789000000, token: "done 4", given: ["kalendarz", "faktury"], changed: ["company-crm"], gone: ["stary-serwer"], undo: true },
+  skills: SKILLS_TROUBLE.skills.map((s) => ({ ...s, on: SKILLS_TROUBLE.agents, locked: [] })),
+  links: [crmLink("company-crm", { key: true, on: SKILLS_TROUBLE.agents }), crmLink("kalendarz", { on: SKILLS_TROUBLE.agents })],
+};
+const SKILLS_NO_KEYS = { ...SKILLS_SAME, keys: false, waiting: ["bank::global"], links: [...SKILLS_SAME.links, crmLink("bank", { key: true, on: ["grok"] })] };
+const SKILLS_ASK = { ask: { agents: ["codex", "agy", "mistral-vibe"], skills: 5, links: 3, keys: true }, done: [], trouble: [], held: [] };
 const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
@@ -102,7 +111,11 @@ export const SCREENS = [
     { name: "nie zapisano", steps: [click("Daj 1 skill i 1 połączenie")] },
     { name: "góra po błędzie", steps: [key("Escape")] },
   ] },
-  empty("skille: pusto", "skille", "/skills", { skillsShareLoad: { agents: ["codex", "agy"], missing: ["opencode"], skills: [], links: [], damaged: [], connectors: [], plugins: [], undo: null, keep: true, waiting: [] } }),
+  { id: "skille: takie same", screen: "skille", at: `/skills${QUIET}`, tall: true, setup: { answers: { skillsShareLoad: SKILLS_SAME } }, states: one("po zgodzie") },
+  { id: "skille: bez kluczy", screen: "skille", at: `/skills${QUIET}`, tall: true, setup: { answers: { skillsShareLoad: SKILLS_NO_KEYS } }, states: one("nowe połączenie czeka") },
+  { id: "skille: pytanie", screen: "sesje", at: `/sessions${QUIET}`, setup: { answers: { skillsShareNews: SKILLS_ASK } }, states: one("jedno pytanie") },
+  { id: "skille: co zrobił Desk", screen: "sesje", at: `/sessions${QUIET}`, setup: { answers: { skillsShareNews: { ...SKILLS_ASK, ask: null, done: [SKILLS_SAME.deed] } } }, states: one("dymek") },
+  empty("skille: pusto", "skille", "/skills", { skillsShareLoad: { agents: ["codex", "agy"], missing: ["opencode"], skills: [], links: [], damaged: [], connectors: [], plugins: [], undo: null, keep: false, keys: false, asked: false, deed: null, trouble: [], waiting: [] } }),
 
   tabs("konta", "konta", "/accounts", [["menu konta", "Opcje konta Claude"]]),
   tabs("konta: boty API", "konta", "/accounts", [["boty API i czaty", "Boty API i czaty"]], { noFirst: true }),

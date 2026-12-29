@@ -550,3 +550,43 @@ fn desk_does_the_work_only_when_the_servers_or_skills_of_claude_change() {
     assert_eq!(look(&mut watch), 1);
     assert!(h.join(".codex/skills/new/SKILL.md").is_file());
 }
+
+#[test]
+fn a_no_to_one_connection_holds_for_every_agent_and_for_every_place_of_a_key() {
+    let (_t, s, h) = fixture();
+    servers(&h, "https://crm.example/mcp", KEY);
+    // Keys that nothing calls a key: in an address and among the words of a command.
+    for (name, config) in [("path", serde_json::json!({"url": "https://hooks.example/s/Zm9vYmFyYmF6cXV4MTIz/mcp"})), ("query", serde_json::json!({"url": "https://hooks.example/mcp?k=abc"})),
+        ("word", serde_json::json!({"command": "tool", "args": ["0123456789abcdef0123456789abcdef"]})), ("base", serde_json::json!({"command": "tool", "args": ["postgres://me:pass@db.example/x"]}))] {
+        server(&h, name, Some(config));
+        let row = link(&s, &h, &format!("{name}::global"));
+        assert!(row.key && !row.place.contains("0123") && !row.place.contains("pass"), "{name}: {}", row.place);
+        set(&s, &h, &AGENTS, true, false).unwrap();
+        assert!(!text(&h, ".codex/config.toml").contains(&format!("mcp_servers.{name}")));
+        server(&h, name, None);
+    }
+    server(&h, "docs", Some(serde_json::json!({"command": "npx", "args": ["-y", "@example/server-filesystem"]})));
+    assert!(!link(&s, &h, "docs::global").key);
+
+    // Left out in the window: not for an agent that comes later either.
+    server(&h, "docs", None);
+    set(&s, &h, &AGENTS, false, false).unwrap();
+    server(&h, "calendar", Some(serde_json::json!({"url": "https://calendar.example/mcp"})));
+    give(&s, &h, &["codex".into()], &[], &Keep { skipped: vec!["calendar::global".into()], ..same(false) }).unwrap();
+    run(&s, &h, &AGENTS).unwrap();
+    let has = |name: &str| settings(&h).iter().filter(|(_, text)| text.contains(name)).count();
+    assert_eq!(has("calendar.example"), 0);
+    // Only for Claude, and then for one agent more: not for all of them.
+    server(&h, "notes", Some(serde_json::json!({"url": "https://notes.example/mcp"})));
+    only_claude(&s, "notes::global").unwrap();
+    set_link(&s, &h, &[], &Choice { id: "notes::global".into(), place: "notes.example".into(), key: false, replace: vec![] }, &["codex".into()], true).unwrap();
+    run(&s, &h, &AGENTS).unwrap();
+    assert_eq!(has("notes.example"), 1);
+
+    // A consent to a key that was taken away does not come back with „Undo”.
+    set_link(&s, &h, &[], &choices(true)[0], &["agy".into()], true).unwrap();
+    set_link(&s, &h, &[], &choices(false)[0], &["agy".into()], false).unwrap();
+    set(&s, &h, &AGENTS, false, false).unwrap();
+    set(&s, &h, &AGENTS, true, false).unwrap();
+    assert!(State::read(&s).unwrap().done.iter().all(|op| op.consents.is_empty()));
+}

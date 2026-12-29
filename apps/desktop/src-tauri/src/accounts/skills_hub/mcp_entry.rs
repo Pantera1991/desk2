@@ -369,6 +369,31 @@ fn target(entry: &Value) -> (String, Vec<String>) {
     (Path::new(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(program), words)
 }
 
+/// Letters and digits without a word in them, as keys are made. Better to ask once too often than to hand one over unasked.
+fn opaque(text: &str) -> bool {
+    let bare: String = text.chars().filter(|c| *c != '-').collect();
+    let hex = bare.len() == 32 && bare.chars().all(|c| c.is_ascii_hexdigit());
+    hex || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| {
+        let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
+        run.len() >= if mixed { 16 } else { 28 }
+    })
+}
+
+/// A word of a command with what may be a key in it, also inside the address of a database.
+fn opaque_word(word: &str) -> bool { opaque(word) || word.contains("://") && word.contains(['@', '?']) }
+
+/// A key can stand in the address or in the command itself, where nothing calls it a key.
+fn may_hide_key(config: &Value) -> bool {
+    if claude_import::literal_credential_reason(config).is_some() { return true; }
+    if let Some(raw) = config["url"].as_str() {
+        return url::Url::parse(raw).map_or(true, |url| {
+            !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() || url.path().split('/').any(opaque)
+        });
+    }
+    let (program, args) = target(config);
+    args.iter().chain([&program]).any(|word| opaque_word(word))
+}
+
 /// What the person sees of a target: no path of the address, no name or password, no argument that may be a key.
 fn place_of(entry: &Value) -> String {
     let (program, args) = target(entry);
@@ -376,7 +401,7 @@ fn place_of(entry: &Value) -> String {
         return url::Url::parse(&program).ok().and_then(|url| Some(match url.port() { Some(port) => format!("{}:{port}", url.host_str()?), None => url.host_str()?.to_string() })).unwrap_or_default();
     }
     let config = serde_json::json!({"command": program, "args": args});
-    let words = if claude_import::literal_credential_reason(&config).is_some() { vec![program] } else { std::iter::once(program).chain(args).collect() };
+    let words = if may_hide_key(&config) { vec![program] } else { std::iter::once(program).chain(args).collect() };
     let text = words.join(" ");
     if text.chars().count() > 120 { text.chars().take(119).chain(['…']).collect() } else { text }
 }
@@ -402,7 +427,8 @@ fn values(entry: &Value) -> BTreeMap<String, String> {
 /// The server works with a key, or with something that may be one. Everything that stands beside the address counts.
 pub(super) fn needs_key(spec: &McpSpec) -> bool {
     !pairs(&spec.config, "headers").is_empty() || !pairs(&spec.config, "env").is_empty()
-        || claude_import::literal_credential_reason(&spec.config).is_some()
+        || may_hide_key(&spec.config)
+        || spec.config["cwd"].as_str().is_some_and(|cwd| cwd.contains("${"))
         || target(&spec.config).1.iter().chain([&target(&spec.config).0]).any(|text| text.contains("${"))
 }
 
@@ -616,7 +642,7 @@ fn forget_copies(support: &Path, path: &Path, agent: &str, key: &str, now: Optio
     let secrets = |entry: &Value| {
         let (program, args) = target(entry);
         let config = if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) { serde_json::json!({"url": program}) } else { serde_json::json!({"command": program, "args": args}) };
-        let inside = claude_import::literal_credential_reason(&config).map(|_| config.to_string());
+        let inside = may_hide_key(&config).then(|| config.to_string());
         (values(entry), inside)
     };
     let left = now.map(&secrets).unwrap_or_default();

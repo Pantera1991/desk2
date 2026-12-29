@@ -75,7 +75,11 @@ impl State {
         self.asked = true;
         self.off = to.is_none() && (self.off || self.same.is_some());
         // „Without keys” also ends the consents to single keys: a new key of theirs goes nowhere by itself.
-        if to == Some(Same { keys: false }) && self.same != to { self.consents.clear(); }
+        if to == Some(Same { keys: false }) && self.same != to {
+            self.consents.clear();
+            // „Undo” of something older must not bring them back.
+            for op in self.done.iter_mut().chain(&mut self.by_itself) { op.consents.clear(); }
+        }
         self.same = to;
     }
 

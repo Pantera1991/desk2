@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FileText, Minus, Plus, RefreshCw, Search, Undo2, X } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -7,15 +7,15 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { skillsDataApi } from "@/lib/skillsDataApi";
-import type { GivenRow, LinkChoice, SharedLink, SharedSkill } from "@/lib/skillsShareApi";
+import type { GivenRow, KeepChoice, LinkChoice, SharedLink, SharedSkill } from "@/lib/skillsShareApi";
 import { useDesk } from "@/state/deskContext";
-import { useT } from "@/state/prefs";
+import { usePrefs, useT } from "@/state/prefs";
 import { AddDialog } from "./skillsAdd";
 import { GiveDialog, OneDialog, ResultDialog } from "./skillsGive";
 import { cannot, conflicts, everybodyHas, givenLinks, givenSkills, lacksLinks, lacksSkills, possibleLinks, split } from "./skillsShare";
-import { KeyBadge, nameOf, namesOf, Place, underName, useBoth } from "./skillsParts";
+import { KeepRow, KeyBadge, nameOf, namesOf, Place, underName, useBoth, useDeedText } from "./skillsParts";
+import { SKILLS_KEY as KEY, SKILLS_NEWS_KEY } from "@/components/SkillsSameNotice";
 
-const KEY = "skills-share";
 type Tested = "wait" | "ok" | { error: string };
 const agentOf = (id: string) => (id === "antigravity" ? "agy" : id);
 
@@ -23,11 +23,15 @@ const agentOf = (id: string) => (id === "antigravity" ? "agy" : id);
 export function SkillsHubView() {
   const t = useT();
   const both = useBoth();
+  const deedText = useDeedText();
+  const { lang } = usePrefs();
   const toast = useToast();
   const qc = useQueryClient();
   const { layout, projects, sessions } = useDesk();
   const extra = useMemo(() => [...new Set([...(layout?.extraFolders ?? []), ...projects.map((p) => p.path)])], [layout?.extraFolders, projects]);
   const { data: all, error, isFetching, refetch } = useQuery({ queryKey: [KEY, extra], queryFn: () => api.skillsShareLoad(extra) });
+  // Opening the screen is a look too: what came of it is told as always.
+  useEffect(() => { void qc.invalidateQueries({ queryKey: SKILLS_NEWS_KEY }); }, [qc, all?.deed?.id, all?.asked]);
 
   const [tab, setTab] = useState<"skills" | "links">("skills");
   const [query, setQuery] = useState("");
@@ -48,10 +52,10 @@ export function SkillsHubView() {
   const busy = change.isPending;
   const run = (action: () => Promise<void>) => { setFailed(null); change.mutate(action); };
 
-  const give = (agents: string[], links: LinkChoice[]) => run(async () => {
-    const { rows, undo: saved } = await api.skillsShareGive(agents, links);
+  const give = (agents: string[], links: LinkChoice[], keep: KeepChoice) => run(async () => {
+    const { rows, undo: saved } = await api.skillsShareGive(agents, links, keep);
     setOpen(null);
-    const again = () => give(agents, links);
+    const again = () => give(agents, links, keep);
     const tried = links.length > 0 && rows.some((r) => r.links > 0);
     setResult({ rows, undo: saved, trouble: tried ? null : [], again });
     if (!tried) return;
@@ -59,7 +63,7 @@ export function SkillsHubView() {
     void Promise.all(links.map((l) => api.skillsShareTest(l.id, extra).then(() => "", () => all?.links.find((x) => x.id === l.id)?.name ?? l.id)))
       .then((names) => setResult((was) => (was?.rows === rows ? { ...was, trouble: names.filter(Boolean) } : was)));
   });
-  const undo = (id: number) => run(async () => { await api.skillsShareUndo(id); setResult(null); toast(t("sks.undone")); });
+  const undo = (id: number, byItself = false) => run(async () => { await api.skillsShareUndo(id); setResult(null); toast(t(byItself ? "sks.undoneDeed" : "sks.undone")); });
   const closeResult = () => { setFailed(result?.rows.some((r) => r.error) ? result : null); setResult(null); };
   const setSkill = (s: SharedSkill, agents: string[], on: boolean) => run(() => api.skillsShareSkill(s.id, agents, on, extra));
   /** `key`: only from the window that asked for it. Without it Desk refuses to hand a key over. */
@@ -103,7 +107,13 @@ export function SkillsHubView() {
   const empty = !skills.length && !links.length;
   const same = everybodyHas(all), clash = conflicts(all);
   const waiting = all.links.find((l) => all.waiting.includes(l.id));
-  const keep = <div className="sk-keep"><span className="sk-two"><b>{t("sks.keep")}</b><span>{t("sks.keepHint")}</span></span><Switch label={t("sks.keep")} checked={all.keep} disabled={locked} onChange={(v) => run(() => api.skillsShareKeep(v))} /></div>;
+  const deed = all.deed;
+  const keep = <>
+    <KeepRow on={all.keep} disabled={locked} onChange={(v) => run(() => api.skillsShareKeep(v, false))} />
+    {all.keep && <div className="sk-keep is-under"><span className="sk-two"><b>{t("sks.keepKeys")}</b><span>{t("sks.keepKeysHint")}</span></span><Switch label={t("sks.keepKeys")} checked={all.keys} disabled={locked} onChange={(v) => run(() => api.skillsShareKeep(true, v))} /></div>}
+    {deed && <div className="sk-keep is-under"><span className="sk-two"><b>{t("sks.deed")}</b><span>{new Date(deed.at * 1000).toLocaleString(lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. {deedText(deed)}</span></span>
+      {deed.undo && <button type="button" className="btn-ghost btn-sm" disabled={locked} aria-label={t("sks.undoDeed")} title={t("sks.undoDeed")} onClick={() => undo(deed.id, true)}><Undo2 size={12} aria-hidden />{t("sks.undo")}</button>}</div>}
+  </>;
   const canGet = (l: SharedLink) => agents.filter((a) => !cannot(l, a) && !damaged(a));
   const rows = all.skills.filter((s) => (s.name + s.about).toLowerCase().includes(query.trim().toLowerCase()));
   const picked = all.skills.find((s) => s.id === shown);
@@ -139,18 +149,19 @@ export function SkillsHubView() {
         </span>
       </div>
       {stale && <p className="t-rose" role="alert">{stale}</p>}
-      {(!waiting || failed || all.damaged.length > 0) && <ul className="sk-agents">{agents.map((a) => {
+      {(!waiting || failed || all.damaged.length > 0 || all.trouble.length > 0) && <ul className="sk-agents">{agents.map((a) => {
         const s = lacksSkills(all, a).length, c = lacksLinks(all, a).length, cc = possibleLinks(all, a).length, bad = damaged(a);
+        const stuck = all.trouble.find((x) => x.agent === a);
         const unsaved = failed?.rows.some((r) => r.agent === a && r.error);
         const has = [skills.length > 0 && t("sks.hasSkills", { n: skills.length - s, of: skills.length }), cc > 0 && t("sks.hasLinks", { n: cc - c, of: cc })].filter(Boolean).join(", ");
         return (
           <li key={a}><AgentAvatar id={a} size="sm" />
-            <span className="sk-two"><b>{nameOf(a)}</b><span>{bad ? <span className="t-rose">{underName(a, bad.why)}</span> : unsaved ? <span className="t-rose">{t("sks.unsaved")}</span> : !s && !c ? t("sks.hasAll") : has}</span>
+            <span className="sk-two"><b>{nameOf(a)}</b><span>{bad ? <span className="t-rose">{underName(a, bad.why)}</span> : unsaved ? <span className="t-rose">{t("sks.unsaved")}</span> : stuck ? <span className="t-rose">{underName(a, stuck.why)}</span> : !s && !c ? t("sks.hasAll") : has}</span>
               {bad && <button type="button" className="btn-ghost btn-sm sk-file" onClick={() => openFile(bad.file)}><FileText size={12} aria-hidden />{t("sks.showFile")}</button>}</span></li>
         );
       })}</ul>}
-      {(same || waiting) && !failed && keep}
-      {all.missing.length > 0 && <p className="sk-soft">{t("sks.missing", { agents: namesOf(all.missing) })}</p>}
+      {(same || all.keep) && !failed && keep}
+      {all.missing.length > 0 && <p className="sk-soft">{t(all.keep ? "sks.missingKeep" : "sks.missing", { agents: namesOf(all.missing) })}</p>}
     </section>
   );
 
@@ -228,7 +239,7 @@ export function SkillsHubView() {
         </div>
       </div>
 
-      {open === "give" && <GiveDialog all={all} busy={busy} stale={stale} keep={keep} onGive={give} onClose={() => setOpen(null)} />}
+      {open === "give" && <GiveDialog all={all} busy={busy} stale={stale} onGive={give} onClose={() => setOpen(null)} />}
       {open === "add" && <AddDialog taken={all.links.map((l) => l.name)} agents={agents.filter((a) => ["codex", "gemini", "opencode"].includes(a) && !damaged(a))} onClose={() => setOpen(null)}
         onAdd={async (input) => { await skillsDataApi.add(input, extra); await qc.invalidateQueries({ queryKey: [KEY] }); setOpen(null); setTab("links"); toast(t("sks.added", { name: input.name })); }} />}
       {one && <OneDialog link={one.link} agents={one.agents} busy={locked} onClose={() => setOne(null)} onGive={() => linkOn(one.link, one.agents, true, one.link.key)} />}

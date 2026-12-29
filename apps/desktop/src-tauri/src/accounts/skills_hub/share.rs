@@ -63,6 +63,9 @@ struct Op {
     /// connection, agent, and the place for which there was a consent to its key before.
     #[serde(default)]
     consents: Vec<(String, String, Option<String>)>,
+    /// A connection that was only for Claude before.
+    #[serde(default)]
+    only: Option<String>,
     /// A connection that was added on the screen.
     #[serde(default)]
     added: Option<String>,
@@ -216,6 +219,8 @@ pub struct Overview {
     pub keep: bool,
     /// The consent covers keys.
     pub keys: bool,
+    /// The person has already decided about it, one way or the other.
+    pub asked: bool,
     /// The last thing that Desk did by itself.
     pub deed: Option<Deed>,
     /// Agents that could not be brought up to date, and are not `damaged`.
@@ -385,6 +390,7 @@ pub(crate) fn overview(support: &Path, home: &Path, projects: &[String], here: &
         }),
         keep: state.same.is_some(),
         keys: state.same.as_ref().is_some_and(|same| same.keys),
+        asked: state.asked,
         deed: state.by_itself.last().map(same::deed),
         trouble,
         waiting,
@@ -454,7 +460,12 @@ pub(crate) fn give(support: &Path, home: &Path, agents: &[String], choices: &[Ch
             state.agree_to(keep.on.then_some(Same { keys: keep.keys }));
             if keep.on {
                 state.left_out = keep.left.iter().filter(|agent| known(agent).is_ok()).cloned().collect();
-                for id in &keep.skipped { for agent in &agents { state.decide(&of_link(id), agent, true, &mut op); } }
+                // Nobody who lacks it now gets it later either, also an agent that is not installed yet.
+                for source in connections.iter().filter(|source| keep.skipped.contains(&source.spec.id())) {
+                    for agent in AGENTS {
+                        if mcp_entry::lacks(support, home, &source.spec, agent).unwrap_or(true) { state.decide(&of_link(&source.spec.id()), agent, true, &mut op); }
+                    }
+                }
                 if was != state.before() { op.was = Some(was); }
             }
             state.known_links.extend(connections.iter().filter(|source| source.claude).map(|source| source.spec.id()));
@@ -517,6 +528,7 @@ fn take_back(support: &Path, home: &Path, state: &mut State, op: Op, problems: &
     for (item, agent, was) in op.hands.into_iter().rev() {
         if was { state.hands_off.insert((item, agent)); } else { state.hands_off.remove(&(item, agent)); }
     }
+    state.only_claude.extend(op.only);
     // Otherwise Desk would hand it out again in half a minute.
     if state.same.is_some() { state.hands_off.extend(op.items); }
     left
@@ -662,7 +674,11 @@ pub(crate) fn set_link(support: &Path, home: &Path, projects: &[String], choice:
         // After a failure the strip about a new connection stays, so that it can be tried again.
         if source.is_some() && problems.is_empty() && agents.iter().any(|agent| agent != "claude") {
             state.known_links.insert(choice.id.clone());
-            if enabled { state.only_claude.remove(&choice.id); }
+            if enabled && state.only_claude.remove(&choice.id) {
+                // It is for Claude and these agents now, and still not for the others.
+                for other in AGENTS.into_iter().filter(|other| !agents.iter().any(|agent| agent == other)) { state.decide(&of_link(&choice.id), other, true, &mut op); }
+                op.only = Some(choice.id.clone());
+            }
         }
         finish(support, state, op, problems)
     })
