@@ -55,7 +55,10 @@ jobs:
         if: env.HAS_PACKAGE == '1'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox dbus-x11 webkit2gtk-driver tmux
+          sudo apt-get install -y xvfb openbox dbus-x11 tmux
+          # The driver changed its name in newer systems.
+          sudo apt-get install -y webkitgtk-webdriver || sudo apt-get install -y webkit2gtk-driver
+          command -v WebKitWebDriver
       - name: Install Desk
         if: env.HAS_PACKAGE == '1'
         env:
