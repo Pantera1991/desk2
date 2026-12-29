@@ -63,7 +63,7 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
           )}
           <Part title={tr("Czeka na Ciebie")} list={parts.waiting} onSettings={settings} />
           <Part title={tr("Skończone")} list={parts.finished} onSettings={settings}>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => act({ act: "readFinished" })}>{tr("Oznacz jako przeczytane")}</button>
+            <button type="button" className="btn-quiet btn-sm" onClick={() => act({ act: "readFinished" })}>{tr("Oznacz jako przeczytane")}</button>
           </Part>
           <Part title={tr("Wcześniej")} list={parts.earlier} onSettings={settings} />
         </div>

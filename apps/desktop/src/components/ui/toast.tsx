@@ -1,8 +1,13 @@
 import * as React from "react";
+import { Check, CircleAlert, X } from "lucide-react";
+import { useTr } from "@/dc/useTr";
+
+export type ToastTone = "ok" | "bad";
 
 interface ToastItem {
   id: number;
   text: string;
+  tone: ToastTone;
   actLabel?: string;
   run?: () => void;
   more?: ToastAction;
@@ -13,14 +18,22 @@ export interface ToastAction {
   run: () => void;
 }
 
-/** `more`: a second thing to do, after the first one. */
-type ToastFn = (text: string, actLabel?: string, run?: () => void, more?: ToastAction) => void;
+/** `more`: a second thing to do, after the first one. `tone`: explicit tone override, falling back to PL/EN error detection. */
+type ToastFn = (text: string, actLabel?: string, run?: () => void, more?: ToastAction, tone?: ToastTone) => void;
 
 const ToastContext = React.createContext<ToastFn>(() => {});
 
 export function useToast(): ToastFn {
   return React.useContext(ToastContext);
 }
+
+const BAD_TOAST_START = /^(nie udało|nie można|nie da się|nie skopiowano|nie znaleziono|nie ma już|nieprawidłow|błąd\b|brak połączenia|brak działającej|could not\b|couldn't\b|cannot\b|can't\b|failed\b|error\b|unable to\b|invalid\b|no connection\b|no running\b|search error\b|docker error\b)/i;
+const BAD_TOAST_PHRASE = /\b(could not be|couldn't be|failed to|timed out|permission denied|connection refused|no longer exists|przez błąd|niedozwolone znaki|jest już nieaktualn|no longer waiting|nie powiodł)/i;
+
+export const toastTone = (text: string): ToastTone => {
+  const clean = text.trim();
+  return BAD_TOAST_START.test(clean) || BAD_TOAST_PHRASE.test(clean) ? "bad" : "ok";
+};
 
 /** Toast stack (.toast-stack > .toast.surface): last 3, each fades after 5 s. Place it inside `.app2`. */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -32,9 +45,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const dismiss = React.useCallback((id: number) => setItems((s) => s.filter((x) => x.id !== id)), []);
 
-  const toast = React.useCallback<ToastFn>((text, actLabel, run, more) => {
+  const toast = React.useCallback<ToastFn>((text, actLabel, run, more, tone) => {
     const id = ++nextId.current;
-    setItems((s) => [...s, { id, text, actLabel, run, more }].slice(-3));
+    setItems((s) => [...s, { id, text, tone: tone ?? toastTone(text), actLabel, run, more }].slice(-3));
     timers.current.push(window.setTimeout(() => dismiss(id), 5000));
   }, [dismiss]);
 
@@ -55,30 +68,31 @@ function ToastStack({
   onAction: (id: number, run?: () => void) => void;
   onDismiss: (id: number) => void;
 }) {
+  const tr = useTr();
   return (
     <div className="toast-stack">
       {items.map((n) => (
-        <div key={n.id} className="toast surface" role="status">
+        <div key={n.id} className="toast surface" data-tone={n.tone} role="status">
+          {n.tone === "bad" ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
           <span>{n.text}</span>
           {n.actLabel ? (
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.run)}>
+            <button type="button" className="btn-ghost" onClick={() => onAction(n.id, n.run)}>
               {n.actLabel}
             </button>
           ) : null}
           {n.more ? (
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.more?.run)}>
+            <button type="button" className="btn-ghost" onClick={() => onAction(n.id, n.more?.run)}>
               {n.more.label}
             </button>
           ) : null}
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 22, height: 22, marginLeft: 4 }}
-            aria-label="Zamknij powiadomienie"
-            title="Zamknij"
+            aria-label={tr("Zamknij powiadomienie")}
+            title={tr("Zamknij")}
             onClick={() => onDismiss(n.id)}
           >
-            ✕
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       ))}
