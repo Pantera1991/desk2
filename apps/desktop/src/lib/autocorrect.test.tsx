@@ -134,6 +134,26 @@ describe("autocorrect", () => {
     expect(field.value).toBe("iwesz iwesz ");
   });
 
+  it("leaves a command of the shell as it was written, also with a quick Enter", async () => {
+    await type("! echo juz iwesz ");
+    await pause();
+    await type("poprawe");
+    await enter();
+    expect(sent.mock.calls).toEqual([["! echo juz iwesz poprawe"]]);
+    expect(ask).not.toHaveBeenCalled();
+    // Made a command while the checker still thinks about its last word.
+    let answer!: (word: string) => void;
+    ask.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+    await type("rm iwesz ");
+    await set("!rm iwesz ", "insertText", "!");
+    await act(async () => answer("wiesz"));
+    await enter();
+    expect(sent.mock.calls[1]).toEqual(["!rm iwesz "]);
+    // The next message is corrected again.
+    await type("poprawe ");
+    expect(field.value).toBe("poprawę ");
+  });
+
   it("is quiet when it is off, and after a paste", async () => {
     await set("iwesz ", "insertFromPaste", null);
     expect(field.value).toBe("iwesz ");

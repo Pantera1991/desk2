@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readPrefs } from "@/state/prefs";
 import { startsNewLine } from "./newLine";
+import { parseOwnerShell } from "./ownerShell";
 import { missingComma, missingEnd, plain } from "./punctuation";
 
 /**
@@ -89,6 +90,9 @@ export function writesProse(el: EventTarget | null): el is Field {
 /** A message field takes Enter in its own code. In a one-line field the browser may send the form, which a repeated Enter would not. */
 const enterWaits = (el: Field) => el instanceof HTMLTextAreaElement && !!el.closest(".composer");
 
+/** A command of the shell in a message field runs exactly as it was written. */
+const isShell = (el: Field) => enterWaits(el) && parseOwnerShell(el.value).kind === "shell";
+
 /** The button that sends or saves what is written in the field. */
 function sends(target: EventTarget | null, el: Field): boolean {
   const button = target instanceof Element ? target.closest(".send, .btn-primary, [type=submit]") : null;
@@ -154,6 +158,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
   };
 
   const change = (el: Field, start: number, before: string, after: string, key: string | null) => {
+    if (isShell(el)) return;
     // Written again in the same place after a correction: the owner means it.
     if (key !== null && before === key && done.some((d) => d.el === el && d.start === start && d.key === key)) {
       done = done.filter((d) => d.start !== start);
@@ -189,6 +194,12 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     const { inputType = "", data = null, isComposing = false } = e as InputEvent;
     clearTimeout(timer);
     writing = null;
+    if (isShell(el)) {
+      typed = null;
+      done = [];
+      seen = el.value;
+      return;
+    }
     const caret = el.selectionStart;
     const typing = caret !== null && caret > 0 && el.value.slice(0, caret - 1) + el.value.slice(caret);
     if (typing !== false && inputType.startsWith("insert") && typing !== seen) done = [];
