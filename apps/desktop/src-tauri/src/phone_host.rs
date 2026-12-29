@@ -402,6 +402,7 @@ static LINES: Mutex<Option<HashMap<String, Line>>> = Mutex::new(None);
 fn overview(app: &AppHandle) -> Value {
     let sessions = crate::build_remote_sessions(app);
     let state = app.state::<App>();
+    let states = state.states(&app.state::<crate::chat::Chats>());
     let known = LINES.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     let mut lines = HashMap::new();
     let rows: Vec<Value> = sessions
@@ -433,7 +434,9 @@ fn overview(app: &AppHandle) -> Value {
             lines.insert(s.slug.clone(), line.clone());
             let mut row = serde_json::to_value(s).unwrap_or_default();
             row["title"] = json!(line.title);
-            row["said"] = json!(line.said);
+            // One that has said nothing yet may already ask, for example whether to trust the folder.
+            let asks = states.iter().find(|x| x.slug == s.slug && x.state == crate::hooks::State::Waiting && x.event == "terminal").and_then(|x| x.message.clone());
+            row["said"] = json!(asks.filter(|_| line.said.is_empty()).unwrap_or(line.said));
             row
         })
         .collect();

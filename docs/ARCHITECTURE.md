@@ -96,6 +96,11 @@ Czyta pliki zapisane przez hook.
 Wysyła do webview zdarzenie `session-state`.
 Funkcje: `read_all` i `watch`.
 
+**`terminal_state.rs`** — Stan agentów bez hooków (Codex, Gemini, Antigravity) czytany z ekranu terminala, zdarzenie `terminal`.
+Sesja, która pracuje w czacie, ma też ukryty terminal: jego ekran nie czyni jej ani czekającą, ani pracującą.
+O tym, czy liczy się czat, decyduje widok kafla, który okno podaje przez `tile_views`; zanim poda, wystarczy działający agent czatu (`Chats::has_tile`).
+Gdy sesja w terminalu pyta o zaufanie folderowi, `message` mówi o tym słowami. Desk sam na to nie odpowiada.
+
 **`conversations.rs`** — Lista ostatnich rozmów Claude Code projektu.
 Czyta pliki `*.jsonl` w `~/.claude/projects`.
 Pokazuje tylko rozmowy, w których ktoś pisał.
