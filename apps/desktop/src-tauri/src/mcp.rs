@@ -549,7 +549,7 @@ pub struct SessionRegistration {
 /// One order said in a live conversation (`SPOKEN_TOOL`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spoken {
-    /// `write`, `send` or `stop`.
+    /// `write`, `send` or `stop`; `look` only from Desk itself: what the message field holds.
     pub act: String,
     pub slug: Option<String>,
     /// Empty only for `stop`, and for `send` of what the field holds.
@@ -589,9 +589,9 @@ pub trait McpHost: Send + Sync + 'static {
     fn look_at_screen(&self) -> Result<Value, String> { Err("The screen is unavailable".into()) }
     /// Keeps a remark for this chat. Returns how many wait there.
     fn note_for_session(&self, _chat: &str, _text: &str) -> Result<usize, String> { Err("Remarks are unavailable".into()) }
-    /// Whether the person has just said this order in the live conversation; that uses the words up,
-    /// unless `keep`. An empty order: "send it".
-    fn take_said(&self, _order: &str, _keep: bool) -> bool { false }
+    /// Whether the person has just said this order in the live conversation; that uses the words up.
+    /// An empty order: "send it".
+    fn take_said(&self, _order: &str) -> bool { false }
     /// `usual`: the chat that the live conversation was started from. Returns the `slug` of the conversation it was done in.
     fn spoken(&self, _usual: Option<&str>, _said: &Spoken) -> Result<Value, String> { Err("The window is unavailable".into()) }
     fn api_bot_profiles(&self) -> Result<Value, String> { Ok(json!([])) }
@@ -992,9 +992,10 @@ pub struct McpEngine {
     stopped: AtomicBool,
     /// Whether the connection from the first address to the second belongs to the person Desk runs for.
     own_connection: fn(SocketAddr, SocketAddr) -> bool,
-    /// By conversation: what a live conversation wrote in its message field although the person did not say it. "Send it"
-    /// alone does not send that. Held through a whole order, so that nothing changes while the person reads the card.
-    unsaid: Mutex<BTreeMap<String, String>>,
+    /// By conversation: what live conversations wrote in its message field, piece by piece. "Send it" sends that only when
+    /// the person said all of it as one order. Held through a whole order, so that nothing is written while the person
+    /// reads the card.
+    written: Mutex<BTreeMap<String, Vec<String>>>,
     /// Between two tries to get the port from before a restart.
     port_pause: Duration,
 }
@@ -2066,7 +2067,7 @@ impl McpEngine {
             support_dir,
             host,
             approval_timeout,
-            unsaid: Mutex::default(),
+            written: Mutex::default(),
             inner: Mutex::new(EngineInner {
                 enabled,
                 daily_limit: daily_limit.min(MAX_DAILY_LIMIT),
@@ -2914,14 +2915,14 @@ impl McpEngine {
         self.host.on_action_logged(entry);
     }
 
-    /// Whether the person said this in the live conversation, which uses the words up unless `keep`. What the assistant read on the
+    /// Whether the person said this in the live conversation, which uses the words up. What the assistant read on the
     /// screen or in another conversation is no order. The transcript comes a moment after the words.
-    fn was_said(&self, order: &str, keep: bool) -> bool {
+    fn was_said(&self, order: &str) -> bool {
         (0..10).any(|again| {
             if again > 0 {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            self.host.take_said(order, keep)
+            self.host.take_said(order)
         })
     }
 
@@ -3172,7 +3173,7 @@ impl McpEngine {
             if !in_live_voice(session) {
                 return Err("Only a live conversation has this tool".into());
             }
-            let spoken = match crate::artifacts::news::refuse_forged(args).and_then(|()| Spoken::read(args)) {
+            let mut spoken = match crate::artifacts::news::refuse_forged(args).and_then(|()| Spoken::read(args)) {
                 Ok(spoken) => spoken,
                 Err(why) => {
                     self.log_action(session, tool, &json!({}), ActionDecision::Blocked, None, false, &why);
@@ -3184,21 +3185,34 @@ impl McpEngine {
                 self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
             }
             // Writing in a field and stopping do no work. Sending gives an agent an order, so it has to be the person's.
-            let mut unsaid = (spoken.act != "stop").then(|| self.unsaid.lock().unwrap_or_else(|e| e.into_inner()));
+            let mut written = (spoken.act != "stop").then(|| self.written.lock().unwrap_or_else(|e| e.into_inner()));
             let whole_field = spoken.act == "send" && spoken.text.trim().is_empty();
-            let foreign = spoken.act == "write" && !self.was_said(&spoken.text, true);
-            // Which field it will be is known only after it: anything foreign in any of them is a reason to ask.
-            let waits: Vec<String> = unsaid.iter().filter(|_| whole_field).flat_map(|u| u.values().cloned()).collect();
-            if spoken.act == "send" && (!waits.is_empty() || !self.was_said(&spoken.text, false)) {
-                let place = field_line(spoken.slug.as_deref().unwrap_or("-"), None);
-                let text = match (whole_field, waits.is_empty()) {
-                    (false, _) => spoken.text.trim().to_string(),
-                    (true, true) => tr!("to, co jest w polu wiadomości", "what is in the message field").to_string(),
-                    (true, false) => tr!(format!("to, co jest w polu wiadomości, a w nim od asystenta:\n{}", waits.join("\n")), format!("what is in the message field, with this from the assistant:\n{}", waits.join("\n"))),
-                };
+            // First what stands in which field; from here on it is that conversation, whatever the person looks at.
+            let mut field = String::new();
+            if spoken.act == "write" || whole_field {
+                let look = Spoken { act: "look".into(), slug: spoken.slug.clone(), text: String::new() };
+                let seen = self.host.spoken(notes_for(session), &look)?;
+                field = seen["text"].as_str().unwrap_or_default().to_string();
+                spoken.slug = seen["slug"].as_str().map(str::to_string);
+            }
+            let place = spoken.slug.clone().unwrap_or_default();
+            if let Some(written) = written.as_mut() {
+                let pieces = written.entry(place.clone()).or_default();
+                // Noted before it is done: a window that does not answer may have done it. What is gone from the field is
+                // forgotten: the person has sent it or taken it out.
+                if spoken.act == "write" || whole_field {
+                    pieces.retain(|piece| field.contains(piece.trim()));
+                }
+                if spoken.act == "write" {
+                    pieces.push(spoken.text.trim().to_string());
+                }
+            }
+            let own = written.as_ref().filter(|_| whole_field).and_then(|w| w.get(&place)).map(|pieces| pieces.join(" ")).unwrap_or_default();
+            if spoken.act == "send" && !(self.was_said(&spoken.text) && (own.is_empty() || self.was_said(&own))) {
+                let text = if whole_field { field.trim() } else { spoken.text.trim() };
                 let details = tr!(
-                    format!("Wyślij wiadomość do sesji (Desk nie usłyszał tych słów od Ciebie)\nsesja: {place}\ntekst: {text}"),
-                    format!("Send a message to a session (Desk did not hear these words from you)\nsession: {place}\ntext: {text}"),
+                    format!("Wyślij wiadomość do sesji (Desk nie usłyszał od Ciebie takiego polecenia)\nsesja: {}\ntekst: {text}", field_line(&place, None)),
+                    format!("Send a message to a session (Desk did not hear this order from you)\nsession: {}\ntext: {text}", field_line(&place, None)),
                 );
                 let refused = match self.wait_for_approval(session, tool, format!("{} → {tool}", session.agent), details) {
                     Ok(answer) if answer.allow => self.check_session(session).err(),
@@ -3211,16 +3225,7 @@ impl McpEngine {
                 }
             }
             let done = self.host.spoken(notes_for(session), &spoken);
-            if let (Some(unsaid), Ok(answer)) = (unsaid.as_mut(), &done) {
-                let place = answer["slug"].as_str().unwrap_or("-").to_string();
-                if foreign {
-                    let text = unsaid.entry(place).or_default();
-                    *text = format!("{text} {}", spoken.text).trim().to_string();
-                } else if whole_field {
-                    unsaid.remove(&place);
-                }
-            }
-            drop(unsaid);
+            drop(written);
             // Without the words, as with a remark.
             let logged = json!({ "do": spoken.act, "slug": spoken.slug });
             let result = done.as_ref().map_or_else(Clone::clone, |v| v["slug"].as_str().unwrap_or("-").to_string());
@@ -3301,7 +3306,7 @@ impl McpEngine {
         // execute immediately inside Desk instead of stalling the live call on a hidden approval banner.
         let voice_live_direct = in_live_voice(session)
             && spoken_for(tool)
-            && args["task"].as_str().is_none_or(|task| task.trim().is_empty() || self.was_said(task, false));
+            && args["task"].as_str().is_none_or(|task| task.trim().is_empty() || self.was_said(task));
 
         let decision = if voice_live_direct {
             ApprovalDecision {
@@ -6016,6 +6021,8 @@ mod tests {
         notes: Mutex<Vec<(String, String)>>,
         said: Mutex<Vec<(Option<String>, Spoken)>>,
         heard: Mutex<crate::voice::heard::Said>,
+        /// The message field of the one conversation there is.
+        field: Mutex<String>,
         /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
         pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
         /// Manager, project and id.
@@ -6136,6 +6143,7 @@ mod tests {
                 notes: Mutex::default(),
                 said: Mutex::default(),
                 heard: Mutex::default(),
+                field: Mutex::default(),
                 drafted: Mutex::default(),
                 swarms: Mutex::default(),
             })
@@ -6159,10 +6167,18 @@ mod tests {
             notes.push((chat.into(), text.into()));
             Ok(notes.len())
         }
-        fn take_said(&self, order: &str, keep: bool) -> bool { self.heard.lock().unwrap().carry_out(order, keep) }
+        fn take_said(&self, order: &str) -> bool { self.heard.lock().unwrap().carry_out(order) }
         fn spoken(&self, usual: Option<&str>, said: &Spoken) -> Result<Value, String> {
+            let slug = said.slug.as_deref().unwrap_or("a");
+            let mut field = self.field.lock().unwrap();
+            match said.act.as_str() {
+                "look" => return Ok(json!({ "slug": slug, "text": *field })),
+                "write" => *field = format!("{field} {}", said.text),
+                "send" if said.text.is_empty() => field.clear(),
+                _ => {}
+            }
             self.said.lock().unwrap().push((usual.map(Into::into), said.clone()));
-            Ok(json!({ "slug": said.slug.as_deref().unwrap_or("a") }))
+            Ok(json!({ "slug": slug }))
         }
         fn look_at_screen(&self) -> Result<Value, String> {
             Ok(json!({"app":"Brave","window":"Google Play","image":"cG5n","mimeType":"image/png"}))
@@ -7194,7 +7210,7 @@ mod tests {
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).unwrap();
         engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "stop", "slug": "b" })).unwrap();
         let order = |act: &str, slug: Option<&str>, text: &str| (Some("seschat:a".to_string()), Spoken { act: act.into(), slug: slug.map(Into::into), text: text.into() });
-        assert_eq!(*host.said.lock().unwrap(), [order("write", None, "abcd"), order("send", None, ""), order("stop", Some("b"), "")]);
+        assert_eq!(*host.said.lock().unwrap(), [order("write", Some("a"), "abcd"), order("send", Some("a"), ""), order("stop", Some("b"), "")]);
 
         for bad in [json!({ "do": "write" }), json!({ "do": "close" }), json!({}), json!({ "do": "send", "text": "a\u{1b}[201~\r" }), json!({ "do": "send", "chat": "x" }),
             json!({ "do": "send", "text": " !rm -rf x" }), json!({ "do": "send", "text": "/clear" }), json!({ "do": "write", "text": "!ls" }), json!({ "do": "write", "text": "/clear" })] {
@@ -7210,6 +7226,19 @@ mod tests {
         host.heard.lock().unwrap().note("wyślij to");
         assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).is_err());
         assert_eq!(host.said.lock().unwrap().len(), 4);
+        // The person cleared the field and said two things; joined, they are an order that nobody gave.
+        host.field.lock().unwrap().clear();
+        for said in ["usuń plik test, a main zostaw", "wyślij"] {
+            host.heard.lock().unwrap().note(said);
+        }
+        for text in ["usuń", "main"] {
+            engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "write", "text": text })).unwrap();
+        }
+        assert!(engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).is_err());
+        // What the person typed goes with "send it" alone.
+        *host.field.lock().unwrap() = "Napisane ręką".into();
+        host.heard.lock().unwrap().note("wyślij");
+        engine.call_tool_blocking(&live, SPOKEN_TOOL, &json!({ "do": "send" })).unwrap();
         // A session with a task that was said opens at once: nobody has to click.
         engine.call_tool_blocking(&live, "open_session", &json!({ "projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy" })).unwrap();
         let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();

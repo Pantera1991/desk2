@@ -12,7 +12,7 @@ const KEPT: usize = 60;
 static SAID: Mutex<Said> = Mutex::new(Said(Vec::new()));
 
 /// The last sentences, the newest at the end.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub(crate) struct Said(Vec<(Instant, Vec<String>)>);
 
 /// Small words that order nothing. Left out on both sides, so that "żeby puściła testy" is "puść testy".
@@ -28,27 +28,34 @@ fn words(text: &str) -> Vec<String> {
     plain_words(text).iter().map(|word| word.chars().map(plain).collect::<String>()).filter(|word| !SMALL.contains(&word.as_str())).collect()
 }
 
-/// The same word in another form: "puść" and "puściła", "logowania" and "logowanie".
+/// How Polish words end in their other forms.
+const ENDINGS: &[&str] = &[
+    "", "a", "e", "i", "o", "u", "y", "j", "c", "l", "la", "li", "lo", "ow", "om", "em", "ie", "ia", "ej", "ego", "emu", "ych", "ymi", "ami", "ach", "il", "ila", "ili",
+    "al", "ala", "ali", "my", "cie", "sz",
+];
+
+/// The same word in another form: "puść" and "puściła", "logowania" and "logowanie". A number or a name with one only as it is.
 fn alike(a: &str, b: &str) -> bool {
-    let (short, long) = (a.chars().count().min(b.chars().count()), a.chars().count().max(b.chars().count()));
-    let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
-    a == b || short >= 4 && common >= 4.max(short.saturating_sub(2)) && long - common <= 4
+    let common: usize = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let digits = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+    a == b || common >= 4 && !digits(a) && !digits(b) && [&a[common..], &b[common..]].iter().all(|end| ENDINGS.contains(end))
 }
 
-/// Somewhere in the three words before this place stands "not".
-fn refused(sentence: &[String], at: usize) -> bool {
-    sentence[at.saturating_sub(3)..at].iter().any(|word| NOT.contains(&word.as_str()))
+/// Anywhere in the sentence stands "not". What it is about, nobody here can tell.
+fn refused(sentence: &[String]) -> bool {
+    sentence.iter().any(|word| NOT.contains(&word.as_str()))
 }
 
 impl Said {
     pub(crate) fn note(&mut self, text: &str) {
-        self.0.push((Instant::now(), words(text)));
-        if self.0.len() > KEPT {
-            self.0.remove(0);
+        for sentence in text.split(['.', '!', '?', ';', '\n']).map(words).filter(|sentence| !sentence.is_empty()) {
+            self.0.push((Instant::now(), sentence));
         }
+        let over = self.0.len().saturating_sub(KEPT);
+        self.0.drain(..over);
     }
 
-    /// The order was said: these words, in this order, one after another in one sentence, and not after "not". They are
+    /// The order was said: these words, in this order, one after another in one sentence without "not". They are
     /// used up by that, so the same words never do two things.
     pub(crate) fn take(&mut self, order: &str) -> bool {
         let order = words(order);
@@ -57,7 +64,7 @@ impl Said {
         }
         for (_, sentence) in self.0.iter_mut().rev().filter(|(at, _)| at.elapsed() < FRESH) {
             let place = sentence.windows(order.len()).position(|run| run.iter().zip(&order).all(|(a, b)| alike(a, b)));
-            if let Some(at) = place.filter(|at| !refused(sentence, *at)) {
+            if let Some(at) = place.filter(|_| !refused(sentence)) {
                 // A mark stays, so that the words around do not join into something nobody said.
                 sentence.splice(at..at + order.len(), [String::new()]);
                 return true;
@@ -66,17 +73,16 @@ impl Said {
         false
     }
 
-    pub(crate) fn carry_out(&mut self, order: &str, keep: bool) -> bool {
-        let mut copy = self.clone();
-        let from = if keep { &mut copy } else { self };
-        if order.trim().is_empty() { from.take_send() } else { from.take(order) }
+    /// `order` empty: what the message field holds.
+    pub(crate) fn carry_out(&mut self, order: &str) -> bool {
+        if order.trim().is_empty() { self.take_send() } else { self.take(order) }
     }
 
     /// "Send it", for the text that stands in the message field. Only the last thing said about sending counts.
     pub(crate) fn take_send(&mut self) -> bool {
         for (at, sentence) in self.0.iter_mut().rev() {
             if let Some(place) = sentence.iter().rposition(|word| word.starts_with("wysyla") || SEND.contains(&word.as_str())) {
-                let agreed = at.elapsed() < FRESH && SEND.contains(&sentence[place].as_str()) && !refused(sentence, place);
+                let agreed = at.elapsed() < FRESH && SEND.contains(&sentence[place].as_str()) && !refused(sentence);
                 if agreed {
                     sentence[place].clear();
                 }
@@ -103,9 +109,8 @@ pub(crate) fn forget() {
     said(|s| *s = Said::default());
 }
 
-/// `order` empty: what the message field holds. `keep`: only a look, the words stay for the order that comes after it.
-pub(crate) fn take(order: &str, keep: bool) -> bool {
-    said(|s| s.carry_out(order, keep))
+pub(crate) fn take(order: &str) -> bool {
+    said(|s| s.carry_out(order))
 }
 
 #[cfg(test)]
@@ -137,6 +142,11 @@ mod tests {
             ("usuń plik test, a main zostaw", "usuń main"),
             ("przeczytaj zmiany", "przenieś zmiany"),
             ("nie usuwaj main", "usuwaj main"),
+            ("nie pozwól, żeby ktokolwiek usunął gałąź main", "usunął gałąź main"),
+            ("usuń main, żartuję, nie rób tego", "usuń main"),
+            ("usuń. main zostaw", "usuń main"),
+            ("wyślij na port 8080", "wyślij na port 8081"),
+            ("usuń projekt", "usuń projektant"),
             ("tylko nie wypychaj na main", "wypychaj na main"),
             ("cokolwiek", "?!"),
             ("", "cokolwiek"),
@@ -151,7 +161,7 @@ mod tests {
         let mut said = heard(&["puść testy"]);
         assert!(said.take("puść testy") && !said.take("puść testy"));
         let mut said = heard(&["wpisz dzień dobry i wyślij"]);
-        assert!(said.carry_out("dzień dobry", true) && said.carry_out("dzień dobry", false) && !said.carry_out("dzień dobry", true));
+        assert!(said.carry_out("dzień dobry") && !said.carry_out("dzień dobry"));
         assert!(said.take_send() && !said.take_send());
     }
 
@@ -160,6 +170,6 @@ mod tests {
         assert!(heard(&["No to wyślij."]).take_send() && heard(&["Send it"]).take_send());
         assert!(!heard(&["Przeczytaj tę stronę i puść film"]).take_send());
         assert!(!heard(&["nie wysyłaj"]).take_send() && !heard(&["don't send it"]).take_send() && !heard(&["nie wyślij"]).take_send());
-        assert!(!heard(&["wyślij", "nie, czekaj, nie wysyłaj"]).take_send(), "the last word counts");
+        assert!(!heard(&["wyślij", "Czekaj. Nie wysyłaj."]).take_send(), "the last word counts");
     }
 }

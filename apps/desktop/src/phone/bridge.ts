@@ -17,7 +17,7 @@ import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelB
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
 import { modelTitle } from "@/lib/modelPrice";
-import { addToDraft, currentComposer, submitComposer } from "@/lib/composerDrafts";
+import { addToDraft, currentComposer, readDraft, submitComposer } from "@/lib/composerDrafts";
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
@@ -98,7 +98,7 @@ export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "botCallAdd"; call: string; text: string; note: string; until: number }
   | { kind: "botCallStop"; call: string }
   /** Said in the live conversation. No `slug`: the message field that the person uses, else the one of `usual`. */
-  | { kind: "spoken"; do: "write" | "send" | "stop"; slug?: string | null; usual?: string | null; text?: string | null };
+  | { kind: "spoken"; do: "look" | "write" | "send" | "stop"; slug?: string | null; usual?: string | null; text?: string | null };
 
 /** One request in the call of a bot, as long as it runs. */
 interface BotTurn {
@@ -780,7 +780,7 @@ ${said}` : said;
     return { waiting: waits.findIndex((m) => m.id === task) + 1 };
   }
 
-  /** Answers with the conversation it was done in. Null: that session shows its terminal. */
+  /** Answers with the conversation it was done in; "look" also with what its message field holds. Null: that session shows its terminal. */
   private async spoken({ do: act, slug, usual, text }: Extract<PhoneAskAction, { kind: "spoken" }>) {
     const { tr } = this.p.desk();
     const id = slug ? await this.thread(slug) : currentComposer(usual);
@@ -791,6 +791,7 @@ ${said}` : said;
     const tile = tileChatId("");
     const place = id.startsWith(tile) ? id.slice(tile.length) : id.startsWith("bot:") ? id : `talk:${id}`;
     const words = text?.trim() ?? "";
+    if (act === "look") return { slug: place, text: readDraft(id).text };
     if (act === "stop") void this.p.store.interrupt(id);
     else if (act === "write") {
       if (!addToDraft(id, words, " ")) throw new Error(tr("Tekst nie trafił do pola wiadomości."));
