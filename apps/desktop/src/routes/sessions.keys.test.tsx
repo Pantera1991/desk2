@@ -95,6 +95,23 @@ describe("shortcuts inside a tile", () => {
       .toEqual([["⌘1", "true"], ["⌘2", "true"], ["⌘1", "false"]]);
   });
 
+  it("a chosen tab outside its strip is brought into it, and only the strip scrolls", async () => {
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".ftabs")) return new DOMRect(0, 0, 200, 32);
+      return this.matches(".ftab") ? new DOMRect(this.dataset.ctxSlug === "two" ? 150 : 0, 0, 140, 32) : new DOMRect();
+    });
+    const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+    await open("one");
+    await press(field('[data-composer$="one"]'), "2", "Digit2");
+    await open("two");
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    const strips = scrollTo.mock.contexts.filter((el) => (el as HTMLElement).matches(".ftabs"));
+    expect(strips).toHaveLength(1);
+    expect(scrollTo.mock.calls[scrollTo.mock.contexts.indexOf(strips[0])][0]).toMatchObject({ left: 90 });
+    rects.mockRestore();
+    scrollTo.mockRestore();
+  });
+
   it.each([["chats", "chat", "data-composer"], ["terminals", "term", "data-term"]])("fast ⌘1 / ⌘2 always show the session of the chosen tab: %s", async (_, view, attr) => {
     // The tile keeps its elements between sessions, so only their attributes say whose place it is.
     desk.layout = { ...desk.layout, tileLayout: "tabs" };

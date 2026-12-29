@@ -37,7 +37,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The Mac can fall asleep while Desk is open. Desk held the speaker from its start, also when it played nothing. Now it takes the speaker for a sound and lets it go a moment later.
 - With no session open Desk no longer asks tmux more often than with several.
 - The "@" list in the chat works from the keyboard: arrows choose a file, Enter or Tab puts it in. Before, Enter sent the unfinished "@not".
-- Select all and copy in a long conversation copies the whole of it, also the messages not loaded yet, and says how many. Before, only the loaded part was copied.
+- Select all and copy in a long conversation copies the whole of it, also the messages not loaded yet, and says how many. Before, only the loaded part was copied. This holds from the first time a conversation is opened from the history of sessions, on the computer or from the phone, and scrolling up reaches its first message; before, Desk took the last 40 questions for the whole. When the beginning cannot be read, Desk says so.
+- After a click on Allow, Always or Reject the cursor goes back to the message field, unless you are writing in another one.
+- In a narrow window the chosen session's tab scrolls into view.
 
 ## [2.0.20] - 2026-12-28
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import type { BrakeHit } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { D, Icon } from "@/components/chat/icons";
@@ -29,9 +29,9 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
   enter?: boolean;
   /** Nobody can take the answer now. */
   disabled?: boolean;
-  onAllow: () => void;
-  onAlways?: () => void;
-  onDeny: () => void;
+  onAllow: (e: MouseEvent) => void;
+  onAlways?: (e: MouseEvent) => void;
+  onDeny: (e: MouseEvent) => void;
   /** Shows the changes made so far. */
   onReview?: () => void;
 }) {

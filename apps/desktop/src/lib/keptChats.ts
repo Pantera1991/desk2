@@ -289,6 +289,8 @@ export class KeptChats {
   private applyingHistory = new Set<string>();
   /** Ids whose tail has been loaded from disk or created fresh during this session. */
   private loadedFromDisk = new Set<string>();
+  /** Ids shown from the end of the agent's transcript, whose beginning nobody has read yet: the chat says that there is more. */
+  private startUnread = new Set<string>();
   /** `store.clearCount(id)` captured when `id` was opened/written, so `/clear` cancels stale async loads. */
   private knownClear = new Map<string, number>();
   /** Dirty threads waiting for hydration to finish before scheduling a write. */
@@ -410,6 +412,21 @@ export class KeptChats {
     await this.writer.flush();
   }
 
+  /**
+   * A conversation that `store.create` has just made from the agent's transcript. That is only its end, so it must not
+   * pass for the whole: the rest is read once this part is on the disk.
+   */
+  continuePast(id: string) {
+    if (!this.history?.recover || !this.store.get(id)?.chat.turns.length) return;
+    this.markStartUnread(id);
+  }
+
+  private markStartUnread(id: string) {
+    this.startUnread.add(id);
+    registerOlderLoader(id, () => this.loadOlder(id));
+    setHistoryWindow(id, { hasMoreTranscript: true, loading: false });
+  }
+
   /** Awaits initial disk hydration and transcript recovery for `id` if in flight (used by phone bridge and update resume). */
   async ensureLoaded(id: string): Promise<void> {
     if (!this.history) return;
@@ -419,6 +436,7 @@ export class KeptChats {
     } else if (!this.loadedFromDisk.has(id) && this.index.has(id) && this.store.get(id)) {
       await this.hydrate(id);
     }
+    if (this.startUnread.has(id)) await this.writer?.flushOne(id);
     const recovering = this.recovering.get(id);
     if (recovering) await recovering;
   }
@@ -428,6 +446,12 @@ export class KeptChats {
     if (!this.history) return 0;
     const inflight = this.hydrating.get(id);
     if (inflight) await inflight;
+    if (this.startUnread.has(id) && !this.diskPrefix.get(id)) {
+      // The beginning is put before what the disk holds, so that has to be there first.
+      await this.writer?.flushOne(id);
+      await this.recoverIfNeeded(id);
+      if (this.startUnread.has(id)) return 0;
+    }
     const recovering = this.recovering.get(id);
     if (recovering) await recovering;
     const prefix = this.diskPrefix.get(id) ?? 0;
@@ -450,7 +474,7 @@ export class KeptChats {
         this.diskPrefix.set(id, page.startOffset);
         setHistoryWindow(id, {
           diskPrefix: page.startOffset,
-          hasMoreTranscript: page.hasMoreInTranscript,
+          hasMoreTranscript: page.hasMoreInTranscript || this.startUnread.has(id),
           loading: false,
         });
         if (older.length) {
@@ -550,7 +574,10 @@ export class KeptChats {
           olderChunk: false,
           limit: INITIAL_DISK_WINDOW,
         }).catch(() => null);
-        if (!res || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
+        if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
+        // Not read, or the transcript a part was shown from is gone: the chat goes on saying that something is missing.
+        if (!res || (!res.foundTranscript && this.startUnread.has(id))) return this.markStartUnread(id);
+        this.startUnread.delete(id);
         this.recoveredSession.set(id, sessionId);
         this.diskPrefix.set(id, res.startOffset);
         registerOlderLoader(id, () => this.loadOlder(id));
@@ -672,6 +699,7 @@ export class KeptChats {
         if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
         this.loadedFromDisk.add(id);
         if (page) {
+          this.startUnread.delete(id);
           if (page.corruptPath) {
             if (page.turns.length) {
               this.prependSilently(id, reopened(id, page.turns).turns);
@@ -686,6 +714,11 @@ export class KeptChats {
             loading: false,
           });
           registerOlderLoader(id, () => this.loadOlder(id));
+          // Closed or restarted before its beginning was read: messages older than the conversation came from a transcript.
+          // What the disk holds is shown first, `loadOlder` reads the rest.
+          const first = this.index.get(id)?.firstTurnAt;
+          if (page.startOffset > 0 && !page.recoveredComplete && !page.hasMoreInTranscript && this.history!.recover
+            && page.sessionId && first && first < Number(page.meta.createdAt)) this.markStartUnread(id);
           if (page.turns.length) {
             this.prependSilently(id, reopened(id, page.turns).turns);
           }
@@ -721,6 +754,7 @@ export class KeptChats {
     this.hydrating.delete(id);
     this.recovering.delete(id);
     this.recoveredSession.delete(id);
+    this.startUnread.delete(id);
     this.deferredWrite.delete(id);
     this.loadedFromDisk.delete(id);
     this.diskPrefix.delete(id);
@@ -904,6 +938,8 @@ export class KeptChats {
       const stored = buildStoredConversation(id, "tile", p);
       // Persist latest turns to `id` (preserving prefix), then copy full file to `closedId`.
       this.snapshots.set(slug, this.writer!.writeNow(id, stored, { keepPrefix: prefix, baseFirstTurnId: stored.turns[0]?.id })
+        // The beginning may be on its way to that file: written after the session is gone, it would make the file anew.
+        .then(() => this.recovering.get(id))
         .then(() => this.history!.copy(id, closedId, "closed")).then(Boolean, () => false));
       return JSON.stringify({ ...p, turns: [], historyId: closedId });
     }
@@ -1034,6 +1070,7 @@ export class KeptChats {
     this.hydrating.delete(id);
     this.recovering.delete(id);
     this.recoveredSession.delete(id);
+    this.startUnread.delete(id);
     this.deferredWrite.delete(id);
     this.loadedFromDisk.delete(id);
     this.diskPrefix.delete(id);
@@ -1105,7 +1142,8 @@ export class KeptChats {
           }
         } catch { /* ignore */ }
         // If a live message beat background migration and retired the legacy key, still recover any truncated start once.
-        if (retiredLegacy && !entry.recoveredComplete) {
+        // So does a conversation that began here with the end of a transcript.
+        if ((retiredLegacy || this.startUnread.has(id)) && !entry.recoveredComplete) {
           void this.recoverIfNeeded(id, {
             owner: entry.owner,
             sessionId: entry.sessionId,
@@ -1130,6 +1168,7 @@ export class KeptChats {
         this.hydrating.delete(id);
         this.recovering.delete(id);
         this.recoveredSession.delete(id);
+        this.startUnread.delete(id);
         this.deferredWrite.delete(id);
         this.diskPrefix.delete(id);
         this.loadedFromDisk.add(id);
