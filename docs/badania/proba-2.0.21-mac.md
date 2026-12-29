@@ -28,6 +28,14 @@
 | Odmowa na drugim | DZIAŁA | A: „Na drugim komputerze odrzucono połączenie”; po żadnej stronie nie powstał zapis urządzenia |
 | Ten sam kod drugi raz | DZIAŁA | „Ten kod jest zużyty albo wygasł” |
 | Kod, znaki i zgoda | DZIAŁA | Te same znaki na obu ekranach (`VK LR GC`, potem `FK ZE VA`); połączenie dopiero po „Zezwól” na B |
+| Pasek i zawartość | DZIAŁA | A: „Pracujesz na: …, sieć domowa, 1 ms” i „Wróć na tego Maca”; w Sesjach tylko projekt i sesje z B. B: pasek „… pracuje na tym komputerze” |
+| Nowa sesja z pierwszym zadaniem | DZIAŁA | Agent to dziecko procesu Deska B, folder `domB/sklep-B`, zapis rozmowy w `domB/.claude` |
+| Prośba o zgodę | DZIAŁA | Na obu ekranach naraz; karta w A podaje komputer i folder. Odpowiedź z A dotarła do agenta, prośba zniknęła z B |
+| Zatrzymanie | DZIAŁA | Agent dostał `interrupt`, w rozmowie „Przerwano” |
+| Załącznik | DZIAŁA | 933 KB, na B ta sama suma SHA-256 |
+| Zmiana modelu | DZIAŁA | Agent na B wznowiony z `--model=sonnet` w tej samej rozmowie |
+| Zerwanie, wiadomość wysłana w przerwie | DZIAŁA | 33 s przerwy. A mówi „Brak połączenia” i „Wiadomość czeka… Pójdzie sama i tylko raz”; agent na B pisał dalej. Po powrocie wiadomość stanęła w kolejce i doszła raz, widok aktualny |
+| Zerwanie, zgubione samo potwierdzenie | DZIAŁA | B dostał wiadomość, odpowiedź do A nie doszła, A wysłał ponownie: u agenta 1 raz |
 
 Drobne, niesprawdzane w 2.0.20: po restarcie Deska rozmowa Gamma nazywa się w Sesjach „Claude Code”. Jej zapis nie ma metadanych, bo Desk odbudował ją z pliku Claude po usterce 2.0.20.
 
