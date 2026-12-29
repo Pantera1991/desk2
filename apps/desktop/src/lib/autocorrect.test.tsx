@@ -26,7 +26,9 @@ const set = (value: string, inputType: string, data: string | null) => act(async
   field.setSelectionRange(value.length, value.length);
   field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
 });
-const type = async (text: string) => { for (const c of text) await set(field.value + c, "insertText", c); };
+/** Lets the tasks run that a key has put behind itself; one of them may ask for the next. */
+const tasks = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((done) => setTimeout(done, 0)); });
+const type = async (text: string) => { for (const c of text) { await set(field.value + c, "insertText", c); await tasks(); } };
 const enter = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 const undo = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true })));
 const press = (selector: string) => act(async () => {
@@ -54,6 +56,19 @@ describe("autocorrect", () => {
     await type("a iwesz co wszedzie, ");
     expect(field.value).toBe("a wiesz, co wszędzie, ");
     expect(field.selectionStart).toBe(field.value.length);
+  });
+
+  it("changes nothing while the key is still handled, or WebKit would undo the typing with the correction", async () => {
+    await type("mam juz");
+    await set("mam juz ", "insertText", " ");
+    expect(field.value).toBe("mam juz ");
+    await tasks();
+    expect(field.value).toBe("mam już ");
+    // The next key does not wait for that task.
+    await type("i juz");
+    await set("mam już i juz ", "insertText", " ");
+    await enter();
+    expect(sent).toHaveBeenCalledWith("mam już i już ");
   });
 
   it("corrects the last word also when Enter comes right after it, and sends the message once", async () => {
@@ -189,6 +204,7 @@ describe("autocorrect", () => {
     ask.mockImplementation((word) => word === "poprawe" ? new Promise<string | null>((done) => { answer = done; }) : Promise.resolve(null));
     await type("zrób kawę a potem poprawe bo pilne ");
     await act(async () => answer("poprawę"));
+    await tasks();
     expect(field.value).toBe("zrób kawę, a potem poprawę, bo pilne ");
   });
 
