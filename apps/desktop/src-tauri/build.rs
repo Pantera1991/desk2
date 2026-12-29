@@ -248,6 +248,7 @@ const COMMANDS: &[&str] = &[
     "rejected_add",
     "rejected_remove",
     "child_commits",
+    "tile_views",
     "background_view",
     "background_busy",
     "background_lines",

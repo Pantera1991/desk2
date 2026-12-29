@@ -133,8 +133,9 @@ fn notices(app: &AppHandle, after: Option<&str>, wait: Duration, alive: &dyn Fn(
 }
 
 fn working(app: &AppHandle) -> usize {
-    let chats = app.state::<chat::Chats>().running().iter().filter(|(id, _)| id.starts_with("seschat:")).count();
-    chats + app.state::<crate::App>().states().iter().filter(|s| s.state == hooks::State::Working).count()
+    let chats = app.state::<chat::Chats>();
+    let answers = chats.running().iter().filter(|(id, _)| id.starts_with("seschat:")).count();
+    answers + app.state::<crate::App>().states(&chats).iter().filter(|s| s.state == hooks::State::Working).count()
 }
 
 fn with_rev(mut body: Value, rev: &str) -> Value {

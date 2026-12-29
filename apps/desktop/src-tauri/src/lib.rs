@@ -235,7 +235,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         sessions: app.tiles(&chats),
         persistent: app.sessions.persistent(),
         tmux_missing: app.sessions.tmux_missing(),
-        states: app.states(),
+        states: app.states(&chats),
         home: env::home().display().to_string(),
         owner_first_name: owner::first_name(),
         projects_dir: new_project::default_parent(&env::home())
@@ -469,7 +469,7 @@ fn computer_name() -> String {
 
 fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
     let app = handle.state::<App>();
-    let states = app.states();
+    let states = app.states(&handle.state::<chat::Chats>());
     app.sessions
         .list()
         .into_iter()
@@ -1184,7 +1184,7 @@ impl remote::Bridge for AppBridge {
 /// it said last.
 pub(crate) fn somebody_works(app: &AppHandle) -> bool {
     let (desk, chats) = (app.state::<App>(), app.state::<chat::Chats>());
-    let working: Vec<String> = desk.states().into_iter().filter(|s| s.state == hooks::State::Working).map(|s| s.slug).collect();
+    let working: Vec<String> = desk.states(&chats).into_iter().filter(|s| s.state == hooks::State::Working).map(|s| s.slug).collect();
     if !chats.running().is_empty() || (!working.is_empty() && desk.tiles(&chats).iter().any(|t| working.contains(&t.info.slug))) {
         return true;
     }
@@ -1478,8 +1478,18 @@ impl App {
         tiles
     }
 
-    fn states(&self) -> Vec<hooks::SessionState> {
-        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir))
+    fn states(&self, chats: &chat::Chats) -> Vec<hooks::SessionState> {
+        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir), |slug| chats.has_tile(slug))
+    }
+}
+
+/// What the tiles show: a session that works in its chat is not at what its terminal says (terminal_state.rs). Only
+/// views, so also while Desk is locked.
+#[tauri::command(async)]
+fn tile_views(handle: AppHandle, app: State<App>, chats: State<chat::Chats>, views: std::collections::HashMap<String, tiles::View>) {
+    app.said.show(views);
+    for state in app.said.news(Vec::new(), |slug| chats.has_tile(slug)) {
+        let _ = handle.emit("session-state", state);
     }
 }
 
@@ -2188,7 +2198,7 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::le
         tiles::work_taken_over(&child, &lead)?;
     }
     let chats = handle.state::<chat::Chats>();
-    let working = app.states().iter().any(|s| s.slug == slug && matches!(s.state, hooks::State::Working | hooks::State::Waiting))
+    let working = app.states(&chats).iter().any(|s| s.slug == slug && matches!(s.state, hooks::State::Working | hooks::State::Waiting))
         || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
     tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
@@ -5572,6 +5582,7 @@ pub fn run() {
             rejected::rejected_add,
             rejected::rejected_remove,
             child_commits,
+            tile_views,
             chat::background::background_view,
             chat::background::background_busy,
             chat::background::background_lines,
