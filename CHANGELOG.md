@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Linux: while the first Desk is running, Desk 2 leaves the slowing and stopping of hot sessions to it, as on the Mac. Both see the same terminals.
 - Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.
 - Skills & connections: the message that refreshing failed is red, and when a settings file of Claude goes wrong while you click "Give", Desk says so in your language instead of showing a raw error.
-- A token written straight in the address of a connection or among the words of its command counts as a key: it needs your consent and is not shown.
+- A connection goes to other agents without the question about keys only when its address and command are surely plain. A key written into an address, a command or a script of a shell needs your consent and is not shown.
 - Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.
