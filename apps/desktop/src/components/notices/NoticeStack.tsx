@@ -75,8 +75,10 @@ function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings:
   const waits = n.part === "waiting";
   const close = waits ? tr("Odłóż do skrzynki") : tr("Zamknij");
   const name = nameOf(n, tr);
+  const asks = waits && n.kind === "approval";
   return (
-    <article className="surface nz" data-waits={waits || undefined} data-kind={n.kind} data-id={n.id} role={waits ? "alert" : "status"}>
+    <article className={asks ? "surface nz kw-lit" : "surface nz"} data-waits={waits || undefined} data-kind={n.kind} data-id={n.id} role={waits ? "alert" : "status"}>
+      {asks && <div className="kw-lamp" aria-hidden="true"><i /><i /><i /></div>}
       <div className="nz-head">
         <Face n={n} />
         <div className="nz-who"><strong className="cut">{name}</strong><span className="muted cut">{placeOf(n, tr)}</span></div>

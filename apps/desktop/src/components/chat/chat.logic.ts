@@ -29,8 +29,8 @@ import { isQuestionTool } from "@/lib/attention";
 import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { changedFiles, type ChatView } from "@/lib/answerParts";
-import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
+import { askedChange, changedFiles, type ChatView } from "@/lib/answerParts";
+import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, describeTool, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
@@ -197,6 +197,12 @@ const VIEW_TEXT: Record<ChatView, { name: string; note: string }> = {
   normal: { name: "Zwykły", note: "Odpowiedzi, zmiany w plikach i krótkie podsumowanie kroków" },
   thinking: { name: "Z myśleniem", note: "Dodatkowo to, nad czym agent się zastanawia" },
   full: { name: "Pełny", note: "Każdy krok osobno, z poleceniami i wynikami" },
+};
+
+/** The sign of a request; a plan has none of its own. */
+const kindOf = (tool: string, summary: string) => {
+  const { kind } = describeTool(tool, summary);
+  return kind === "plan" ? "other" : kind;
 };
 
 const hhmm = (ms: number) => {
@@ -1362,7 +1368,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** The request the agent waits with, over the message field. Typing does not make it anew. */
-  private consentCard(avatar: string, turnId: string | undefined): ReactNode {
+  private consentCard(who: string, turnId: string | undefined): ReactNode {
     if (this.consent?.from === this.props) return this.consent.card;
     const { thread, actions } = this.props;
     const pend = thread.chat.pending;
@@ -1384,7 +1390,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (click.detail && !document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")) this.field?.focus();
     };
     const card = createElement(ConsentCard, {
-      key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
+      key: pend.id, who, kind: pend.tool === "commandExecution" ? "shell" : pend.tool === "fileChange" ? "edit" : kindOf(pend.tool, pend.summary), change: brake.length ? null : askedChange(pend.tool, pend.summary), title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
       onAllow: (e) => answer(true, false, e), onAlways: (e) => answer(true, true, e), onDeny: (e) => answer(false, false, e), onReview: actions.openReview,
     });
@@ -2049,7 +2055,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           : chat.busy
             ? this.tr("Dodaj do kolejki (Enter)")
             : this.tr("Wyślij (Enter)"),
-      consentBar: this.consentCard(displayAvatar, lastAgent?.id),
+      consentBar: this.consentCard(displayName, lastAgent?.id),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,

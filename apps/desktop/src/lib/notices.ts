@@ -144,6 +144,14 @@ export function answersOf(n: Notice): { allow: boolean; deny: boolean; ready: st
   return { allow: !cut || n.via === "tool", deny: true, ready: [], cut };
 }
 
+/** `field_line` of mcp.rs keeps the name in one line, so after it everything is the message, whatever its own lines look like. */
+const SPOKEN_ORDER = /^(?:Wyślij wiadomość do sesji|Send a message to a session) \([^\n]*\)\n(?:sesja|session): ([^\n]*)\n(?:tekst|text): ([\s\S]*)$/;
+/** A message that a live conversation wants to send: to which session, and the whole of it. Null: another request. */
+export function spokenOrder(n: Pick<Notice, "kind" | "via" | "command">): { session: string; text: string } | null {
+  const found = n.kind === "approval" && n.via === "tool" ? SPOKEN_ORDER.exec(n.command) : null;
+  return found && { session: found[1], text: found[2] };
+}
+
 /** The conversation of the page behind a notice; null: a terminal or no conversation. */
 export function threadOf(chat: string): string | null {
   if (chat.startsWith("talk:")) return chat.slice("talk:".length);
