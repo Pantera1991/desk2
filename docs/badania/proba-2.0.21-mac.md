@@ -14,6 +14,11 @@
 | Szybkość otwarcia | DZIAŁA | Rozmowa jest na ekranie w pierwszym kadrze: 0,5 s i 1 s po kliknięciu; czujnik zacięć bez wpisu |
 | P-8 tuż po pierwszym otwarciu | DZIAŁA | 2 z 2: Kappa (zamknięta kilka sekund po otwarciu), Lambda (0,5 s). Na dysku po 220 pytań |
 | P-8 na pełnej rozmowie | DZIAŁA | 3 z 3: Lambda z „!”, potem Lambda i Kappa z restartem Deska między „×” a ⌘⇧T. Skrót treści przed i po ten sam |
+| P-10 | DZIAŁA | Po kliknięciu „Zezwól”, „Zawsze” i „Odrzuć” tekst pisany od razu trafia do pola. Dwie sesje obok siebie: prośba po lewej nie przerywa pisania po prawej, a po „Zezwól” i szybkim powrocie na prawo klawiatura tam zostaje |
+| P-9 | DZIAŁA | Okno 800 px: ⌘1, potem ⌘5 przewija pasek do wybranej karty; także karta otwarta z Historii |
+| „Co nowego” | DZIAŁA | 5 pozycji, pierwsza „Klikasz tu, pracuje drugi komputer”, „Pokaż” otwiera „Zdalnie i telefon” |
+
+Drobne, niesprawdzane w 2.0.20: po restarcie Deska rozmowa Gamma nazywa się w Sesjach „Claude Code”. Jej zapis nie ma metadanych, bo Desk odbudował ją z pliku Claude po usterce 2.0.20.
 
 ## Tura 2: Desk Dev 2.0.21 z `97763c2f`
 
