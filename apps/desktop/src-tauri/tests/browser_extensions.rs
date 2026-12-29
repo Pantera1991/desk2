@@ -340,8 +340,9 @@ mod mac {
         app.tell(&format!("go {site}/typed")).expect("/typed extension: true");
         app.expect_last_tabs(&format!("tabs {site}/shop+ {site}/typed+"));
         // WebKit does not load its page in a tab of the web, where agents could look at it.
+        // Until it has refused, the tab still says the address it was sent to, so the look comes after the loading.
         app.tell("popup").expect("popup: open");
-        let turn = "const active = async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]; const { id } = await active(); await chrome.tabs.update(id, { url: chrome.runtime.getURL('own.html') }).catch(() => {}); await new Promise((done) => setTimeout(done, 1000)); return 'shows ' + (await active()).url;";
+        let turn = "const active = async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]; const { id } = await active(); await chrome.tabs.update(id, { url: chrome.runtime.getURL('own.html') }).catch(() => {}); const moment = () => new Promise((done) => setTimeout(done, 1000)); await moment(); for (let i = 0; i < 15 && (await active()).status === 'loading'; i++) await moment(); return 'shows ' + (await active()).url;";
         let shows = loop {
             let line = app.tell(&format!("in-popup {turn}")).line("the popup", |l| l.starts_with("in-popup"));
             if line.contains("shows") {
@@ -417,6 +418,9 @@ mod mac {
         app.tell(&format!("go {site}/b")).expect("/b counted: 2");
         app.tell("remove").expect("\"added\":[]");
         app.tell(&format!("go {site}/without")).expect("/without extension: false");
+        // WebKit puts an added extension also on the page that is open, and that page would be counted before "/new".
+        let elsewhere = site.replace("127.0.0.1", "localhost");
+        app.tell(&format!("go {elsewhere}/elsewhere")).expect("/elsewhere extension: false");
         let folder = home.path().join("trial");
         app.tell(&format!("add {}", folder.display())).expect("\"error\":null");
         app.tell(&format!("go {site}/new")).expect("/new counted: 1");
