@@ -1,0 +1,49 @@
+// What the light of the message field says (docs/UI.md, "Pole pisania"), and the words about the agent at work.
+import { describeTool, type Block } from "./chatModel";
+
+export type LightState = "rest" | "ready" | "listening" | "thinking" | "speaking" | "muted" | "dictating" | "improving" | "working";
+export type LiveState = Extract<LightState, "listening" | "thinking" | "speaking" | "muted">;
+
+/** One light at a time: a conversation first, then what the owner does, then the agent. `waits`: the agent stands until the owner answers. */
+export function lightState(now: { live?: LiveState | null; dictating: boolean; improving: boolean; busy: boolean; waits: boolean; ready: boolean }): LightState {
+  if (now.live) return now.live;
+  if (now.dictating) return "dictating";
+  if (now.improving) return "improving";
+  if (now.busy && !now.waits) return "working";
+  return now.ready ? "ready" : "rest";
+}
+
+type Tr = (text: string) => string;
+
+/** What the agent does right now, in a few words. */
+export function workStep(blocks: Block[], tr: Tr): string {
+  const last = blocks.at(-1);
+  const helpers = blocks.filter((b) => b.kind === "subagent" && b.status === "running").length;
+  if (helpers) return helpers > 1 ? tr("Pracują pomocnicy") : tr("Pracuje pomocnik");
+  const tool = blocks.findLast((b) => b.kind === "tool" && b.status === "running");
+  if (tool?.kind === "tool") {
+    const { kind, target } = describeTool(tool.name, tool.input);
+    const with_ = (verb: string) => [verb, target.split("\n")[0].slice(0, 80)].filter(Boolean).join(" ");
+    switch (kind) {
+      case "read": return with_(tr("Czyta"));
+      case "search": case "list": return tr("Przeszukuje pliki");
+      case "edit": return with_(tr("Zmienia"));
+      case "shell": return with_(tr("Uruchamia"));
+      case "web": return tr("Szuka w sieci");
+      case "browser": return tr("Używa przeglądarki");
+      case "plan": return tr("Układa plan");
+      case "task": return tr("Uruchamia pomocnika");
+      default: return with_(tr("Używa"));
+    }
+  }
+  if (last?.kind === "compaction" && last.state === "running") return tr("Skraca rozmowę");
+  if (last?.kind === "text") return tr("Pisze odpowiedź");
+  return tr("Myśli…");
+}
+
+/** 0:07, 12:40, 1:02:03. */
+export function runClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}

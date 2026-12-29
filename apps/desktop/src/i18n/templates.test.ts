@@ -29,6 +29,7 @@ const sources = loadRaw([
   "../routes/*.tsx",
   "../routes/dc/*.logic.ts",
   "../lib/answerParts.ts",
+  "../lib/composerLight.ts",
   "../lib/chatModel.ts",
   "../lib/notices.ts",
   "../components/notices/*.tsx",

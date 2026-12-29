@@ -105,13 +105,11 @@
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
 @keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
-/* Prompt Input of AI Elements: the text over one row of tools. */
-.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-3) var(--space-3) var(--space-2); gap:var(--space-2); border-radius:var(--radius-2xl); background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-control); position:relative }
-.dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 36%,transparent) }
+/* The text over one row of tools; its light, edge and states are in components/kit/composer/composer.css. */
+.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-3) var(--space-3) var(--space-2); gap:var(--space-2); border-radius:var(--radius-2xl); border:1px solid var(--hairline-strong); position:relative }
 .dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-section); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
 .dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
 .dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
-.dc-talk .composer[data-dictating="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .composer:is([data-shell="true"], [data-swarm="true"]) { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .shell-mode-bar { display:flex; align-items:center; gap:var(--space-2); font-size:var(--text-ui); line-height:18px; color:var(--fg-muted); min-width:0 }
 .dc-talk .shell-mode-label { flex:none; color:var(--fg); font-weight:500 }
@@ -203,7 +201,7 @@
   .dc-talk .model-pick .model-pick-name { max-width:92px }
 }
 /* With less room the words go first, those of the switches before the rest; the buttons stay. The clip is under the plus as well. */
-.dc-talk :is(.ctools:has(.price-mark, .model-pick-prof, .model-pick-mgr), .composer[data-improving="true"]) .pm-tool .ctool-text { display:none }
+.dc-talk .ctools:has(.price-mark, .model-pick-prof, .model-pick-mgr) .pm-tool .ctool-text { display:none }
 /* The English names of the rights are longer. */
 .dc-talk .ctools:has([data-mode="ask"], [data-mode="read"]):lang(en) .pm-tool .ctool-text { display:none }
 @container thread (max-width:720px) {
@@ -362,16 +360,6 @@
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
-.dc-talk .composer[data-live-state="speaking"] .live-call-btn[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--emerald) 14%, transparent);
-  color: var(--emerald);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--emerald) 40%, transparent);
-}
-.dc-talk .composer[data-live-state="muted"] .live-call-btn[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--amber) 14%, transparent);
-  color: var(--amber);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--amber) 40%, transparent);
-}
 .dc-talk .live-bars {
   display: inline-flex;
   align-items: center;
@@ -400,125 +388,12 @@
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(4) { animation-delay: .36s; }
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(5) { animation-delay: .48s; }
 
-.dc-talk .composer[data-live-state="listening"],
-.dc-talk .composer[data-live-state="thinking"],
-.dc-talk .composer[data-live-state="speaking"],
-.dc-talk .composer[data-live-state="muted"] {
-  transition: border-color .28s ease, box-shadow .35s ease;
-}
-/* A better prompt: one still line. */
-.dc-talk .chat-appearance .composer[data-improving="true"]:is(*, :focus-within) {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-/* The glow of a live conversation (owner, 2026-12-29: it must stay). The light breathes by opacity alone, so the
-   browser draws the shadow once. */
-.dc-talk .chat-appearance .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-live-state="speaking"]):is(*, :focus-within) {
-  --live-glow: var(--accent);
-  border-color: color-mix(in oklab, var(--live-glow) 70%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--live-glow) 30%, transparent), 0 0 22px color-mix(in oklab, var(--live-glow) 26%, transparent);
-}
-.dc-talk .chat-appearance .composer[data-live-state="thinking"]:is(*, :focus-within) { --live-glow: #a855f7; }
-.dc-talk .chat-appearance .composer[data-live-state="speaking"]:is(*, :focus-within) { --live-glow: var(--emerald); }
-.dc-talk .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-live-state="speaking"])::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: 0 0 34px color-mix(in oklab, var(--live-glow) 46%, transparent), 0 0 60px color-mix(in oklab, var(--live-glow) 26%, transparent);
-  animation: live-glow-breath 2.6s ease-in-out infinite alternate;
-}
-.dc-talk .composer[data-live-state="thinking"]::after { animation-duration: 1.7s; }
-.dc-talk .composer[data-live-state="speaking"]::after { animation-duration: 1.2s; }
-@keyframes live-glow-breath { from { opacity: .35; } to { opacity: 1; } }
-.dc-talk .chat-appearance .composer[data-live-state="muted"]:is(*, :focus-within) {
-  border-color: color-mix(in oklab, var(--amber) 50%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--amber) 12%, transparent);
-}
-.dc-talk .live-inline-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: var(--space-1) var(--space-2\.5);
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--elevated-2) 84%, transparent);
-  border: 1px solid var(--hairline-strong);
-  font-size: 12px;
-  transition: background-color .24s ease, border-color .24s ease;
-}
-.dc-talk .live-inline-bar[data-state="listening"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--accent) 14%, transparent));
-  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
-}
-.dc-talk .live-inline-bar[data-state="thinking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, var(--accent-soft));
-  border-color: var(--accent-line);
-}
-.dc-talk .live-inline-bar[data-state="speaking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--emerald) 16%, transparent));
-  border-color: color-mix(in oklab, var(--emerald) 38%, transparent);
-}
-.dc-talk .live-inline-bar[data-state="muted"] {
-  background: color-mix(in oklab, var(--elevated-2) 86%, color-mix(in oklab, var(--amber) 12%, transparent));
-  border-color: color-mix(in oklab, var(--amber) 30%, transparent);
-}
-.dc-talk .live-inline-label {
-  font-weight: 500;
-  color: var(--fg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: var(--accent); }
-.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: var(--accent); }
-.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: var(--emerald); }
-.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: var(--amber); }
-.dc-talk .live-inline-err {
-  color: var(--rose);
-  font-size: var(--text-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 240px;
-}
-.dc-talk .live-inline-btn {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 9999px;
-  border: 1px solid var(--hairline-strong);
-  background: var(--elevated);
-  color: var(--fg-muted);
-  font-size: var(--text-caption);
-  cursor: pointer;
-}
-.dc-talk .live-inline-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
-}
-.dc-talk .live-inline-btn.is-end:hover {
-  border-color: color-mix(in oklab, var(--rose) 55%, transparent);
-  color: var(--rose);
-}
-
 /* The prompt is being improved (mockup accepted 2026-12-26). */
 .dc-talk .composer textarea { transition:opacity .25s ease }
 .dc-talk .composer[data-improving="true"] textarea { opacity:.55 }
-.dc-talk .improving { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; color:var(--accent); font-size:12px; font-weight:500 }
-.dc-talk .improving i { flex:none; width:7px; height:7px; margin-left:4px; border-radius:50%; background:currentColor }
-.dc-talk .improving:not(:empty) { flex:none; max-width:60% }
-/* For these few seconds a narrow field gives the words the place of the effort and the third button, a tile that of the model. */
-@container conversations (max-width:600px) {
-  .dc-talk .composer[data-improving="true"] .ctools :is(.pm-tool, .eff) { display:none }
-}
-@container conversations (max-width:430px) {
-  .dc-talk .composer[data-improving="true"] .model-pick { display:none }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .dc-talk .live-bars i,
-  .dc-talk .composer[data-live-state]::after,
   .dc-talk .user-turn:is(.is-sent, .is-new),
   .dc-talk .agent-turn.is-new .work-line,
   .dc-talk .msg-actions.is-agent.is-enter {

@@ -9,6 +9,9 @@ import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { CopyButton } from "./CopyButton";
 import { DictationWaveform } from "./DictationWaveform";
+import { ComposerCaption, ComposerLight, ComposerWork } from "@/components/kit/composer/Composer";
+import { lightState, workStep } from "@/lib/composerLight";
+import { nextCaption } from "@/lib/liveStage";
 import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
 import { PriceMark } from "@/components/PriceMark";
 import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
@@ -1546,6 +1549,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const skillList = (mention[0] === "/" ? skills.filter((f) => f.toLowerCase().includes(q)) : skills).slice(0, 6);
     const atts = this.atts();
     const queueing = chat.busy && !!actions.queue && (!!displayDraft.trim() || atts.length > 0);
+    const improving = s.improving !== null && s.improving === this.draft;
+    const light = lightState({
+      live: actions.liveActive ? actions.liveState : null, dictating: s.listening, improving, busy: chat.busy, waits: !!chat.pending,
+      ready: !!displayDraft.trim() || atts.length > 0,
+    });
+    const atWork = light === "working" && lastAgent?.role === "agent" && lastAgent.running ? lastAgent : null;
     const pct = contextPercent(chat.usage);
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
@@ -1701,6 +1710,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       shellModeCwd: meta.projectName || base(meta.cwd || cleanDir),
       promptHint: s.listening
         ? this.tr("Mów teraz — słowa pojawią się tutaj…")
+        : chat.busy && actions.queue
+          ? this.tr("Dopisz coś, a trafi do kolejki")
         : actions.runShell
           ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
           : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
@@ -1813,7 +1824,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       })), noConnectors: !mcp.length || !!this.props.ownMcp,
       noConnectorsText: this.tr(this.props.ownMcp ? "Ten agent używa połączeń z własnych ustawień. Zobaczysz je na ekranie „Skille i połączenia”." : "Brak serwerów MCP."),
       rewrite: () => void this.rewrite(),
-      improving: s.improving !== null && s.improving === this.draft,
+      improving,
+      light,
+      composerLight: createElement(ComposerLight, { state: light }),
+      composerWork: createElement(ComposerWork, {
+        title: light === "improving" ? this.tr("Poprawiam prompt…") : atWork ? this.tr("{who} pracuje", { who: displayName }) : "",
+        step: atWork ? workStep(atWork.blocks, (text) => this.tr(text)) : undefined,
+        since: atWork?.at,
+      }),
       rewriteKey: displayCombo("polish", this.props.keys).replace("Spacja", this.tr("Spacja")),
       workflow: actions.workflow,
       canConfigure: !meta.mirror && !asksOnly(model.agent, effectiveProgram),
@@ -1982,8 +2000,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       liveState: actions.liveState ?? "",
       liveMuted: actions.liveState === "muted",
       liveMuteLabel: actions.liveState === "muted" ? this.tr("Odcisz") : this.tr("Wycisz"),
+      // What was said is the caption; beside the sign stands the state.
+      liveCaption: actions.liveState ? createElement(ComposerCaption, { key: meta.id, text: actions.liveText ?? "", mode: actions.liveState }) : null,
       liveStatusLabel:
-        actions.liveText ||
+        (nextCaption(null, { text: actions.liveText ?? "" }) ? "" : actions.liveText) ||
         (actions.liveState === "muted"
           ? this.tr("Wyciszony")
           : actions.liveState === "speaking"

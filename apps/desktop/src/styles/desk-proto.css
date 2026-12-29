@@ -429,6 +429,8 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 [data-theme="kontrast"] { --stage: #000000; --canvas: #000000; --panel: #000000; --rail: #0A0A0A; --elevated: #121212; --elevated-2: #1C1C1C; --hairline: rgba(255,255,255,0.26); --hairline-strong: rgba(255,255,255,0.52); --fg: #FFFFFF; --fg-muted: #D8D8D8; --fg-subtle: #ADADAD; --accent: #FFD60A; --accent-2: #FFD60A; --focus-ring: #FFD60A; --emerald: #4ADE80; --amber: #FFD60A; --rose: #FF6B6B; --cta-bg: #FFFFFF; --cta-fg: #000000; --agent-claude: #FFB07C; --agent-codex: #FFD60A; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(255,214,10,0.12); --accent-line: rgba(255,214,10,0.36); --agent-grok: #B4C2FF; color-scheme: dark; }
 /* What the parts of styles/kit-coss.css are made of. Counted from the roles, so a new theme needs nothing here. */
 :root, [data-theme] {
+  /* Desk thinks: the light of the message field, never a text. */
+  --violet: #A855F7;
   --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
   --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
   --control-on: var(--hairline-strong);

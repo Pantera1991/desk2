@@ -32,7 +32,8 @@ Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-pro
 - Przezroczystość stanu: `color-mix(in oklab, var(--amber) 12%, transparent)`, nie własne `rgba`.
 - Kolor nigdy nie jest jedyną wskazówką. Obok stoi kształt albo słowo.
 - Tekst ma kontrast co najmniej 4,5 : 1. Pilnuje tego `themeContrast.test.ts`.
-- Bez gradientów i poświat jako ozdoby.
+- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (na razie: pole pisania). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
+- `--violet` to światło „Desk myśli”. Nie jest kolorem tekstu.
 
 ## Rogi
 
@@ -73,8 +74,9 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
     Czekanie na limit albo na innego agenta to nie czekanie na właściciela: bez `is-ask`,
   - znakowi `.typing` przy słowach agenta, który właśnie pisze,
   - krótkiemu wczytywaniu: ikona z klasą `.is-loading-icon`. Praca agenta to nie wczytywanie,
+  - światłu pola pisania, gdy ktoś mówi, Desk myśli albo agent pracuje (niżej, „Pole pisania”),
   - głosowi, gdy ktoś mówi albo Desk słucha, i dzwonieniu, dopóki nikt nie odbierze.
-- Nie wracają: kropki pulsujące bez powodu (połączone, włączone, zapisane), połysk na napisach, świecące ramki, iskry.
+- Nie wracają: kropki pulsujące bez powodu (połączone, włączone, zapisane), połysk na napisach, iskry, świecące ramki poza elementami „Własny UI”.
 - **To, co przychodzi, wchodzi raz, krótko (najwyżej 240 ms), i niczego nie wstrzymuje:**
   - ekran wchodzi w całości (`.scr` w `styles/motion.css`). To, co na nim jest, nie wchodzi już osobno: jedno wejście na pojemnik, bez kaskady,
   - nowy wiersz albo karta na liście, która już jest na ekranie, a także zwijanie i rozwijanie drzewa: `listMotion` z `lib/listMotion.ts` jako `ref` listy, a na wierszu `data-row`. Pierwsze pokazanie listy, szukanie i lista podmieniona na inną nie ruszają się,
@@ -96,6 +98,26 @@ To jedyne miejsce, w którym wygląd wpływa na bezpieczeństwo.
 - Gdy hamulec coś zatrzymał, tytuł mówi co. Zwykłe pytanie nie może go zastąpić (`askTitle`).
 - Pełne żądanie wolno zwinąć tylko wtedy, gdy krótki tekst niczego nie pomija (`askNeedsRaw`).
 - Długie polecenie przewija się w środku, a przyciski zawsze widać. W niskim kafelku widać razem pytanie, początek polecenia i odpowiedzi; pole pisania jest niżej, po przewinięciu.
+
+## Pole pisania
+
+Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, wariant „Zorza”, przyjęta 29.12.2026. Kod: `components/kit/composer`, słowa i stan: `lib/composerLight.ts`.
+
+| Stan (`data-light`) | Światło | Ruch |
+| --- | --- | --- |
+| `rest` | ledwo widoczne, akcent motywu | stoi |
+| `ready`, a także fokus | jaśniejsze, zapala się przycisk wysyłania | stoi |
+| `listening`, `dictating` | akcent | płynie i podnosi się z głosem |
+| `thinking`, `improving` | fiolet | płynie szybciej |
+| `speaking` | zielone | płynie i podnosi się z głosem |
+| `working` | kolor agenta | płynie wolno |
+| `muted` | bursztynowe, słabe | stoi |
+
+- Światło siedzi przy dolnej krawędzi i pod polem. Tekst stoi na spokojnym tle, a opisy na świetle są jaśniejsze, żeby trzymały 4,5 : 1 w każdym motywie.
+- Kolory liczą się z jednej roli (`--glow`) przez `oklch(from …)`. Nowy motyw niczego nie podaje.
+- Gdy agent pracuje, pole mówi, co robi i jak długo (`ComposerWork`). Gdy agent czeka na odpowiedź właściciela, światło stoi, a wiersza nie ma: uwagę ma prośba nad polem.
+- Każdy stan ma też swój znak i słowo, więc kolor nie jest jedyną wskazówką.
+- JavaScript rusza światłem tylko wtedy, gdy ktoś mówi. Resztę robi CSS na `transform` i `opacity`.
 
 ## Czat
 
@@ -121,7 +143,7 @@ Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmi
 | Zestaw | Do czego | Gdzie w kodzie |
 | --- | --- | --- |
 | [coss ui](https://github.com/cosscom/ui), MIT | zwykłe części: przycisk, menu, okno, zakładki, lista, przełącznik, pole, podpowiedź, powiadomienie, paleta, plakietka | `styles/kit-coss.css`, `components/kit/Tooltips.tsx` |
-| [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, pole pisania, podpowiedzi, plakietka narzędzia, kolejka, pytanie | `styles/rozmowa.css`, `parts.css`, `queue.css` i `questions.css` w `components/chat` |
+| [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, podpowiedzi, plakietka narzędzia, kolejka, pytanie | `styles/rozmowa.css`, `parts.css`, `queue.css` i `questions.css` w `components/chat` |
 | [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | ikona kopiowania; skrzynka decyzji i kroki postępu przyjdą ze Startem | `components/chat/CopyButton.tsx` |
 
 Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Czat używa wszystkich poza „Czeka na Ciebie”, które stoi w Sesjach. Opis: `docs/mockups/elementy-premium.md`.
