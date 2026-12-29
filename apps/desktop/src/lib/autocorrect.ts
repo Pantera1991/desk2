@@ -202,6 +202,27 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     if (found) change(el, found.at, " ", ", ", found.key);
   };
 
+  /**
+   * Corrections after a space, each in a task of its own. WebKit joins a change made while the key is still handled with
+   * the typing before it, and Cmd+Z from the menu (the page gets no key then) would take back everything.
+   */
+  let due: (() => void)[] = [];
+  let next: ReturnType<typeof setTimeout> | undefined;
+  const runNext = () => {
+    due.shift()?.();
+    next = due.length ? setTimeout(runNext, 0) : undefined;
+  };
+  const afterKey = (fix: () => void) => {
+    due.push(fix);
+    next ??= setTimeout(runNext, 0);
+  };
+  /** Another key or a click finds the text corrected. */
+  const settle = () => {
+    clearTimeout(next);
+    next = undefined;
+    while (due.length) due.shift()!();
+  };
+
   const onInput = (e: Event) => {
     if (own || !writesProse(e.target)) return;
     const el = e.target;
@@ -245,17 +266,17 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
       const now = at ? ready.get(`${lang}:${at.word}`) : null;
       if (at && now === undefined) {
         // The comma does not wait for the checker, only looks again when the checker changed the word.
-        comma(el, word);
-        void look(at.word, lang).then((fixed) => {
+        afterKey(() => comma(el, word));
+        void look(at.word, lang).then((fixed) => afterKey(() => {
           const before = el.value;
           // A comma put in meanwhile has moved the word.
           const moved = before.startsWith(at.word, at.start) ? 0 : 1;
           put(el, { ...at, start: at.start + moved }, fixed);
-          if (el.value !== before) comma(el, word + moved);
-        });
+          if (el.value !== before) afterKey(() => comma(el, word + moved));
+        }));
       } else {
-        if (at) put(el, at, now);
-        comma(el, word);
+        if (at) afterKey(() => put(el, at, now));
+        afterKey(() => comma(el, word));
       }
     }
   };
@@ -303,6 +324,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
   };
 
   const onKey = (e: KeyboardEvent) => {
+    settle();
     if (held) {
       const again = e.key === "Enter" && e.target === held.el;
       release();
@@ -339,6 +361,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     if (typed && e.target === typed && (e.metaKey || e.ctrlKey || typed.closest(".composer")) && !typed.getAttribute("aria-activedescendant")) finish(typed);
   };
   const onPointer = (e: Event) => {
+    settle();
     release();
     if (writing && e.target !== writing) beforeSend(writing);
     if (typed && sends(e.target, typed)) finish(typed);
@@ -353,6 +376,8 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
   window.addEventListener("pointerdown", onPointer, true);
   return () => {
     clearTimeout(timer);
+    clearTimeout(next);
+    due = [];
     release();
     window.removeEventListener("focusin", onFocus, true);
     window.removeEventListener("input", onInput, true);

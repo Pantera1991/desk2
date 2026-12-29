@@ -96,6 +96,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   const model = useMemo(() => buildSesModel({
     projects: board.projects, sessions: board.sessions, hidden: board.hidden, states: board.states, branches: new Map(board.branches), dirtyCounts: new Map(board.dirty),
     missingFolders: new Map(board.missing), layout, now, accounts, tr, threadOverrides: new Map(board.chats.flatMap((c) => (c.look ? [[c.slug, c.look as unknown as SessionThreadOverride] as const] : []))),
+    chatNames: new Map(board.chats.flatMap((c) => (c.name ? [[c.slug, c.name] as const] : []))),
   }), [board, layout, now, accounts, tr]);
   // What each tile shows is said by the computer that has it.
   const views = useMemo(() => new TileViewChoices(), []);

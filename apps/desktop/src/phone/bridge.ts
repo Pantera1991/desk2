@@ -45,7 +45,7 @@ export interface PhoneDesk {
   /** How the owner wants to be called. */
   owner: string;
   /** Sessions that a workflow opened: they work in their terminals. */
-  flows: ReadonlyMap<string, unknown>;
+  flows: ReadonlyMap<string, { title?: string }>;
   /** The list on the Sesje screen. */
   model: () => SesModel | null;
   tr: (text: string) => string;
