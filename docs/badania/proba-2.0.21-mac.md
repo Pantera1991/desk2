@@ -1,6 +1,21 @@
 # Próba na żywo przed wydaniem 2.0.21 (macOS)
 
-## Ostatnia tura: Desk Dev 2.0.21 z `97763c2f`
+## Tura 3: Desk Dev 2.0.21 z `2ac757af`
+
+29.12.2026, od 08:50, ta sama maszyna. Suma paczki i podpis zgodne. Rozmowy Zeta, Eta, Teta, Jota, Kappa, Lambda (po 220 tur) nie były wcześniej otwierane.
+
+### A. Powtórka
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| P-1, kopiowanie zaraz po pierwszym otwarciu z Historii | DZIAŁA | Zeta: 220 z 220 pytań i odpowiedzi w schowku, dymek „Skopiowano całą rozmowę. Wiadomości: 440.” |
+| P-1, przewijanie po pierwszym otwarciu | DZIAŁA | Teta: do pytania 1 |
+| P-1, wiadomość zaraz po otwarciu | DZIAŁA | Jota, 0,5 s po kliknięciu: wiadomość dotarła raz, na dysku 221 pytań |
+| Szybkość otwarcia | DZIAŁA | Rozmowa jest na ekranie w pierwszym kadrze: 0,5 s i 1 s po kliknięciu; czujnik zacięć bez wpisu |
+| P-8 tuż po pierwszym otwarciu | DZIAŁA | 2 z 2: Kappa (zamknięta kilka sekund po otwarciu), Lambda (0,5 s). Na dysku po 220 pytań |
+| P-8 na pełnej rozmowie | DZIAŁA | 3 z 3: Lambda z „!”, potem Lambda i Kappa z restartem Deska między „×” a ⌘⇧T. Skrót treści przed i po ten sam |
+
+## Tura 2: Desk Dev 2.0.21 z `97763c2f`
 
 29.12.2026, od 08:00, ta sama maszyna. Wersja 2.0.21 i podpis (Team A2DCXJLSYL) sprawdzone w maszynie. Agentem jest udawany `claude`. Dalsze części raportu opisują starsze paczki.
 
