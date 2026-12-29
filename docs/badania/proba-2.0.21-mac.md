@@ -2,6 +2,8 @@
 
 28/29.12.2026, 23:30–00:10, maszyna „Desk Mac” (macOS 27.3.1, 6 rdzeni, 12 GB). Desk Dev zbudowany z `93026b4b`, podpis Developer ID poprawny. Porównanie: wydane 2.0.20 z GitHuba. Agentem był udawany `claude`, prawdziwego konta nie użyto. Zrzuty: `/Volumes/agents/przeglad-zrzuty/mac-2021/`.
 
+**Uwaga: ta ocena dotyczy commita `93026b4b`. Wersji z nowym wyglądem Sesji (`22860663`) nie udało się sprawdzić, patrz niżej.**
+
 **Ocena: nie znaleziono błędu blokującego ani niczego, co zepsuło się od 2.0.20.** Jeden punkt zlecenia nie jest jednak spełniony: „zaznacz wszystko” nie kopiuje całej długiej rozmowy (P-1). Ten błąd jest już w 2.0.20. Przy zasadzie „tylko w 100% działające” decyzja o wydaniu należy do właściciela.
 
 ## Wyniki
@@ -99,7 +101,31 @@ Wszystkie są też w 2.0.20, sprawdzone tymi samymi krokami.
 - „Zawsze” pokazuje surowy zapis `[{"ruleContent":"ls:*",…}]`. Porównania z 2.0.20 nie robiono.
 - Przy 9 kliknięciach bez przerwy dwie sesje zamieniły się miejscami (2 z 2); przy przerwie 0,15 s nie. Kod przeciągania jest ten sam co w 2.0.20, ale w krótszej próbie 2.0.20 tego nie było.
 
+## Wersja 22860663 (nowy wygląd Sesji): NIESPRAWDZONA
+
+29.12.2026, 00:20–01:35. Paczka `wersja-2/Desk-Dev-22860663.zip` nie trafiła do maszyny. OSMates pyta człowieka przy Macu o zgodę na kopiowanie z folderu `wersja-2`, a przez ponad godzinę nikt nie odpowiedział. Paczki nie przełożono do folderu z wcześniejszą zgodą, bo byłoby to obejście pytania.
+
+Niesprawdzone są więc wszystkie trzy dodatkowe punkty („Czeka na Ciebie”, przeciąganie i układ, kolory) oraz powtórka Sesji i pisania. Wyniki wyżej dotyczą `93026b4b` i nie obejmują nowego wyglądu Sesji.
+
+W czasie czekania sprawdzono na `93026b4b` rzeczy spoza Sesji. Doszły dwa błędy:
+
+### P-6. Rozmowa tymczasowa pomija „Pytaj o zgodę” i działa w YOLO — PRZESZKADZA, dotyczy bezpieczeństwa
+- Kroki: uprawnienia „Pytaj o zgodę” → Rozmowy → „Tymczasowa” → agent chce uruchomić `rm plik`.
+- Miało być: karta zgody. Jest: polecenie dostaje zgodę samo, a pod polem stoi „YOLO”. Zwykła „Nowa rozmowa” obok ma „Pytaj o zgodę”.
+- Jak często: 2 z 2 (agent był udawany, żaden plik nie zniknął; zgoda jest w jego dzienniku).
+- Przyczyna w kodzie: `apps/desktop/src/routes/rozmowa.tsx:104` nie podaje `perm`, więc wchodzi wartość domyślna z `chatStore.ts:1073`. Ta sama linia jest w 2.0.20 i w `7b96fd25`; w 2.0.20 nie klikano.
+- Zrzut: `12-tymczasowa-yolo-rm.jpg`.
+
+### P-7. Autokorekta zmienia polecenia powłoki po „!” — PRZESZKADZA
+- Kroki: w polu czatu `! echo zrodlo bardoz jutor` → Enter.
+- Miało być: polecenie bez zmian. Jest: wykonało się `echo źródło bardzo jutro`. Z nazwą pliku trafiłoby w inny plik.
+- Jak często: 2 z 2. `apps/desktop/src/lib/autocorrect.ts` nie ma wyjątku dla „!”, w 2.0.20 też nie; w 2.0.20 nie klikano.
+
+Działa poza tym: „!” pokazuje wynik i kod wyjścia, rozmowa tymczasowa odpowiada i ma przycisk „Zachowaj”.
+
 ## Przed wydaniem
+
+- Gałąź `merge/desk2-2.0.21` jest już na `7b96fd25`, dalej niż paczka. Są tam poprawki do P-1 i P-2 (`8c991e5c`, `4ac05926`), dźwięku i tmux oraz przygotowanie numeru 2.0.21. Nie były próbowane na żywo. Do próby najlepiej zbudować paczkę z ostatniego commita, bo to on ma być wydany.
 
 - Aplikacja przedstawia się jako **2.0.20**, a „Co nowego” kończy się na 2.0.20. Trzeba podnieść numer i dodać wpis.
 - Nie sprawdzano prawdziwego konta Claude, innych agentów, głosu ani telefonu.
