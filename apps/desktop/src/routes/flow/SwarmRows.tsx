@@ -2,7 +2,7 @@ import { spanText, swarmOf, swarmRow, type FlowRun, type SwarmAgent, type SwarmW
 import { restOutOfView } from "@/lib/restOutOfView";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { AgentAvatar, avatarToneStyle } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { showSwarm, useShownSwarm } from "@/lib/shownSwarm";
 import { treeStatusMeta } from "@/routes/dc/sessions.logic";
@@ -23,7 +23,7 @@ function short(a: SwarmAgent, w: SwarmWords, now: number): string {
 }
 
 /** A swarm is one row of the list; its agents unfold under it. `depth`: it stands under the Manager that started it. */
-export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void; depth?: number }) {
+export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0, more = false }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void; depth?: number; more?: boolean }) {
   const tr = useTr();
   const words = useSwarmWords();
   const now = useNow();
@@ -33,6 +33,9 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
   const row = swarmRow(run, swarm, words, now);
   const here = shown?.run === run.id;
   const marks = [...new Set(swarm.agents.map((a) => a.agent))].slice(0, 4);
+  const tone = avatarToneStyle(marks[0] ?? "claude");
+  const hasKids = open && swarm.agents.length > 0;
+  const rowMore = depth === 0 ? more || hasKids : more;
   const fold = () => {
     if (open) unfolded.delete(run.id);
     else unfolded.add(run.id);
@@ -45,8 +48,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
   };
   return (
     <>
-      <div className="se-item-row rj-wiersz" data-depth={depth} data-swarm-row={run.id}>
-        {depth > 0 && <span className="se-branch" aria-hidden="true">↳</span>}
+      <div className="se-item-row rj-wiersz" data-depth={depth} data-status={row.status} data-more={rowMore ? "true" : undefined} data-swarm-row={run.id} style={tone}>
         <button type="button" className="se-item" aria-current={here} title={`${tr("Rój")}: ${run.name}${keyOn && shortcut ? ` (${shortcut})` : ""}`} onClick={() => show(here ? shown.agent : null)}>
           <span className="se-face">
             <span className="rj-znak" aria-hidden="true">
@@ -81,8 +83,8 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
         </button>
       </div>
       {open &&
-        swarm.agents.map((a) => (
-          <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={depth > 0 ? depth + 1 : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
+        swarm.agents.map((a, idx) => (
+          <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={Math.min(depth + 1, 4)} data-more={more || idx < swarm.agents.length - 1 ? "true" : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
             <AgentAvatar id={a.agent} size={16} state={swarmFace(a)} />
             <span className="cut grow">{a.name}</span>
             <span className="fl-status" data-tone={a.tone}>

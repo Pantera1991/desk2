@@ -32,7 +32,7 @@ Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-pro
 - Przezroczystość stanu: `color-mix(in oklab, var(--amber) 12%, transparent)`, nie własne `rgba`.
 - Kolor nigdy nie jest jedyną wskazówką. Obok stoi kształt albo słowo.
 - Tekst ma kontrast co najmniej 4,5 : 1. Pilnuje tego `themeContrast.test.ts`.
-- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, karta zgody, awatary, wiadomości). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
+- Światło, gradient i poświata są tylko w elementach „Własny UI”, które przyjął właściciel (pole pisania, kroki pracy agenta, prośba o zgodę, awatary, wiadomości, wiersz sesji i karty, przyciski, menu i okna). Zawsze coś mówią (kto działa, co się dzieje) i liczą się z roli koloru. Poza nimi nadal bez gradientów i poświat.
 - `--violet` to światło „Desk myśli”. Nie jest kolorem tekstu.
 
 ## Rogi
@@ -190,11 +190,25 @@ Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, warian
 
 ## Sesje
 
-- **Kto czeka, stoi nad drzewem** (`WaitingList`, wiersze układa `waitingRows` w `routes/sessionsWaiting.ts`): sesje i roje ze wszystkich projektów, także ze zwiniętych, najdłużej czekający pierwszy. Sesja zostaje też na swoim miejscu w drzewie. Wiersz tylko otwiera: zgody nie daje się z listy, bo nie widać tam całego żądania. Błąd to nie czekanie i tu nie wchodzi. Gdy nikt nie czeka, bloku nie ma. Gdy drzewo jest schowane, liczba czekających stoi na przycisku, który je pokazuje.
+Szósty element „Własny UI”: makieta „Własny UI 6: wiersz sesji i karty, od Claude”, wariant „Gałązka”, przyjęta 29.12.2026 (`docs/mockups/wlasny-ui/wiersz-sesji/BUDOWA.md`).
+
+- **Sesje gałęzi wiszą na jednej nici** (`2 px` na osi `20 px`), a Stworki są jej węzłami. Podsesje, pomocnicy, kolejka, praca w tle, rój i wiersz ekranów odchodzą od nici łukiem o rogu `12 px` (`data-more` liczone z danych, nie z `:last-child`). Zwinięta gałąź pokazuje liczbę sesji i ich stany.
+- **Światło wiersza i karty mówi stan i stoi w miejscu:** otwarta sesja i jej karta u góry (`34 px`, róg `12 px`) mają to samo światło w kolorze agenta (`--av-base`, ciepłe odcienie obracają się w stronę różu, nigdy w żółty); pracująca sesja ma małą poświatę pod Stworkiem; czekająca ma bursztyn z góry (bez światła agenta, nawet gdy otwarta) i słowo „czeka”; błąd ma czerwień od lewej i słowo „błąd”; uśpiona ma księżyc i tekst `--fg-muted` zamiast przezroczystości. Ten sam wygląd wiersza i kart mają Rozmowy (ze Stworkiem agenta) i Boty.
+- **Kto czeka, stoi nad drzewem** (`WaitingList`, wiersze układa `waitingRows` w `routes/sessionsWaiting.ts`): sesje i roje ze wszystkich projektów, także ze zwiniętych, najdłużej czekający pierwszy, w świetle Latarni z pytaniem w dwóch liniach poprzedzonym nazwą projektu. Sesja zostaje też na swoim miejscu w drzewie. Wiersz tylko otwiera: zgody nie daje się z listy, bo nie widać tam całego żądania. Błąd to nie czekanie i tu nie wchodzi. Gdy nikt nie czeka, bloku nie ma. Gdy drzewo jest schowane, liczba czekających stoi na przycisku, który je pokazuje.
 - **Stan ma jeden kolor**: pracuje zielony, czeka na właściciela bursztynowy, gotowe szary. Kropka gałęzi mówi to samo o jej sesjach.
 - **Nazwa sesji ma cały pierwszy wiersz.** Wszystko, co ją opisuje („główna”, model, czas), stoi w drugim. Karta u góry jest tak szeroka jak nazwa (nazwa do 200 px). Gdy karty się nie mieszczą, najpierw oddają skróty, potem pasek się przewija.
 - **Skrót ustępuje nazwie.** Na Windows i Linuksie skrót to „Ctrl+Shift+1”. Nazwa i skrót stoją razem w `.se-fit`: gdy nie mieszczą się oboje, znika skrót, a ma go podpowiedź (`withKey`). Nowy wiersz ze skrótem obejrzyj też w scenach „sesje: Windows”.
 - **Słowo agenta nie rysuje drzewa.** Rozmowy czyta się przez `useQuietChats`, sekundy liczy `EverySecond`, a znak w pętli ma `restOutOfView`. Nowy wiersz nie dostaje własnego zegara ani obserwatora.
+
+## Przyciski, menu i okna
+
+Siódmy element „Własny UI”: makieta „Własny UI 7: przyciski, menu i okna, od Claude” (wersja 2), wariant „Tafla”, przyjęta 29.12.2026 (`docs/mockups/wlasny-ui/czesci/BUDOWA.md`). Cały wygląd żyje w jednym miejscu (`styles/kit-coss.css`) oraz we wspólnych częściach (`components/ui/button.tsx`, `components/ui/dialog.tsx`, `components/Palette.tsx`, `components/kit/Tooltips.tsx`).
+
+- **Jedna tafla**: menu (`.menu`, `.se-ctx-menu`), okna (`.dialog`), paleta (`.palette`) i podpowiedzi (`.kit-tip`) mają to samo tło (`--fg` 7% na `--elevated` do `--elevated`, w jasnych motywach samo `--elevated`), górną kreskę `--kit-hi` i miękki cień.
+- **Pięć rodzajów przycisków w siedmiu stanach**: główny (`.btn-primary`, poświata `--kit-c1` po najechaniu), zwykły (`.btn-ghost`, `.sbtn`), cichy bez ramki (`.btn-quiet`, używany przy „Anuluj” w oknach), sama ikona (`.icon-btn`) i usuwanie (czerwone słowo na zwykłej tafli; pełny czerwony `.btn-danger-solid` tylko w oknie potwierdzającym usunięcie, z ciemnym tekstem w motywach ciemnych i białym w jasnych). Przycisk w trakcie pracy dostaje `disabled` i `data-busy="true"` (kursor `progress`, kręcące się kółko, pełna czytelność zamiast wyblakłego `opacity`), a stan „zrobione” (`data-done="true"`) pokazuje zielony ptaszek.
+- **Przełączniki, pola i menu**: wybrane z `.seg` siedzi jako jaśniejsza tafla w ciemniejszym rowku, `.tabs` ma dwukolorowe podkreślenie, aktywny `button.chip` świeci `--kit-c1`, a `label.check input[type="checkbox"]` i `.switch` trzymają jedną geometrię. Pole tekstowe (`.field`, 32 px) przy fokusie dostaje światło od dołu, a przy błędzie (`aria-invalid="true"`) czerwoną ramkę i komunikat `.field-err` z `role="alert"`. Wskazana pozycja menu dostaje światło od lewej, a wybrana opcja `role="menuitemradio"` ptaszek po prawej przed skrótem.
+- **Okna**: szerokość 480 px (pytania 420 px przez `small` / `data-small="true"`), róg 16 px, nieruchoma górna lampa (120 px, rysowana na tle okna, więc nie przewija się z treścią), opcjonalny znak 36 px (`icon` w `Dialog`) i stopka `.dlg-foot` z linią. Okno usuwania dostaje `tone="bad"` (`data-tone="bad"`): czerwoną lampę, listę skutków (`.dlg-will`) i pełny czerwony przycisk, bez zmiany domyślnego fokusu na „Anuluj”. Bursztynowa lampa zostaje wyłącznie dla kart zgody.
+- **Paleta i podpowiedzi**: paleta otwiera się natychmiast, bez animacji; podpowiedź (`.kit-tip`, do 260 px) bierze treść z `title`, oddziela skrót klawiszowy na prawą stronę i nic nie zabiera czytnikowi ekranu.
 
 ## Skąd bierzemy elementy
 

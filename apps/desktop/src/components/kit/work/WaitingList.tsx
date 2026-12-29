@@ -32,10 +32,13 @@ export function WaitingList({ rows, onOpen }: { rows: WaitingRow[]; onOpen: (id:
         {(all ? rows : rows.slice(0, SHOWN)).map((row) => (
           <li key={row.id} data-row={row.id}>
             <button type="button" className="kw-row" onClick={() => onOpen(row.id)}>
-              <AgentAvatar id={row.avatar} size="xs" waitingForApproval />
+              <AgentAvatar id={row.avatar} size="sm" waitingForApproval />
               <span className="kw-two">
-                <span className="kw-who" title={`${row.name} · ${row.place}`}><b className="kw-line">{row.name}</b><span className="kw-line kw-soft">{row.place}</span><span className="kw-num kw-since">{row.since}</span></span>
-                <span className="kw-line kw-soft" title={row.asks}>{row.asks}</span>
+                <span className="kw-who" title={`${row.name}${row.place ? ` · ${row.place}` : ""}`}>
+                  <b className="kw-line">{row.name}</b>
+                  {row.since && <span className="kw-num kw-since">{row.since}</span>}
+                </span>
+                <span className="kw-asks kw-soft" title={row.asks}>{row.place ? `${row.place} · ` : ""}{row.asks}</span>
               </span>
             </button>
           </li>

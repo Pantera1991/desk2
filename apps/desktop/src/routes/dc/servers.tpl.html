@@ -516,8 +516,8 @@
       <sc-if value="{{hasFormError}}" hint-placeholder-val="{{false}}">
         <div class="t-rose dn-small" role="alert">{{formError}}</div>
       </sc-if>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
         <button class="btn-primary" onClick="{{submitAdd}}">Dodaj serwer</button>
       </div>
     </div>
@@ -553,8 +553,8 @@
       <sc-if value="{{hasFormError}}" hint-placeholder-val="{{false}}">
         <div class="t-rose dn-small" role="alert">{{formError}}</div>
       </sc-if>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
         <button class="btn-primary" onClick="{{submitService}}">Dodaj usługę</button>
       </div>
     </div>
@@ -563,7 +563,7 @@
 
 <sc-if value="{{dlg.isRemove}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{closeAll}}">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dn-rm-title" onClick="{{stop}}" style="width: 440px">
+    <div class="dialog" data-tone="bad" data-small="true" role="dialog" aria-modal="true" aria-labelledby="dn-rm-title" onClick="{{stop}}">
       <div class="between">
         <h2 class="subheading" id="dn-rm-title">Usunąć serwer?</h2>
         <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij">✕</button>
@@ -571,9 +571,9 @@
       <div class="tile dn-warn">
         Usunięcie hosta <span class="mono">{{det.title}}</span> dotyczy tylko pliku servers.json. Plik ~/.ssh/config pozostaje nietknięty.
       </div>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
-        <button class="btn-ghost dn-danger-btn" onClick="{{confirmRemove}}">Usuń serwer</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
+        <button class="btn-danger-solid" onClick="{{confirmRemove}}">Usuń serwer</button>
       </div>
     </div>
   </div>

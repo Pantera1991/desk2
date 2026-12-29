@@ -35,27 +35,63 @@
   font-size: 12px;
 }
 .bots-row {
+  --k: oklch(from var(--av-base, var(--accent)) var(--lum, .72) min(calc(c * 1.8), .17) h);
+  --kk: oklch(from var(--av-base, var(--accent)) var(--lum, .72) min(calc(c * 1.8), .16) calc(h + var(--av-k2, 55)));
   display: flex;
   align-items: center;
-  border-radius: var(--radius-lg);
+  min-height: 44px;
+  border-radius: 12px;
   position: relative;
 }
+.bots-row:not([data-active="true"]):hover {
+  background-color: color-mix(in oklab, var(--fg) 7%, transparent);
+}
+.bots-row[data-status="working"]:not([data-active="true"]) {
+  background-image: radial-gradient(20px 20px at 20px 50%, color-mix(in oklab, var(--k) 60%, transparent), transparent);
+}
+.bots-row[data-status="error"]:not([data-active="true"]) {
+  background-image: radial-gradient(150px 60px at 12px 50%, color-mix(in oklab, var(--rose) 15%, transparent), transparent);
+}
+.bots-row[data-status="asleep"] :is(.ui-strong, .bots-row-sub) {
+  color: var(--fg-muted);
+}
 .bots-row[data-active="true"] {
-  background: var(--elevated-2);
+  background:
+    radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 40%, transparent), transparent),
+    radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 36%, transparent), transparent),
+    linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated));
+  box-shadow:
+    inset 0 0 0 1px var(--hairline-strong),
+    inset 0 1px 0 color-mix(in oklab, white 9%, transparent),
+    0 10px 22px -16px color-mix(in oklab, black 70%, transparent);
 }
-.bots-row:hover {
-  background: var(--elevated);
-}
-.bots-row[data-active="true"]:hover {
-  background: var(--elevated-2);
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .bots-row[data-active="true"] {
+  background:
+    radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 30%, transparent), transparent),
+    radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 20%, transparent), transparent),
+    var(--elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--hairline-strong),
+    0 8px 18px -14px color-mix(in oklab, black 34%, transparent);
 }
 /* The whole row is marked; the button in it draws no frame of its own (rozmowa.css gives it one). */
 .bots-workspace .bots-list .bots-row .bot-item {
-  padding: 8px 8px;
-  gap: 10px;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-2);
   min-width: 0;
   border: 0;
+  border-radius: 12px;
   background: transparent !important;
+  --press: 1;
+}
+.bots-row .ui-strong {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.bots-row[data-active="true"] .ui-strong {
+  font-weight: 600;
 }
 .bots-row-meta {
   display: flex;
@@ -65,22 +101,36 @@
 }
 .bots-row-sub {
   font-size: 11px;
+  line-height: 16px;
+}
+.bots-row[data-active="true"] .bots-row-sub:not(.bots-row-sub--dot):not(.bz-teraz) {
+  color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted));
 }
 .bots-row-acts {
+  position: absolute;
+  right: 6px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 4px;
+  border-radius: 8px;
+  background: var(--elevated-2);
   opacity: 0;
-  transition: opacity 0.12s ease;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
 }
 .bots-row:hover .bots-row-acts,
 .bots-row:focus-within .bots-row-acts {
   opacity: 1;
+  pointer-events: auto;
 }
 .bots-row-acts .icon-btn {
   width: 24px;
   height: 24px;
+  border-radius: 8px;
+  color: var(--fg-muted);
+}
+.bots-row-acts .icon-btn:hover {
+  background: color-mix(in oklab, var(--fg) 9%, transparent);
+  color: var(--fg);
 }
 /* The question before a bot is removed: under its row, or under the header of the open bot. */
 .bots-ask {
@@ -593,10 +643,7 @@
 
 /* Pinned ChatGPT Dot sidebar item & dedicated synced chat surface */
 .bots-row--dot {
-  margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
+  margin-bottom: 4px;
 }
 .bots-row-sub--dot {
   color: var(--emerald);
@@ -753,9 +800,6 @@
 
 .bots-row--team {
   margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
 }
 .bots-team-side-ic {
   width: 28px;
@@ -1123,4 +1167,10 @@ body:has(.bots-workspace) .toast-stack {
   right: 50%;
   transform: translateX(50%);
   max-width: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bots-row-acts {
+    transition: none !important;
+  }
 }

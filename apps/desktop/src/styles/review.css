@@ -1,8 +1,6 @@
 /* Copied 1:1 from desk_2.0-design/proto/project/Przeglad.dc.html (source of truth: the mockup). */
 .app2 .scr.review,.app .scr.review,.dropdown-win .scr.review{background:transparent;height:auto}
-.review .btn-danger-solid{background:var(--rose);color:var(--canvas);border:1px solid transparent;font-weight:600;padding:8px 12px;border-radius:8px;font-size:12px}
-.review .btn-danger-solid:hover:not(:disabled){opacity:.9}
-.review button:disabled{opacity:.48;cursor:default;transform:none}
+.review button:disabled:not([data-busy="true"]){opacity:.48;cursor:default;transform:none}
 .review .overline{font-size:11px}
 .review .mono{font-variant-numeric:tabular-nums}
 .review .rv-top{padding:16px 20px 12px;border-bottom:1px solid var(--hairline);flex:none}

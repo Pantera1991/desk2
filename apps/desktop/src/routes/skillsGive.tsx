@@ -98,8 +98,8 @@ export function GiveDialog({ all, busy, stale, onGive, onClose }: { all: SharedO
       </div>
       <footer>
         <span className="sk-soft">{stale ? <span className="t-rose" role="alert">{stale}</span> : keyed.length > 0 && !picks.keys ? t("sks.without", { names: keyed.map((l) => l.name).join(", ") }) : t("sks.undoHint")}</span>
-        <span className="row"><button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("sks.cancel")}</button>
-          <button type="button" className="btn-primary" disabled={busy || !!stale || !total} onClick={() => onGive(picks.agents, sent, keepOf(all, picks))}>
+        <span className="row"><button type="button" className="btn-quiet" disabled={busy} onClick={onClose}>{t("sks.cancel")}</button>
+          <button type="button" className="btn-primary" disabled={busy || !!stale || !total} data-busy={busy ? "true" : undefined} onClick={() => onGive(picks.agents, sent, keepOf(all, picks))}>
             {busy ? <><RefreshCw size={14} className="is-loading-icon" aria-hidden />{t("sks.saving")}</> : total ? t("sks.giveNow", { what: total }) : t("sks.nothing")}</button></span>
       </footer>
     </Dialog>
