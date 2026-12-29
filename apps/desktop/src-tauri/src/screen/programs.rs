@@ -28,7 +28,7 @@ pub(super) fn keeps_secrets(name: &str) -> bool {
 
 /// Any copy of Desk: its questions about consent are answered by the person only.
 fn is_desk(name: &str) -> bool {
-    known(name, &["desk 2", "desk2", "desk dev", "desk-dev"], &["desk"])
+    known(name, &["desk 2", "desk2", "desk-2", "desk dev", "desk-dev"], &["desk"])
 }
 
 /// Quick commands do not read or press anything there.
@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn passwords_consents_and_desk_itself_are_never_touched() {
-        for name in ["1Password", "Bitwarden", "keepassxc", "Enpass", "CredentialUIBroker", "consent", "LogonUI", "polkit-gnome-au", "desk", "Desk 2", ""] {
+        for name in ["1Password", "Bitwarden", "keepassxc", "Enpass", "CredentialUIBroker", "consent", "LogonUI", "polkit-gnome-au", "desk", "Desk 2", "desk-2", ""] {
             assert!(may_touch(name).is_err() && closed(name), "{name}");
         }
         // Dictation may write in a terminal; a quick command does not press there.

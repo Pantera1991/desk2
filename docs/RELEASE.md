@@ -20,8 +20,8 @@ Na zwykłych commitach i PR-ach `.github/workflows/ci.yml` uruchamia tylko zadan
 4. Zrób commit ze zmianą wersji.
 5. Utwórz tag: `git tag vX.Y.Z` (lub prerelease `git tag vX.Y.Z-alpha.N`).
 6. Wypchnij commit i tag: `git push && git push origin vX.Y.Z-alpha.N`.
-7. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla Linuksa i Windowsa.
-8. Zbuduj macOS na Macu właściciela i dodaj go do szkicu, gdy przebieg z punktu 7 się skończy (oba zapisują `latest.json`):
+7. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla Linuksa (Intel/AMD i ARM) i Windowsa. Zadanie `draft` tworzy szkic wydania, a zadanie `latest_json` na końcu zapisuje `latest.json`.
+8. Zbuduj macOS na Macu właściciela i dodaj go do szkicu, gdy przebieg z punktu 7 się skończy (skrypt dopisuje Maca do `latest.json`, który ten przebieg zapisuje na końcu):
    ```bash
    node scripts/release-mac.mjs build
    node scripts/release-mac.mjs notarize
@@ -174,13 +174,36 @@ Zamiast pęku kluczy można wskazać plik poza repozytorium: `DESK_PLAY_KEY_FILE
 ## Artefakty budowania
 
 - macOS (Mac właściciela, `aarch64-apple-darwin`): `_aarch64.dmg`, `.app.tar.gz` i `.sig`. Sherpa-ONNX jest linkowana statycznie.
-- Linux (`ubuntu-22.04`): `.deb` i `.AppImage` (oraz `.sig`, gdy włączony podpis aktualizatora)
+- Linux, Intel lub AMD (`ubuntu-22.04`): `_amd64.deb` i `_amd64.AppImage` (oraz `.sig`, gdy włączony podpis aktualizatora)
+- Linux, ARM (`ubuntu-22.04-arm`): `_arm64.deb` i `_aarch64.AppImage` (oraz `.sig`). Ma tych samych pomocników mowy co wersja na Intel i AMD (`desk-stt-helper`, `zonos3-tts-helper`).
 - Windows (`windows-latest`): dla wersji z `-` (np. `2.0.0-alpha.2`) powstaje tylko instalator NSIS (`-setup.exe`). Wersje stabilne dostają NSIS i MSI (`.msi`). `updaterJsonPreferNsis: true` wybiera `-setup.exe` jako cel w `latest.json`.
 
 Na Linuksie i Windowsie workflow najpierw kompiluje aplikację, a potem przekazuje do `tauri bundle` biblioteki Sherpa-ONNX i ONNX Runtime skopiowane przez `sherpa-rs` do `target/release` lub `target/release/deps`.
 
 - Linux: `bundle.linux.deb.files` umieszcza biblioteki w `/usr/lib/desk2`, a `bundle.linux.appimage.files` w `usr/lib` wewnątrz AppImage. Ścieżki linkera względem `$ORIGIN` w `build.rs` pozwalają znaleźć biblioteki zarówno podczas pakowania przez `linuxdeploy`, jak i po instalacji. `NO_STRIP=true` zachowuje gotowe biblioteki w AppImage.
 - Windows: `bundle.resources` umieszcza DLL-e obok `desk.exe`, a `bundle.windows.bundleVCRuntime` dołącza biblioteki Visual C++ wymagane przez ONNX Runtime.
+
+### `latest.json`
+
+Żadna maszyna budująca nie zapisuje `latest.json` sama. Wcześniej każda czytała plik, kasowała go i wysyłała od nowa, więc dwie kończące naraz gubiły swoje wpisy. Teraz robi to jedno zadanie po wszystkich, skryptem `scripts/release-latest.mjs`, z plików `.sig` leżących w szkicu. Nowy rodzaj paczki trzeba dopisać do listy `FILES` w tym skrypcie, inaczej zadanie się zatrzyma.
+
+- Gdy budowanie na jednym systemie się nie uda, `latest.json` powstaje dla pozostałych. „Re-run failed jobs” buduje brakujący system i zapisuje plik jeszcze raz, razem z Makiem, jeśli jest już w szkicu.
+- Przebieg dla wersji, która jest już opublikowana, kończy się błędem i nie rusza jej plików.
+
+### Obok pierwszego Deska na Linuksie
+
+Pierwszy Desk to pakiet `desk` 0.x z plikami `/usr/bin/desk` i `desk.png`. Żeby oba pakiety dały się mieć naraz, `tauri.linux.conf.json` nadaje programowi nazwę `desk-2` (`mainBinaryName`); od niej pochodzą też nazwy ikon oraz `Exec` w skrócie. Pakiet `desk-2` nie może mieć żadnego pliku wspólnego z `desk`.
+
+Do 2.0.21 programem był `/usr/bin/desk`. Terminale, które przetrwały aktualizację, mają tę ścieżkę w hakach, a hamulec bezpieczeństwa bez programu blokuje każde narzędzie agenta. Dlatego `linux/postinst.sh` przy aktualizacji ze starszej wersji zostawia dowiązanie `/usr/bin/desk` → `desk-2`, jeśli tej ścieżki nikt nie zajmuje. Nie należy ono do żadnego pakietu, więc pierwszy Desk instaluje się na nim bez błędu, a `linux/postrm.sh` usuwa je razem z Deskiem 2.
+
+Ograniczenie: gdy pierwszy Desk zajmie tę ścieżkę, terminale otwarte jeszcze w 2.0.21 wołają jego zamiast hamulca, więc hamulec w nich nie chroni. Trzeba je otworzyć ponownie. Terminale otwarte od 2.0.22 wołają `/usr/bin/desk-2` i to ich nie dotyczy.
+
+Wspólne pozostają dane w `~/.local/share/desk` i gniazdo tmux `desk`: oba programy pokazują te same terminale. Układ okien i skrypty Desk 2 trzyma osobno (`layout-desk2.json`, `desk2-runtime/`).
+
+### Biblioteki systemowe na Linuksie
+
+- `.deb`: Tauri sam wpisuje WebKitGTK, GTK i wskaźnik w zasobniku. W `tauri.conf.json` (`bundle.linux.deb.depends`) dopisane są `libasound2t64 | libasound2` (dźwięk; pierwsza nazwa od Ubuntu 24.04 i Debiana 13, druga wcześniej), `libegl1` (grafika) i `libgomp1` (polski głos).
+- AppImage celowo nie zawiera `libasound.so.2`, `libEGL.so.1` ani `libGLESv2.so.2`. Muszą pochodzić z systemu, bo ładują jego wtyczki dźwięku i sterowniki grafiki. Zwykły pulpit je ma. W gołym kontenerze albo na minimalnej Fedorze trzeba doinstalować `alsa-lib`, `mesa-libEGL` i `libglvnd-gles` (sprawdzone na Fedorze 45, na obu procesorach).
 
 ## Zachowanie bez sekretów podpisu
 
@@ -202,7 +225,7 @@ To samo dzieje się, gdy w `tauri.conf.json` nadal jest placeholder `REPLACE_WIT
 2. Desk sprawdza sam 15 s po starcie i co 6 godzin. Nową wersję pokazuje dymek w prawym górnym rogu; po „Później” zostaje w menu „Więcej”, a dymek wraca dopiero przy następnej wersji. Ręcznie: **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
 3. Wynik pokazuje prawdziwą nową wersję i prawdziwy opis zmian (`notes` z `latest.json`).
 4. Instalacja następuje dopiero po kliknięciu użytkownika. Jeśli działają sesje agentów (również z zamkniętym/ukrytym kafelkiem — lista jest łączona z `hiddenSessions` i odświeżana z backendu przez `list_sessions`), Desk najpierw wyświetla pełną listę tych sesji i wymaga jawnego potwierdzenia.
-5. Na Linuxie poza AppImage (instalacja `.deb` / pakiet systemowy) oraz w buildzie deweloperskim `Desk Dev` aktualizacja w miejscu nie jest wspierana — aplikacja pokazuje link do ręcznego pobrania z GitHub Releases.
+5. Na Linuxie AppImage podmienia się sam, plikiem dla swojego procesora (`linux-x86_64` albo `linux-aarch64` w `latest.json`). Desk z pakietu `.deb` nie podmienia się sam: „Pobierz” prowadzi prosto do nowego `.deb` dla tego procesora. `Desk Dev` też się nie aktualizuje i pokazuje link do GitHub Releases.
 
 ## Aktualizacje prerelease (alpha → nowsza alpha)
 
