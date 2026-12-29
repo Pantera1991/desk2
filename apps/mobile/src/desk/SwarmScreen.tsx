@@ -6,6 +6,7 @@ import { memo, useCallback, useMemo, useRef, useState, type ComponentRef, type R
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { FONTS } from '../theme';
 import { groupsOf, stateOf, swarmWords } from './swarmLogic';
+import { useSettled } from './settled';
 import { Block, Fact, Header, MainButton, Pill, Status, SwarmLogo, toneColor, Views } from './swarmParts';
 import { SwarmReplay, useReplay } from './SwarmReplay';
 import { C, Empty, Icon, ICON, IconButton, Keyboard, MEDIUM, Page, Send, STRONG, T, themed, TOUCH } from './ui';
@@ -205,6 +206,9 @@ export function SwarmScreen({ w, locale, now, run, usage, can, ready, offline, n
   const questions = troubles.filter((t) => t.question);
   const open = useMemo(() => new Set(run.questions.filter((q) => q.answer == null && !current.over).map((q) => q.id)), [current.over, run]);
   const answering = own !== null && open.has(own) ? own : null;
+  const groups = groupsOf(run, swarm, words, live);
+  const asked = useSettled([tab, posts.length, ...questions.map((t) => t.key)].join('\n'));
+  const placed = useSettled([questions.length, ...groups.map((g) => [g.id, ...g.agents.map((a) => a.id)].join(' '))].join('\n'));
 
   const latest = useRef({ onAct, onOpen });
   latest.current = { onAct, onOpen };
@@ -215,20 +219,20 @@ export function SwarmScreen({ w, locale, now, run, usage, can, ready, offline, n
   const write = (question: number) => { setOwn(question); field.current?.focus(); };
   const pick = (next: Tab) => { low.current = true; setTab(next); if (next !== 'replay') replay.go(null); scroll.current?.scrollTo({ y: 0, animated: false }); };
 
-  const agents = groupsOf(run, swarm, words, live).map((g) => (
+  const agents = groups.map((g) => (
     <Block key={g.id} title={g.name} count={g.agents.length} style={{ paddingBottom: 4 }}>
-      {g.agents.map((a, i) => <AgentRow key={a.id} a={a} words={words} live={live} held={swarm.stopped} can={can.lead && ready.stopOne} opens={!!a.slug && sessions.has(a.slug)} first={!i} onStop={stop} onOpen={openSession} />)}
+      {g.agents.map((a, i) => <AgentRow key={a.id} a={a} words={words} live={live} held={swarm.stopped} can={can.lead && ready.stopOne && placed} opens={!!a.slug && sessions.has(a.slug)} first={!i} onStop={stop} onOpen={openSession} />)}
     </Block>
   ));
 
   const body = () => {
-    if (tab === 'messages') return <Board posts={posts} filter={filter} onFilter={setFilter} words={words} open={open} can={can.decide} onAnswer={answer} onOwn={write} />;
+    if (tab === 'messages') return <Board posts={posts} filter={filter} onFilter={setFilter} words={words} open={open} can={can.decide && asked} onAnswer={answer} onOwn={write} />;
     if (tab === 'replay') return <><Block style={{ gap: 12 }}><SwarmReplay run={run} swarm={current} replay={replay} words={words} /></Block>{agents}</>;
     if (change) return <Result change={change} words={words} />;
     return (
       <>
         {questions.map((t) => (
-          <Question key={t.key} t={t} agent={current.agents.find((a) => a.id === t.who)} words={words} can={can.decide} note={noRight} onAnswer={(text) => answer(t.question!.id, text)} onOwn={() => write(t.question!.id)} />
+          <Question key={t.key} t={t} agent={current.agents.find((a) => a.id === t.who)} words={words} can={can.decide && asked} note={noRight} onAnswer={(text) => answer(t.question!.id, text)} onOwn={() => write(t.question!.id)} />
         ))}
         {troubles.filter((t) => t.kind === 'approval').map((t) => {
           const slug = current.agents.find((a) => a.id === t.who)?.slug;

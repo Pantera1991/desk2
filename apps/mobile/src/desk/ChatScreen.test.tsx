@@ -18,6 +18,7 @@ vi.mock('./ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressa
 import { AskCard, type Ask } from './AskCard';
 import { ChatScreen, type ChatView } from './ChatScreen';
 import { Composer } from './Composer';
+import { SETTLE_MS } from './settled';
 import { words } from './words';
 
 const w = words('en');
@@ -282,8 +283,8 @@ describe('the card of a request', () => {
   it('shows the whole request and allows it only a moment after it came', async () => {
     const { press, texts, onAnswer } = ask({ always: 'Bash(pnpm add)' });
     expect(texts()).toEqual(expect.arrayContaining(['Claude asks for approval', 'shop, branch cart', 'pnpm add dinero.js', 'Bash(pnpm add)']));
-    expect([press('Allow').disabled, press('Always allow. Bash(pnpm add)').disabled, press('Reject').disabled]).toEqual([true, true, false]);
-    await vi.advanceTimersByTimeAsync(700);
+    expect([press('Allow').disabled, press('Always allow. Bash(pnpm add)').disabled, press('Reject').disabled]).toEqual([true, true, true]);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(press('Allow').disabled).toBe(false);
     press('Allow').onPress();
     press('Always allow. Bash(pnpm add)').onPress();
@@ -303,7 +304,7 @@ describe('the card of a request', () => {
     expect(scroll(168)).toEqual(['Reject', 'Show more']);
     expect(scroll(300)).toEqual(['Reject', 'Allow', 'Always allow. x']);
     expect(press('Allow').disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(700);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
     labels();
     press('Allow').onPress();
     expect(onAnswer.mock.calls).toEqual([[true]]);
@@ -312,7 +313,7 @@ describe('the card of a request', () => {
   it('has no "Allow" for a request that was cut, is old or tells nothing', async () => {
     for (const block of ['truncated', 'stale', 'missing'] as const) {
       const { labels, texts } = ask({ block, reason: 'Why not', always: 'x' });
-      await vi.advanceTimersByTimeAsync(700);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
       expect(labels(), block).toEqual(['Reject']);
       expect(texts()).toContain('Why not');
       shown.unmount();
@@ -322,7 +323,7 @@ describe('the card of a request', () => {
   it('sends an answer only with "Answer": one tap on an option chooses it', async () => {
     const questions = [{ question: 'Which colour?', header: '', options: ['Red', 'Green'], details: ['Loud.', ''], multi: false }];
     const { press, texts, onAnswer } = ask({ questions });
-    await vi.advanceTimersByTimeAsync(700);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(texts()).toContain('Loud.');
     expect(press('Red, Loud.').accessibilityState).toEqual({ checked: true });
     press('Green').onPress();
@@ -336,7 +337,7 @@ describe('the card of a request', () => {
     // Told by the rule of the app, also when Desk is older and does not say it; or by Desk, whose rule may be newer.
     for (const question of [{ ...plain, question: 'Deploy to production?' }, { ...plain, question: 'Go on?', details: ['Overwrites the file.', ''] }, { ...plain, question: 'Go on?', consent: true as const }]) {
       const { press, onAnswer } = ask({ questions: [question] });
-      await vi.advanceTimersByTimeAsync(700);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
       expect(press('Answer').disabled).toBe(true);
       press('No').onPress();
       press('Answer').onPress();
@@ -348,7 +349,7 @@ describe('the card of a request', () => {
   it('waits for an answer to each of several questions', async () => {
     const questions = [{ question: 'Which?', header: '', options: ['A', 'B'], multi: true }, { question: 'Name?', header: '', options: [], multi: false }];
     const { press, all, onAnswer } = ask({ questions });
-    await vi.advanceTimersByTimeAsync(700);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
     press('A').onPress();
     press('B').onPress();
     expect(press('Answer').disabled).toBe(true);

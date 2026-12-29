@@ -2,7 +2,30 @@
 
 29.12.2026, kod `eab3e4f4`. Do `3ca82150` w `apps/mobile` nic się nie zmieniło.
 
-**Wynik: NIE WYDAWAĆ, dopóki nie zniknie T-1.** Podwójne dotknięcie „Zezwól” na Starcie zatwierdza dwie różne prośby. Resztę Androida można wydać. iPhone'a trzeba jeszcze sparować na prawdziwym telefonie.
+**Wynik po poprawkach (runda 3):**
+
+- **Android: WYDAĆ.** T-1 do T-5 poprawione i sprawdzone na emulatorze przed i po. Zostaje próba na prawdziwym telefonie: dzwonienie, powiadomienia w tle, bateria.
+- **iPhone: NIE WYDAWAĆ** bez jednej próby na prawdziwym iPhonie albo na pełnej kompilacji: parowania, aktualizacji i długiej prośby nie dało się sprawdzić. Znanej usterki blokującej nie ma.
+
+Rundy 1 i 2 (niżej) opisują stan sprzed poprawek.
+
+## Runda 3: poprawki
+
+| Usterka | Przyczyna | Poprawka | Przed | Po |
+| --- | --- | --- | --- | --- |
+| T-1 podwójne „Zezwól” | wiersz liczył czas od swojego pojawienia się, nie od przesunięcia; 700 ms było też krótsze niż 1,0 s między dotknięciami | wspólne `useSettled` (`settled.ts`, 1,2 s bez ruchu): Start, Powiadomienia, karta prośby i pytania, rój, kolejka wiadomości | 2 odpowiedzi w 4 na 4 próby | 1 odpowiedź przy 0,3, 0,6 i 1,0 s; „Zezwól” 6 na 6, „Odrzuć” 3 na 3; świadome dotknięcie po chwili działa |
+| T-2 ostre rogi zakładki | Android pomija `View` bez tła, a gdy tło przychodzi później, gubi zaokrąglenie | `collapsable={false}`; samo `transparent` nie działa (sprawdzone) | `z1.png` | `97-tab.png` |
+| T-3 litery 200% | stała wysokość plakietek i liczników | wysokość minimalna; liczby w kółkach nie rosną z literami systemu | `T-dl2`, `T-old2` | `T-po2` |
+| T-4 czat na początku | przewinięcie na koniec czeka na JS, który właśnie rysuje rozmowę; nie ginie, tylko się spóźnia (dziennik: 0 na 11 zgubionych) | na Androidzie lista od pierwszego rysowania stoi na końcu (`contentOffset`), bez czekania na JS | początek widać 200 ms, raz 4,8 s | początku nie widać ani razu: 10 zimnych startów i 17 otwarć w działającej apce |
+| T-5 brak listy rojów | apka zakładała, że lista jest zawsze | apka przyjmuje pustą; `remote_endpoint.rs` odpowiada pełną | apka się zamyka | „Więcej”, Roje i Boty otwierają się z tym samym starym programem |
+
+- Nowy test `settled.test.tsx` pada na starym kodzie Startu (0,3, 0,6, 1,0 s) i Powiadomień (1,0 s). Bez czekania na zegar.
+- Rozmowa przewinięta w górę nie rusza się, gdy pod spodem zmienia się praca agenta: trzy zrzuty co do piksela takie same.
+- Lista nad czatem i „Czeka na Ciebie” w Sesjach nie mają blokady: dotknięcie tylko otwiera rozmowę, a odpowiedzi są za kartą prośby, która ma swoją.
+- `tsc`, 703 testy telefonu i `check_changed` przechodzą. Rust (`remote_endpoint.rs`) nieskompilowany.
+- iPhone: wbudowany przykład z poprawkami działa (`ios7`). `contentOffset` jest tylko na Androidzie, więc na iPhonie przewinięcie nadal czeka na JS; tam T-4 nie mierzono.
+- Tylko testem, bez próby na żywo: Powiadomienia. Tylko w kodzie: blokada w roju i w kolejce wiadomości.
+- Pomiary T-4 robiono przy mocno obciążonym Macu (obciążenie 14–29), co wydłuża opóźnienia. Pięć nagrań odrzucono, bo dotknięcie nie otworzyło czatu.
 
 ## Jak sprawdzano
 

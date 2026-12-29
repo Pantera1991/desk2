@@ -54,7 +54,7 @@ function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: 
   const deeper = Math.max(0, Math.min(row.depth, 3) - 1) * 16;
   return (
     <>
-      <View style={[s.session, current && { backgroundColor: C.tint }]}>
+      <View collapsable={false} style={[s.session, current && { backgroundColor: C.tint }]}>
         {row.depth ? <View style={[s.elbow, { marginLeft: 14 + deeper, marginRight: 4, marginTop: -8 }]} /> : null}
         <Pressable
           accessibilityRole="button" accessibilityState={{ selected: current }} onPress={onOpen}
@@ -101,7 +101,7 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
             <SwarmTreeRow key={run.id} w={w} locale={p.locale} now={p.now} run={run} usage={p.swarms!.usage} online={online} sessions={p.swarms!.sessions} onOpen={() => p.swarms!.onOpen(run)} onSession={p.onOpen} />
           ))}
           {place.branches.map((b) => (
-            <View key={b.name} style={[s.branch, b.rows.some((r) => r.session.slug === current) && { backgroundColor: C.card }]}>
+            <View key={b.name} collapsable={false} style={[s.branch, b.rows.some((r) => r.session.slug === current) && { backgroundColor: C.card }]}>
               {b.name ? (
                 <View style={[s.branchTop, !b.rows.length && { height: 28 }]}>
                   <View style={[s.dot, b.rows.some((r) => r.group === 'waiting') ? { backgroundColor: C.waiting, opacity: 1 } : b.rows.some((r) => r.group === 'working') && { backgroundColor: C.done, opacity: 1 }]} />

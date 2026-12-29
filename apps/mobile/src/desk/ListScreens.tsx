@@ -26,9 +26,10 @@ export function Tabs({ w, tab, waiting, toReview, onOpen }: { w: Words; tab: Tab
         const say = id === 'start' ? w.waitCount(count) : w.toReview(count);
         return (
           <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${name}, ${say}` : name} onPress={() => onOpen(id)} style={s.tab}>
-            <View style={[s.tabIcon, on && { backgroundColor: C.p3 }]}>
+            {/* Without a colour Android leaves such a view out, and gives it square corners when the colour comes. */}
+            <View collapsable={false} style={[s.tabIcon, on && { backgroundColor: C.p3 }]}>
               <Icon d={icon} color={on ? C.text : C.muted} />
-              {count ? <View style={[s.count, { backgroundColor: id === 'start' ? C.waiting : C.muted }]}><T color={C.bg} maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14, ...STRONG }}>{count > 99 ? '99+' : String(count)}</T></View> : null}
+              {count ? <View style={[s.count, { backgroundColor: id === 'start' ? C.waiting : C.muted }]}><T color={C.bg} allowFontScaling={false} style={{ fontSize: 11, lineHeight: 14, ...STRONG }}>{count > 99 ? '99+' : String(count)}</T></View> : null}
             </View>
             <T one color={on ? C.text : C.muted} maxFontSizeMultiplier={1.2} style={{ fontSize: 12, lineHeight: 16, ...MEDIUM }}>{name}</T>
           </Pressable>

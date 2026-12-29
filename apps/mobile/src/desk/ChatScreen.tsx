@@ -276,6 +276,9 @@ function useTyping(): boolean {
   return on;
 }
 
+/** Android keeps it until the list has its height and stops at the end. iOS would show the empty room below. */
+const FROM_END = Platform.OS === 'android' ? { x: 0, y: 1_000_000 } : undefined;
+
 export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
@@ -382,6 +385,8 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
         <View style={{ flex: 1 }}>
           <Fade height={16} style={{ top: 0 }} />
           <ScrollView
+            // `toEnd` waits for JS, which draws the whole conversation just then: for up to a few seconds its beginning was seen.
+            key={none ? 'none' : 'turns'} contentOffset={FROM_END}
             ref={list} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
             onScrollBeginDrag={() => { dragging.current = true; glidingDown.current = false; clearMomentumTimer(); }}
             onScrollEndDrag={({ nativeEvent: e }) => { readScroll(e); dragging.current = false; }}
