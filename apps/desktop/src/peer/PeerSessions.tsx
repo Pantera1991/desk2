@@ -21,12 +21,11 @@ import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsMode
 import { waitingRows } from "@/routes/sessionsWaiting";
 import { DeskContext, useDesk, type DeskContextValue } from "@/state/deskContext";
 import { useSwarmWords } from "@/routes/flow/swarmOpen";
-import { faultOf } from "./peerApi";
 import { InTerminal, PeerChatPane } from "./PeerChatPane";
 import { HostHead } from "./PeerParts";
 import type { PeerLink } from "./peerLink";
 import { usePeers, usePeerState } from "./peers";
-import { fill } from "./peerWords";
+import { faultText, fill } from "./peerWords";
 
 const BLANK: Layout = {
   version: 1, lanes: [], autostart: [], extraFolders: [], notifications: false, colors: {}, agents: [], projectsDir: null, runs: {}, cards: {}, autoLayout: true, widths: [], heights: {},
@@ -66,6 +65,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   const [, setFront] = useState<Record<string, HTMLElement>>({});
   const place = useMemo(() => tilePlaces({ term: setTerms, chat: setHosts, front: setFront }), []);
   const [fresh, setFresh] = useState<{ project: string } | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const shortcuts = useRef<((id: string) => boolean) | null>(null);
   const keys = useRef<((e: React.KeyboardEvent) => void) | null>(null);
@@ -106,12 +106,10 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   useEffect(() => { link.watch(slugs ? slugs.split("\n") : []); }, [link, slugs]);
   useEffect(() => () => link.watch([]), [link]);
 
-  const fail = (e: unknown) => {
-    const { code, message } = faultOf(e);
-    toast(code === "offline" ? fill(tr("Brak połączenia z {name}."), { name }) : code === "forbidden" ? fill(tr("{name} nie pozwala na to z tego komputera."), { name }) : message);
-  };
+  const fail = (e: unknown) => toast(faultText(e, name, tr));
   const open = async (project: string, agent: string, more: { branch?: string; account?: string; task?: string } = {}) => {
     const slug = await link.open({ project, agent, ...(more.branch && { branch: more.branch }), ...(more.account && { account: more.account }) });
+    setOpened(slug);
     setActive(slug);
     if (more.task) void link.send(slug, more.task, []);
   };
@@ -142,6 +140,8 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   // Until somebody chooses one, the screen shows the first.
   const shown = active && model.sessions.some((s) => s.slug === active) ? active : null;
   const openSlug = shown ?? Object.keys(hosts)[0] ?? null;
+  // A session just opened comes with the next list. Until then no other tile takes the keyboard: it would be chosen instead.
+  const coming = !!opened && opened === active && !shown;
   const activeChat = link.threads.idOf(openSlug ?? "");
   const changesOpen = useChangesPane(activeChat).open;
   const closed = closing ? model.sessions.find((s) => s.slug === closing) : undefined;
@@ -173,7 +173,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
       <div style={{ display: "contents" }} onKeyDown={(e) => keys.current?.(e)}>
         {Object.entries(hosts).map(([slug, host]) => createPortal(
           <div className="dc-talk chat-tile" onFocus={() => setActive(slug)}>
-            <div className="sheet grow" style={{ flex: 1 }}><PeerChatPane link={link} computer={computer} slug={slug} layout={layout} focusInput={openSlug === slug && !overlay} /></div>
+            <div className="sheet grow" style={{ flex: 1 }}><PeerChatPane link={link} computer={computer} slug={slug} layout={layout} focusInput={openSlug === slug && !overlay && !coming} /></div>
           </div>, host, `chat-${slug}`))}
         {Object.entries(terms).map(([slug, host]) => createPortal(<InTerminal name={name} onNew={() => { const s = board.sessions.find((x) => x.slug === slug); if (s) launch(s.path, s.agent); }} />, host, `term-${slug}`))}
       </div>
@@ -208,7 +208,7 @@ function NewSession({ computer, projects, board, offline, onClose, onOpen }: {
     setBusy(true);
     setFault("");
     try { await onOpen({ project, agent, branch: branch.trim() || undefined, task: task.trim() || undefined }); }
-    catch (e) { const f = faultOf(e); setFault(f.code === "offline" ? fill(tr("Brak połączenia z {name}."), { name: computer.name }) : f.message); setBusy(false); }
+    catch (e) { setFault(faultText(e, computer.name, tr)); setBusy(false); }
   };
   return (
     <Dialog label={fill(tr("Nowa sesja na {name}"), { name: computer.name })} onClose={onClose} className="pk-dialog">

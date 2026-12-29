@@ -7,7 +7,7 @@ import { missingComma, missingEnd, plain } from "./punctuation";
 /**
  * Corrects typos while the owner writes, like the system does in its own apps. The words come from the system spell
  * checker (`autocorrect.rs`); here is what it may touch. A word is corrected once it is finished: after a space or
- * a new line, and before Enter or a click sends the text. The commas and the mark at the end come from `punctuation.ts`:
+ * a new line, and before Enter, Tab or a click elsewhere. The commas and the mark at the end come from `punctuation.ts`:
  * a comma when the word it stands before is finished, the end mark only when the text is sent.
  */
 type Field = HTMLTextAreaElement | HTMLInputElement;
@@ -79,11 +79,25 @@ export function wordBefore(text: string, end: number): { word: string; start: nu
   return { word, start, sentenceStart: /(?:^|[.!?\n])\s*["(„'«]*$/.test(lead) };
 }
 
+/** Fields where only the system's own correction was turned off here. An "off" of their author means Desk too. */
+const quieted = new WeakSet<EventTarget>();
+
+/**
+ * macOS shows its own correction in a bubble under the word. A click elsewhere accepts it, and WebKit then writes it into
+ * the field that was left and takes the keyboard back there, so what is typed next lands in the wrong field. Desk corrects
+ * words itself; the red lines under them stay.
+ */
+function quietSystem(el: EventTarget | null) {
+  if (!(el instanceof HTMLElement) || !(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || el.isContentEditable) || el.hasAttribute("autocorrect")) return;
+  quieted.add(el);
+  el.setAttribute("autocorrect", "off");
+}
+
 /** Longer texts are corrected, and one-line fields that ask for it. Code, addresses and terminals say no themselves. */
 export function writesProse(el: EventTarget | null): el is Field {
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) || el.readOnly || el.disabled) return false;
   if (el.dataset.autocorrect === "on") return true;
-  return el instanceof HTMLTextAreaElement && el.getAttribute("spellcheck") !== "false" && el.getAttribute("autocorrect") !== "off"
+  return el instanceof HTMLTextAreaElement && el.getAttribute("spellcheck") !== "false" && (quieted.has(el) || el.getAttribute("autocorrect") !== "off")
     && !/(?:^|\s)(?:mono|code|xterm-helper-textarea)(?:\s|$)/.test(el.className);
 }
 
@@ -310,6 +324,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
       seen = el.value;
       return keep(key, el.value);
     }
+    if (e.key === "Tab" && !e.isComposing && writing && e.target === writing && !writing.getAttribute("aria-activedescendant")) beforeSend(writing);
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     // Only a new line there: the text is not sent yet.
     if (e.target instanceof HTMLElement && e.target.dataset.modEnter === "newline" && startsNewLine(e)) return;
@@ -329,12 +344,17 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     if (typed && sends(e.target, typed)) finish(typed);
   };
 
+  const onFocus = (e: Event) => quietSystem(e.target);
+
+  quietSystem(document.activeElement);
+  window.addEventListener("focusin", onFocus, true);
   window.addEventListener("input", onInput, true);
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("pointerdown", onPointer, true);
   return () => {
     clearTimeout(timer);
     release();
+    window.removeEventListener("focusin", onFocus, true);
     window.removeEventListener("input", onInput, true);
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("pointerdown", onPointer, true);

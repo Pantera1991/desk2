@@ -1,5 +1,6 @@
 import type { PeerComputer } from "@desk2/protocol";
 import { isMac } from "@/lib/platform";
+import { faultOf } from "./peerApi";
 import type { PeerState } from "./peerLink";
 
 type Tr = (text: string) => string;
@@ -20,6 +21,27 @@ export function whenText(ms: number, tr: Tr, lang: string, now = Date.now()): st
   return day ? fill(tr("{day} o {time}"), { day, time: hhmm(ms) }) : hhmm(ms);
 }
 export const seconds = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toLocaleString([], { maximumFractionDigits: 1 })} s` : `${ms} ms`);
+
+export const noConsentsText = (name: string, tr: Tr) => fill(tr("Ten komputer nie ma prawa odpowiadać na prośby. Zmienisz to na {name}: „Zdalnie i telefon”, „Twoje komputery”."), { name });
+export const noFilesText = (name: string, tr: Tr) => fill(tr("Ten komputer nie ma prawa wysyłać plików. Zmienisz to na {name}: „Zdalnie i telefon”, „Twoje komputery”."), { name });
+
+/** What the core writes for itself, always in English. Whatever else it says is already in words for a person. */
+const FOR_ITSELF = /^(?:not a (?:valid request|file from this phone)|not available|the file came in the wrong order)/;
+/** Why the other computer did not do something, in the language of this window. `about`: which right it takes. */
+export function faultText(e: unknown, name: string, tr: Tr, about?: "consents" | "files"): string {
+  const { code, message } = faultOf(e);
+  const say = (text: string) => fill(tr(text), { name });
+  switch (code) {
+    case "offline": return say("Brak połączenia z {name}.");
+    case "locked": return say("Desk na {name} jest zablokowany");
+    case "unauthorized": case "unknown": return say("{name} odłączył ten komputer");
+    case "forbidden": return about === "consents" ? noConsentsText(name, tr) : about === "files" ? noFilesText(name, tr) : say("{name} nie pozwala na to z tego komputera.");
+    case "busy": return say("{name} ma teraz za dużo pracy. Spróbuj za chwilę.");
+    case "file": if (/os error/.test(message)) return say("Nie mogę odczytać tego pliku."); break;
+    case "bad_request": case "too_large": case "internal": return say("Nie udało się tego zrobić na {name}.");
+  }
+  return !message || FOR_ITSELF.test(message) ? say("Nie udało się tego zrobić na {name}.") : message;
+}
 
 /** Polish has three forms: 1, 2–4, the rest. */
 const form = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);

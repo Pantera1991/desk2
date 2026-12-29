@@ -13,6 +13,7 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { usePeers } from "@/peer/peers";
 import { faultOf } from "@/peer/peerApi";
+import { faultText } from "@/peer/peerWords";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
@@ -135,8 +136,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
           await answerNotice(n, "text" in how ? { text: how.text } : { allow: !!how.allow });
           return "sent";
         } catch (e) {
-          const { code, message } = faultOf(e);
-          return code === "stale" ? "old" : { failed: code === "offline" ? tr("Brak połączenia z tym komputerem.") : message };
+          return faultOf(e).code === "stale" ? "old" : { failed: faultText(e, n.computer, tr, "consents") };
         }
       }
       if (isTauriRuntime()) return sendAnswer(n, how, store, api.mcpAnswerApproval);
