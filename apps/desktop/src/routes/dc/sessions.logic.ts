@@ -14,6 +14,7 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { listMotion } from "@/lib/listMotion";
+import { prefersReducedMotion as isReducedMotion } from "@desk2/ui";
 import { restOutOfView } from "@/lib/restOutOfView";
 import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
@@ -113,9 +114,6 @@ function parseCsv(csv, sep = ',') {
   };
 }
 
-function isReducedMotion() {
-  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** In a split view a session asked for that is in neither pane takes the pane that has the focus. */
 function splitSlot(state, id) {

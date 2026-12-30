@@ -1,33 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { useVisibleChats, visibleChats } from "@/lib/visibleChats";
 
-import { prefersReducedMotion } from "@desk2/ui";
+import { onReducedMotion, prefersReducedMotion } from "@desk2/ui";
 export { prefersReducedMotion, MOTION_MS, MOTION_EASE, hasCssTransition } from "@desk2/ui";
 
-// Single shared media-query subscription across all chat turns (avoids O(turns) matchMedia listeners).
-const reducedListeners = new Set<() => void>();
-let reducedMq: MediaQueryList | null = null;
-const onReducedChange = () => {
-  for (const fn of reducedListeners) fn();
-};
-function subscribeReduced(fn: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
-  if (reducedListeners.size === 0) {
-    reducedMq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMq.addEventListener?.("change", onReducedChange);
-  }
-  reducedListeners.add(fn);
-  return () => {
-    reducedListeners.delete(fn);
-    if (reducedListeners.size === 0 && reducedMq) {
-      reducedMq.removeEventListener?.("change", onReducedChange);
-      reducedMq = null;
-    }
-  };
-}
-
 export function useReducedMotion(): boolean {
-  return useSyncExternalStore(subscribeReduced, prefersReducedMotion, () => false);
+  return useSyncExternalStore(onReducedMotion, prefersReducedMotion, () => false);
 }
 
 // Single shared visibilitychange subscription across all chat turns.
@@ -51,7 +29,7 @@ export function usePageVisible(): boolean {
 }
 
 /**
- * Motion is active only when the OS allows it, the window is visible, and this chat tile is on screen.
+ * Motion is active only when the OS and the settings of Desk allow it, the window is visible, and this chat tile is on screen.
  * When no panes have registered visibility (e.g. standalone views/tests), visibility defaults to true.
  */
 export function useChatMotionActive(chatId: string): boolean {

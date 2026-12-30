@@ -9,11 +9,7 @@ export const MOTION_MS = {
 /** The curve of an entrance for `element.animate`; mirrors `--m-ease-out`. */
 export const MOTION_EASE = { out: "cubic-bezier(0.22, 1, 0.36, 1)" } as const;
 
-export function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+export { prefersReducedMotion } from "./reducedMotion";
 
 /** True when CSS transitions are enabled on `el` (false under reduced motion or when no stylesheet is attached). */
 export function hasCssTransition(el: Element | null): boolean {

@@ -1,3 +1,5 @@
+import { onReducedMotion, prefersReducedMotion } from "./reducedMotion";
+
 export const BOT_AVATAR_SELECTOR = '.av[class*="av--bot-"], .desk-av[data-has-eyes="true"]';
 export const BOT_EYE_RADIUS = 240;
 export const BOT_EYE_IDLE_MS = 4000;
@@ -96,8 +98,6 @@ export function startBotEyes(): () => void {
 
   const win = window;
   const doc = document;
-  const motionQuery =
-    typeof win.matchMedia === "function" ? win.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
   let rafId: number | null = null;
   let idleTimer: number | null = null;
@@ -172,23 +172,21 @@ export function startBotEyes(): () => void {
     reset();
   };
 
-  const onMotionChange = (event: MediaQueryListEvent): void => {
-    if (event.matches) {
+  const onMotionChange = (): void => {
+    if (prefersReducedMotion()) {
       stopTracking();
     } else {
       startTracking();
     }
   };
 
-  if (!motionQuery?.matches) {
-    startTracking();
-  }
-  motionQuery?.addEventListener("change", onMotionChange);
+  onMotionChange();
+  const offMotion = onReducedMotion(onMotionChange);
 
   return () => {
     if (stopped) return;
     stopped = true;
-    motionQuery?.removeEventListener("change", onMotionChange);
+    offMotion();
     stopTracking();
   };
 }

@@ -566,6 +566,8 @@ export const en: Record<MessageKey, string> = {
   "opt.fontUp": "Increase font size",
   "opt.fontInput": "Terminal font size in pixels",
   "opt.layout": "Layout and behaviour",
+  "opt.reduceMotion": "Reduce motion",
+  "opt.reduceMotionHint": "Uses less of the processor. Shapes and colours still show the state of a session.",
   "opt.autocorrect": "Correct typos while writing",
   "opt.autocorrectHint": "Also adds commas where the rule is certain, and a full stop or question mark when you send. ⌘Z takes it back. It all happens on this computer.",
   "opt.autoPlace": "Place new projects in a free spot",
