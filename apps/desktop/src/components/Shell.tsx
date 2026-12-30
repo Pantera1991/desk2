@@ -26,6 +26,7 @@ import { NewProjectDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
 import { SystemBar, useBarButton } from "@/state/bar";
+import { FnHoldIndicator } from "./FnHoldIndicator";
 import { GestureProvider } from "@/state/gestures";
 import { WakeProvider } from "@/state/wake";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
@@ -730,6 +731,7 @@ function ShellInner() {
               <GestureProvider>
                 <LiveProvider>
                   <SystemBar />
+                  <FnHoldIndicator />
                   <WakeProvider>
                     <PeerScreen version={desk.version} sessions={(on, link) => <PeerSessions key={on.id} computer={on} link={link} />}
                       talks={(on, link) => <PeerTalks key={on.id} computer={on} link={link} />}><Outlet /></PeerScreen>

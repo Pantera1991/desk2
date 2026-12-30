@@ -7,6 +7,7 @@ import type { ScreenCapture } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { computer, ComputerVoice } from "@/lib/computer";
 import { FnQuestion } from "@/lib/fnQuestion";
+import type { BarHoldState } from "@/lib/bar";
 import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
 import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
@@ -86,6 +87,8 @@ export interface LiveStartOptions extends Pick<LiveOptions, "ask" | "takeover" |
   mic?: boolean;
 }
 
+export type FnHoldState = BarHoldState;
+
 export interface ScreenLiveValue {
   state: LiveState;
   history: LiveHistoryEntry[];
@@ -94,6 +97,8 @@ export interface ScreenLiveValue {
   fnOn: boolean;
   /** Fn (or the shortcut) is held and Desk is looking and listening. */
   fnHold: boolean;
+  /** Active held-Fn / global dictation state (listening or recognizing), shown across the system and window. */
+  fnState: FnHoldState | null;
   /** The person muted the microphone for this session. */
   muted: boolean;
   setFnOn(on: boolean): void;
@@ -149,6 +154,29 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [previewFnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
   const fnOn = fixture ? previewFnOn : shortcut.data?.active === "Fn";
   const [fnHold, setFnHold] = React.useState(false);
+  const [fnState, setFnStateRaw] = React.useState<FnHoldState | null>(null);
+  const fnStateRef = useRef<FnHoldState | null>(null);
+  const activeHoldIdRef = useRef<number | null>(null);
+  const fnCleanupTimerRef = useRef<number | null>(null);
+  const clearFnTimer = useCallback(() => {
+    if (fnCleanupTimerRef.current !== null) {
+      window.clearTimeout(fnCleanupTimerRef.current);
+      fnCleanupTimerRef.current = null;
+    }
+  }, []);
+  const setFnState = useCallback((next: FnHoldState | null) => {
+    fnStateRef.current = next;
+    setFnStateRaw(next);
+  }, []);
+  const clearFnHoldState = useCallback(
+    (dropHoldFlag = true) => {
+      clearFnTimer();
+      activeHoldIdRef.current = null;
+      setFnState(null);
+      if (dropHoldFlag) setFnHold(false);
+    },
+    [clearFnTimer, setFnState],
+  );
   const [history, setHistory] = React.useState<LiveHistoryEntry[]>(() => loadHistory(store()));
   const fnOnRef = useRef(fnOn);
   fnOnRef.current = fnOn;
@@ -162,9 +190,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!fnOn) {
       fnQuestion.current?.drop();
-      setFnHold(false);
+      if (fnStateRef.current?.kind === "question") clearFnHoldState(true);
+      else if (!globalToggleActiveRef.current) setFnHold(false);
     }
-  }, [fnOn]);
+  }, [fnOn, clearFnHoldState]);
 
   const session = useMemo(() => {
     const talk = new LiveAsk(chats);
@@ -290,7 +319,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       session.stop(reason);
       if (reason === "locked") {
         fnQuestion.current?.drop();
-        setFnHold(false);
+        clearFnHoldState(true);
       }
       const id = threadRef.current;
       threadRef.current = null;
@@ -299,7 +328,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (quiet) return;
       toast(reason === "locked" ? "Desk zablokowany. Sesja na żywo zatrzymana." : "Agent zatrzymany. Nie ma już dostępu do ekranu ani mikrofonu.");
     },
-    [chats, mic, session, toast],
+    [chats, mic, session, toast, clearFnHoldState],
   );
 
   // A session that stops by itself (error, 200 actions) cleans up like Stop does.
@@ -320,10 +349,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (locked) {
       fnQuestion.current?.drop();
-      setFnHold(false);
+      clearFnHoldState(true);
       if (session.active) finish("locked");
     }
-  }, [locked, session, finish]);
+  }, [locked, session, finish, clearFnHoldState]);
 
   // Esc Esc (native guard) stops at once.
   useEffect(() => {
@@ -364,8 +393,21 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         showLoose(id);
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
+      onDone: () => {
+        if (alive && fnStateRef.current?.kind === "question") clearFnHoldState(false);
+      },
     });
     fnQuestion.current = question;
+
+    const armHoldCleanup = (ms: number, holdId: number | null) => {
+      clearFnTimer();
+      fnCleanupTimerRef.current = window.setTimeout(() => {
+        fnCleanupTimerRef.current = null;
+        if (!alive) return;
+        if (holdId !== null && activeHoldIdRef.current !== holdId) return;
+        clearFnHoldState(false);
+      }, ms);
+    };
 
     const deliverGlobalDictation = async (rawText: string, continuousToggle: boolean) => {
       const cleaned = rawText.trim();
@@ -414,13 +456,23 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (globalToggleActiveRef.current) {
           globalToggleActiveRef.current = false;
           setFnHold(false);
+          if (fnStateRef.current?.heard) {
+            setFnState({ ...fnStateRef.current, phase: "recognizing" });
+            armHoldCleanup(3000, activeHoldIdRef.current);
+          } else {
+            clearFnHoldState(false);
+          }
           void api.voiceStop({ owner: "hold" }).catch(() => {});
           toast("Zakończono globalne dyktowanie.");
           return;
         }
         globalToggleActiveRef.current = true;
         globalToggleCountRef.current = 0;
+        clearFnTimer();
+        activeHoldIdRef.current = null;
         setFnHold(true);
+        const toggleKey = isMac() ? "⌥⇧D" : "Alt+Shift+D";
+        setFnState({ phase: "listening", kind: "dictate", toggle: true, toggleKey, heard: "" });
         void Promise.allSettled([api.voiceLiveStop(), api.voiceSpeakStop()])
           .finally(() => {
             if (!alive || !globalToggleActiveRef.current) return;
@@ -428,12 +480,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               .voiceStart({ language: "pl-PL", owner: "hold", provider: getDictationProvider() })
               .then(() => {
                 if (alive && globalToggleActiveRef.current) {
-                  toast(`Dyktuję globalnie (${isMac() ? "⌥⇧D" : "Alt+Shift+D"} aby zatrzymać)…`);
+                  toast(`Dyktuję globalnie (${toggleKey} aby zatrzymać)…`);
                 }
               })
               .catch((e) => {
                 globalToggleActiveRef.current = false;
-                setFnHold(false);
+                clearFnHoldState(true);
                 toast(String(e));
               });
           });
@@ -444,9 +496,30 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       api.onVoiceState((ev) => {
         if (!alive) return;
         if (!ev.held) {
-          if (ev.owner === "hold" && !ev.listening) {
+          if (ev.owner === "hold") {
+            if (ev.listening) {
+              if (globalToggleActiveRef.current) {
+                activeHoldIdRef.current = ev.captureId ?? null;
+                if (!fnStateRef.current) {
+                  setFnState({
+                    phase: "listening",
+                    kind: "dictate",
+                    toggle: true,
+                    toggleKey: isMac() ? "⌥⇧D" : "Alt+Shift+D",
+                    heard: "",
+                  });
+                }
+              }
+              return;
+            }
             globalToggleActiveRef.current = false;
             setFnHold(false);
+            if (fnStateRef.current?.heard) {
+              setFnState({ ...fnStateRef.current, phase: "recognizing" });
+              armHoldCleanup(3000, activeHoldIdRef.current);
+            } else {
+              clearFnHoldState(false);
+            }
             return;
           }
           mic.handleState(ev);
@@ -456,15 +529,28 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (getGlobalDictationEnabled()) {
           if (ev.listening) {
             if (session.active || lockedRef.current) return;
+            clearFnTimer();
+            activeHoldIdRef.current = holdKey ?? null;
             setFnHold(true);
+            setFnState({ phase: "listening", kind: "dictate", toggle: false, heard: "" });
           } else {
             setFnHold(false);
+            const cur = fnStateRef.current;
+            const matches = holdKey === undefined || activeHoldIdRef.current === null || holdKey === activeHoldIdRef.current;
+            if (cur && matches) {
+              setFnState({ ...cur, phase: "recognizing" });
+              const waitMs = cur.heard || getDictationProvider() !== "local" ? 6000 : 1500;
+              armHoldCleanup(waitMs, activeHoldIdRef.current);
+            }
           }
           return;
         }
         if (ev.listening) {
           if (!fnOnRef.current || session.active || lockedRef.current) return;
+          clearFnTimer();
+          activeHoldIdRef.current = holdKey ?? null;
           setFnHold(true);
+          setFnState({ phase: "listening", kind: "question", toggle: false, heard: "" });
           const token = question.press(holdKey);
           api
             .screenCapture()
@@ -476,14 +562,42 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             .catch((e) => toast(String(e)));
         } else {
           // Always process a matching release even if Fn was turned off, Desk locked, or Live started.
-          if (question.release(holdKey) || !question.pending) {
+          const released = question.release(holdKey);
+          if (released || !question.pending) {
             setFnHold(false);
+            const cur = fnStateRef.current;
+            if (released && cur) setFnState({ ...cur, phase: "recognizing" });
+            else if (!question.pending) clearFnHoldState(false);
           }
         }
       }),
     );
-    track(api.onVoicePartial((ev) => mic.handlePartial(ev)));
-    track(api.onVoiceError((ev) => mic.handleError(ev)));
+    track(
+      api.onVoicePartial((ev) => {
+        if (!alive) return;
+        if (ev.owner === "hold" || (ev.owner == null && fnStateRef.current?.phase === "listening")) {
+          const holdKey = ev.holdId ?? ev.captureId ?? undefined;
+          const matches = holdKey === undefined || activeHoldIdRef.current === null || holdKey === activeHoldIdRef.current;
+          const text = ev.text.trim();
+          if (matches && text && fnStateRef.current) {
+            setFnState({ ...fnStateRef.current, heard: text });
+          }
+          if (ev.owner === "hold") return;
+        }
+        mic.handlePartial(ev);
+      }),
+    );
+    track(
+      api.onVoiceError((ev) => {
+        if (!alive) return;
+        if (ev.owner === "hold") {
+          if (ev.message) toast(ev.message);
+          if (fnStateRef.current) clearFnHoldState(true);
+          return;
+        }
+        mic.handleError(ev);
+      }),
+    );
     track(
       api.onVoiceFinal((ev) => {
         if (!alive || lockedRef.current) return;
@@ -496,12 +610,26 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         const holdKey = ev.holdId ?? undefined;
         if (ev.owner === "hold" || holdKey !== undefined) {
           if (session.active) return;
+          const matches = holdKey === undefined || activeHoldIdRef.current === null || holdKey === activeHoldIdRef.current;
           if (getGlobalDictationEnabled()) {
             const continuous = holdKey === undefined && globalToggleActiveRef.current;
-            void deliverGlobalDictation(ev.text, continuous);
+            const cleaned = ev.text.trim();
+            if (continuous) {
+              if (cleaned) {
+                if (fnStateRef.current) setFnState({ ...fnStateRef.current, heard: "" });
+                void deliverGlobalDictation(ev.text, true);
+              }
+              return;
+            }
+            if (cleaned) void deliverGlobalDictation(ev.text, false);
+            if (matches && fnStateRef.current) clearFnHoldState(false);
             return;
           }
           if (!fnOnRef.current) return;
+          const cleaned = ev.text.trim();
+          if (cleaned && matches && fnStateRef.current) {
+            setFnState({ ...fnStateRef.current, heard: cleaned });
+          }
           question.final(ev.text, holdKey);
           return;
         }
@@ -513,11 +641,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     return () => {
       alive = false;
       globalToggleActiveRef.current = false;
+      clearFnTimer();
+      activeHoldIdRef.current = null;
+      fnStateRef.current = null;
       question.drop();
       fnQuestion.current = null;
       offs.forEach((o) => o());
     };
-  }, [chats, mic, navigate, session, toast, computerVoice]);
+  }, [chats, mic, navigate, session, toast, computerVoice, clearFnHoldState, clearFnTimer, setFnState]);
 
   const start = useCallback(
     ({ mic: listen = true, ...options }: LiveStartOptions) => {
@@ -529,7 +660,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       }
       // Mode change: discard any pending held-Fn question so it cannot leak into Live.
       fnQuestion.current?.drop();
-      setFnHold(false);
+      clearFnHoldState(true);
       sessionGenRef.current++;
       if (!fixture && listen) mic.open(hear, toast);
       mutedRef.current = false;
@@ -544,7 +675,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
     },
-    [chats, fixture, hear, layout, mic, session, toast],
+    [chats, fixture, hear, layout, mic, session, toast, clearFnHoldState],
   );
 
   useEffect(() => rememberInstalledAgents(agents), [agents]);
@@ -572,6 +703,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fixture,
       fnOn,
       fnHold,
+      fnState,
       muted,
       setFnOn: (on) => {
         if (!fixture) {
@@ -583,7 +715,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               fnOnRef.current = active;
               if (!active) {
                 fnQuestion.current?.drop();
-                setFnHold(false);
+                if (fnStateRef.current?.kind === "question") clearFnHoldState(true);
+                else if (!globalToggleActiveRef.current) setFnHold(false);
               }
               setFnOnState(active);
             })
@@ -593,7 +726,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         fnOnRef.current = on;
         if (!on) {
           fnQuestion.current?.drop();
-          setFnHold(false);
+          if (fnStateRef.current?.kind === "question") clearFnHoldState(true);
+          else if (!globalToggleActiveRef.current) setFnHold(false);
         }
         setFnOnState(on);
         try {
@@ -623,7 +757,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       forget: () => session.forget(),
       holdFn: (down) => api.fixtureHoldFn(down),
     }),
-    [state, history, fixture, fnOn, fnHold, muted, start, finish, session, mic, qc, toast],
+    [state, history, fixture, fnOn, fnHold, fnState, muted, start, finish, session, mic, qc, toast, clearFnHoldState],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
