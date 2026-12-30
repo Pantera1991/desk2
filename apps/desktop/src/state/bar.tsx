@@ -126,6 +126,7 @@ export function SystemBar() {
       tr: (text, vars = {}) => latest.current.tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)),
     });
     host.current = bar;
+    if (latest.current.live.fnState) bar.setHold(latest.current.live.fnState);
 
     // A conversation in which the agent hears by itself, in the bar or in Desk's window.
     const heard = new SettledWords((text) => {
@@ -176,6 +177,7 @@ export function SystemBar() {
   }, [session, mic, evening]);
 
   useEffect(() => host.current?.refresh(), [enabled, muted, shortcut, tr, clickSpeech]);
+  useEffect(() => host.current?.setHold(live.fnState ?? null), [live.fnState]);
   useEffect(() => {
     if (locked) host.current?.lock();
   }, [locked]);
