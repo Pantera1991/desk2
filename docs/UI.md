@@ -6,15 +6,31 @@ Zasady dla każdego nowego elementu w oknie na komputerze. Odstępy i układ są
 
 ## Zanim dodasz coś nowego
 
-1. Sprawdź, czy Desk nie ma już takiej części w `components/ui` albo w `styles/kit-coss.css`. Użyj jej. Ekran podaje tylko jej rozmiar i miejsce: kolor, ramka, róg, cień i ruch są we wspólnej definicji.
+1. Sprawdź, czy Desk nie ma już takiej części w `@desk2/ui`. Użyj jej. Ekran podaje tylko jej rozmiar i miejsce: kolor, ramka, róg, cień i ruch są we wspólnej definicji.
 2. Każda ikona, której znaczenia nie zgadnie nowa osoba, ma obok słowo. Gdy brakuje miejsca, najpierw znika słowo, nigdy przycisk.
 3. Tego, co robi się codziennie, nie chowaj pod najechaniem myszą. Może być spokojniejsze, ale ma być widoczne.
 4. Ta sama czynność ma wszędzie to samo słowo, tę samą kolejność i ten sam kolor. Zgoda to zawsze: Zezwól, Zawsze, Odrzuć.
 5. Narysuj też stan pusty, błąd, wczytywanie, długi tekst i wąskie okno.
 
+## Pakiet `@desk2/ui`
+
+[Instrukcja i przykład użycia](../packages/ui/README.md) obejmują Desk i osobny projekt React/Vite. Komponenty importuj z `@desk2/ui`. W nowej aplikacji załaduj raz `@desk2/ui/styles` i wybierz motyw przez `data-theme` na `html`. Desk wczytuje poszczególne arkusze w kolejności z `apps/desktop/src/index.css`.
+
+| Część | Eksporty |
+| --- | --- |
+| Tafla | `Button`, `IconButton`, `SplitButton`, `Dialog`, `DialogHead`, `DialogFoot`, `Input`, `Field`, `Textarea`, `Check`, `Label`, `Switch`, `Tabs`, `Seg`, `Chip`, `Badge`, `Surface`, `Card`, `CardHeader`, `CardTitle`, `CardContent`, `Kbd`, `Toast`, `ToastProvider`, `useToast`, `Tooltips`, `ViewMenu` |
+| Stworki | `AgentAvatar`, `avatarForms`, `avatarToneStyle`, `AVATAR_STATES`, `startBotEyes` |
+| Zorza i Poświata | `Composer`, `ComposerLight`, `ComposerCaption`, `ComposerWork`, `UserMessageText` |
+| Nić i Latarnia | `WorkTrail`, `HelperBranch`, `PlanRail`, `ContextCells`, `CondensedBar`, `Sign`, `Mark`, `ConsentCard`, `ConsentAnswer`, `WaitingCard`, `WaitingList` |
+| Latarenki | `NoticeCard` |
+| Gałązka i Gałązka rozmów | `BranchThread`, `ThreadRow` |
+| Nić dnia | `DayThread`, `DaySection`, `DayHeading`, `DayList`, `DayRow` |
+
+Nowy wspólny element dodaj w `packages/ui/src` i wyeksportuj z `index.ts`. Dane, podpisy, tłumaczenia i akcje przekaż przez właściwości komponentu. Nawigację, odczyt stanu i wywołania Tauri zostaw w aplikacji. Styl dodaj w `src/styles` pakietu, uwzględnij go w `styles/index.css` i w odpowiednim miejscu w Desku. Sprawdź oba miejsca użycia, obsługę klawiaturą i ograniczenie ruchu.
+
 ## Kolory
 
-Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `styles/desk-proto.css` i nigdzie indziej.
+Kolor bierze się tylko z roli. Wartości dla 12 motywów są w `@desk2/ui/styles/tokens.css` i nigdzie indziej.
 
 | Rola | Do czego |
 | --- | --- |
@@ -53,7 +69,7 @@ Rozmiary: 11 dopisek, 12 przycisk i opis, 13 lista i nazwy, 14 treść rozmowy i
 
 ## Ruch
 
-Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `--m-ease-out`).
+Czasy i krzywe są w `@desk2/ui/styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `--m-ease-out`).
 
 - Każdy przycisk odpowiada na naciśnięcie: `scale: 0.97`, 140 ms. Robi to sam, nic nie trzeba dopisywać. Szeroki wiersz odpowiada tłem (`--press: 1`), bo skalowanie za bardzo by nim ruszyło.
 - Czasy: 140 ms naciśnięcie i najechanie, 200 ms menu, 240 ms okno i nowa karta.
@@ -79,8 +95,8 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
   - głosowi, gdy ktoś mówi albo Desk słucha, i dzwonieniu, dopóki nikt nie odbierze.
 - Nie wracają: kropki pulsujące bez powodu (połączone, włączone, zapisane), połysk na napisach, iskry, świecące ramki poza elementami „Własny UI”.
 - **To, co przychodzi, wchodzi raz, krótko (najwyżej 240 ms), i niczego nie wstrzymuje:**
-  - ekran wchodzi w całości (`.scr` w `styles/motion.css`). To, co na nim jest, nie wchodzi już osobno: jedno wejście na pojemnik, bez kaskady,
-  - nowy wiersz albo karta na liście, która już jest na ekranie, a także zwijanie i rozwijanie drzewa: `listMotion` z `lib/listMotion.ts` jako `ref` listy, a na wierszu `data-row`. Pierwsze pokazanie listy, szukanie i lista podmieniona na inną nie ruszają się,
+  - ekran wchodzi w całości (`.scr` w `@desk2/ui/styles/motion.css`). To, co na nim jest, nie wchodzi już osobno: jedno wejście na pojemnik, bez kaskady,
+  - nowy wiersz albo karta na liście, która już jest na ekranie, a także zwijanie i rozwijanie drzewa: `listMotion` z `packages/ui/src/listMotion.ts` jako `ref` listy, a na wierszu `data-row`. Pierwsze pokazanie listy, szukanie i lista podmieniona na inną nie ruszają się,
   - nowa wiadomość w otwartej rozmowie. Historia tylko się pokazuje.
 - Bez animacji: szukanie, paleta, pisanie, przewijanie.
 - W ukrytym oknie wszystko stoi (`data-page-hidden` w `main.tsx`).
@@ -88,7 +104,7 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
 
 ## Podpowiedzi
 
-Wystarczy zwykły `title`: `components/kit/Tooltips.tsx` pokaże go w wyglądzie Deska, także przy brzegu okna i od razu po przejściu klawiszem `Tab` (`:focus-visible`; pola tekstowe go nie mają). Na bocznych paskach (`data-tips="right"` albo `"left"`) stoi obok przycisku i przychodzi szybciej, bo w małym oknie jest jedynym napisem. Skrót dopisuje się po kropce: `Sesje · ⌘1–9`. Ikona bez słowa ma mieć `aria-label`. Gdy go nie ma, podpowiedź na czas pokazania sama nim zostaje, żeby czytnik ekranu nie zgubił nazwy.
+Wystarczy zwykły `title`: `packages/ui/src/Tooltips.tsx` pokaże go w wyglądzie Deska, także przy brzegu okna i od razu po przejściu klawiszem `Tab` (`:focus-visible`; pola tekstowe go nie mają). Na bocznych paskach (`data-tips="right"` albo `"left"`) stoi obok przycisku i przychodzi szybciej, bo w małym oknie jest jedynym napisem. Skrót dopisuje się po kropce: `Sesje · ⌘1–9`. Ikona bez słowa ma mieć `aria-label`. Gdy go nie ma, podpowiedź na czas pokazania sama nim zostaje, żeby czytnik ekranu nie zgubił nazwy.
 
 ## Prośba o zgodę
 
@@ -110,7 +126,7 @@ Trzeci element „Własny UI”: makieta „Własny UI 3: karta zgody”, warian
 
 ## Pole pisania
 
-Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, wariant „Zorza”, przyjęta 29.12.2026. Kod: `components/kit/composer`, słowa i stan: `lib/composerLight.ts`.
+Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, wariant „Zorza”, przyjęta 29.12.2026. Kod: `packages/ui/src/Composer.tsx`, słowa i stan: `packages/ui/src/composerLight.ts`.
 
 | Stan (`data-light`) | Światło | Ruch |
 | --- | --- | --- |
@@ -130,7 +146,7 @@ Pierwszy element „Własny UI”: makieta „Własny UI 1: pole pisania”, war
 
 ## Kroki pracy agenta
 
-Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, wariant „Nić”, przyjęta 29.12.2026. Wygląd: `WorkTrail`, `HelperBranch` i `PlanRail` w `components/kit/work`. Z odpowiedzi agenta układa go `components/chat/WorkThread.tsx`.
+Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, wariant „Nić”, przyjęta 29.12.2026. Wygląd: `WorkTrail`, `HelperBranch` i `PlanRail` w `packages/ui/src/work`. Z odpowiedzi agenta układa go `components/chat/WorkThread.tsx`.
 
 - **Wszystko, co agent zrobił między dwiema wypowiedziami, wisi na jednej nici**: myślenie, czytanie, szukanie, zmiany w plikach, polecenia, wezwani pomocnicy. Nowy rodzaj kroku dostaje ikonę i odcień (`data-kind` w `kit-work.css`), nie własną kartę.
 - **Świeci tylko krok, który trwa.** Skończone cichną, nieudany ma krzyżyk i słowo „błąd”. Gdy agent czeka na odpowiedź właściciela, nić stoi i mówi „Czeka na Ciebie”.
@@ -144,7 +160,7 @@ Drugi element „Własny UI”: makieta „Własny UI 2: kroki pracy agenta”, 
 
 ## Awatary
 
-Czwarty element „Własny UI”: makieta „Własny UI 4: awatary i stany agenta (Claude)”, wariant „Stworki”, przyjęta 29.12.2026; kolory firm doprecyzowane makietą „Własny UI: twarze firm, od Claude”, wariant A „Stworek w kolorze marki” (bez obcych plików logo w repo). Kod: `components/AgentAvatar.tsx`, `styles/avatars.css`, `styles/desk-proto.css`, kształty w `lib/avatarForms.ts`, stany w `packages/protocol/src/avatar.ts`.
+Czwarty element „Własny UI”: makieta „Własny UI 4: awatary i stany agenta (Claude)”, wariant „Stworki”, przyjęta 29.12.2026; kolory firm doprecyzowane makietą „Własny UI: twarze firm, od Claude”, wariant A „Stworek w kolorze marki” (bez obcych plików logo w repo). Kod: `packages/ui/src/AgentAvatar.tsx`, `@desk2/ui/styles/avatars.css`, `@desk2/ui/styles/tokens.css`, kształty w `packages/ui/src/avatarForms.ts`, stany w `packages/protocol/src/avatar.ts`.
 
 Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy i dwubarwne światło Stworka; agent firmy ma naszą bryłę i nasz biały znak w jednym kolorze swojej marki (Claude koralowy `#D97757`, ChatGPT / Codex / Dot, Grok, Cursor, OpenCode i pozostali agenci z katalogu neutralni/srebrni, Gemini niebieski, Antigravity osobno niebiesko-indygowy, Mistral Vibe pomarańczowy, Amp zielony). Nigdy odwrotnie. Światło wiersza sesji, kart, wiadomości, nici pracy i pola pisania idzie za tym kolorem marki; karta zgody zostaje bursztynowa.
 
@@ -169,7 +185,7 @@ Miękka bryła z mieniącym się kolorem. Bot ma na niej oczy i dwubarwne świat
 
 ## Wiadomości
 
-Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, wariant „Poświata”, przyjęta 29.12.2026. Kod: `components/chat/RichMarkdown.tsx`, `components/chat/UserMessageText.tsx`, `components/chat/rich-chat.css`, `components/chat/attachments.css`, `components/chat/queue.css` i `styles/rozmowa.css`.
+Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, wariant „Poświata”, przyjęta 29.12.2026. Kod: `components/chat/RichMarkdown.tsx`, `packages/ui/src/UserMessageText.tsx`, `@desk2/ui/styles/rich-chat.css`, `components/chat/attachments.css`, `components/chat/queue.css` i `styles/rozmowa.css`.
 
 - **Twoja wiadomość** stoi w dymku (`16px 16px 4px 16px`) z nieruchomym światłem Zorzy w prawym dolnym rogu (`::before`, bez dodatkowych węzłów DOM). Załączone obrazki mają róg 16 px, a pliki są pigułkami z ikoną dokumentu w kolorze akcentu. Cytat zaczynający się od `>` pokazuje się jako blok cytatu z pionowym paskiem koloru, nie jako surowy znak `>`.
 - **Wiadomość dosłana w trakcie pracy agenta** (`message_taken`) dostaje przy godzinie pigułkę „dosłane w trakcie” w kolorze pracującego agenta.
@@ -181,7 +197,7 @@ Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, warian
 
 ## Powiadomienia
 
-Ósmy element „Własny UI”: makieta „Własny UI 8: powiadomienia, od Claude”, wariant „Latarenki”, przyjęta 29.12.2026. Kod: `components/notices`, `lib/notices.ts`, `state/notices.tsx` i `components/ui/toast.tsx`.
+Ósmy element „Własny UI”: makieta „Własny UI 8: powiadomienia, od Claude”, wariant „Latarenki”, przyjęta 29.12.2026. Kod: `components/notices`, `lib/notices.ts`, `state/notices.tsx` i `packages/ui/src/tafla/toast.tsx`.
 
 - **Światło z górnej krawędzi mówi rodzaj sprawy** (`.nz-lamp`, `noticeTone`): bursztyn czeka na człowieka (zgoda, pytanie, makieta), róż oznacza zatrzymaną pracę albo błąd, a zieleń błyska raz (1,6 s) przy skończonej pracy i gaśnie.
 - **Po wejściu kart nic się w nich nie rusza w pętli**: czekający Stworek w karcie i w skrzynce kiwa raz i stoi; karty wchodzą krótko z prawej (240 ms), a po odpowiedzi odjeżdżają w prawo (200 ms, kopia `inert` bez kliknięć), podczas gdy reszta zsuwa się na ich miejsce.
@@ -199,6 +215,15 @@ Piąty element „Własny UI”: makieta „Własny UI 5: wiadomości”, warian
 - **Zwijany wiersz trzyma miejsce przy klikaniu**: jego przycisk musi być na liście w `onToggleDown` (`lib/chatScroll.ts`).
 - Wyniku testów nie pokazujemy pod poleceniem (właściciel 28.12.2026: bez kart z testami).
 
+## Start („Nić dnia”)
+
+W `routes/startView.tsx` główną kolumnę tworzy `DayThread`. Sekcje `DaySection` mają wspólny nagłówek `DayHeading`, a listy `DayList` łączą wiersze `DayRow` nicią szerokości 2 px. Przebiega ona przez środek awatarów, 20 px od lewej krawędzi. Kończy się przed „Pokaż pozostałe”.
+
+- Najpierw pokaż sprawę, która wymaga decyzji. `WaitingCard` w świetle Latarni podaje projekt, autora i pytanie. Przy zgodzie widać pełną treść oraz akcje. Gdy nic nie czeka, można wrócić do ostatniej rozmowy albo zacząć pierwszy projekt.
+- W „Pracuje” długość kreski pokazuje pracę w ostatniej godzinie. Obok jest czas trwania. Po sześciu wierszach resztę można rozwinąć.
+- Projekty i zadania są na głównej osi. Obok stoją limity, boty i zakończone sprawy. Na wąskim ekranie druga kolumna przechodzi pod pierwszą.
+- Tło poranka, dnia i wieczoru oraz układ całego ekranu należą do `styles/start.css`. Nić i karty są w `@desk2/ui/styles/day-thread.css`.
+
 ## Sesje
 
 Szósty element „Własny UI”: makieta „Własny UI 6: wiersz sesji i karty, od Claude”, wariant „Gałązka”, przyjęta 29.12.2026 (`docs/mockups/wlasny-ui/wiersz-sesji/BUDOWA.md`).
@@ -213,7 +238,7 @@ Szósty element „Własny UI”: makieta „Własny UI 6: wiersz sesji i karty,
 
 ## Przyciski, menu i okna
 
-Siódmy element „Własny UI”: makieta „Własny UI 7: przyciski, menu i okna, od Claude” (wersja 2), wariant „Tafla”, przyjęta 29.12.2026 (`docs/mockups/wlasny-ui/czesci/BUDOWA.md`). Cały wygląd żyje w jednym miejscu (`styles/kit-coss.css`) oraz we wspólnych częściach (`components/ui/button.tsx`, `components/ui/dialog.tsx`, `components/Palette.tsx`, `components/kit/Tooltips.tsx`).
+Siódmy element „Własny UI”: makieta „Własny UI 7: przyciski, menu i okna, od Claude” (wersja 2), wariant „Tafla”, przyjęta 29.12.2026 (`docs/mockups/wlasny-ui/czesci/BUDOWA.md`). Cały wygląd żyje w jednym miejscu (`@desk2/ui/styles/kit-coss.css`) oraz we wspólnych częściach (`packages/ui/src/tafla/button.tsx`, `packages/ui/src/tafla/dialog.tsx`, `components/Palette.tsx`, `packages/ui/src/Tooltips.tsx`).
 
 - **Jedna tafla**: menu (`.menu`, `.se-ctx-menu`), okna (`.dialog`), paleta (`.palette`) i podpowiedzi (`.kit-tip`) mają to samo tło (`--fg` 7% na `--elevated` do `--elevated`, w jasnych motywach samo `--elevated`), górną kreskę `--kit-hi` i miękki cień.
 - **Pięć rodzajów przycisków w siedmiu stanach**: główny (`.btn-primary`, poświata `--kit-c1` po najechaniu), zwykły (`.btn-ghost`, `.sbtn`), cichy bez ramki (`.btn-quiet`, używany przy „Anuluj” w oknach), sama ikona (`.icon-btn`) i usuwanie (czerwone słowo na zwykłej tafli; pełny czerwony `.btn-danger-solid` tylko w oknie potwierdzającym usunięcie, z ciemnym tekstem w motywach ciemnych i białym w jasnych). Przycisk w trakcie pracy dostaje `disabled` i `data-busy="true"` (kursor `progress`, kręcące się kółko, pełna czytelność zamiast wyblakłego `opacity`), a stan „zrobione” (`data-done="true"`) pokazuje zielony ptaszek.
@@ -251,11 +276,11 @@ Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmi
 
 | Zestaw | Do czego | Gdzie w kodzie |
 | --- | --- | --- |
-| [coss ui](https://github.com/cosscom/ui), MIT | zwykłe części: przycisk, menu, okno, zakładki, lista, przełącznik, pole, podpowiedź, powiadomienie, paleta, plakietka | `styles/kit-coss.css`, `components/kit/Tooltips.tsx` |
+| [coss ui](https://github.com/cosscom/ui), MIT | zwykłe części: przycisk, menu, okno, zakładki, lista, przełącznik, pole, podpowiedź, powiadomienie, paleta, plakietka | `@desk2/ui/styles/kit-coss.css`, `packages/ui/src/Tooltips.tsx` |
 | [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, podpowiedzi, plakietka narzędzia, kolejka, pytanie | `styles/rozmowa.css`, `parts.css`, `queue.css` i `questions.css` w `components/chat` |
 | [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | ikona kopiowania; skrzynka decyzji i kroki postępu przyjdą ze Startem | `components/chat/CopyButton.tsx` |
 
-Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Czat używa wszystkich poza „Czeka na Ciebie”, które stoi w Sesjach. Opis: `docs/mockups/elementy-premium.md`.
+Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `packages/ui/src/work`. „Czeka na Ciebie” korzysta z `WaitingCard` na Starcie, w Sesjach i w Rozmowach. Opis: `docs/mockups/elementy-premium.md`.
 
 - Skopiowany kod ma na górze pliku źródło, licencję i to, co zmieniliśmy, oraz wpis w `THIRD_PARTY_NOTICES.md`.
 - Zachowanie (klawisze, Escape, fokus) jest nasze. Nowa biblioteka wymaga zgody właściciela.

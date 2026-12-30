@@ -1,3 +1,4 @@
+import { DayList, DayRow, DaySection, DayThread, WaitingCard } from "@desk2/ui";
 import { useEffect, useId, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AudioLines, Check, MessageSquare, Moon, Plus } from "lucide-react";
@@ -35,21 +36,14 @@ function Hero({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const place = placeOf(n, tr);
   const bad = n.kind === "failed";
   return (
-    <section className="st-hero" data-row={n.id} data-bad={bad ? "true" : undefined} aria-label={nameOf(n, tr)}>
-      <i className="s-lamp" aria-hidden="true" />
-      <div className="st-who">
-        <span className="st-big"><Face n={n} size={40} /></span>
-        <div className="st-grow">
-          <h2>{nameOf(n, tr)}</h2>
-          <span className="st-dim">{n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place}</span>
-        </div>
-        <span className="st-state">{bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : waited(n, now, tr)}</span>
-      </div>
-      <p className="st-ask">{n.text}</p>
+    <WaitingCard rowId={n.id} error={bad} name={nameOf(n, tr)} face={<Face n={n} size={40} />}
+      context={n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place}
+      since={bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : waited(n, now, tr)}
+      question={n.text}>
       {n.command && <pre className={`st-cmd${agrees(buttons) ? "" : " is-short"}`} tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
       {cut && <p className="st-note" role="note">{cut}</p>}
       <Buttons list={buttons.map((b) => (b.does === "open" && b.text === tr("Otwórz") ? { ...b, text: tr("Otwórz rozmowę") } : b))} big />
-    </section>
+    </WaitingCard>
   );
 }
 
@@ -112,7 +106,7 @@ function Work({ rows, now, open, onAll }: { rows: WorkRow[]; now: number; open: 
   const [lines] = useState(() => listMotion(".st-row"));
   const shown = all ? rows : rows.filter((r) => !r.helper).slice(0, WORKS);
   return (
-    <section className="st-sec st-work-sec" aria-label={tr("Pracuje")}>
+    <DaySection className="st-work-sec" aria-label={tr("Pracuje")}>
       <Head dot="work" link={tr("Wszystkie sesje")} onLink={onAll}>{tr("Pracuje")}: {rows.length}</Head>
       <div className="st-work" ref={lines}>
         <div className="st-scale" aria-hidden="true">
@@ -133,7 +127,7 @@ function Work({ rows, now, open, onAll }: { rows: WorkRow[]; now: number; open: 
         ))}
         {shown.length < rows.length && <button type="button" className="st-b is-text st-more" onClick={() => setAll(true)}>{fill(tr("Pokaż pozostałe {n}"), { n: rows.length - shown.length })}</button>}
       </div>
-    </section>
+    </DaySection>
   );
 }
 
@@ -160,18 +154,18 @@ function Recent({ list, now, resume, onChat, onAll }: { list: HistorySession[]; 
         </div>
       </section>
       {rest.length > 0 && (
-        <section className="st-sec" aria-label={tr("Ostatnie rozmowy")}>
+        <DaySection aria-label={tr("Ostatnie rozmowy")}>
           <Head link={tr("Wszystkie sesje")} onLink={onAll}>{tr("Ostatnie rozmowy")}</Head>
-          <div className="st-list">
+          <DayList>
             {rest.map((s) => (
-              <button key={s.id} type="button" className="st-row" title={s.title} onClick={() => resume(s)}>
+              <DayRow key={s.id} title={s.title} onClick={() => resume(s)}>
                 <AgentAvatar id={s.agent} size={28} state="idle" />
                 <span className="st-grow"><span className="st-name st-cut">{s.title}</span><span className="st-s st-cut">{base(s.path)}</span></span>
                 <span className="st-em">{agoText(now - s.modifiedMs, tr)}</span>
-              </button>
+              </DayRow>
             ))}
-          </div>
-        </section>
+          </DayList>
+        </DaySection>
       )}
     </>
   );
@@ -206,20 +200,20 @@ function FirstSteps({ steps, onSteps }: { steps: { id: OnboardingStep; done: boo
   if (!undone.length) return null;
   const shown = [...undone, ...steps.filter((s) => s.done)].slice(0, 4);
   return (
-    <section className="st-sec" aria-label={tr("Pierwsze kroki")}>
+    <DaySection aria-label={tr("Pierwsze kroki")}>
       <Head link={tr("Pokaż wszystkie")} onLink={onSteps}>
         {fill(tr("Pierwsze kroki: {n} z {all}"), { n: steps.length - undone.length, all: steps.length })}
       </Head>
-      <div className="st-list">
+      <DayList>
         {shown.map((s, i) => (
-          <button key={s.id} type="button" className="st-row s-step" onClick={onSteps}>
+          <DayRow key={s.id} className="s-step" onClick={onSteps}>
             <i className="s-num" data-done={s.done ? "true" : undefined} aria-hidden="true">{s.done ? <Check size={12} strokeWidth={2.5} /> : i + 1}</i>
             <span className="st-name st-grow">{t(`onboard.${s.id}`)}</span>
             <span className="st-em">{s.done ? tr("zrobione") : tr("do zrobienia")}</span>
-          </button>
+          </DayRow>
         ))}
-      </div>
-    </section>
+      </DayList>
+    </DaySection>
   );
 }
 
@@ -247,7 +241,7 @@ function Limits({ list, now, failed, retry, onLink }: { list: Limit[]; now: numb
   const low = first && first.left <= LOW;
   const empty = first && first.left === 0;
   return (
-    <section className="st-sec s-lim" aria-label={tr("Limity")}>
+    <DaySection className="s-lim" aria-label={tr("Limity")}>
       <Head link={tr("Konta i limity")} onLink={onLink}>{tr("Limity")}</Head>
       {first ? (
         <>
@@ -291,7 +285,7 @@ function Limits({ list, now, failed, retry, onLink }: { list: Limit[]; now: numb
           ))}
         </>
       ) : <Failed text={tr("Nie udało się odczytać limitów.")} retry={retry} />}
-    </section>
+    </DaySection>
   );
 }
 
@@ -301,7 +295,7 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
   if (!snapshot.bots.length) {
     if (loading) return null;
     return (
-      <section className="st-sec" aria-label={tr("Boty")}>
+      <DaySection aria-label={tr("Boty")}>
         <Head>{tr("Boty")}</Head>
         {failed ? <Failed text={tr("Nie udało się odczytać botów.")} retry={retry} /> : (
           <div className="st-failed">
@@ -309,13 +303,13 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
             <button type="button" className="st-b" onClick={() => go("boty")}>{tr("Utwórz bota")}</button>
           </div>
         )}
-      </section>
+      </DaySection>
     );
   }
   const said = { ok: tr("zrobione"), failed: tr("nie udało się"), skipped: tr("pominięty"), running: tr("pracuje") };
   const faceState = { ok: "done", failed: "error", skipped: "idle", running: "working" } as const;
   return (
-    <section className="st-sec s-mini" aria-label={tr("Boty dzisiaj")}>
+    <DaySection className="s-mini" aria-label={tr("Boty dzisiaj")}>
       <Head link={tr("Automatyzacje")} onLink={() => go("automaty")}>{tr("Boty dzisiaj")}</Head>
       {failed && !today.length ? <Failed text={tr("Nie udało się odczytać botów.")} retry={retry} /> : today.length ? (
         <div className="st-pairs">
@@ -328,7 +322,7 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
           ))}
         </div>
       ) : <p className="st-dim st-after">{tr("Dzisiaj żaden bot jeszcze nie pracował.")}</p>}
-    </section>
+    </DaySection>
   );
 }
 
@@ -437,7 +431,7 @@ export function NativeStartContent({ onNewProject, ownerName, firstAgent = "anti
           </div>
         </header>
 
-        <main className="st-col">
+        <DayThread>
           {evening && night && <EveningHero evening={evening} waits={waits.length} stopped={stopped.length} finished={parts.finished.length} works={work.length > 0} onHour={() => setEnding(true)} onFailed={onError} />}
           {page && <MorningColumn m={page} onChat={() => go("rozmowa")} recent={last} />}
           {!night && !page && (queue.length > 0 || spent.length > 0) && <Queue list={queue} empty={spent} now={now} onAccounts={() => go("konta")} />}
@@ -446,50 +440,50 @@ export function NativeStartContent({ onNewProject, ownerName, firstAgent = "anti
             <FirstSteps steps={steps} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />
           )}
           {emptyMainAfterSetup && snapshot.projects.length > 0 && (
-            <section className="st-sec" aria-label={tr("Projekty")}>
+            <DaySection aria-label={tr("Projekty")}>
               <Head link={tr("Wszystkie sesje")} onLink={() => go("sesje")}>{tr("Projekty")}</Head>
-              <div className="st-list">
+              <DayList>
                 {snapshot.projects.slice(0, 4).map((p) => (
-                  <button key={p.path} type="button" className="st-row" title={p.path} onClick={() => (openProject ? openProject(p.path) : go("sesje"))}>
+                  <DayRow key={p.path} title={p.path} onClick={() => (openProject ? openProject(p.path) : go("sesje"))}>
                     <i className="s-dot s-node" data-st={p.state === "working" ? "work" : p.state === "waiting" ? "wait" : undefined} aria-hidden="true" />
                     <span className="st-name st-cut st-grow">{p.name}</span>
                     <span className="st-em">{p.detail || tr("Otwórz")}</span>
-                  </button>
+                  </DayRow>
                 ))}
-              </div>
-            </section>
+              </DayList>
+            </DaySection>
           )}
           {!night && !page && last}
           {work.length > 0 && <Work rows={work} now={now} open={open} onAll={() => go("sesje")} />}
           {(tasks.length > 0 || failed.tasks) && (
-            <section className="st-sec" aria-label={t("start.tasks")}>
+            <DaySection aria-label={t("start.tasks")}>
               <Head link={tasks.length < snapshot.tasks.length ? t("start.tasksAll", { n: snapshot.tasks.length }) : undefined} onLink={() => setAllTasks(true)}>{t("start.tasks")}</Head>
               {tasks.length > 0 ? (
-                <div className="st-list">
+                <DayList>
                   {tasks.map((task) => (
-                    <button key={task.id} type="button" className="st-row" title={task.title} onClick={() => (openProject ? openProject(task.projectPath) : go("sesje"))}>
+                    <DayRow key={task.id} title={task.title} onClick={() => (openProject ? openProject(task.projectPath) : go("sesje"))}>
                       <i className="s-dot s-node" aria-hidden="true" />
                       <span className="st-name st-cut st-grow">{task.title}</span>
                       <span className="st-em">{task.createdBy || "MCP"}</span>
-                    </button>
+                    </DayRow>
                   ))}
-                </div>
+                </DayList>
               ) : <Failed text={t("data.failed")} retry={refresh} />}
-            </section>
+            </DaySection>
           )}
-        </main>
+        </DayThread>
 
         <aside className="st-side" aria-label={tr("Limity, boty i skończone")}>
           {page && <MorningDone m={page} />}
           <Limits list={snapshot.limits} now={now} failed={Boolean(failed.limits)} retry={refresh} onLink={() => go("konta")} />
           <Bots snapshot={snapshot} now={now} failed={Boolean(failed.bots)} loading={loading} retry={refresh} go={go} open={open} />
           {!page && parts.finished.length > 0 && (
-            <section className="st-sec s-mini" aria-label={tr("Skończone")}>
+            <DaySection className="s-mini" aria-label={tr("Skończone")}>
               <Head link={parts.finished.length > DONE ? fill(tr("Pokaż pozostałe {n}"), { n: parts.finished.length - DONE }) : undefined} onLink={() => setBoxOpen(true)}>{tr("Skończone")}</Head>
               <div className="st-pairs">
                 {parts.finished.slice(0, DONE).map((n) => <FinishedRow key={n.id} n={n} now={now} open={open} />)}
               </div>
-            </section>
+            </DaySection>
           )}
           {features.length > 0 && <button type="button" className="st-b is-text st-foot" aria-expanded={functions} aria-controls={functionsId} onClick={() => setFunctions(!functions)}>{fill(tr("Funkcje i głos: {n} z {all} włączone"), { n: features.filter((f) => f.on).length, all: features.length })}</button>}
         </aside>

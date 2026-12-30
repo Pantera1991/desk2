@@ -26,8 +26,8 @@
 
 /* ---- The answer to a press ---- */
 /* `scale` and not `transform`, so a button that is placed with a transform stays where it is. */
-:where(.app2, .menu, .dialog, .se-ctx-menu) :where(button, a.btn-primary, a.btn-ghost, a.btn-quiet) { transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease, color var(--m-fast) ease, border-color var(--m-fast) ease, box-shadow var(--m-fast) ease, opacity var(--m-fast) ease; }
-:is(.app2, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: var(--press, 0.97); }
+:where(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) :where(button, a.btn-primary, a.btn-ghost, a.btn-quiet) { transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease, color var(--m-fast) ease, border-color var(--m-fast) ease, box-shadow var(--m-fast) ease, opacity var(--m-fast) ease; }
+:is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: var(--press, 0.97); }
 /* A wide row would move too far: it answers with its ground. */
 :is(.menu, .se-ctx-menu, .palette, .tree, .tabs) button, .nav-btn, button.li, .choice, .nz-list button,
 :is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row), :is(.st-list, .st-pairs) > button, :is(.ftab, .cx-fold) button { --press: 1; }
@@ -44,7 +44,7 @@ a.btn-primary, a.btn-ghost, a.btn-quiet { text-decoration: none; }
 
 :is(.btn-primary, .btn-ghost, .btn-quiet, .btn-danger-solid, .sbtn, .icon-btn, .new-chat, .st-b, .kd-pick, .rz-empty-cta, .rz-empty-ghost, .quota-card-btn, .opt-combo) { border: 1px solid transparent; border-radius: var(--radius-lg); font-weight: 500; background-origin: border-box; }
 :is(.btn-primary, .btn-ghost, .btn-quiet, .btn-danger-solid, .sbtn, .icon-btn, .new-chat, .st-b, .kd-pick, .rz-empty-cta, .rz-empty-ghost, .quota-card-btn, .opt-combo):disabled:not([data-busy="true"]) { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
-:is(.app2, .menu, .dialog, .se-ctx-menu) button[data-busy="true"] { opacity: 1; cursor: progress; }
+:is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button[data-busy="true"] { opacity: 1; cursor: progress; }
 .btn-spin { display: inline-flex; flex: none; }
 .btn-spin svg { animation: kitSpin 0.9s linear infinite; }
 .btn-ok { display: inline-flex; flex: none; color: var(--emerald); }
@@ -519,7 +519,7 @@ select.field {
 
 /* Less motion: nothing moves or grows, it only fades in. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.app2, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: none; }
+  :is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: none; }
   .switch:active:not(:disabled)::after { scale: none; }
   .is-loading-icon, .btn-spin svg, .btn-ok svg { animation: none; }
   :is(.app2, body) :is(.menu, .dialog, .se-ctx-menu, .toast) { animation: kitFade 140ms ease-out !important; }

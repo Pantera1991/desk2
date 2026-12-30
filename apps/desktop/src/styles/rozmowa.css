@@ -1,3 +1,8 @@
+@import "@desk2/ui/styles/split-button.css";
+@import "@desk2/ui/styles/conversation.css";
+@import "@desk2/ui/styles/messages.css";
+@import "@desk2/ui/styles/composer-base.css";
+
 /* Rozmowy: "Gałązka rozmów" (Własny UI 9) + shared chat pane. */
 .dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto; --lum:.72; --c-lum:.72; --am:var(--amber); --c1:oklch(from var(--accent) var(--c-lum) min(calc(c * 2.5), .17) h); --c2:oklch(from var(--accent) var(--c-lum) min(calc(c * 2.5), .17) calc(h + 58)) }
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk { --lum:.62; --c-lum:.66; --am:oklch(from var(--amber) .78 .15 h) }
@@ -17,19 +22,6 @@
 /* Header: one line, title + split "+ Nowa" + hide sidebar */
 .dc-talk .c-top { position:relative; flex:none; display:flex; align-items:center; gap:var(--space-1); height:var(--bar-h); padding:0 var(--space-2) 0 var(--space-5) }
 .dc-talk .c-top h3 { flex:1; min-width:0; margin:0; font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; color:var(--fg) }
-.dc-talk .c-split { display:flex; gap:1px; flex:none }
-.dc-talk .c-split > .btn-ghost { flex:none; min-height:28px; height:28px; background:linear-gradient(180deg, color-mix(in oklab, var(--fg) 13%, var(--elevated)), color-mix(in oklab, var(--fg) 7%, var(--elevated))); color:var(--fg); border-color:var(--hairline-strong); box-shadow:inset 0 1px 0 var(--kit-hi, color-mix(in oklab, white 10%, transparent)), 0 2px 4px -1px color-mix(in oklab, black 26%, transparent) }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .c-split > .btn-ghost { background:linear-gradient(180deg, var(--elevated), color-mix(in oklab, var(--fg) 5%, var(--elevated))); box-shadow:0 2px 4px -2px color-mix(in oklab, black 20%, transparent) }
-.dc-talk .c-split > .btn-ghost:is(:hover, :active, [aria-expanded="true"]):not(:disabled) { background:linear-gradient(180deg, color-mix(in oklab, var(--fg) 19%, var(--elevated)), color-mix(in oklab, var(--fg) 12%, var(--elevated))); box-shadow:inset 0 1px 0 var(--kit-hi, color-mix(in oklab, white 10%, transparent)), 0 2px 4px -1px color-mix(in oklab, black 26%, transparent) }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .c-split > .btn-ghost:is(:hover, :active, [aria-expanded="true"]):not(:disabled) { background:color-mix(in oklab, var(--fg) 8%, var(--elevated)); box-shadow:0 2px 4px -2px color-mix(in oklab, black 20%, transparent) }
-.dc-talk .c-split > .new-chat { padding:var(--space-1) var(--space-2\.5) var(--space-1) var(--space-2); border-radius:8px 4px 4px 8px; gap:var(--space-1\.5) }
-.dc-talk .c-split > .new-chat-more { width:24px; padding:0; border-radius:4px 8px 8px 4px }
-.dc-talk .new-chat-menu { position:absolute; right:var(--space-2); top:40px; z-index:40; width:min(236px, calc(100cqw - 16px)); min-width:0; --from:100% 0 }
-.dc-talk .new-chat-menu button[role="menuitem"] { justify-content:flex-start; gap:var(--space-2); min-height:30px; padding:var(--space-1) var(--space-2); white-space:normal }
-.dc-talk .new-chat-menu button[role="menuitem"] > svg { flex:none; color:var(--fg-muted) }
-.dc-talk .new-chat-menu button[role="menuitem"]:is(:hover, :focus-visible) > svg { color:color-mix(in oklab, var(--c1) 60%, var(--fg)) }
-.dc-talk .new-chat-menu .new-menu-txt { flex:1; min-width:0; display:flex; flex-direction:column }
-.dc-talk .new-chat-menu .new-menu-txt small { display:block; font-size:11px; line-height:16px; color:var(--fg-muted); font-weight:400 }
 
 /* Quiet search field with Zorza light on focus or non-empty query */
 .dc-talk .c-find { flex:none; display:flex; align-items:center; gap:var(--space-2); height:32px; margin:2px var(--pad) 8px; padding:0 4px 0 8px; border-radius:8px; color:var(--fg-muted); background:color-mix(in oklab, var(--fg) 5%, transparent); transition:background-color var(--m-fast, 140ms) ease, box-shadow var(--m-fast, 140ms) ease }
@@ -52,46 +44,6 @@
 .dc-talk .c-ib { flex:none; display:grid; place-items:center; width:24px; height:24px; border:0; border-radius:8px; background:transparent; color:var(--fg-muted); cursor:pointer }
 .dc-talk .c-ib:hover { background:color-mix(in oklab, var(--fg) 10%, transparent); color:var(--fg) }
 
-/* Unified conversation row (waiting, saved, day groups) */
-.dc-talk .c-row { position:relative; margin-top:2px; border-radius:12px }
-.dc-talk .c-it { position:relative; display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:44px; padding:var(--space-1) var(--space-2); border:0; border-radius:12px; background:transparent; color:inherit; text-align:left; --press:1 }
-.dc-talk :is(.c-it, .c-kid):focus-visible { outline-offset:-2px }
-.dc-talk .conv-face { position:relative; display:grid; place-items:center; flex:none }
-.dc-talk .c-tx { flex:1; min-width:0 }
-.dc-talk .c-l1, .dc-talk .c-l2 { display:flex; align-items:center; min-width:0 }
-.dc-talk .c-l1 { gap:var(--space-2) }
-.dc-talk .c-l1 b { flex:1; font-size:13px; line-height:18px; font-weight:500; color:var(--fg) }
-.dc-talk .conv-time, .dc-talk .c-list small { font:11px/16px var(--font-sans); color:var(--fg-muted); font-variant-numeric:tabular-nums; white-space:nowrap; flex:none }
-.dc-talk .c-l2 { gap:var(--space-1); height:16px; margin-top:1px; font-size:11px; line-height:16px; color:var(--fg-muted) }
-.dc-talk .c-l2 i { font-style:normal; flex:none }
-.dc-talk .c-l2 > .cut { flex:1 }
-.dc-talk .c-l2 b { flex:none; font-weight:500 }
-.dc-talk .c-p { flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted)) }
-.dc-talk .c-st-word[data-status="working"] { color:var(--emerald) }
-.dc-talk .c-st-word[data-status="waiting"] { color:var(--amber) }
-.dc-talk .c-st-word[data-status="error"] { color:color-mix(in oklab, var(--rose) 80%, var(--fg)) }
-
-/* Unread: 8px accent dot in the status slot + 700 title weight (no "finished" check) */
-.dc-talk .c-new-wrap { flex:none; display:grid; place-items:center; width:14px; height:14px }
-.dc-talk .c-new { display:block; width:8px; height:8px; border-radius:9999px; background:var(--accent) }
-.dc-talk .c-row[data-unread="true"] .c-l1 b, .dc-talk .c-kid[data-unread="true"] .c-kt > .cut { font-weight:700; color:var(--fg) }
-.dc-talk .c-row[data-unread="true"] .c-l2 { color:color-mix(in oklab, var(--fg) 55%, var(--fg-muted)) }
-
-/* Row hover & state lights (static; only faces and active circles move) */
-.dc-talk .c-row:not([data-active="true"]):hover, .dc-talk .c-kid:not([data-active="true"]):hover { background-color:color-mix(in oklab, var(--fg) 7%, transparent) }
-.dc-talk .c-row:is([data-status="working"], [data-status="background"]):not([data-active="true"]) { background-image:radial-gradient(20px 20px at 20px 50%, color-mix(in oklab, var(--k) 60%, transparent), transparent) }
-.dc-talk .c-row[data-status="waiting"]:not([data-active="true"]) { background-image:radial-gradient(150px 34px at 40px 0, color-mix(in oklab, var(--am) 22%, transparent), transparent); box-shadow:inset 0 1px 0 color-mix(in oklab, var(--am) 46%, transparent) }
-.dc-talk .c-row[data-status="error"]:not([data-active="true"]) { background-image:radial-gradient(150px 60px at 12px 50%, color-mix(in oklab, var(--rose) 15%, transparent), transparent) }
-.dc-talk .c-row[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 40%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), 0 10px 22px -16px color-mix(in oklab, black 70%, transparent) }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .c-row[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 30%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 20%, transparent), transparent), var(--elevated); box-shadow:inset 0 0 0 1px var(--hairline-strong), 0 8px 18px -14px color-mix(in oklab, black 34%, transparent) }
-:is([data-theme], :root) .dc-talk .c-row[data-active="true"][data-status="waiting"] { background:radial-gradient(180px 40px at 40px 0, color-mix(in oklab, var(--am) 34%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--am) 40%, var(--hairline)), inset 0 1px 0 color-mix(in oklab, var(--am) 70%, transparent) }
-.dc-talk .c-row[data-active="true"] .c-l1 b { font-weight:600 }
-.dc-talk .c-row[data-active="true"] :is(.c-l2, .conv-time) { color:color-mix(in oklab, var(--fg) 55%, var(--fg-muted)) }
-
-/* Temporary conversation: dashed circle around face + italic title */
-.dc-talk .c-row[data-tmp="true"] .conv-face { outline:1.5px dashed color-mix(in oklab, var(--fg) 40%, transparent); outline-offset:2px; border-radius:9999px }
-.dc-talk .c-row[data-tmp="true"] .c-l1 b { font-style:italic }
-
 /* Row hover/focus tools */
 .dc-talk .c-tools { position:absolute; right:6px; top:50%; translate:0 -50%; display:flex; border-radius:8px; background:var(--elevated-2); opacity:0; pointer-events:none; transition:opacity var(--m-fast, 140ms) ease }
 .dc-talk .c-row:is(:hover, :focus-within) .c-tools { opacity:1; pointer-events:auto }
@@ -109,15 +61,6 @@
 .dc-talk .c-lv [aria-expanded="false"] .c-l1 > svg { rotate:-90deg }
 .dc-talk .c-nn { color:color-mix(in oklab, var(--accent) 70%, var(--fg)); font-weight:500 }
 .dc-talk .c-lv[data-holds="true"] { background:color-mix(in oklab, var(--accent) 14%, transparent) }
-.dc-talk .c-kid { position:relative; display:flex; align-items:center; gap:var(--space-1\.5); width:100%; min-height:28px; padding:var(--space-1) var(--space-2) var(--space-1) calc(40px + 4px); border:0; border-radius:8px; background:transparent; text-align:left; font-size:12px; line-height:16px; color:color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); --press:1 }
-.dc-talk .c-kt { flex:1; min-width:0; display:grid }
-.dc-talk .c-kid small { font-weight:400 }
-.dc-talk .c-knot { position:absolute; left:30px; width:8px; height:8px; border-radius:9999px; box-shadow:inset 0 0 0 2px var(--line) }
-.dc-talk .c-kid::before { content:""; position:absolute; left:19px; top:-2px; height:calc(50% + 3px); width:10px; border:2px solid var(--line); border-width:0 0 2px 2px; border-radius:0 0 0 8px; pointer-events:none }
-.dc-talk .c-kid[data-more="true"]::after { content:""; position:absolute; left:19px; top:-2px; bottom:-2px; width:2px; background:var(--line); pointer-events:none }
-.dc-talk .c-kid:is(:hover, [data-active="true"]) .c-knot { background:var(--k); box-shadow:none }
-.dc-talk .c-kid[data-active="true"] { color:var(--fg); font-weight:600; background:radial-gradient(150px 34px at 40px 116%, color-mix(in oklab, var(--k) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong) }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .c-kid[data-active="true"] { background:radial-gradient(150px 34px at 40px 116%, color-mix(in oklab, var(--k) 26%, transparent), transparent), var(--elevated) }
 
 /* Empty state & no search results */
 .dc-talk .c-none { display:grid; justify-items:center; gap:var(--space-3); padding:64px 16px 0; text-align:center; color:var(--fg-muted) }
@@ -170,50 +113,6 @@
 /* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
 .dc-talk .turn-body { display:flex; flex-direction:column; gap:var(--space-2); margin-left:0; padding:0 0 0 calc(var(--space-3) + 1px); border-left:0 }
 .dc-talk .turn-foot { min-height:28px; display:flex; flex-direction:column; justify-content:center }
-.dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-section); line-height:22px; color:var(--fg) }
-/* User message, "Poświata": calm lifted bubble with Zorza's light resting in the bottom-right corner. */
-.dc-talk .bubble.say {
-  position:relative;
-  isolation:isolate;
-  max-width:min(80%,36rem);
-  padding:var(--space-3) var(--space-4);
-  border:1px solid var(--hairline-strong);
-  border-radius:16px 16px 4px 16px;
-  background:linear-gradient(180deg,color-mix(in oklab,var(--fg) 6%,var(--elevated)),var(--elevated));
-  box-shadow:inset 0 1px 0 var(--m-edge,color-mix(in oklab,white 8%,transparent)),0 14px 32px -22px color-mix(in oklab,black var(--m-shade,60%),transparent);
-}
-.dc-talk .bubble.say::before {
-  content:"";
-  position:absolute;
-  inset:0;
-  border-radius:inherit;
-  pointer-events:none;
-  z-index:-1;
-  background:
-    radial-gradient(70% 90% at 100% 118%,color-mix(in oklab,var(--m-c1) 62%,transparent),transparent),
-    radial-gradient(60% 80% at 62% 130%,color-mix(in oklab,var(--m-c2) 48%,transparent),transparent),
-    radial-gradient(40% 60% at 104% 60%,color-mix(in oklab,var(--m-c3) 30%,transparent),transparent);
-  opacity:var(--m-lit-op,.62);
-}
-.dc-talk .bubble.say blockquote {
-  position:relative;
-  margin:0 0 8px;
-  padding:6px 12px 6px 16px;
-  font-size:13px;
-  line-height:20px;
-  color:color-mix(in oklab,var(--fg) 45%,var(--fg-muted));
-}
-.dc-talk .bubble.say blockquote:last-child { margin-bottom:0 }
-.dc-talk .bubble.say blockquote::before {
-  content:"";
-  position:absolute;
-  left:0;
-  top:6px;
-  bottom:6px;
-  width:3px;
-  border-radius:9999px;
-  background:linear-gradient(180deg,var(--m-c1),var(--m-c2));
-}
 /* The answer clips what sticks out of it (content-visibility), so the ring around the avatar needs room here. */
 .dc-talk .work-line { min-height:22px; padding-block:4px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
 .dc-talk .work-elapsed { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums }
@@ -231,28 +130,12 @@
   .dc-talk .agent-turn:last-child .msg-icon-btn { padding:0 var(--space-2) }
   .dc-talk .agent-turn:last-child .msg-word { display:inline }
 }
-.dc-talk .msg-mid { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:9999px; font-size:11px; line-height:16px; color:var(--fg); background:color-mix(in oklab,var(--m-ag) 16%,transparent) }
-.dc-talk .msg-mid svg { flex:none; color:var(--m-ag) }
-.dc-talk .msg-stop { display:inline-flex; align-items:center; gap:8px; width:fit-content; height:28px; margin:0; padding:0 12px 0 8px; border-radius:9999px; background:color-mix(in oklab,var(--fg) 7%,transparent); font-size:13px; line-height:20px; color:var(--fg-muted) }
-.dc-talk .msg-stop svg { flex:none }
-.dc-talk .msg-copy { display:grid }
-.dc-talk .msg-copy > svg { grid-area:1 / 1; transition:opacity var(--m-fast) ease, scale var(--m-base) var(--m-ease-out) }
-.dc-talk .msg-copy[data-done] > svg:first-child, .dc-talk .msg-copy:not([data-done]) > svg:last-child { opacity:0; scale:.6 }
-.dc-talk .msg-copy > svg:last-child { color:var(--emerald) }
-.dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
-.dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--text-micro); color:var(--fg-subtle) }
-.dc-talk .msg-model-tag .av { --av:12px }
 .dc-talk .quota-card { display:flex; align-items:center; gap:var(--space-2); padding:8px 12px; border-radius:12px; border:1px solid color-mix(in oklab, var(--rose) 32%, var(--hairline-strong)); background:var(--elevated-2); font-size:var(--text-body); color:var(--fg-muted) }
 .dc-talk .quota-card svg { color:var(--rose); flex:none }
 .dc-talk .quota-card-btn { padding:4px 10px; font-size:var(--text-caption); flex:none }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
 @keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
-/* The text over one row of tools; its light, edge and states are in components/kit/composer/composer.css. */
-.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-3) var(--space-3) var(--space-2); gap:var(--space-2); border-radius:var(--radius-2xl); border:1px solid var(--hairline-strong); position:relative }
-.dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-section); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
-.dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
-.dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
 .dc-talk .composer:is([data-shell="true"], [data-swarm="true"]) { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .shell-mode-bar { display:flex; align-items:center; gap:var(--space-2); font-size:var(--text-ui); line-height:18px; color:var(--fg-muted); min-width:0 }
 .dc-talk .shell-mode-label { flex:none; color:var(--fg); font-weight:500 }

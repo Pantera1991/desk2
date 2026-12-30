@@ -2,7 +2,7 @@
 
 Krótkie zasady dla ekranów komputera. Desk to gęste narzędzie: ma pokazać dużo pracy naraz, więc bierze mniejszą połowę skal z wytycznych i nie używa odstępów stron WWW. Telefon ma własną makietę i tu go nie ma.
 
-Tokeny są w jednym miejscu: `apps/desktop/src/styles/desk-proto.css` (`--space-*`, `--text-*`). Pilnuje ich test `apps/desktop/src/lib/layoutSpacing.test.ts`.
+Tokeny są w jednym miejscu: `packages/ui/src/styles/tokens.css` (`--space-*`, `--text-*`). Pilnuje ich test `apps/desktop/src/lib/layoutSpacing.test.ts`.
 
 ## Skala odstępów
 
@@ -50,7 +50,7 @@ Bez połówek (11,5, 12,5). Zwykły tekst 13 to wartość macOS z [Apple](https:
 
 ## Kolory
 
-Tylko role z `desk-proto.css`. Zielony (`--emerald`) znaczy „działa”, bursztynowy (`--amber`) „czeka albo się kończy”, czerwony (`--rose`) „błąd”.
+Tylko role z `tokens.css`. Zielony (`--emerald`) znaczy „działa”, bursztynowy (`--amber`) „czeka albo się kończy”, czerwony (`--rose`) „błąd”.
 
 ## Cel kliknięcia
 

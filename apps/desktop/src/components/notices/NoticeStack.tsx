@@ -1,3 +1,4 @@
+import { NoticeCard } from "@desk2/ui";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type ReactNode } from "react";
 import { Check, MoreHorizontal, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
@@ -195,9 +196,8 @@ function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings:
 
   return (
     <div className="nz-slot">
-      <article
-        className="surface nz"
-        data-tone={tone}
+      <NoticeCard tone={tone} name={name} place={placeOf(n, tr)}
+        face={<Face n={n} size={32} once />} age={<Age at={n.at} />}
         data-waits={waits || undefined}
         data-kind={n.kind}
         data-id={n.id}
@@ -206,21 +206,14 @@ function Card({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings:
         onMouseLeave={isShort ? () => { hoverRef.current = false; syncHold(); } : undefined}
         onFocus={isShort ? () => { focusRef.current = true; syncHold(); } : undefined}
         onBlur={isShort ? onBlur : undefined}
-      >
-        <i className="nz-lamp" aria-hidden="true" />
-        <div className="nz-head">
-          <Face n={n} size={32} once />
-          <div className="nz-who"><strong className="cut">{name}</strong><span className="muted cut">{placeOf(n, tr)}</span></div>
-          <Age at={n.at} />
-          <span className="nz-tools">
+        tools={<>
             <NoticeMenu n={n} onSettings={onSettings} />
             <button type="button" className="icon-btn" aria-label={`${close}: ${name}`} title={close} onClick={() => act({ act: "close", ids: [n.id] })}><X size={14} aria-hidden="true" /></button>
-          </span>
-        </div>
-        <div className="nz-body"><Body n={n} ready={ready} /></div>
-        {/* How long the card of a short answer still stays. */}
-        {isShort && <i className="nz-clock" style={clockStyle} aria-hidden="true" />}
-      </article>
+        </>}
+        footer={isShort && <i className="nz-clock" style={clockStyle} aria-hidden="true" />}
+      >
+        <Body n={n} ready={ready} />
+      </NoticeCard>
     </div>
   );
 }
@@ -232,19 +225,15 @@ function LeavingNoticeCard({ n }: { n: Notice }) {
   const name = nameOf(n, tr);
   return (
     <div className="nz-slot" data-leave="" aria-hidden="true" inert>
-      <div className="surface nz" data-tone={tone} data-kind={n.kind}>
-        <i className="nz-lamp" aria-hidden="true" />
-        <div className="nz-head">
-          <Face n={n} size={32} once />
-          <div className="nz-who"><strong className="cut">{name}</strong><span className="muted cut">{placeOf(n, tr)}</span></div>
-          <Age at={n.at} />
-          <span className="nz-tools">
+      <NoticeCard leaving tone={tone} name={name} place={placeOf(n, tr)} data-kind={n.kind}
+        face={<Face n={n} size={32} once />} age={<Age at={n.at} />}
+        tools={<>
             <span className="icon-btn" aria-hidden="true"><MoreHorizontal size={14} aria-hidden="true" /></span>
             <span className="icon-btn" aria-hidden="true"><X size={14} aria-hidden="true" /></span>
-          </span>
-        </div>
-        <div className="nz-body"><Body n={n} ready={false} /></div>
-      </div>
+        </>}
+      >
+        <Body n={n} ready={false} />
+      </NoticeCard>
     </div>
   );
 }

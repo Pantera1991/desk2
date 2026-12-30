@@ -194,7 +194,7 @@ SOFTWARE.
 
 ## coss.com/ui
 
-`apps/desktop/src/styles/kit-coss.css` and `apps/desktop/src/components/kit/Tooltips.tsx`
+`packages/ui/src/styles/kit-coss.css` and `packages/ui/src/Tooltips.tsx`
 carry shapes of components from github.com/cosscom/ui (`packages/ui/src/components`),
 rewritten for Desk's classes and colours (also in `licenses/coss-ui-MIT.txt`):
 

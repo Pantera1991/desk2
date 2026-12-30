@@ -6,7 +6,7 @@ import { WINDOW_THEMES } from "./windowThemes";
 type Rgba = [number, number, number, number];
 
 const MIN_CONTRAST = 4.5;
-const PROTO_CSS_PATH = resolve(__dirname, "../styles/desk-proto.css");
+const PROTO_CSS_PATH = resolve(__dirname, "../../../../packages/ui/src/styles/tokens.css");
 
 function parseHex(value: string): Rgba | null {
   const hex = value.trim();
@@ -62,7 +62,7 @@ export function contrastRatio(fg: Rgba, bg: Rgba): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-/** Parses CSS custom properties per theme in cascade order from desk-proto.css. */
+/** Parses CSS custom properties per theme in cascade order from tokens.css. */
 function parseThemes(css: string): Map<string, Record<string, string>> {
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const rootVars: Record<string, string> = {};
@@ -99,9 +99,9 @@ const css = readFileSync(PROTO_CSS_PATH, "utf8");
 const parsedThemes = parseThemes(css);
 
 describe("theme token contrast (WCAG AA >= 4.5)", () => {
-  it("defines every theme from WINDOW_THEMES in desk-proto.css", () => {
+  it("defines every theme from WINDOW_THEMES in tokens.css", () => {
     for (const t of WINDOW_THEMES) {
-      expect(parsedThemes.has(t.id), `Missing [data-theme="${t.id}"] in desk-proto.css`).toBe(true);
+      expect(parsedThemes.has(t.id), `Missing [data-theme="${t.id}"] in tokens.css`).toBe(true);
     }
   });
 

@@ -3,16 +3,7 @@
 <aside class="threads talk-side rail-bg" aria-label="Rozmowy" data-side-list="" data-show="{{listShow}}" data-drawer="{{listDrawer}}">
   <header class="list-head c-top">
     <h3 class="cut">Rozmowy</h3>
-    <span class="new-chat-split c-split" data-popup="true">
-      <button type="button" class="btn-ghost new-chat" title="{{newChatTip}}" onClick="{{newChat}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nowa</span></button>
-      <button type="button" class="btn-ghost new-chat-more" ref="{{splitTriggerRef}}" onClick="{{newMenu}}" onKeyDown="{{newMenuTriggerKey}}" aria-haspopup="menu" aria-expanded="{{showNewMenu}}" aria-label="Rodzaj nowej rozmowy" title="Rodzaj nowej rozmowy"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-      <sc-if value="{{showNewMenu}}" hint-placeholder-val="{{false}}">
-        <div class="menu new-chat-menu" role="menu" aria-label="Rodzaj nowej rozmowy" ref="{{newMenuRef}}" onKeyDown="{{newMenuKey}}">
-          <button type="button" role="menuitem" onClick="{{newChat}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4z"/></svg><span class="new-menu-txt"><span>Nowa rozmowa</span></span><span class="kbd">{{chatKey}}</span></button>
-          <button type="button" role="menuitem" class="temp-chat" onClick="{{newTempChat}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2"/></svg><span class="new-menu-txt"><span>Tymczasowa</span><small>znika po zamknięciu albo po 24 h</small></span></button>
-        </div>
-      </sc-if>
-    </span>
+    <sc-slot value="{{split}}"></sc-slot>
     <button type="button" class="icon-btn" onClick="{{hideList}}" aria-label="Ukryj listę" title="{{hideListTip}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
   </header>
   <label class="c-find" data-has-query="{{hasQuery}}">
@@ -25,34 +16,23 @@
   <div class="list-scroll c-list" ref="{{listRef}}">
     <sc-if value="{{hasFound}}" hint-placeholder-val="{{false}}"><p class="c-found" role="status">{{foundText}}</p></sc-if>
     <sc-if value="{{hasWaiting}}" hint-placeholder-val="{{false}}">
-      <section class="c-sec" data-wait="true">
+      <desk-thread as="section" class="c-sec" data-wait="true">
         <h4>Czeka na Ciebie</h4>
         <sc-for list="{{waiting}}" as="r" hint-placeholder-count="1">
-          <div class="conv c-row" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}" data-tmp="{{r.temporary}}" style="{{r.tone}}">
-            <button type="button" class="conv-main c-it" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
-              <span class="conv-face"><desk-avatar id="{{r.av}}" size="sm" status="{{r.status}}"></desk-avatar></span>
-              <span class="c-tx">
-                <span class="c-l1"><b class="cut"><sc-slot value="{{r.titleNode}}"></sc-slot></b><time class="conv-time">{{r.time}}</time></span>
-                <span class="c-l2">
-                  <b class="c-st-word" data-status="{{r.status}}">{{r.statusWord}}</b>
-                  <sc-if value="{{r.hasDetail}}" hint-placeholder-val="{{true}}"><i>·</i><span class="cut"><sc-slot value="{{r.detailNode}}"></sc-slot></span></sc-if>
-                  <sc-if value="{{!r.hasDetail}}" hint-placeholder-val="{{false}}"><span class="cut"></span></sc-if>
-                  <span class="se-state c-mk" ref="{{restOutOfView}}" data-status="{{r.status}}" role="img" aria-label="{{r.stateText}}" title="{{r.stateText}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{r.icon}}"/></svg></span>
-                </span>
-              </span>
-            </button>
+          <desk-row variant="conversation" class="conv c-row" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}" data-tmp="{{r.temporary}}" style="{{r.tone}}">
+            <sc-slot value="{{r.card}}"></sc-slot>
             <sc-if value="{{r.hasTools}}" hint-placeholder-val="{{true}}">
               <span class="conv-tools c-tools">
                 <sc-if value="{{r.canSave}}" hint-placeholder-val="{{true}}"><button type="button" class="c-ib" onClick="{{r.save}}" aria-label="Zapisz rozmowę {{r.title}}" title="Zapisz rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></button></sc-if>
                 <sc-if value="{{r.canRemove}}" hint-placeholder-val="{{true}}"><button type="button" class="c-ib" onClick="{{r.remove}}" aria-label="Usuń rozmowę {{r.title}}" title="Usuń rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></sc-if>
               </span>
             </sc-if>
-          </div>
+          </desk-row>
         </sc-for>
-      </section>
+      </desk-thread>
     </sc-if>
     <sc-if value="{{hasSaved}}" hint-placeholder-val="{{false}}">
-      <section class="c-sec">
+      <desk-thread as="section" class="c-sec">
         <h4>Zapisane</h4>
         <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
           <sc-if value="{{pin.editing}}" hint-placeholder-val="{{false}}">
@@ -64,7 +44,7 @@
             </div>
           </sc-if>
           <sc-if value="{{pin.named}}" hint-placeholder-val="{{true}}">
-            <div class="saved conv c-row" data-row="{{pin.id}}" data-active="{{pin.active}}" data-status="{{pin.status}}" data-unread="{{pin.unread}}" style="{{pin.tone}}">
+            <desk-row variant="conversation" class="saved conv c-row" data-row="{{pin.id}}" data-active="{{pin.active}}" data-status="{{pin.status}}" data-unread="{{pin.unread}}" style="{{pin.tone}}">
               <button type="button" class="conv-main c-it" aria-current="{{pin.active}}" title="{{pin.description}}" onClick="{{pin.pick}}">
                 <span class="conv-face"><desk-avatar id="{{pin.av}}" size="sm" status="{{pin.status}}"></desk-avatar></span>
                 <span class="c-tx">
@@ -91,17 +71,17 @@
                 <button type="button" class="c-ib" onClick="{{pin.rename}}" aria-label="Zmień nazwę {{pin.name}}" title="Zmień nazwę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg></button>
                 <button type="button" class="c-ib" onClick="{{pin.remove}}" aria-label="Usuń z zapisanych {{pin.name}}" title="Usuń z zapisanych"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
               </span>
-            </div>
+            </desk-row>
           </sc-if>
         </sc-for>
-      </section>
+      </desk-thread>
     </sc-if>
     <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
-      <section class="c-sec">
+      <desk-thread as="section" class="c-sec">
         <h4>{{g.label}}</h4>
         <sc-for list="{{g.items}}" as="r" hint-placeholder-count="3">
           <sc-if value="{{!r.isLive}}" hint-placeholder-val="{{true}}">
-            <div class="conv c-row" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}" data-tmp="{{r.temporary}}" style="{{r.tone}}">
+            <desk-row variant="conversation" class="conv c-row" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}" data-tmp="{{r.temporary}}" style="{{r.tone}}">
               <button type="button" class="conv-main c-it" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
                 <span class="conv-face"><desk-avatar id="{{r.av}}" size="sm" status="{{r.status}}"></desk-avatar></span>
                 <span class="c-tx">
@@ -133,10 +113,10 @@
                   <sc-if value="{{r.canRemove}}" hint-placeholder-val="{{true}}"><button type="button" class="c-ib" onClick="{{r.remove}}" aria-label="Usuń rozmowę {{r.title}}" title="Usuń rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></sc-if>
                 </span>
               </sc-if>
-            </div>
+            </desk-row>
           </sc-if>
           <sc-if value="{{r.isLive}}" hint-placeholder-val="{{false}}">
-            <div class="c-row c-lv" data-row="{{r.id}}" data-holds="{{r.holds}}" style="{{r.tone}}">
+            <desk-row variant="conversation" class="c-row c-lv" data-row="{{r.id}}" data-holds="{{r.holds}}" style="{{r.tone}}">
               <button type="button" class="c-it" onClick="{{r.toggle}}" aria-expanded="{{r.open}}" title="{{r.toggleTip}}">
                 <span class="c-scr" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10v4M9 6v12M13 9v6M17 5v14M21 10v4"/></svg></span>
                 <span class="c-tx">
@@ -144,19 +124,19 @@
                   <span class="c-l2"><span class="cut">{{r.subText}}</span><sc-if value="{{r.hasUnreadClosed}}" hint-placeholder-val="{{false}}"><small class="c-nn">{{r.unreadText}}</small></sc-if></span>
                 </span>
               </button>
-            </div>
+            </desk-row>
             <sc-if value="{{r.open}}" hint-placeholder-val="{{false}}">
               <sc-for list="{{r.kids}}" as="k" hint-placeholder-count="2">
-                <button type="button" class="c-kid" data-row="{{k.id}}" data-active="{{k.active}}" data-more="{{k.more}}" data-unread="{{k.unread}}" aria-current="{{k.active}}" title="{{k.title}}" style="{{k.tone}}" onClick="{{k.pick}}">
+                <desk-row variant="compact" type="button" class="c-kid" data-row="{{k.id}}" data-active="{{k.active}}" data-more="{{k.more}}" data-unread="{{k.unread}}" aria-current="{{k.active}}" title="{{k.title}}" style="{{k.tone}}" onClick="{{k.pick}}">
                   <i class="c-knot"></i>
                   <span class="c-kt"><span class="cut"><sc-slot value="{{k.titleNode}}"></sc-slot></span><small>{{k.meta}}</small></span>
                   <sc-if value="{{k.unread}}" hint-placeholder-val="{{false}}"><span class="c-new-wrap" role="img" aria-label="Nowe" title="Nowa odpowiedź"><i class="c-new"></i></span></sc-if>
-                </button>
+                </desk-row>
               </sc-for>
             </sc-if>
           </sc-if>
         </sc-for>
-      </section>
+      </desk-thread>
     </sc-for>
     <sc-if value="{{noConversations}}" hint-placeholder-val="{{false}}">
       <div class="c-none">

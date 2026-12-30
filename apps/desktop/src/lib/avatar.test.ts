@@ -302,7 +302,7 @@ describe("resolveAvatarSpec", () => {
 
 describe("reduced avatar motion", () => {
   it("disables live audio transforms as well as animations", () => {
-    const avatarCss = readFileSync(new URL("../styles/avatars.css", import.meta.url), "utf8");
+    const avatarCss = readFileSync(new URL("../../../../packages/ui/src/styles/avatars.css", import.meta.url), "utf8");
     const reduced = avatarCss.split("@media (prefers-reduced-motion: reduce)")[1];
     expect(reduced).toContain("animation: none !important");
     expect(reduced).toContain("transition: none !important");
@@ -310,7 +310,7 @@ describe("reduced avatar motion", () => {
   });
 
   it("draws every outline with the same steps, so that one turns into another instead of jumping", () => {
-    const names = [...readFileSync(new URL("../styles/avatars.css", import.meta.url), "utf8").matchAll(/--shape: var\(--form-(\w+)\)/g)].map((m) => m[1]);
+    const names = [...readFileSync(new URL("../../../../packages/ui/src/styles/avatars.css", import.meta.url), "utf8").matchAll(/--shape: var\(--form-(\w+)\)/g)].map((m) => m[1]);
     const steps = [...new Set([...names, "star", "sprout", "pill"])].map((form) => outline(form as AvatarForm).replace(/[-\d.]+/g, "n"));
     expect(names).toContain("bubble");
     expect(new Set(steps).size).toBe(1);

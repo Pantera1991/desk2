@@ -1,3 +1,4 @@
+import { NewConversation, WaitingConversation } from "./ConversationControls";
 import { createElement, Fragment, type ReactElement } from "react";
 import { mapAvatarState } from "@desk2/protocol";
 import { avatarToneStyle } from "@/components/AgentAvatar";
@@ -144,41 +145,11 @@ function statusWordOf(status: string, wakesAt: number | undefined, tr: (t: strin
 /** Rozmowy sidebar and header ("Gałązka rozmów", Własny UI 9); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
 export class Component extends DCLogic<RozmowaProps, RzState> {
   private listRef = listMotion(".c-row, .c-kid");
-  private splitTriggerEl: HTMLButtonElement | null = null;
-  private newMenuEl: HTMLDivElement | null = null;
-  private pendingMenuFocus: "first" | "last" | null = null;
 
   constructor(props: RozmowaProps) {
     super(props);
     this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0, openLive: [], tabTip: null };
   }
-
-  private focusMenuItem(which: "first" | "last" | number) {
-    const items = this.newMenuEl ? [...this.newMenuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')] : [];
-    if (!items.length) return;
-    if (which === "first") items[0].focus();
-    else if (which === "last") items[items.length - 1].focus();
-    else items[(which + items.length) % items.length].focus();
-  }
-
-  private closeNewMenu(restoreFocus: boolean) {
-    this.pendingMenuFocus = null;
-    this.setState({ menu: "" });
-    if (restoreFocus) queueMicrotask(() => this.splitTriggerEl?.focus());
-  }
-
-  private setSplitTrigger = (el: HTMLButtonElement | null) => {
-    this.splitTriggerEl = el;
-  };
-
-  private setNewMenuRef = (el: HTMLDivElement | null) => {
-    this.newMenuEl = el;
-    if (el && this.pendingMenuFocus) {
-      const target = this.pendingMenuFocus;
-      this.pendingMenuFocus = null;
-      queueMicrotask(() => this.focusMenuItem(target));
-    }
-  };
 
   private clampTabTip = (el: HTMLDivElement | null) => {
     const tip = this.state.tabTip;
@@ -343,7 +314,10 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         && (!r.temporary || !q)
         && match(r.title, r.projectName, r.preview, r.now, r.liveCommand),
       )
-      .map((r) => buildRow(r));
+      .map((r) => {
+        const row = buildRow(r);
+        return { ...row, card: createElement(WaitingConversation, { row }) };
+      });
 
     // Remaining conversations grouped by day, with same-day "Ekran na żywo" conversations folded into branches.
     const restRows = rows.filter((r) =>
@@ -515,6 +489,8 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       };
     });
 
+    const newChat = () => { this.setState({ menu: "" }); actions.newChat(); };
+    const newTempChat = () => { this.setState({ menu: "" }); actions.newTempChat(); };
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
     const setFs = (n: number) => this.setState({ fs: Math.max(12, Math.min(20, n)) });
 
@@ -524,9 +500,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         const key = e.key.toLowerCase();
         const mod = hasDeskModifier(e);
         if (key === "escape") {
-          const wasNew = s.menu === "new";
           this.setState({ menu: "", editing: "", tabTip: null });
-          if (wasNew) queueMicrotask(() => this.splitTriggerEl?.focus());
         }
         else if (mod && key === "=") { e.preventDefault(); setFs(s.fs + 1); }
         else if (mod && key === "-") { e.preventDefault(); setFs(s.fs - 1); }
@@ -546,38 +520,15 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       waitingCount,
       hasWaitingCount: waitingCount > 0,
       chatKey,
-      newChatTip: chatKey ? `${this.tr("Nowa rozmowa w czystym folderze")} (${chatKey})` : this.tr("Nowa rozmowa w czystym folderze"),
       outside: (e: MouseEvent) => { if (s.menu && !(e.target as HTMLElement).closest("[data-popup]")) this.setState({ menu: "" }); },
-      newChat: () => { this.setState({ menu: "" }); actions.newChat(); },
-      newTempChat: () => { this.setState({ menu: "" }); actions.newTempChat(); },
-      showNewMenu: s.menu === "new",
-      newMenu: () => {
-        if (s.menu === "new") this.closeNewMenu(false);
-        else this.setState({ menu: "new" });
-      },
-      splitTriggerRef: this.setSplitTrigger,
-      newMenuRef: this.setNewMenuRef,
-      newMenuTriggerKey: (e: KeyboardEvent) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          this.pendingMenuFocus = e.key === "ArrowUp" ? "last" : "first";
-          if (s.menu !== "new") this.setState({ menu: "new" });
-          else this.focusMenuItem(this.pendingMenuFocus);
-        } else if (e.key === "Escape" && s.menu === "new") {
-          e.preventDefault();
-          this.closeNewMenu(true);
-        }
-      },
-      newMenuKey: (e: KeyboardEvent) => {
-        const items = this.newMenuEl ? [...this.newMenuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')] : [];
-        const cur = items.indexOf(document.activeElement as HTMLButtonElement);
-        if (e.key === "ArrowDown") { e.preventDefault(); this.focusMenuItem(cur < 0 ? 0 : cur + 1); }
-        else if (e.key === "ArrowUp") { e.preventDefault(); this.focusMenuItem(cur < 0 ? items.length - 1 : cur - 1); }
-        else if (e.key === "Home") { e.preventDefault(); this.focusMenuItem("first"); }
-        else if (e.key === "End") { e.preventDefault(); this.focusMenuItem("last"); }
-        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.closeNewMenu(true); }
-        else if (e.key === "Tab") { this.closeNewMenu(false); }
-      },
+      newChat,
+      newTempChat,
+      split: createElement(NewConversation, {
+        tr: (text) => this.tr(text), shortcut: chatKey, open: s.menu === "new",
+        onOpenChange: (open) => this.setState({ menu: open ? "new" : "" }),
+        newChat,
+        newTempChat,
+      }),
       keepTemp: () => actions.keepTemp(),
       openHandoff: () => actions.openHandoff(),
       isTemp: !!active?.meta.temporary,

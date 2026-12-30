@@ -32,7 +32,7 @@
 </div>
 <sc-if value="{{proj.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{proj.nodes}}" as="wt" hint-placeholder-count="2">
-<div class="se-node" data-on="{{wt.on}}">
+<desk-thread class="se-node" data-on="{{wt.on}}">
 <sc-if value="{{proj.repo}}" hint-placeholder-val="{{true}}">
 <div class="se-work-row" data-ctx-kind="worktree" data-ctx-id="{{wt.path}}" data-ctx-path="{{wt.path}}" data-ctx-project="{{wt.projPath}}" data-ctx-name="{{wt.branch}}">
 <button class="se-work" onClick="{{wt.toggle}}" aria-expanded="{{wt.open}}" aria-current="{{wt.holds}}" title="{{wt.path}}">
@@ -52,7 +52,7 @@
 <sc-if value="{{wt.open}}" hint-placeholder-val="{{true}}">
 <sc-slot value="{{wt.swarms}}"></sc-slot>
 <sc-for list="{{wt.sessions}}" as="entry" hint-placeholder-count="1">
-<div class="se-item-row" data-drag="session" data-drag-id="{{entry.id}}" data-drag-name="{{entry.title}}" data-drag-scope="{{entry.projPath}}" data-drop="session" data-drop-id="{{entry.id}}" data-drop-scope="{{entry.projPath}}" data-depth="{{entry.depth}}" data-status="{{entry.status}}" data-more="{{entry.more}}" data-rails="{{entry.rails}}" data-kids="{{entry.kids}}" data-slept="{{entry.slept}}" style="{{entry.tone}}" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
+<desk-row variant="session" class="se-item-row" data-drag="session" data-drag-id="{{entry.id}}" data-drag-name="{{entry.title}}" data-drag-scope="{{entry.projPath}}" data-drop="session" data-drop-id="{{entry.id}}" data-drop-scope="{{entry.projPath}}" data-depth="{{entry.depth}}" data-status="{{entry.status}}" data-more="{{entry.more}}" data-rails="{{entry.rails}}" data-kids="{{entry.kids}}" data-slept="{{entry.slept}}" style="{{entry.tone}}" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
 <sc-if value="{{entry.naming}}" hint-placeholder-val="{{false}}">
 <input class="field se-rename se-rename-session" autoFocus="{{true}}" aria-label="Nazwa sesji" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">
 </sc-if>
@@ -67,38 +67,38 @@
 <svg class="chev" data-open="{{entry.fold.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
 </button>
 </sc-if>
-</div>
+</desk-row>
 <sc-if value="{{entry.queued}}" hint-placeholder-val="{{false}}">
-<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.queueRails}}" data-status="queued" title="{{entry.queue.tip}}" onClick="{{entry.queue.open}}">
+<desk-row variant="helper" type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.queueRails}}" data-status="queued" title="{{entry.queue.tip}}" onClick="{{entry.queue.open}}">
 <span class="se-knot" aria-hidden="true"></span><span class="grow se-hname">{{entry.queue.text}} <span class="muted">{{entry.queue.reason}}</span></span><span class="se-meta">{{entry.queue.time}}</span>
-</button>
+</desk-row>
 </sc-if>
 <sc-if value="{{entry.hasBackground}}" hint-placeholder-val="{{false}}">
-<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.bgRails}}" data-status="{{entry.bg.status}}" title="{{entry.bg.tip}}" onClick="{{entry.bg.toggle}}" aria-haspopup="dialog">
+<desk-row variant="helper" type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.bgRails}}" data-status="{{entry.bg.status}}" title="{{entry.bg.tip}}" onClick="{{entry.bg.toggle}}" aria-haspopup="dialog">
 <span class="se-knot" aria-hidden="true"></span><span class="grow cut se-hname">{{entry.bg.text}} <span class="muted">{{entry.bg.names}}</span></span><sc-slot value="{{entry.bg.price}}"></sc-slot><span class="se-meta">{{entry.bg.time}}</span>
-</button>
+</desk-row>
 </sc-if>
 <sc-if value="{{entry.hasCloudHint}}" hint-placeholder-val="{{false}}">
-<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.cloudHintRails}}" onClick="{{entry.pick}}">
+<desk-row variant="helper" type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-rails="{{entry.cloudHintRails}}" onClick="{{entry.pick}}">
 <span class="se-knot" aria-hidden="true"></span><span class="grow se-hname">{{entry.cloudHint}}</span>
-</button>
+</desk-row>
 </sc-if>
 <sc-if value="{{entry.fold.shut}}" hint-placeholder-val="{{false}}">
-<button type="button" class="se-helper se-under row" tabIndex="-1" aria-hidden="true" data-depth="{{entry.helperDepth}}" data-rails="{{entry.underRails}}" data-holds="{{entry.fold.holds}}" title="{{entry.fold.label}}" onClick="{{entry.fold.show}}">
+<desk-row variant="helper" type="button" class="se-helper se-under row" tabIndex="-1" aria-hidden="true" data-depth="{{entry.helperDepth}}" data-rails="{{entry.underRails}}" data-holds="{{entry.fold.holds}}" title="{{entry.fold.label}}" onClick="{{entry.fold.show}}">
 <span class="se-knot" aria-hidden="true"></span><span class="muted cut">Podsesje</span><span class="se-meta">{{entry.fold.count}}</span><span class="grow"></span>
 <sc-for list="{{entry.fold.marks}}" as="mark" hint-placeholder-count="0"><span class="se-state" ref="{{restOutOfView}}" data-status="{{mark.status}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mark.icon}}"/></svg></span><span class="se-meta">{{mark.count}}</span></sc-for>
-</button>
+</desk-row>
 </sc-if>
 <sc-for list="{{entry.helpers}}" as="helper" hint-placeholder-count="0">
-<button type="button" class="se-helper row" data-depth="{{entry.helperDepth}}" data-rails="{{helper.rails}}" data-status="{{helper.status}}" title="{{helper.task}}" aria-haspopup="dialog" onClick="{{helper.open}}">
+<desk-row variant="helper" type="button" class="se-helper row" data-depth="{{entry.helperDepth}}" data-rails="{{helper.rails}}" data-status="{{helper.status}}" title="{{helper.task}}" aria-haspopup="dialog" onClick="{{helper.open}}">
 <span class="se-knot" aria-hidden="true"></span><span class="se-hname cut">{{helper.name}}</span><span class="muted cut grow">{{helper.task}}</span><sc-slot value="{{helper.price}}"></sc-slot><span class="se-meta">{{helper.stateText}}</span>
-</button>
+</desk-row>
 </sc-for>
 <sc-slot value="{{entry.swarms}}"></sc-slot>
 <sc-slot value="{{entry.frontRow}}"></sc-slot>
 </sc-for>
 </sc-if>
-</div>
+</desk-thread>
 </sc-for>
 <sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><div class="se-empty-project"><button class="se-tool" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{proj.reopenText}}</button>
 <sc-if value="{{proj.canRemove}}" hint-placeholder-val="{{false}}">

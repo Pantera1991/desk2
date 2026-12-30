@@ -57,3 +57,15 @@ html:root :is(.dot, .sa-dot-inline).is-bad { --sign: url("data:image/svg+xml,%3C
   /* The signs stand: their shapes say the state. */
   :is(.dot, .sa-dot-inline, .fr-dot.is-live, .lb-dot--working, .bots-insp-tab-dot.is-live, .br-live) { animation: none !important; }
 }
+
+@keyframes se-spin{to{transform:rotate(360deg)}}
+
+/* Pause every infinite CSS animation (dots, shimmers, spinners, avatars) while the Desk window is hidden, and
+   those of a face or a state circle while it is scrolled away (lib/restOutOfView.ts). */
+html[data-page-hidden="true"] *,
+html[data-page-hidden="true"] *::before,
+html[data-page-hidden="true"] *::after,
+[data-out-of-view],
+[data-out-of-view] * {
+  animation-play-state: paused !important;
+}
