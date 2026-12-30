@@ -60,6 +60,11 @@ export const noticeSettings = (layout: Pick<Layout, "notices"> | null | undefine
 
 export const EMPTY_VIEW: NoticeView = { locked: false, rows: [], dots: [] };
 
+let inbox = EMPTY_VIEW;
+/** The list of this window as it is now, for what answers another computer outside the screens. */
+export const inboxNow = () => inbox;
+export const noteInbox = (view: NoticeView) => { inbox = view; };
+
 const URGENT: NoticeKind[] = ["approval", "question", "failed", "mockup"];
 /** First what one click settles; within a kind what has waited longest. */
 export const byUrgency = (rows: readonly Notice[]) => [...rows].sort((a, b) => URGENT.indexOf(a.kind) - URGENT.indexOf(b.kind) || a.at - b.at);

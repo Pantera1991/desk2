@@ -68,9 +68,14 @@ export interface ChatPeer {
   source: PickerSource;
 }
 
+/** A computer in the menu under the message field. `pick` gets what is written in the field. */
+export interface ComputerChoice { name: string; note: string; on: boolean; pick: (draft: { text: string; attachments: PickedAttachment[] }) => void }
+
 export interface ChatPaneProps {
   thread: Thread;
   peer?: ChatPeer;
+  /** Where the conversation can go on, when the owner has more than one computer. */
+  computers?: ComputerChoice[];
   ownerFirstName?: string;
   /** Project files for the @ menu and installed skills for the / menu. */
   files: string[];
@@ -748,6 +753,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     toast(whole
       ? this.tr("Skopiowano całą rozmowę. Wiadomości: {n}.", { n: count })
       : this.tr("Skopiowano tylko część rozmowy. Wiadomości: {n}. Wcześniejszych nie udało się wczytać.", { n: count }));
+  }
+
+  private pickComputer(to: ComputerChoice) {
+    const id = this.id;
+    const draft = { text: this.draft, attachments: this.atts() };
+    this.setState({ menu: "" });
+    if (to.on) return;
+    to.pick(draft);
+    // Only an empty conversation goes there with its words; else they stay in this one.
+    if (this.props.thread.chat.turns.length) return;
+    this.setState((s) => ({ drafts: { ...s.drafts, [id]: "" }, attachments: { ...s.attachments, [id]: [] } }));
   }
 
   /** Lines sent here from a file go into the message that is being written. */
@@ -2109,8 +2125,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         pick: () => { setChatView(id); this.setState({ menu: "" }); },
       })),
       // meta line
-      host: this.props.peer?.name ?? this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
-      hosts: [
+      host: this.props.computers?.find((c) => c.on)?.name ?? this.props.peer?.name ?? this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
+      hosts: this.props.computers?.map((c) => ({ ...c, off: false, pick: () => this.pickComputer(c) })) ?? [
         { name: this.props.peer?.name ?? this.tr("Ten Mac"), note: this.props.peer ? "" : this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
       ],
       folder: meta.projectName || (this.props.botName ? this.tr("Prywatny folder bota") : this.tr("rozmowa")), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),

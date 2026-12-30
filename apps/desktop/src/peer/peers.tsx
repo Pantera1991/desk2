@@ -6,12 +6,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Notice, PeerComputer, RemoteDevice } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isOn } from "@/lib/notices";
+import { SHOW_LOOSE } from "@/lib/keptChats";
 import { OPEN_PEER } from "@/phone/useOwnerEvents";
 import { useDesk } from "@/state/deskContext";
 import { peersApi, peerTransport, type PeerTransport } from "./peerApi";
 import { lookers } from "./lookers";
 import { fixtureDevices, fixturePeers } from "./peerFixture";
 import { PeerLink, type PeerState } from "./peerLink";
+import { isTalk } from "./peerThreads";
 import { peerChatId, PeerWatch, peerRows, readPeerChat, type PeerNews } from "./peerWatch";
 
 export type PairStep = "code" | null;
@@ -20,7 +22,7 @@ export interface Peers {
   /** The computer whose work is on the screen; null: this one. */
   on: PeerComputer | null;
   link: PeerLink | null;
-  /** `slug`: the session to show there. */
+  /** `slug`: the session or the conversation to show there. */
   choose: (id: string | null, slug?: string) => void;
   /** Asked for from a notice, until the screen has shown it. */
   wanted: React.MutableRefObject<string | null>;
@@ -45,7 +47,7 @@ const Context = createContext<Peers | null>(null);
 /** Outside the main window there are no other computers. */
 export const usePeers = (): Peers => useContext(Context) ?? NONE;
 
-const NO_STATE: PeerState = { link: "connecting", about: null, route: null, slow: false, lostAt: null, back: null, board: null, outgoing: [], watched: [] };
+const NO_STATE: PeerState = { link: "connecting", about: null, route: null, slow: false, lostAt: null, back: null, board: null, talks: null, outgoing: [], watched: [] };
 const quiet = () => () => {};
 export function usePeerState(link: PeerLink | null): PeerState {
   return useSyncExternalStore(link?.subscribe ?? quiet, link?.getSnapshot ?? (() => NO_STATE));
@@ -145,10 +147,16 @@ export function PeersProvider({ children }: { children: ReactNode }) {
       const at = readPeerChat((e as CustomEvent<string>).detail);
       if (!at) return;
       choose(at.computer, at.slug);
-      window.location.hash = "#/sessions";
+      window.location.hash = isTalk(at.slug) ? "#/rozmowa" : "#/sessions";
     };
     window.addEventListener(OPEN_PEER, open);
     return () => window.removeEventListener(OPEN_PEER, open);
+  }, [choose]);
+  // A conversation of this computer was asked for, by a notice or by what has just made it: Rozmowy turn back to it.
+  useEffect(() => {
+    const here = () => choose(null);
+    window.addEventListener(SHOW_LOOSE, here);
+    return () => window.removeEventListener(SHOW_LOOSE, here);
   }, [choose]);
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: QUERY }), [qc]);
   const forget = useCallback(async (gone: string) => {

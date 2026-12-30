@@ -5,13 +5,15 @@ function icon(path: string, width = 1.75) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
 }
 
-export function NewConversation({ tr, shortcut, open, onOpenChange, newChat, newTempChat }: {
+export function NewConversation({ tr, shortcut, open, onOpenChange, newChat, newTempChat, noTemp }: {
   tr: Translate;
   shortcut: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   newChat: () => void;
   newTempChat: () => void;
+  /** Why a temporary one cannot be made here. */
+  noTemp?: string;
 }) {
   const title = tr("Nowa rozmowa w czystym folderze");
   return (
@@ -20,7 +22,7 @@ export function NewConversation({ tr, shortcut, open, onOpenChange, newChat, new
       open={open} onOpenChange={onOpenChange} onClick={newChat}
       items={[
         { label: tr("Nowa rozmowa"), icon: icon("M4 4h16v12H9l-5 4z"), shortcut, onSelect: newChat },
-        { label: tr("Tymczasowa"), className: "temp-chat", description: tr("znika po zamknięciu albo po 24 h"),
+        { label: tr("Tymczasowa"), className: "temp-chat", description: noTemp ?? tr("znika po zamknięciu albo po 24 h"), disabled: !!noTemp,
           icon: icon("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2"), onSelect: newTempChat },
       ]}
     />

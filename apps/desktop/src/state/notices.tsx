@@ -7,7 +7,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import type { PermissionDetails } from "@/lib/chatModel";
 import { askedBy, sendAnswer, type Answer, type Answered } from "@/lib/noticeAnswer";
 import { noticeFixture, noticeFixtureAct, noticeFixtureAsked } from "@/lib/noticeFixture";
-import { EMPTY_VIEW, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@/lib/notices";
+import { EMPTY_VIEW, noteInbox, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@/lib/notices";
 import { openChat } from "@/phone/useOwnerEvents";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
@@ -53,6 +53,7 @@ const isMain = () => isTauriRuntime() && getCurrentWebview().label === "main";
 /** The list of `inbox.rs`, as long as Desk is not locked. */
 function useView(locked: boolean): [NoticeView, (act: NoticeAct) => Promise<void>] {
   const [view, setView] = useState<NoticeView>(() => (isTauriRuntime() ? EMPTY_VIEW : noticeFixture()));
+  useEffect(() => noteInbox(view), [view]);
   useEffect(() => {
     if (!isMain()) return;
     if (locked) return setView(EMPTY_VIEW);

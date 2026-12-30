@@ -22,6 +22,7 @@ import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
+import { useTalkComputers } from "@/peer/talkComputers";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { getHistoryWindow, loadOlderHistory, loadWholeHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
 import { SWARM_NOTE } from "@/lib/swarmAsk";
@@ -98,6 +99,10 @@ export function ChatPane({
   const callCtx = useOptionalCall();
   const remarks = useOptionalRemarks();
   const view = useChatView();
+  const loose = !!thread && isLoose(thread) && !botName;
+  const talkComputers = useTalkComputers(!thread?.chat.turns.length);
+  // A temporary conversation is only of this computer.
+  const computers = loose && !thread.meta.temporary ? talkComputers : undefined;
   const { artifacts, newestOf } = useSessionArtifacts(thread?.meta.tile ?? null);
   const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
@@ -240,6 +245,7 @@ export function ChatPane({
     };
     return {
       thread,
+      computers,
       ownerFirstName,
       files,
       skills: (discover?.skills ?? []).map((s) => s.name),
@@ -543,7 +549,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, remarks, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, computers, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, remarks, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

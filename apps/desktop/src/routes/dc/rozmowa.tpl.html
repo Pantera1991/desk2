@@ -6,6 +6,7 @@
     <sc-slot value="{{split}}"></sc-slot>
     <button type="button" class="icon-btn" onClick="{{hideList}}" aria-label="Ukryj listę" title="{{hideListTip}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
   </header>
+  <sc-if value="{{hasHost}}" hint-placeholder-val="{{false}}"><div class="c-host"><sc-slot value="{{host}}"></sc-slot></div></sc-if>
   <label class="c-find" data-has-query="{{hasQuery}}">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l5 5"/></svg>
     <input type="search" aria-label="Szukaj rozmowy" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}" onKeyDown="{{searchKey}}">
@@ -138,6 +139,7 @@
         </sc-for>
       </desk-thread>
     </sc-for>
+    <sc-if value="{{hasCut}}" hint-placeholder-val="{{false}}"><p class="c-found c-cut">{{cutText}}</p></sc-if>
     <sc-if value="{{noConversations}}" hint-placeholder-val="{{false}}">
       <div class="c-none">
         <desk-avatar id="bot-blob-blue" size="48" state="idle"></desk-avatar>
@@ -179,7 +181,7 @@
           <sc-for list="{{widths}}" as="wd" hint-placeholder-count="3"><button type="button" role="menuitemradio" aria-checked="{{wd.on}}" onClick="{{wd.pick}}">{{wd.label}}</button></sc-for>
           <div class="sep"></div>
           <sc-if value="{{canResume}}" hint-placeholder-val="{{false}}"><button type="button" role="menuitem" onClick="{{resume}}">{{tileText}}</button></sc-if>
-          <button type="button" role="menuitem" onClick="{{pinChat}}">{{pinLabel}}</button>
+          <button type="button" role="menuitem" onClick="{{pinChat}}" disabled="{{onlyThere}}" title="{{onlyThereTip}}">{{pinLabel}}</button>
           <div class="sep"></div>
           <a role="menuitem" class="to-settings" href="#/settings?tab=chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4M17 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4"/></svg>Ustawienia czatu i głosu<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
         </div>
@@ -189,7 +191,7 @@
   <sc-if value="{{withoutProject}}"><div class="rz-strip muted"><span>Rozmowa bez projektu · czysty folder (<code>rozmowa/CLAUDE.md</code>)</span><sc-if value="{{isTemp}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span><button type="button" class="btn-ghost btn-sm" onClick="{{keepTemp}}">Zachowaj</button></sc-if></div></sc-if>
   <sc-if value="{{hasHandoff}}" hint-placeholder-val="{{false}}"><div class="rz-strip muted"><span>Przeniesiono do projektu {{handoff.projectName}}</span><button type="button" class="btn-ghost btn-sm" onClick="{{openHandoff}}">Przejdź</button></div></sc-if>
   <sc-if value="{{hasActive}}"><div class="chat-host" data-chat-host="main"></div></sc-if>
-  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack rz-empty"><div class="hero-title">Od czego zaczynamy?</div><div class="row" style="gap:10px"><button type="button" class="btn-primary rz-empty-cta" onClick="{{newChat}}">Nowa rozmowa</button><button type="button" class="btn-ghost rz-empty-ghost" onClick="{{newTempChat}}">Tymczasowa</button></div></div></div></sc-if>
+  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack rz-empty"><div class="hero-title">Od czego zaczynamy?</div><div class="row" style="gap:10px"><button type="button" class="btn-primary rz-empty-cta" onClick="{{newChat}}">Nowa rozmowa</button><button type="button" class="btn-ghost rz-empty-ghost" onClick="{{newTempChat}}" disabled="{{onlyThere}}" title="{{onlyThereTip}}">Tymczasowa</button></div></div></div></sc-if>
 </section>
 </div>
 </x-dc>
