@@ -44,6 +44,7 @@ import { PeerDialogs, PeerScreen, PeerStrip } from "@/peer/PeerParts";
 import { newPeerSession, PeerSessions } from "@/peer/PeerSessions";
 import { PeerTalks } from "@/peer/PeerTalks";
 import { fill } from "@/peer/peerWords";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { NoticeBox } from "./notices/NoticeBox";
 import { NoticeCards, TopRightStack } from "./notices/NoticeStack";
 import { SendSelection } from "./SendSelection";
@@ -130,7 +131,9 @@ function ShellInner() {
   } = desk;
 
   // With another computer on the screen the shortcuts and the palette do not start anything on this one.
-  const { on: afar, link: afarLink } = usePeers();
+  // Rozmowy have a computer of their own: while they are of this one, everything here works as usual.
+  const { on: sessionsOn, choose: chooseSessions, talks: { on: talksOn } } = usePeers();
+  const afar = active === "rozmowa" ? talksOn : sessionsOn;
   const onlyThere = useCallback(() => { if (afar) toast(fill(tr("Na razie tylko na {name}"), { name: afar.name })); }, [afar, toast, tr]);
 
   const [firstRun, setFirstRun] = useState(false);
@@ -204,6 +207,8 @@ function ShellInner() {
     },
     [navigate, setNewProjectOpen, setPaletteOpen],
   );
+  /** To a session of this computer that has just been opened, also when Sesje stood on another one. */
+  const goSessionsHere = useCallback(() => { sessionsHere(); go("sesje"); }, [go]);
 
   // Voice start only opens a per-recording consent prompt. Never start the
   // microphone automatically because a previous reminder was acknowledged.
@@ -308,11 +313,11 @@ function ShellInner() {
         .openProjectSession(projectPath, agentId)
         .then(() => {
           toast(t("toast.opened", { p: name, a: label }));
-          go("sesje");
+          goSessionsHere();
         })
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
-    [desk, go, locked, setPaletteOpen, t, toast],
+    [desk, goSessionsHere, locked, setPaletteOpen, t, toast],
   );
 
   const toggleAuto = useCallback(
@@ -350,7 +355,7 @@ function ShellInner() {
         setNewProjectOpen(false);
         await desk.openProjectSession(created, o.agent);
         toast(t("toast.created", { p: o.name, a: agentName(o.agent) }));
-        go("sesje");
+        goSessionsHere();
         return null;
       } catch (e) {
         const msg = String(e);
@@ -358,7 +363,7 @@ function ShellInner() {
         return msg;
       }
     },
-    [desk, go, layout, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, layout, locked, setNewProjectOpen, t, toast],
   );
 
   const cloneProject = useCallback(
@@ -368,7 +373,7 @@ function ShellInner() {
         const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
-        go("sesje");
+        goSessionsHere();
         return null;
       } catch (e) {
         const msg = String(e);
@@ -376,7 +381,7 @@ function ShellInner() {
         return msg;
       }
     },
-    [desk, go, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, locked, setNewProjectOpen, t, toast],
   );
 
   const openExisting = useCallback(
@@ -390,12 +395,12 @@ function ShellInner() {
         }
         setNewProjectOpen(false);
         await desk.openProjectSession(path, agent);
-        go("sesje");
+        goSessionsHere();
       } catch (e) {
         toast(t("toast.failed", { e: String(e) }));
       }
     },
-    [desk, go, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, locked, setNewProjectOpen, t, toast],
   );
 
   const openNew = useCallback(
@@ -403,6 +408,8 @@ function ShellInner() {
       if (locked) return;
       if (afar) {
         setPaletteOpen(false);
+        // From Rozmowy of that computer; Sesje may stand on another one.
+        chooseSessions(afar.id);
         go("sesje");
         requestAnimationFrame(newPeerSession);
         return;
@@ -413,7 +420,7 @@ function ShellInner() {
       setNewProjectName(name);
       setNewProjectOpen(true);
     },
-    [afar, go, locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
+    [afar, chooseSessions, go, locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
   );
 
   useEffect(() => watchClipNotices((notice) => toast(
@@ -438,11 +445,11 @@ function ShellInner() {
         .openProjectSession(projectPath, "run", { command: target.command })
         .then(() => {
           toast(t("toast.opened", { p: name, a: target.command }));
-          go("sesje");
+          goSessionsHere();
         })
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
-    [desk, go, locked, setRunOpen, t, toast],
+    [desk, goSessionsHere, locked, setRunOpen, t, toast],
   );
 
   const bar = useBarButton();
@@ -459,8 +466,8 @@ function ShellInner() {
     if (afar) return onlyThere();
     const path = sessions.find((session) => session.slug === activeSlug)?.path || home;
     if (!path) return;
-    void openProjectSession(path, "shell").then(() => go("sesje")).catch((e) => toast(String(e)));
-  }, [activeSlug, afar, go, home, onlyThere, openProjectSession, sessions, toast]);
+    void openProjectSession(path, "shell").then(goSessionsHere).catch((e) => toast(String(e)));
+  }, [activeSlug, afar, goSessionsHere, home, onlyThere, openProjectSession, sessions, toast]);
   const openPreview = useCallback(() => {
     if (afar) return onlyThere();
     setPaletteOpen(false);
@@ -472,8 +479,8 @@ function ShellInner() {
       if (shortcut.defaultPrevented) return;
     }
     setSessionPreviewRequested(true);
-    go("sesje");
-  }, [active, afar, go, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
+    goSessionsHere();
+  }, [active, afar, goSessionsHere, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
   const closing = !!useClosing();
   const reopenTerminal = useCallback(() => { if (afar) onlyThere(); else restoreClosed(); }, [afar, onlyThere]);
 
@@ -724,8 +731,8 @@ function ShellInner() {
                 <LiveProvider>
                   <SystemBar />
                   <WakeProvider>
-                    <PeerScreen version={desk.version} sessions={() => afar && afarLink && <PeerSessions key={afar.id} computer={afar} link={afarLink} />}
-                      talks={() => afar && afarLink && <PeerTalks key={afar.id} computer={afar} link={afarLink} />}><Outlet /></PeerScreen>
+                    <PeerScreen version={desk.version} sessions={(on, link) => <PeerSessions key={on.id} computer={on} link={link} />}
+                      talks={(on, link) => <PeerTalks key={on.id} computer={on} link={link} />}><Outlet /></PeerScreen>
                   </WakeProvider>
                 </LiveProvider>
               </GestureProvider>
@@ -834,7 +841,7 @@ function ShellInner() {
       <SessionHistory locked={locked} />
       <ArtifactViewer locked={locked} />
       <RestoredSessions locked={locked} />
-      <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") go("sesje"); }} />
+      <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") goSessionsHere(); }} />
       <ComputerControl locked={locked} />
       <NoticeBox locked={locked} onSettings={openNoticeSettings} />
       <TopRightStack behind={historyOpen || paletteOpen}>

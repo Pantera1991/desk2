@@ -13,6 +13,7 @@ import { keepDraft, readDraft } from "@/lib/composerDrafts";
 import { takeDraft } from "@/peer/peerCards";
 import { HostHead } from "@/peer/PeerParts";
 import { usePeers } from "@/peer/peers";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
@@ -155,6 +156,7 @@ export function ConversationsView() {
     }
     sessionTileViews.set(slug, "term");
     toast(tr("Wznawiam rozmowę w nowym kafelku"));
+    sessionsHere();
     go("sesje");
   };
   const writeSaved = (path: string, change: (names: Record<string, string>) => void) => {
@@ -212,6 +214,7 @@ export function ConversationsView() {
     openHandoff: () => {
       if (!handoff) return;
       try { sessionStorage.setItem("desk.focusSlug", handoff.slug); } catch { /* ignore */ }
+      sessionsHere();
       void navigate({ to: SCREEN_ROUTE.sesje });
       window.location.hash = `#${SCREEN_ROUTE.sesje}?view=chat`;
     },
@@ -268,7 +271,7 @@ export function ConversationsView() {
         logic={Component}
         props={{
           threads: shownCards, activeId, agyInstalled, ...rz, keys: layout?.keys, actions: stable, tr, handoff, changesOpen,
-          hostHead: several ? <HostHead count={rz.rows.length} /> : undefined,
+          hostHead: several ? <HostHead talks count={rz.rows.length} /> : undefined,
           list: { show, drawer, hide: () => latest.current.hide(), open: () => latest.current.open() },
           toast: (text: string) => latest.current.toast(text), toggleChanges: () => toggleChanges(activeId),
         }}

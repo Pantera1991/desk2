@@ -6,6 +6,7 @@ import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { tileChatOptions, type TileView } from "@/lib/tileChat";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
@@ -19,6 +20,7 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
     else setActiveSlug(slug);
     sessionTileViews.set(slug, view);
+    sessionsHere();
     await navigate({ to: SCREEN_ROUTE.sesje });
   };
   const showChat = async (id: string) => {

@@ -6,6 +6,7 @@ import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { LEVEL_COLOR, actionText, cardText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
 import { cpuWord, fill, heatWord, kindName, memoryWord, onOpenWorkPanel, reasonText, smoothOf, timeText, workState, type Tone, type WorkStatus, type WorkTask } from "@/lib/work";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { BarPanel, CpuPanel, Ring, useOwner } from "./CpuPanel";
@@ -143,6 +144,7 @@ function WorkPanel({ anchor, last, heat, cloudRuns, onClose, onCpu }: { anchor: 
                       onClick={() => {
                         onClose();
                         setActiveSlug(run.slug);
+                        sessionsHere();
                         void navigate({ to: SCREEN_ROUTE.sesje });
                       }}
                     >

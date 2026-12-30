@@ -5,6 +5,7 @@ import type { PeerAbout, PeerShown, PeerTransport } from "./peerApi";
 
 // Sample data of the browser preview: another computer that is not there. `#/sessions?peer=on` picks its state:
 // mac, on, notalks (a Desk from before Rozmowy), starting, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
+// `talks=pc`: Rozmowy are on that computer too; without it they are of this one.
 // `peerdlg=code|match|done|ask` opens a dialog of pairing.
 
 const read = (key: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.split("?")[1] ?? "").get(key));
@@ -79,7 +80,7 @@ const NOTICE = (): Notice => ({
 const never = () => new Promise<never>(() => {});
 const wrong = (code: string): PeerFault => ({ code, message: "" });
 
-export function fixturePeers(): { computers: PeerComputer[]; on: string | null; transport: PeerTransport } | null {
+export function fixturePeers(): { computers: PeerComputer[]; on: string | null; talksOn: string | null; transport: PeerTransport } | null {
   const state = fixtureState();
   if (!state || state === "one" || state === "pc") return null;
   const route: PeerRoute = { kind: "lan", latencyMs: state === "slow" ? 1400 : 8 };
@@ -121,7 +122,7 @@ export function fixturePeers(): { computers: PeerComputer[]; on: string | null; 
     }
   };
   return {
-    computers: [state === "old" ? { ...PC, version: null } : PC, LAPTOP], on: state === "mac" ? null : PC.id,
+    computers: [state === "old" ? { ...PC, version: null } : PC, LAPTOP], on: state === "mac" ? null : PC.id, talksOn: read("talks") === "pc" ? PC.id : null,
     transport: {
       look: async () => {
         looks++;

@@ -7,6 +7,7 @@ import { HISTORY, average, busy, cpuApi, ownerOf, sorted, type Busy, type CpuDet
 import { CPU_PARTS, LEVEL_COLOR, actionText, cardText, colorsOf, fill, heatOf, heatSource, levelOf, stateLines, type HeatSource, type ThermalStatus } from "@/lib/thermal";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
@@ -140,6 +141,7 @@ export function useOwner(onClose: () => void): (id: string | null) => ReactNode 
     const go = () => {
       onClose();
       setActiveSlug(slug);
+      sessionsHere();
       void navigate({ to: SCREEN_ROUTE.sesje });
     };
     return <button type="button" className="cpu-owner" title={label} onClick={go}>{label}</button>;

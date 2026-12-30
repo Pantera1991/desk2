@@ -12,7 +12,7 @@ import { HERE, OS_NAMES } from "./peerWords";
  */
 export function useTalkComputers(untouched: boolean): ComputerChoice[] | undefined {
   const tr = useTr();
-  const { computers, on, link, news, choose } = usePeers();
+  const { computers, news, talks: { on, link, choose } } = usePeers();
   return useMemo(() => {
     if (!computers.length) return undefined;
     const go = tr(untouched ? "zacznij tę rozmowę tam" : "przejdź do rozmów tam");
