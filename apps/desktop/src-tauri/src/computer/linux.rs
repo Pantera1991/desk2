@@ -490,6 +490,14 @@ pub fn act(plan: &Plan, check: &dyn Fn() -> Result<(), String>) -> Result<Value,
             x11::click(Some(center.0), Some(center.1), Button::Right, false, Some(win_id), check)?;
             Ok(json!({"ok": true, "via": "x11", "app": plan.target.app}))
         }
+        Action::Focus { .. } => {
+            let win_id = focus_target_window(pid, check)?;
+            if !grab_atspi_focus(&node.bus, &node.path) {
+                verify_point_owner(center, pid, win_id)?;
+                x11::click(Some(center.0), Some(center.1), Button::Left, false, Some(win_id), check)?;
+            }
+            Ok(json!({"ok": true, "via": "focus", "app": plan.target.app}))
+        }
         Action::Type { text, .. } => {
             if !matches!(expected.role.as_str(), "AXTextField" | "AXTextArea") {
                 return Err("To nie jest zwykłe pole tekstowe.".into());
