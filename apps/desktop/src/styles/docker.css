@@ -160,7 +160,7 @@
 .dkr :is(.dkr-host-name,.dkr-host-sub){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dkr .dkr-host-state{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-muted);font-variant-numeric:tabular-nums}
 /* The tick has a place of its own, so the states stand in one column. */
-.dkr .menu button.dkr-host[aria-checked="false"]{padding-right:34px}
+.dkr .menu button.dkr-host[aria-checked="false"]::after{content:"";flex:none;width:14px}
 .dkr .menu button.dkr-host[aria-checked="true"]::after{margin-left:0}
 .dkr .dkr-bad{display:grid;color:var(--rose)}
 .dkr .dkr-good{display:grid;color:var(--emerald)}
