@@ -58,8 +58,8 @@ const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The path as it is in the folder of the conversation. */
-export function within(path: string, root: string): string {
-  const folder = root.replace(/[\\/]+$/, "");
+export function within(path: string, root: string | null | undefined): string {
+  const folder = (root ?? "").replace(/[\\/]+$/, "");
   return folder && (path.startsWith(folder + "/") || path.startsWith(folder + "\\")) ? path.slice(folder.length + 1) : path;
 }
 

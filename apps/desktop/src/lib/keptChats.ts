@@ -17,12 +17,13 @@ import {
   type ChatHistoryIndexEntry,
   type StoredConversation,
 } from "./chatHistory";
+import { DEFAULT_CHAT } from "./chatCatalog";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
 import { extractLiveSay, isLiveConversation, liveSummaryFromTurns } from "./screenLive";
 import { TalkTabs } from "./talkTabs";
-import { threadModel, tileChatId } from "./tileChat";
+import { threadModel, TILE_CHAT, tileChatId } from "./tileChat";
 
 /** A conversation Desk keeps, on the screen or not. */
 export interface KeptRecord {
@@ -87,7 +88,7 @@ const MAX_OUTPUT = 4_000;
 const MAX_CHANGES = 100_000;
 
 /** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat or its part in the team channel. */
-export const isLoose = (t: Thread) => !t.meta.tile && !/^bot(-team)?:/.test(t.meta.id);
+export const isLoose = (t: Thread) => !t.meta.tile && !t.meta.id.startsWith(TILE_CHAT) && !/^bot(-team)?:/.test(t.meta.id);
 /** A tile's own chat, not a view of its terminal. */
 const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id === tileChatId(meta.tile);
 
@@ -238,9 +239,41 @@ export function moveTileChat(from: string, to: string, account: string, opts?: M
   movers.forEach((move) => move(from, to, account, opts));
 }
 
+type Known = Partial<Pick<ChatHistoryIndexEntry, "cwd" | "firstTurnAt" | "at">>;
+
+/**
+ * The settings of a kept conversation, with something in place of each one that a damaged record lost. The id of a
+ * tile's chat says which tile it is of, so that it never passes for a conversation of Rozmowy.
+ */
+function wholeMeta(id: string, saved: Partial<Stored["meta"]> | null | undefined, known: Known = {}): Stored["meta"] {
+  const meta = saved ?? {};
+  const tile = meta.tile || (id.startsWith(TILE_CHAT) ? id.slice(TILE_CHAT.length) : null);
+  const cwd = meta.cwd || known.cwd || meta.projectPath || "";
+  return {
+    ...meta,
+    tile,
+    cwd,
+    title: meta.title ?? "",
+    projectPath: meta.projectPath === undefined ? (tile && cwd) || null : meta.projectPath,
+    projectName: meta.projectName ?? (tile ? cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" : ""),
+    modelIdx: meta.modelIdx ?? DEFAULT_CHAT.modelIdx,
+    effort: meta.effort ?? DEFAULT_CHAT.effort,
+    perm: meta.perm || DEFAULT_CHAT.perm,
+    createdAt: meta.createdAt ?? known.firstTurnAt ?? known.at ?? 0,
+  };
+}
+
+/** An entry as the index may hold it. `prev`: what is known already and must not give way to a record without settings. */
+function wholeEntry(entry: ChatHistoryIndexEntry, prev?: ChatHistoryIndexEntry): ChatHistoryIndexEntry {
+  const saved = entry.meta as Partial<Stored["meta"]> | null;
+  const lost = !saved || saved.cwd === undefined || saved.createdAt === undefined || saved.modelIdx === undefined;
+  const meta = wholeMeta(entry.id, lost ? { ...prev?.meta, ...saved } : saved, entry);
+  return { ...entry, kind: meta.tile && entry.kind === "loose" ? "tile" : entry.kind, meta: meta as unknown as Record<string, unknown> };
+}
+
 function indexEntryToStored(entry: ChatHistoryIndexEntry): Stored {
   return {
-    meta: entry.meta as unknown as Stored["meta"],
+    meta: wholeMeta(entry.id, entry.meta, entry),
     sessionId: entry.sessionId,
     usage: entry.usage,
     turns: [],
@@ -302,14 +335,14 @@ export function conversationPreview(turns: readonly Turn[], screenLive = false):
 }
 
 function entryToRecord(entry: ChatHistoryIndexEntry): KeptRecord {
-  const meta = entry.meta as unknown as Stored["meta"];
+  const meta = wholeMeta(entry.id, entry.meta, entry);
   const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
   const screenLive = isLiveConversation(meta.title, meta.screen);
   return {
     id: entry.id,
-    title: meta.title ?? "",
-    projectName: meta.projectName ?? "",
-    tile: meta.tile ?? null,
+    title: meta.title,
+    projectName: meta.projectName,
+    tile: meta.tile,
     sessionId: entry.sessionId,
     at: entry.at || meta.createdAt || entry.updatedAt,
     agent,
@@ -410,7 +443,7 @@ export class KeptChats {
       for (const id of this.openIds()) this.open(id);
       // The one looked at last may no longer be among them.
       const { active } = this.tabs.get();
-      if (active && !this.open(active)) this.tabs.close(active);
+      if (active && (active.startsWith(TILE_CHAT) || !this.open(active))) this.tabs.close(active);
       if (this.history) void this.syncFromDisk();
       this.scheduleLiveBackfill();
     }
@@ -514,8 +547,9 @@ export class KeptChats {
   }
 
   /** Incorporates a conversation entry migrated from localStorage into the active index. */
-  ingestMigrated(entry: ChatHistoryIndexEntry) {
-    if (entry.kind !== "loose" && entry.kind !== "tile") return;
+  ingestMigrated(migrated: ChatHistoryIndexEntry) {
+    if (migrated.kind !== "loose" && migrated.kind !== "tile") return;
+    const entry = wholeEntry(migrated, this.index.get(migrated.id));
     this.index.set(entry.id, entry);
     this.records.set(entry.id, entryToRecord(entry));
     this.publish();
@@ -547,8 +581,9 @@ export class KeptChats {
         || entry.turnCount > prev.turnCount
         || (entry.recoveredComplete && !prev.recoveredComplete)
       ) {
-        this.index.set(entry.id, entry);
-        this.records.set(entry.id, entryToRecord(entry));
+        const whole = wholeEntry(entry, prev);
+        this.index.set(entry.id, whole);
+        this.records.set(entry.id, entryToRecord(whole));
         changed = true;
       }
       if (this.store.get(entry.id) && !entry.recoveredComplete && !this.hydrating.has(entry.id)) {
@@ -741,6 +776,7 @@ export class KeptChats {
           sessionId,
           olderChunk: false,
           limit: INITIAL_DISK_WINDOW,
+          meta: keptMeta(cur) as unknown as Record<string, unknown>,
         }).catch(() => null);
         if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
         // Not read, or the transcript a part was shown from is gone: the chat goes on saying that something is missing.
@@ -799,6 +835,7 @@ export class KeptChats {
         olderChunk: false,
         limit: INITIAL_DISK_WINDOW,
         repairCorrupt: true,
+        meta: keptMeta(cur) as unknown as Record<string, unknown>,
       }).catch(() => null);
       if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
       if (res && res.foundTranscript && (res.addedTotal > 0 || res.prependedTurns.length > 0)) {
@@ -815,16 +852,19 @@ export class KeptChats {
           loading: false,
           corruptNotice: { recovered: true, path: noticePath },
         });
-        const latestIdx = this.index.get(id);
-        if (latestIdx) {
-          this.index.set(id, {
-            ...latestIdx,
-            turnCount: res.totalTurns,
-            recoveredComplete: res.complete,
-            hasMoreInTranscript: res.hasMoreInTranscript,
-          });
-          writeLocalIndex(this.storage, this.index);
-        }
+        const now = packed(this.store.get(id)!, this.store);
+        const entry: ChatHistoryIndexEntry = {
+          ...(this.index.get(id) ?? storedToIndexEntry(id, now, res.totalTurns)),
+          meta: now.meta as unknown as Record<string, unknown>,
+          sessionId: now.sessionId ?? sessionId,
+          turnCount: res.totalTurns,
+          recoveredComplete: res.complete,
+          hasMoreInTranscript: res.hasMoreInTranscript,
+        };
+        this.index.set(id, entry);
+        this.records.set(id, entryToRecord(entry));
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
         return;
       }
     }
@@ -1266,11 +1306,12 @@ export class KeptChats {
     };
   }
 
-  private seed(id: string, { meta, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+  private seed(id: string, { meta: saved, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+    const meta = wholeMeta(id, saved, { at: turns[0]?.at });
     this.knownClear.set(id, this.store.clearCount(id));
     const { _preview: _p, _byMe: _b, _liveCommand: _lc, _liveDurationMs: _ld, _liveActions: _la, _liveBackfilled: _lb, ...cleanMeta } = meta;
     this.store.seed(
-      { ...cleanMeta, id, started: false, tile: cleanMeta.tile ?? null, mirror: false },
+      { ...cleanMeta, id, started: false, mirror: false },
       { ...reopened(id, turns), usage, sessionId },
       owner,
       carryOver || moveFrom ? { ...(carryOver && { carryOver: true }), ...(moveFrom && { moveFrom }) } : undefined,
@@ -1439,7 +1480,7 @@ export class KeptChats {
   private readLegacy(id: string): Stored | null {
     try {
       const v = JSON.parse(this.storage?.getItem(PREFIX + id) ?? "null") as Stored | null;
-      return v?.meta && Array.isArray(v.turns) ? v : null;
+      return v?.meta && Array.isArray(v.turns) ? { ...v, meta: wholeMeta(id, v.meta, { at: v.turns[0]?.at }) } : null;
     } catch {
       return null;
     }
@@ -1455,7 +1496,7 @@ export class KeptChats {
   private openIds(): string[] {
     try {
       const v: unknown = JSON.parse(this.storage?.getItem(OPEN_KEY) ?? "[]");
-      return Array.isArray(v) ? v.filter((id) => typeof id === "string") : [];
+      return Array.isArray(v) ? v.filter((id) => typeof id === "string" && !id.startsWith(TILE_CHAT)) : [];
     } catch {
       return [];
     }
@@ -1464,8 +1505,9 @@ export class KeptChats {
   private load() {
     // 1. Fast path: compact metadata index (no turn bodies parsed at startup).
     if (this.history) {
-      for (const [id, entry] of readLocalIndex(this.storage)) {
-        if (entry.kind !== "loose" && entry.kind !== "tile") continue;
+      for (const [id, saved] of readLocalIndex(this.storage)) {
+        if (saved.kind !== "loose" && saved.kind !== "tile") continue;
+        const entry = wholeEntry(saved);
         this.index.set(id, entry);
         this.records.set(id, entryToRecord(entry));
       }
@@ -1528,7 +1570,8 @@ function buildStoredConversation(id: string, kind: "loose" | "tile" | "closed", 
   };
 }
 
-function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {
+/** The settings of a conversation as they are written, with the few words that the list shows of it. */
+function keptMeta({ meta, chat }: Thread): Stored["meta"] {
   const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
   const screenLive = isLiveConversation(meta.title, meta.screen);
   const { preview, byMe } = conversationPreview(chat.turns, screenLive);
@@ -1542,11 +1585,16 @@ function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" |
     kept._liveDurationMs = live.durationMs;
     kept._liveActions = live.actions;
   }
+  return kept;
+}
+
+function packed(thread: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {
+  const { meta, chat } = thread;
   const owner = store?.sessionOwner(meta.id);
   const carryOver = store?.needsCarryOver(meta.id) || false;
   const moveFrom = store?.pendingMove(meta.id);
   return {
-    meta: kept,
+    meta: keptMeta(thread),
     sessionId: chat.sessionId,
     usage: chat.usage,
     turns: keptTurns(chat.turns),

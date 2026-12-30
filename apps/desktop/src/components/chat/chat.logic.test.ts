@@ -23,6 +23,17 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   return { logic, view, html, actions, toast };
 }
 
+it("shows a conversation whose settings were lost instead of taking the whole screen down", () => {
+  const lost = { title: undefined, modelIdx: undefined, effort: undefined, perm: undefined, cwd: undefined, projectPath: undefined, projectName: undefined, createdAt: undefined };
+  const s = screen(false, lost as unknown as Partial<ThreadMeta>);
+  s.logic.props.thread.chat.turns = [
+    { role: "user", id: "u1", text: "Popraw src/a.ts", attachments: [], at: 1 },
+    { role: "agent", id: "a1", blocks: [{ kind: "text", text: "Zmieniłem `src/a.ts`." }, { kind: "tool", id: "t1", name: "Edit", input: JSON.stringify({ file_path: "/p/src/a.ts" }), output: "ok" } as unknown as Block], running: false, interrupted: false, at: 2, endedAt: 3, error: null },
+  ];
+  expect(s.html()).toContain("Popraw src/a.ts");
+  expect((s.view() as unknown as { branchHeader: string }).branchHeader).toBe("git switch · empty");
+});
+
 it("the model button marks a pricier model, also for a screen reader", () => {
   setPrefs({ lang: "pl" });
   const on = (id: string, name: string) => screen(false, { selectedModel: { agent: "claude", id, name, efforts: ["high"], effort: "high" } }).html();

@@ -210,7 +210,7 @@ const hhmm = (ms: number) => {
   const d = new Date(ms);
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 };
-const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const base = (p: string | null | undefined) => (p ? p.split(/[\\/]/).filter(Boolean).pop() ?? p : "");
 /** `@file` or `/skill` being typed at the end of the message; a path is neither. */
 const MENTION = /(^|\s)(@\S*|\/[\w:.-]*)$/;
 
@@ -2126,7 +2126,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       staticBranch: !!meta.projectPath && !!branch && !canSwitchBranch,
       showBranches: s.menu === "branch" && canSwitchBranch,
       branchMenu: this.openBranchMenu,
-      branchHeader: `git switch · ${meta.projectName || base(meta.cwd)}`,
+      branchHeader: `git switch · ${meta.projectName || base(meta.cwd || cleanDir)}`,
       branchDirty,
       branchDirtyText: branchDirty ? this.tr("Niezapisane zmiany: {n}", { n: dirtyCount! }) : "",
       branchesLoading: s.branchesLoading,
