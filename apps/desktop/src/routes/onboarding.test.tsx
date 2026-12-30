@@ -111,7 +111,7 @@ describe("first-run view", () => {
     // On agents step with no agent chosen yet: Save and continue is disabled and shows a clear hint.
     const agentsStep = render(data);
     expect(agentsStep).toContain(onboardingEn["onboard.needAgent"]);
-    expect(agentsStep).toMatch(/<button[^>]*class="btn btn-primary"[^>]*disabled=""/);
+    expect(agentsStep).toMatch(/<button(?=[^>]*class="btn-primary")(?=[^>]*disabled="")/);
 
     // On phone step before pairing: shows phone skip hint.
     data.state = { ...data.state, agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
