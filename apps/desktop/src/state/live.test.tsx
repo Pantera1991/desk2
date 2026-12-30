@@ -46,6 +46,7 @@ const api = vi.hoisted(() => {
     screenType: vi.fn(async (_text: string) => {}),
     screenKey: vi.fn(async (_key: string) => {}),
     screenDictateInsert: vi.fn(async (_text: string) => true),
+    showDesk: vi.fn(async () => {}),
   };
 });
 const layout = vi.hoisted(() => ({ computerUse: true, computerAsk: true, computerPause: true }));
@@ -121,6 +122,8 @@ const listening = async () => {
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  api.showDesk.mockResolvedValue(undefined);
   layout.computerUse = true;
   localStorage.clear();
   chats.replies.length = 0;
@@ -176,6 +179,20 @@ describe("a Live session on the Mac", () => {
     await wait(20);
     expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(2);
     expect(chats.pictures).toEqual([]);
+  });
+
+  it("on Windows a question brings Desk in front, because no bar shows it over the other program", async () => {
+    Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: false, inputMonitoring: true, reason: null, platform: "windows" } as never);
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 3, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "notepad", window: "Lista" });
+    await task("kliknij Zapisz");
+    expect(live.state.consent?.target).toMatchObject({ app: "notepad", window: "Lista" });
+    expect(api.showDesk).toHaveBeenCalledOnce();
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    act(() => live.deny());
+    await wait(20);
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    expect(chats.create).not.toHaveBeenCalled();
   });
 
   it("sends the list of the window in place of the picture, and clicks what the agent names by its number", async () => {

@@ -336,4 +336,75 @@ describe("other systems and languages", () => {
     // Only names of profiles stay as the person wrote them.
     expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
   });
+
+  it("shows Windows capabilities and limits without macOS-only controls", async () => {
+    vi.spyOn(onboardingApi, "fullDisk").mockResolvedValue("unsupported");
+    await show(
+      { platform: "windows" },
+      {
+        supported: true,
+        accessibility: true,
+        screenRecording: false,
+        inputMonitoring: true,
+        reason: null,
+        platform: "windows",
+        session: "win32",
+        capabilities: { read: true, click: true, stop: true },
+      },
+    );
+    expect(state(1)).toBe("Działa");
+    expect(fact(1, "Nie działa")).toContain("Agent, który sam patrzy na ekran");
+    expect(host.textContent).not.toContain("uruchomieniem aplikacji i zrzutem");
+    expect(fold("Zgody macOS")).toBeUndefined();
+    expect(host.textContent).not.toContain("Przytrzymaj Fn");
+    const details = fold("Co działa na tym systemie")!;
+    expect(details.textContent).toContain("UI Automation");
+    expect(details.textContent).toContain("Okna uruchomione jako administrator");
+    expect(details.textContent).toContain("Zrzuty ekranu");
+  });
+
+  it("shows Linux Wayland and X11 capabilities and missing items in Polish and English", async () => {
+    vi.spyOn(onboardingApi, "fullDisk").mockResolvedValue("unsupported");
+    await show(
+      { platform: "linux" },
+      {
+        supported: true,
+        accessibility: false,
+        screenRecording: false,
+        inputMonitoring: true,
+        reason: null,
+        platform: "linux",
+        session: "wayland-other",
+        capabilities: { read: false, click: false, stop: false },
+      },
+    );
+    expect(state(1)).toBe("Wymaga konfiguracji");
+    expect(todo(1).map(([text]) => text)).toEqual([
+      "Włącz ułatwienia dostępu (AT-SPI) w ustawieniach systemu, aby Desk mógł czytać okna.",
+      "Na Wayland Desk tylko czyta okna. Aby klikał, przy logowaniu wybierz sesję X11.",
+    ]);
+    expect(fold("Co działa na tym systemie")!.textContent).toContain("nie usłyszy Esc Esc");
+
+    client.clear();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    setPrefs({ lang: "en" });
+    await show(
+      { platform: "linux" },
+      {
+        supported: true,
+        accessibility: true,
+        screenRecording: false,
+        inputMonitoring: true,
+        reason: null,
+        platform: "linux",
+        session: "x11",
+        capabilities: { read: true, click: true, stop: true },
+      },
+    );
+    expect(state(1)).toBe("Works");
+    expect(fact(1, "Does not work")).toContain("looks at the screen");
+    expect(fold("What works on this system")!.textContent).toContain("Clicking and typing (X11 XTest)");
+    expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
+  });
 });

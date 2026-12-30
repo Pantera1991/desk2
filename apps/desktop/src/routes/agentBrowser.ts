@@ -24,7 +24,21 @@ export interface CardState<A> { tone: Tone; badge: string; todo: Todo<A>[]; acce
 
 export type BrowserTodo = BrowserRequest | "addProfile";
 export type ComputerTodo = "accessibility" | "screenRecording" | "inputMonitoring" | "recheck";
-export interface ComputerCard extends CardState<ComputerTodo> { on: boolean; supported: boolean; lacking: number; permissions: string }
+export interface ComputerCapabilityRow {
+  id: string;
+  name: string;
+  hint: string;
+  status: string;
+  tone: "emerald" | "amber" | "";
+}
+export interface ComputerCard extends CardState<ComputerTodo> {
+  on: boolean;
+  supported: boolean;
+  isMac: boolean;
+  lacking: number;
+  permissions: string;
+  capabilities: ComputerCapabilityRow[];
+}
 
 export function browserReport(status: AgentBrowserStatus, t: TFn) {
   return BROWSER_CLIENTS.map(([id, name]) => `${name}: ${t(status.agents[id] ? "opt.browser.connected" : "opt.browser.disconnected")}`).join(" · ");
@@ -88,25 +102,190 @@ export function profilesSummary(status: AgentBrowserStatus | undefined, t: TFn):
 
 /** What the computer card says. `guardError`: Desk cannot watch for Esc Esc, so it refuses every action. */
 export function computerCard(perms: ScreenPermissions | undefined, error: unknown, guardError: string | undefined, enabled: boolean, t: TFn): ComputerCard {
+  const platform = perms?.platform ?? "macos";
+  const isMac = platform === "macos";
   const supported = perms?.supported !== false;
   const on = enabled && supported;
-  const base = { on, supported, lacking: 0, permissions: "–", access: "–", tone: "" as Tone, todo: [] };
+  const base: ComputerCard = {
+    on,
+    supported,
+    isMac,
+    lacking: 0,
+    permissions: "–",
+    access: "–",
+    tone: "" as Tone,
+    badge: "",
+    todo: [],
+    capabilities: [],
+  };
   if (!perms) {
     if (!error) return { ...base, badge: t("opt.browser.loading") };
     return { ...base, tone: "rose", badge: t("opt.browser.failed"), todo: [{ tone: "rose", text: String(error), main: true, label: t("opt.browser.check"), action: "recheck" }] };
   }
-  if (!supported) return { ...base, badge: t("opt.computer.unavailable"), access: t("opt.computer.macOnly") };
+  if (!supported) {
+    return {
+      ...base,
+      badge: t("opt.computer.unavailable"),
+      access: perms.platform ? (perms.reason ?? t("opt.computer.unavailable")) : t("opt.computer.macOnly"),
+    };
+  }
+
+  if (isMac) {
+    const todo: Todo<ComputerTodo>[] = [];
+    const settings = t("opt.computer.settings");
+    if (!perms.accessibility) todo.push({ tone: "amber", text: t("opt.computer.todoAccessibility"), main: true, label: settings, action: "accessibility" });
+    if (!perms.screenRecording) todo.push({ tone: "amber", text: t("opt.computer.todoScreen"), label: settings, action: "screenRecording" });
+    if (on && guardError) todo.push({ tone: "amber", text: t("opt.computer.todoInput"), main: perms.accessibility, label: settings, action: "inputMonitoring" });
+    const broken = !perms.accessibility || !!guardError;
+    const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.noConsent")] : ["emerald", t("opt.browser.works")];
+    const lacking = todo.length;
+    return {
+      ...base,
+      tone,
+      badge,
+      todo,
+      lacking,
+      permissions: t((["opt.computer.permsOk", "opt.computer.permsOne", "opt.computer.permsTwo", "opt.computer.permsThree"] as const)[lacking]),
+      access: t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff"),
+    };
+  }
+
+  const caps = perms.capabilities ?? {
+    read: perms.accessibility,
+    click: perms.accessibility,
+    stop: perms.inputMonitoring,
+  };
+  const recheck = { label: t("opt.browser.check"), action: "recheck" as const };
   const todo: Todo<ComputerTodo>[] = [];
-  const settings = t("opt.computer.settings");
-  if (!perms.accessibility) todo.push({ tone: "amber", text: t("opt.computer.todoAccessibility"), main: true, label: settings, action: "accessibility" });
-  if (!perms.screenRecording) todo.push({ tone: "amber", text: t("opt.computer.todoScreen"), label: settings, action: "screenRecording" });
-  if (on && guardError) todo.push({ tone: "amber", text: t("opt.computer.todoInput"), main: perms.accessibility, label: settings, action: "inputMonitoring" });
-  const broken = !perms.accessibility || !!guardError;
-  const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.noConsent")] : ["emerald", t("opt.browser.works")];
+  const capabilities: ComputerCapabilityRow[] = [];
+
+  if (platform === "windows") {
+    capabilities.push(
+      {
+        id: "read",
+        name: t("opt.computer.capReadWin"),
+        hint: t("opt.computer.capReadWinHint"),
+        status: t(caps.read ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.read ? "emerald" : "amber",
+      },
+      {
+        id: "click",
+        name: t("opt.computer.capClickWin"),
+        hint: t("opt.computer.capClickWinHint"),
+        status: t(caps.click ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.click ? "emerald" : "amber",
+      },
+      {
+        id: "stop",
+        name: t("opt.computer.capStopWin"),
+        hint: t("opt.computer.capStopWinHint"),
+        status: t(caps.stop ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.stop ? "emerald" : "amber",
+      },
+      {
+        id: "admin",
+        name: t("opt.computer.capAdminWin"),
+        hint: t("opt.computer.capAdminWinHint"),
+        status: t("opt.computer.capLimited"),
+        tone: "",
+      },
+      {
+        id: "shots",
+        name: t("opt.computer.capShotMissing"),
+        hint: t("opt.computer.capShotMissingHint"),
+        status: t("opt.computer.capMissing"),
+        tone: "",
+      },
+    );
+    const broken = !caps.read || !caps.click;
+    const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.missingSystem")] : ["emerald", t("opt.browser.works")];
+    return {
+      ...base,
+      tone,
+      badge,
+      todo,
+      lacking: broken ? 1 : 0,
+      permissions: t("opt.computer.winReady"),
+      access: t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
+      capabilities,
+    };
+  }
+
+  // Linux (X11 or Wayland)
+  const session = perms.session ?? "x11";
+  const isWayland = session.startsWith("wayland");
+  const sessionLabel = session === "wayland-gnome"
+    ? t("opt.computer.linuxSessionGnome")
+    : session === "wayland-kde"
+      ? t("opt.computer.linuxSessionKde")
+      : isWayland
+        ? t("opt.computer.linuxSessionWayland")
+        : t("opt.computer.linuxSessionX11");
+
+  if (!caps.read) todo.push({ tone: "amber", text: t("opt.computer.todoAtspi"), main: true, ...recheck });
+  if (!caps.click) {
+    todo.push({
+      tone: "amber",
+      text: t(isWayland ? "opt.computer.todoWayland" : "opt.computer.todoXtest"),
+      main: caps.read,
+      ...recheck,
+    });
+  }
+
+  capabilities.push({
+    id: "read",
+    name: t("opt.computer.capReadLinux"),
+    hint: t("opt.computer.capReadLinuxHint"),
+    status: t(caps.read ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+    tone: caps.read ? "emerald" : "amber",
+  });
+  if (isWayland) {
+    capabilities.push({
+      id: "click",
+      name: t("opt.computer.capClickWayland"),
+      hint: t("opt.computer.capClickWaylandHint"),
+      status: t("opt.computer.capMissing"),
+      tone: "amber",
+    });
+  } else {
+    capabilities.push({
+      id: "click",
+      name: t("opt.computer.capClickX11"),
+      hint: t("opt.computer.capClickX11Hint"),
+      status: t(caps.click ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+      tone: caps.click ? "emerald" : "amber",
+    });
+  }
+  capabilities.push(
+    {
+      id: "stop",
+      name: t("opt.computer.capStopWin"),
+      hint: t(caps.stop ? "opt.computer.capStopWinHint" : "opt.computer.capStopWaylandHint"),
+      status: t(caps.stop ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+      tone: caps.stop ? "emerald" : "amber",
+    },
+    {
+      id: "shots",
+      name: t("opt.computer.capShotMissing"),
+      hint: t("opt.computer.capShotMissingHint"),
+      status: t("opt.computer.capMissing"),
+      tone: "",
+    },
+  );
+
   const lacking = todo.length;
+  const broken = lacking > 0;
+  const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.missingSystem")] : ["emerald", t("opt.browser.works")];
   return {
-    ...base, tone, badge, todo, lacking,
-    permissions: t((["opt.computer.permsOk", "opt.computer.permsOne", "opt.computer.permsTwo", "opt.computer.permsThree"] as const)[lacking]),
-    access: t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff"),
+    ...base,
+    tone,
+    badge,
+    todo,
+    lacking,
+    permissions: broken
+      ? `${sessionLabel} · ${lacking === 1 ? t("opt.computer.systemMissing1") : t("opt.computer.systemMissing", { n: lacking })}`
+      : `${sessionLabel} · ${t("opt.computer.systemOk")}`,
+    access: t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
+    capabilities,
   };
 }
