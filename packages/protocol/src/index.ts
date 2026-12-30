@@ -1451,10 +1451,12 @@ export const AUTOMATIONS_RUN_EVENT = "automations://run";
 // ── Local voice and Live screen access ─────────────────────────────────────
 
 export interface VoiceShortcut {
-  /** Saved setting. Accepts "auto", "off", "Fn" on macOS, or an accelerator. */
+  /** Saved setting. Accepts "auto", "off", "Fn" (macOS), "RightCtrl"/"RightAlt" (Win/Linux), or an accelerator. */
   shortcut: string;
   /** Effective binding after fallback, null when disabled or unavailable. */
   active: string | null;
+  /** Optional platform note (e.g. Wayland global shortcut notice). */
+  note?: string;
 }
 
 /** Payload of voice://agent. */

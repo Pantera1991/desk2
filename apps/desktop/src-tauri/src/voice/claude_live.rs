@@ -186,25 +186,24 @@ pub fn run(
         .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
         .unwrap_or_else(|| home.join(".claude"));
     let id = crate::mirror::launch::uuid_v4();
-    let mut cmd = crate::background::pty_command(bin);
-    cmd.cwd(&cwd);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("LANG", "pl_PL.UTF-8");
-    cmd.env("LC_ALL", "pl_PL.UTF-8");
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    cmd.env("PATH", format!("{}:/opt/homebrew/bin:/usr/local/bin:{path}", home.join(".local/bin").display()));
     // Desk's own tools, for as long as the conversation lasts.
     let start = super::live_start::begin(app, "claude", "claude", &cwd, &home, wants);
+    let mut args: Vec<String> = Vec::new();
+    if let Some((mcp, _)) = &start.lease {
+        args.extend(mcp.args.iter().cloned());
+    }
+    args.extend(crate::agents::claude_full().split(' ').map(String::from));
+    args.extend(claude_model_args(model));
+    args.push("--session-id".into());
+    args.push(id.clone());
+    args.extend(start.brief.claude_args(false));
+
+    let mut cmd = super::live_start::voice_pty_command(bin, &args, &cwd, &home);
     if let Some((mcp, _)) = &start.lease {
         mcp.env.iter().for_each(|(k, v)| cmd.env(k, v));
-        cmd.args(&mcp.args);
     }
     env.iter().for_each(|(k, v)| cmd.env(k, v));
     cmd.env("DISABLE_AUTOUPDATER", "1");
-    cmd.args(crate::agents::claude_full().split(' '));
-    cmd.args(claude_model_args(model));
-    cmd.args(["--session-id", &id]);
-    cmd.args(start.brief.claude_args(false));
     let mut term = Terminal::open(cmd, ROWS, COLS).map_err(Failed::NotStarted)?;
 
     // The composer first, then the call.

@@ -38,7 +38,7 @@ const portable = new Map<string, MessageKey>([
 // Off macOS, by the Polish text. The English one is made from the translation, unless it is given here.
 const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["Dzwoni na Macu.", { pl: "Dzwoni na komputerze.", en: "Ringing on this computer." }],
-  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Alt+Shift+D)", en: "Global dictation everywhere (Alt+Shift+D)" }],
+  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Prawy Ctrl · Alt+Shift+D)", en: "Global dictation everywhere (Right Ctrl · Alt+Shift+D)" }],
   ["Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu", "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym komputerze — działa lokalnie bez internetu"],
   // Reverb runs only in the macOS package (L-12).
   ["Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).", "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Piper (brak głosu na żywo w tej wersji Codexa)."],

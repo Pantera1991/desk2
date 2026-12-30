@@ -140,6 +140,12 @@ export function GlosView() {
     queryKey: ["voice-engine"],
     queryFn: () => api.voiceEngineStatus(),
   });
+  const { data: voiceShortcut = null } = useQuery({
+    queryKey: ["voice-shortcut"],
+    queryFn: () => api.voiceShortcut(),
+    staleTime: 15_000,
+    retry: false,
+  });
   const callVoiceChoice = normalizeCallVoiceChoice(layout?.callVoice);
   const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
   const speechLanguage = normalizeSpeechLanguage(layout?.speechLanguage);
@@ -526,6 +532,7 @@ export function GlosView() {
         voiceTrialDisabled,
         callActive: callState.phase === "active" || cloudLive,
         engineStatus,
+        voiceShortcut,
         grounderStatus,
         callBargeIn: callState.bargeInEnabled,
         callStatus: callView, persistentSessions, tmuxMissing,

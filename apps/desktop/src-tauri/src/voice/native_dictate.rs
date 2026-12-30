@@ -1812,39 +1812,39 @@ fn spawn_warm_pty(
         })
         .map_err(|e| format!("Nie udało się utworzyć PTY dyktowania: {e}"))?;
 
-    let mut cmd = crate::background::pty_command(bin);
-    cmd.cwd(&work_dir);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("LANG", "pl_PL.UTF-8");
-    cmd.env("LC_ALL", "pl_PL.UTF-8");
-    let base_path =
-        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    cmd.env(
-        "PATH",
-        format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{base_path}",
-            home.join(".local/bin").display()
-        ),
-    );
-
+    let mut args: Vec<String> = Vec::new();
     match provider {
         NativeDictateProvider::Antigravity => {
-            cmd.arg("--no-server");
+            args.push("--no-server".into());
         }
         NativeDictateProvider::Claude => {
+            args.extend(
+                [
+                    "--strict-mcp-config",
+                    "--no-chrome",
+                    "--settings",
+                    CLAUDE_VOICE_SETTINGS_JSON,
+                ]
+                .into_iter()
+                .map(String::from),
+            );
+        }
+        NativeDictateProvider::Codex => {
+            args.push("-c".into());
+            args.push("check_for_update_on_startup=false".into());
+        }
+    }
+
+    let mut cmd = super::live_start::voice_pty_command(bin, &args, &work_dir, &home);
+    match provider {
+        NativeDictateProvider::Antigravity => {}
+        NativeDictateProvider::Claude => {
             cmd.env("DISABLE_AUTOUPDATER", "1");
-            cmd.args([
-                "--strict-mcp-config",
-                "--no-chrome",
-                "--settings",
-                CLAUDE_VOICE_SETTINGS_JSON,
-            ]);
             for (k, v) in &claude_env {
                 cmd.env(k, v);
             }
         }
         NativeDictateProvider::Codex => {
-            cmd.args(["-c", "check_for_update_on_startup=false"]);
             for (k, v) in &claude_env {
                 cmd.env(k, v);
             }

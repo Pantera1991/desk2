@@ -69,6 +69,20 @@ pub fn phase(screen: &str) -> Option<Phase> {
 /// Matches only Claude Code program status lines (`⎿ ...`) or full program diagnostic sentences,
 /// never ordinary conversation lines (`●`, `❯`, or prose discussing API limits or tools).
 pub fn trouble(screen: &str) -> Option<&'static str> {
+    const MIC_DENIED: &str = if cfg!(target_os = "macos") {
+        "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."
+    } else if cfg!(windows) {
+        "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach Windows → Prywatność i zabezpieczenia → Mikrofon."
+    } else {
+        "Claude nie ma zgody na mikrofon. Sprawdź ustawienia mikrofonu (PipeWire / PulseAudio)."
+    };
+    const SOX_MISSING: &str = if cfg!(target_os = "macos") {
+        "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."
+    } else if cfg!(windows) {
+        "Claude wymaga narzędzia SoX do nagrywania głosu (zainstaluj SoX i dodaj do PATH)."
+    } else {
+        "Claude wymaga narzędzia SoX do nagrywania głosu (sudo apt install sox)."
+    };
     // Full program sentences that may appear with or without a `⎿` prefix, matched at the start of
     // a trimmed program line (never inside conversation turns).
     const PROGRAM_PREFIXES: [(&str, &str); 18] = [
@@ -77,11 +91,11 @@ pub fn trouble(screen: &str) -> Option<&'static str> {
         ("Voice mode is turned off", "Administrator konta Claude wyłączył rozmowy głosowe."),
         ("No microphone found", "Claude nie widzi mikrofonu."),
         ("No speaker found", "Claude nie widzi głośnika."),
-        ("Claude Code can't use the microphone", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
-        ("Microphone access is denied", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
+        ("Claude Code can't use the microphone", MIC_DENIED),
+        ("Microphone access is denied", MIC_DENIED),
         ("No audio detected from microphone", "Claude nie ma zgody na mikrofon lub mikrofon jest wyciszony."),
         ("Couldn't open the microphone", "Nie udało się włączyć mikrofonu lub głośnika."),
-        ("No audio recording tool found", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
+        ("No audio recording tool found", SOX_MISSING),
         ("You've hit your limit", "Skończył się limit konta Claude."),
         ("You've hit your usage limit", "Skończył się limit konta Claude."),
         ("Rate limit reached", "Skończył się limit konta Claude."),
@@ -94,8 +108,8 @@ pub fn trouble(screen: &str) -> Option<&'static str> {
     // Phrases matched ONLY inside an explicit Claude Code tool/status line (`⎿ ...`).
     const STATUS_ONLY: [(&str, &str); 7] = [
         ("needs a claude.ai login", "Rozmowa z Claude wymaga zalogowania na konto claude.ai."),
-        ("can't use the microphone", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
-        ("Please install sox", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
+        ("can't use the microphone", MIC_DENIED),
+        ("Please install sox", SOX_MISSING),
         ("usage limit", "Skończył się limit konta Claude."),
         ("rate limit", "Skończył się limit konta Claude."),
         ("Voice calls", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
