@@ -417,9 +417,9 @@ Akcje: start, stop, restart, usuwanie zatrzymanych, `compose up` i `compose down
 Funkcje: `snapshot`, `list_containers`, `list_compose_projects`, `list_images`, `list_volumes`, `list_stats`, `compose_up_project`, `compose_down_project`, `container_logs`, `follow_logs`, `set_project_agent_access`.
 Zasady dostępu agentów zapisuje jako JSON (`docker-agent-access.json`) pod blokadą `with_store_lock` i zapisem atomowym `write_atomic`.
 `DockerLogs` w `lib.rs` trzyma aktywne strumienie `follow_logs` i zatrzymuje je przy wyjściu.
-Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
+Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_dirs`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
 
-Każde polecenie idzie do `Engine`: Dockera tego komputera albo serwera z listy (`docker -H <adres>`). Na serwerze zapytania idą równolegle i mają limit 10 s, a akcje 60 s. `compose up/down` i dostęp agentów działają tylko lokalnie.
+Każde polecenie idzie do `Engine`: Dockera tego komputera albo serwera z listy (`docker -H <adres>`). Na serwerze zapytania idą równolegle i mają limit 10 s, a akcje 60 s. `compose up/down` i dostęp agentów działają tylko lokalnie. „Wdróż” na serwerze wpisuje `docker -H <adres> compose -p <projekt> up -d --build` do nowego terminala w lokalnym folderze projektu; folder wybiera `deployFolder` w `dockerModel.ts` spośród folderów otwartych sesji i nie zgaduje, gdy pasuje więcej niż jeden.
 
 **`docker_hosts.rs`** — Lista serwerów ekranu Docker (`docker-hosts.json`).
 Przyjmuje tylko `ssh://[użytkownik@]serwer[:port]` i `tcp://serwer:port`. Haseł i kluczy nie zna: klucz podaje systemowy `ssh`.

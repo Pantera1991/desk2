@@ -597,6 +597,22 @@ pub fn compose_args(
     Ok(args)
 }
 
+/// The files that `docker compose` finds in a folder by itself.
+const COMPOSE_FILES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
+
+/// The given folders that a Compose project can be deployed from. Only a look at the files.
+pub fn compose_dirs(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|p| COMPOSE_FILES.iter().any(|f| Path::new(p).join(f).is_file()))
+        .collect()
+}
+
 /// Starts a specific Compose project detached (`docker compose [-p <name>] [-f <file>...] up -d`).
 pub fn compose_up_project(
     project_dir: &Path,

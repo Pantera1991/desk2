@@ -3793,6 +3793,11 @@ async fn docker_remove_container(host: Option<String>, id: String) -> Result<(),
 }
 
 #[tauri::command]
+async fn docker_compose_dirs(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || docker::compose_dirs(paths)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn docker_compose_up(
     project_dir: String,
     project_name: Option<String>,
@@ -6118,6 +6123,7 @@ pub fn run() {
             docker_stop_container,
             docker_restart_container,
             docker_remove_container,
+            docker_compose_dirs,
             docker_compose_up,
             docker_compose_down,
             docker_container_logs,

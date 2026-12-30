@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DockerSnapshot } from "@desk2/protocol";
 import {
+  deployFolder,
   deriveNetworks,
   dockerAddressProblem,
+  dockerDeployCommand,
   dockerExecCommand,
   formatBytes,
   isSafeContainerRef,
@@ -119,8 +121,21 @@ describe("docker model", () => {
       expect(dockerExecCommand("a4b8c1d2e3f4", url), url).toBeNull();
     }
     expect(dockerExecCommand("bad;id", null)).toBeNull();
+    expect(dockerDeployCommand("acme-crm", "ssh://deploy@192.0.2.10")).toBe("docker -H ssh://deploy@192.0.2.10 compose -p acme-crm up -d --build");
+    expect(dockerDeployCommand("acme;id", "ssh://a")).toBeNull();
+    expect(dockerDeployCommand("acme-crm", "ssh://a;id")).toBeNull();
     expect(dockerAddressProblem("tcp", "192.0.2.20")).toBe("port");
     expect(dockerAddressProblem("ssh", "deploy@192.0.2.10")).toBeNull();
+  });
+
+  it("deploys only from the one open folder that belongs to the project", () => {
+    const shop = (projectDir: string | null, configFiles: string[] = []) => ({ name: "shop", projectDir, configFiles });
+    expect(deployFolder(shop("/work/shop-copy"), ["/work/shop", "/work/shop-copy"])).toBe("/work/shop-copy");
+    expect(deployFolder(shop("/srv/shop"), ["/work/Shop", "/work/other"])).toBe("/work/Shop");
+    expect(deployFolder(shop(null), ["C:/work\\shop"])).toBe("C:/work\\shop");
+    expect(deployFolder(shop("/srv/shop"), ["/a/shop", "/b/shop"])).toBeNull();
+    expect(deployFolder(shop("/srv/shop"), ["/work/other"])).toBeNull();
+    expect(deployFolder(shop("/a/one", ["/a/one/compose.yml", "/a/two/compose.yml"]), ["/a/one", "/a/two", "/a/shop"])).toBeNull();
   });
 
   it("parses structured and plain log lines", () => {

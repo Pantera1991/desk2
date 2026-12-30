@@ -169,6 +169,7 @@
 .dkr .dkr-off-desc{max-width:440px;overflow-wrap:anywhere}
 .dkr .dkr-off-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .dkr .dkr-strong{color:var(--fg);font-weight:600}
+.dkr .dkr-deploy-path{overflow-wrap:anywhere}
 .dkr .dlg-title,.dkr .dialog .mono,.dkr .dkr-wrap{overflow-wrap:anywhere}
 .dkr .dkr-field{display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:16px;font-weight:500}
 .dkr .dkr-field .field{font-weight:400}

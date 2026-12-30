@@ -460,6 +460,7 @@ const COMMANDS: &[&str] = &[
     "docker_host_save",
     "docker_host_remove",
     "docker_host_check",
+    "docker_compose_dirs",
     "docker_snapshot",
     "docker_start_container",
     "docker_stop_container",
