@@ -671,7 +671,7 @@ function ShellInner() {
       ["bots", displayCombo("bots", keys), () => go("boty")],
       ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
-      ["voice", isMac() ? "⌥⌘Space" : "", () => go("glos")],
+      ["voice", isMac() ? "⌥⌘Space" : "Ctrl+Alt+Space", () => go("glos")],
       ["sync", "", () => go("skille")],
       ["pair", "", () => go("zdalnie")],
       ["kawa", displayCombo("coffee", keys), cycleKawa],

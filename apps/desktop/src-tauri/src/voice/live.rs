@@ -454,12 +454,33 @@ pub(super) struct VoiceMeter {
     over: Arc<AtomicBool>,
 }
 
+/// On Linux, PipeWire and PulseAudio share the microphone cleanly across processes;
+/// only bare hardware ALSA without a sound server is exclusive.
+fn linux_has_shared_audio_from(
+    xdg_runtime: Option<&std::path::Path>,
+    pulse_server: Option<&str>,
+) -> bool {
+    if pulse_server.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    if let Some(dir) = xdg_runtime {
+        return dir.join("pipewire-0").exists() || dir.join("pulse").join("native").exists();
+    }
+    false
+}
+
+fn linux_has_shared_audio() -> bool {
+    let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let pulse = std::env::var("PULSE_SERVER").ok();
+    linux_has_shared_audio_from(xdg.as_deref(), pulse.as_deref())
+}
+
 impl VoiceMeter {
     /// `transcribes`: the assistant's program does not show what the person said, so Desk has to know it itself.
     pub(super) fn start(app: &AppHandle, transcribes: bool) -> Self {
         let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
-        // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
-        if !cfg!(target_os = "linux") {
+        // Raw ALSA without PipeWire/PulseAudio may give the microphone to one program only.
+        if !cfg!(target_os = "linux") || linux_has_shared_audio() {
             let (app, wanted, over) = (app.clone(), meter.wanted.clone(), meter.over.clone());
             let _ = std::thread::Builder::new()
                 .name("voice-live-meter".into())
@@ -578,17 +599,6 @@ fn run_pty_voice(
     }
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let cwd = resolve_voice_cwd(kind, requested_cwd, &crate::env::support_dir())?;
-    let mut cmd = crate::background::pty_command(&bin);
-    cmd.cwd(&cwd);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("LANG", "pl_PL.UTF-8");
-    cmd.env("LC_ALL", "pl_PL.UTF-8");
-    let home_bin = home.join(".local/bin");
-    let base_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    cmd.env(
-        "PATH",
-        format!("{}:/opt/homebrew/bin:/usr/local/bin:{base_path}", home_bin.display()),
-    );
     // Attach a live Desk MCP lease (including `open_session`, `focus_session`, `list_projects`,
     // `list_sessions`, `desk_state`, and `computer_control`) so native background voice sessions
     // operate directly INSIDE Desk with zero API keys.
@@ -598,31 +608,41 @@ fn run_pty_voice(
         PtyVoiceKind::Claude => "claude",
     };
     let start = super::live_start::begin(&app, agent, kind.engine_str(), &cwd, &home, &wants);
+    let mut args: Vec<String> = Vec::new();
+    if let Some((chat_mcp, _)) = &start.lease {
+        args.extend(chat_mcp.args.iter().cloned());
+    }
+    match kind {
+        PtyVoiceKind::Antigravity => {
+            args.extend(super::live_start::antigravity_args().into_iter().map(String::from));
+        }
+        PtyVoiceKind::Codex => {
+            args.extend(start.brief.codex_args());
+        }
+        PtyVoiceKind::Claude => {
+            // Full access where the company's policy allows it, otherwise "auto", as for every session.
+            args.extend(crate::agents::claude_full().split(' ').map(String::from));
+            args.extend(claude_model_args(model.as_deref()));
+            args.extend(start.brief.claude_args());
+        }
+    }
+    let mut cmd = super::live_start::voice_pty_command(&bin, &args, &cwd, &home);
     if let Some((chat_mcp, _)) = &start.lease {
         for (k, v) in &chat_mcp.env {
             cmd.env(k, v);
         }
-        for arg in &chat_mcp.args {
-            cmd.arg(arg);
-        }
     }
     let mut claude = None;
     match kind {
-        PtyVoiceKind::Antigravity => {
-            cmd.args(super::live_start::antigravity_args());
-        }
+        PtyVoiceKind::Antigravity => {}
         PtyVoiceKind::Codex => {
             for (k, v) in super::native_dictate::best_codex_env() {
                 cmd.env(k, v);
             }
-            cmd.args(start.brief.codex_args());
         }
         PtyVoiceKind::Claude => {
             claude = Some(claude_live::Session::configure(&mut cmd, &home));
             cmd.env("DISABLE_AUTOUPDATER", "1");
-            cmd.args(crate::agents::claude_full().split(' '));
-            cmd.args(claude_model_args(model.as_deref()));
-            cmd.args(start.brief.claude_args());
         }
     }
 
@@ -1395,16 +1415,32 @@ fn current_status(app: &AppHandle) -> EngineStatus {
 
 pub(crate) fn cli_install_message(provider: &str) -> String {
     match provider {
-        "codex" | "codex-fast" | "openai" => tr!(
-            "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex (lub brew install --cask codex), zaloguj się przez `codex login` i spróbuj ponownie.",
-            "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex` (or `brew install --cask codex`), sign in with `codex login`, and try again."
-        )
-        .into(),
-        "claude" => tr!(
-            "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: brew install --cask claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
-            "Required CLI/app: Claude Code. Install via `brew install --cask claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
-        )
-        .into(),
+        "codex" | "codex-fast" | "openai" => if cfg!(target_os = "macos") {
+            tr!(
+                "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex (lub brew install --cask codex), zaloguj się przez `codex login` i spróbuj ponownie.",
+                "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex` (or `brew install --cask codex`), sign in with `codex login`, and try again."
+            )
+            .into()
+        } else {
+            tr!(
+                "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex, zaloguj się przez `codex login` i spróbuj ponownie.",
+                "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex`, sign in with `codex login`, and try again."
+            )
+            .into()
+        },
+        "claude" => if cfg!(target_os = "macos") {
+            tr!(
+                "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: brew install --cask claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
+                "Required CLI/app: Claude Code. Install via `brew install --cask claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
+            )
+            .into()
+        } else {
+            tr!(
+                "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: npm install -g @anthropic-ai/claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
+                "Required CLI/app: Claude Code. Install via `npm install -g @anthropic-ai/claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
+            )
+            .into()
+        },
         "gemini" => tr!(
             "Wymagana aplikacja/CLI: Gemini CLI. Zainstaluj przez: npm install -g @google/gemini-cli, zaloguj się przez `gemini` i spróbuj ponownie.",
             "Required CLI/app: Gemini CLI. Install via `npm install -g @google/gemini-cli`, sign in with `gemini`, and try again."
@@ -2136,6 +2172,15 @@ mod tests {
         assert!(!should_clear_openai_playback(&json!({ "type": "response.output_audio.delta" })));
         assert!(should_clear_gemini_playback(&json!({ "serverContent": { "interrupted": true } })));
         assert!(!should_clear_gemini_playback(&json!({ "serverContent": { "turnComplete": true } })));
+    }
+
+    #[test]
+    fn linux_shared_audio_detects_pipewire_and_pulse() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!linux_has_shared_audio_from(Some(dir.path()), None));
+        assert!(linux_has_shared_audio_from(None, Some("unix:/tmp/pulse")));
+        std::fs::write(dir.path().join("pipewire-0"), b"").unwrap();
+        assert!(linux_has_shared_audio_from(Some(dir.path()), None));
     }
 
     #[test]

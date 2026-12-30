@@ -30,14 +30,14 @@ const ignore = () => {};
 function useBarKeys(): string {
   const { layout } = useDesk();
   const tr = useTr();
-  return displayCombo("freefall", layout?.keys, true).replace("Spacja", tr("Spacja"));
+  return displayCombo("freefall", layout?.keys).replace("Spacja", tr("Spacja"));
 }
 
-/** For a button in Desk's window that opens the bar. The bar is there on macOS only (freefall.rs). */
+/** For a button in Desk's window that opens the bar (macOS panel; Windows/Linux always-on-top window). */
 export function useBarButton(): { keys: string; open: () => void } | undefined {
   const keys = useBarKeys();
   const toast = useToast();
-  if (!isTauriRuntime() || !isMac()) return undefined;
+  if (!isTauriRuntime()) return undefined;
   return { keys, open: () => void api.freefallOpen().catch((e) => toast(String(e))) };
 }
 
@@ -190,7 +190,7 @@ function QuickAccess() {
   const [missing, setMissing] = useState(false);
   const [closed, setClosed] = useState(false);
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || !isMac()) return;
     let alive = true;
     const look = () => void api.screenPermissions().then((p) => alive && setMissing(p.supported && p.inputMonitoring === false)).catch(ignore);
     look();

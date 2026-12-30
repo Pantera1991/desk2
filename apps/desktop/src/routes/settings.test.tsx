@@ -218,11 +218,11 @@ describe("Options", () => {
     expect(row("Desk bar")!.innerHTML).not.toContain("Spacja");
   });
 
-  it("offer no keys for the bar where there is no bar", async () => {
+  it("offers keys for the bar on Windows and Linux with Alt+Shift+Spacja", async () => {
     platform("Win32");
     await open("/settings?tab=shortcuts");
     expect(row("Dropdown")).toBeDefined();
-    expect(row("Pasek Desk")).toBeUndefined();
+    expect(row("Pasek Desk")!.textContent).toContain("Alt+Shift+Spacja");
   });
 
   it("offers Auto (default), ChatGPT via Codex, and platform-aware local voice with status and consent", async () => {

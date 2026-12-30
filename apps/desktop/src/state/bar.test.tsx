@@ -163,6 +163,7 @@ const hear = async (text: string, captureId: number, durationMs = 10) => {
 
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
   vi.clearAllMocks();
   localStorage.clear();
   // The one move to TinyASR is behind this window: a cloud choice in the settings is the person's own.
@@ -471,7 +472,7 @@ describe("the bar over the system", () => {
     expect(view()).toMatchObject({ mode: "idle", app: "" });
   });
 
-  it("has a button in Desk's window, on a Mac only", async () => {
+  it("has a button in Desk's window on macOS, Windows, and Linux", async () => {
     let bar: ReturnType<typeof useBarButton>;
     const Button = () => {
       bar = useBarButton();
@@ -482,7 +483,9 @@ describe("the bar over the system", () => {
       await act(async () => root.render(<Button key={platform} />));
     };
     await on("Win32");
-    expect(bar).toBeUndefined();
+    expect(bar!.keys).toBe("Alt+Shift+Spacja");
+    await on("Linux x86_64");
+    expect(bar!.keys).toBe("Alt+Shift+Spacja");
     await on("MacIntel");
     expect(bar!.keys).toBe("⌥⇧Spacja");
     api.freefallOpen.mockRejectedValueOnce("Pasek nie odpowiada");

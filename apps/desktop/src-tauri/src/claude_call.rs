@@ -112,13 +112,25 @@ pub fn problem(screen: &str) -> Option<Problem> {
         } else if line.starts_with("no speaker found") {
             tr!("Claude nie widzi głośnika.", "Claude cannot find a speaker.")
         } else if starts(&["claude code can't use the microphone", "microphone access is denied"]) || mentions("can't use the microphone") {
-            tr!("Claude nie ma zgody na mikrofon. Włącz ją w ustawieniach systemowych.", "Allow Claude to use the microphone in system settings.")
+            if cfg!(target_os = "macos") {
+                tr!("Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon.", "Allow Claude to use the microphone in System Settings → Privacy & Security → Microphone.")
+            } else if cfg!(windows) {
+                tr!("Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach Windows → Prywatność i zabezpieczenia → Mikrofon.", "Allow Claude to use the microphone in Windows Settings → Privacy & security → Microphone.")
+            } else {
+                tr!("Claude nie ma zgody na mikrofon. Sprawdź ustawienia mikrofonu (PipeWire / PulseAudio).", "Claude cannot access the microphone. Check your PipeWire or PulseAudio microphone settings.")
+            }
         } else if line.starts_with("no audio detected from microphone") {
             tr!("Claude nie ma zgody na mikrofon lub mikrofon jest wyciszony.", "Check microphone access and make sure the microphone is unmuted.")
         } else if line.starts_with("couldn't open the microphone") {
             tr!("Nie udało się włączyć mikrofonu lub głośnika.", "Could not open the microphone or speaker.")
         } else if line.starts_with("no audio recording tool found") || mentions("please install sox") {
-            tr!("Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox).", "Claude needs SoX to record audio (brew install sox).")
+            if cfg!(target_os = "macos") {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox).", "Claude needs SoX to record audio (brew install sox).")
+            } else if cfg!(windows) {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (zainstaluj SoX i dodaj do PATH).", "Claude needs SoX to record audio (install SoX and add it to PATH).")
+            } else {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (sudo apt install sox).", "Claude needs SoX to record audio (sudo apt install sox).")
+            }
         } else if starts(&["you've hit your limit", "you've hit your usage limit", "rate limit reached"]) || mentions("usage limit") || mentions("rate limit") {
             tr!("Skończył się limit konta Claude.", "The Claude account has reached its usage limit.")
         } else if line.starts_with("the voice service is busy") {

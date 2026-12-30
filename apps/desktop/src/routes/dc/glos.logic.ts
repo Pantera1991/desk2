@@ -581,7 +581,9 @@ export class Component extends DCLogic {
           });
           return;
         }
-        if (!e.altKey || !e.metaKey || e.repeat) return;
+        const mac = this.props.isMac ?? isMac();
+        const mod = mac ? e.metaKey : e.ctrlKey;
+        if (!e.altKey || !mod || e.repeat) return;
         const act = { KeyK: togglePreview, Space: orbClick, KeyM: toggleMic }[e.code];
         if (act) {
           e.preventDefault();
@@ -796,11 +798,43 @@ export class Component extends DCLogic {
         if (sl && sl.updateOptions) sl.updateOptions({ draw: next });
       },
       toggleFn: () => {
-        // Only the browser fixture can fake holding Fn; the real key is on the keyboard.
+        const mac = this.props.isMac ?? isMac();
+        const activeKey = this.props.voiceShortcut?.active;
+        const holdKeyLabel = mac
+          ? "Fn"
+          : activeKey === "RightAlt"
+            ? this.tr("Prawy Alt")
+            : activeKey && activeKey !== "RightCtrl"
+              ? activeKey
+              : this.tr("Prawy Ctrl");
+        // Only the browser fixture can fake holding the key; the real key is on the keyboard.
         if (sl && sl.fixture) sl.holdFn(!sl.fnHold);
-        else this.notify(this.tr("Przytrzymaj klawisz Fn na klawiaturze, żeby zadać pytanie."));
+        else this.notify(this.tr("Przytrzymaj klawisz {key} na klawiaturze, żeby zadać pytanie.", { key: holdKeyLabel }));
       },
-      fnAction: sl && sl.fnHold ? this.tr("Puść Fn (wyślij)") : this.tr("Pokaż: trzymam Fn"),
+      ...(() => {
+        const mac = this.props.isMac ?? isMac();
+        const activeKey = this.props.voiceShortcut?.active;
+        const holdKeyLabel = mac
+          ? "Fn"
+          : activeKey === "RightAlt"
+            ? this.tr("Prawy Alt")
+            : activeKey && activeKey !== "RightCtrl"
+              ? activeKey
+              : this.tr("Prawy Ctrl");
+        return {
+          micKey: mac ? "⌥⌘M" : "Ctrl+Alt+M",
+          previewKey: mac ? "⌥⌘K" : "Ctrl+Alt+K",
+          wakeKey: mac ? "⌥⌘Space" : "Ctrl+Alt+Space",
+          holdKeyTitle: this.tr("Przytrzymaj"),
+          holdKeyLabel,
+          holdKeyHint: this.tr("Póki trzymasz {key}, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.", { key: holdKeyLabel }),
+          holdKeyAria: this.tr("Pytania ze zrzutem po przytrzymaniu {key}", { key: holdKeyLabel }),
+          holdKeyNote: this.props.voiceShortcut?.note || "",
+          fnAction: sl && sl.fnHold
+            ? this.tr("Puść {key} (wyślij)", { key: holdKeyLabel })
+            : this.tr("Pokaż: trzymam {key}", { key: holdKeyLabel }),
+        };
+      })(),
       toggleFnOn: () => {
         if (sl) sl.setFnOn(!sl.fnOn);
       },
@@ -993,7 +1027,9 @@ export class Component extends DCLogic {
             name: "Własny głos Claude · Twoje konto Claude (auto-wybór wolnego konta)",
             ms: 600,
             noteOk: "✓ Bez klucza API · automatycznie omija wyczerpane konto",
-            noteMissing: "Wymaga instalacji Claude Code (brew install --cask claude-code)",
+            noteMissing: (this.props.isMac ?? isMac())
+              ? "Wymaga instalacji Claude Code (brew install --cask claude-code)"
+              : "Wymaga instalacji Claude Code (npm i -g @anthropic-ai/claude-code)",
           },
           {
             id: "gemini",

@@ -10,7 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api, isTauriRuntime } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
-import { isMac } from "@/lib/platform";
+import { isLinux, isMac } from "@/lib/platform";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { remoteNative, rightsOf } from "@/routes/remoteNativeApi";
@@ -24,7 +24,7 @@ import "./peer.css";
 
 const Icon = ({ os, off, size = 16 }: { os: PeerComputer["os"]; off?: boolean; size?: number }) =>
   off ? <MonitorOff size={size} aria-hidden="true" /> : os === "macos" ? <Laptop size={size} aria-hidden="true" /> : <Monitor size={size} aria-hidden="true" />;
-const hereOs = (): PeerComputer["os"] => (isMac() ? "macos" : "windows");
+const hereOs = (): PeerComputer["os"] => (isMac() ? "macos" : isLinux() ? "linux" : "windows");
 
 /** Screens that are about the computer one sits at, whatever is chosen. */
 const OWN: Record<string, string> = { "/settings": "Ustawienia", "/remote": "Zdalnie i telefon", "/glos": "Głos i gesty", "/whats-new": "Co nowego", "/onboarding": "Pierwsze kroki" };

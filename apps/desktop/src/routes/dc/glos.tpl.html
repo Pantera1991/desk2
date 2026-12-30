@@ -5,7 +5,7 @@
 <h1 class="title">Głos, gesty i połączenia</h1>
 <sc-if value="{{showMicControl}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
-{{micAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘M</span></sc-if>
+{{micAction}} <span class="kbd">{{micKey}}</span>
 </button></sc-if>
 </header>
 
@@ -29,11 +29,11 @@
 <div class="stack dv-sensors">
 <span class="chip"><i class="dot {{camDot}}"></i>{{camChip}}</span>
 <span class="chip"><i class="dot {{micDot}}"></i>{{micChipText}}</span>
-<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘K</span></sc-if></button>
+<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <span class="kbd">{{previewKey}}</span></button>
 </div>
 </div>
 <div class="row wrap dv-shortcuts muted">
-<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘Space</span></sc-if></span>
+<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <span class="kbd">{{wakeKey}}</span></span>
 <span class="row wrap"><b>Wyłącz</b> „śpij” · <span class="kbd">Esc</span></span>
 </div>
 <sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
@@ -304,11 +304,10 @@ Zadzwoń teraz (test)
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>
 <div class="surface card stack">
-<sc-if value="{{showMacKeys}}">
-<h2 class="subheading">Przytrzymaj <span class="kbd">Fn</span></h2>
-<span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.</span>
-<div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
-</sc-if>
+<h2 class="subheading">{{holdKeyTitle}} <span class="kbd">{{holdKeyLabel}}</span></h2>
+<span class="muted caption">{{holdKeyHint}}</span>
+<sc-if value="{{holdKeyNote}}" hint-placeholder-val="{{false}}"><span class="muted caption">{{holdKeyNote}}</span></sc-if>
+<div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="{{holdKeyAria}}" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
 <div class="between wrap" style="margin-top: 6px"><h2 class="subheading">Historia sesji</h2><button class="btn-ghost btn-sm" onClick="{{openTalks}}">Wszystkie rozmowy głosowe</button></div>
 <sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
 <div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>
