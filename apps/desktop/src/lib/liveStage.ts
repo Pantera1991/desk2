@@ -1,5 +1,6 @@
 // What a live conversation shows over Desk: the words, the loudness and the way of the assistant's cursor.
 // The pictures themselves are in livePaint.ts.
+import { prefersReducedMotion as prefersStill } from "@desk2/ui/reducedMotion";
 import type { Screen } from "./nav";
 
 export type LiveMode = "listening" | "speaking" | "thinking" | "muted";
@@ -57,8 +58,7 @@ export function stageShown(): () => void {
   return () => { stages -= 1; };
 }
 
-export const prefersStill = (): boolean =>
-  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+export { prefersStill };
 
 /** The cursor of the assistant flies to the button of a screen in the rail. Resolves when it is there. */
 export async function guideTo(screen: Screen): Promise<void> {
