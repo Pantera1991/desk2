@@ -409,11 +409,11 @@ export function ChatPane({
                 defaultAgent === "gemini"
                   ? "Łączę z Antigravity…"
                   : defaultAgent === "claude"
-                    ? "Łączę z Claude…"
+                    ? (lang === "en" ? "Starting Claude…" : "Uruchamiam Claude…")
                     : "Łączę z Codex…",
             });
             void api
-              .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined, id)
+              .voiceLiveStart(defaultAgent, defaultAgent === "claude" ? undefined : thread.meta.projectPath || thread.meta.cwd || undefined, id)
               .then((liveSt) => {
                 if (liveSt.active !== "gemini" && liveSt.active !== "openai" && liveSt.active !== "claude") {
                   nativeOwnedHereRef.current = false;

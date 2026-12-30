@@ -72,7 +72,7 @@ export function SystemBar() {
     const talk = new BarTalk({
       chosen: () => getDefaultVoiceAgent() === "claude",
       start: async () => {
-        const { active } = await api.voiceLiveStart("claude", await api.chatDir());
+        const { active } = await api.voiceLiveStart("claude");
         if (active !== "claude") throw new Error("no conversation");
       },
       stop: () => void api.voiceLiveStop().catch(ignore),

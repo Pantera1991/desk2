@@ -190,6 +190,15 @@ fn in_live_voice(session: &ActiveSession) -> bool {
     session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
 }
 
+pub(crate) const CLAUDE_VOICE_TOOLS: &[&str] =
+    &[SPOKEN_TOOL, "open_session", "focus_session", "open_screen", "desk_state", "list_sessions"];
+
+fn claude_voice_tool(session: &ActiveSession, tool: &str) -> bool {
+    CLAUDE_VOICE_TOOLS.contains(&tool)
+        || (sees_screen(session) && matches!(tool, LOOK_TOOL | "computer_control"))
+        || (notes_for(session).is_some() && tool == NOTE_TOOL)
+}
+
 /// The tile a session is shown as in Desk's tree. A conversation outside the
 /// tiles has none.
 fn tile_of(session: &ActiveSession) -> Option<String> {
@@ -1984,10 +1993,17 @@ fn session_tools(session: &ActiveSession) -> Value {
     if !session.computer_only {
         let mut tools = tool_definitions(session.chat.is_some());
         if let Some(list) = tools.as_array_mut() {
-            list.extend(crate::flow::tools::definitions());
-            list.extend(crate::artifacts::tools::definitions());
-            list.push(crate::pictures::definition());
-            list.push(crate::check_changed::definition());
+            if session.agent == "claude" && in_live_voice(session) {
+                list.retain(|t| t["name"].as_str().is_some_and(|tool| claude_voice_tool(session, tool)));
+                for tool in &mut *list {
+                    tool["_meta"]["anthropic/alwaysLoad"] = json!(true);
+                }
+            } else {
+                list.extend(crate::flow::tools::definitions());
+                list.extend(crate::artifacts::tools::definitions());
+                list.push(crate::pictures::definition());
+                list.push(crate::check_changed::definition());
+            }
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
             }
@@ -2049,6 +2065,9 @@ fn may_plan_swarms(session: &ActiveSession) -> bool {
 
 /// What the server says about itself when a session connects: only about tools which that session has.
 fn instructions_for(session: &ActiveSession) -> Option<String> {
+    if session.agent == "claude" && in_live_voice(session) {
+        return None;
+    }
     let browser = (session.chat.is_some() && !only_artifacts(session)).then_some(crate::browser_tool::INSTRUCTIONS);
     let swarm = may_plan_swarms(session).then_some(crate::flow::tools::INSTRUCTIONS);
     let said: Vec<&str> = browser.into_iter().chain(swarm).collect();
@@ -2564,7 +2583,8 @@ impl McpEngine {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.port.filter(|_| g.enabled).map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
         };
-        let hub_servers = if agent == "claude" {
+        // --strict-mcp-config still loads everything *inside* this file.
+        let hub_servers = if agent == "claude" && !chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-")) {
             crate::accounts::skills_hub::claude_session_servers(&self.support_dir)?
         } else {
             serde_json::Map::new()
@@ -3153,6 +3173,9 @@ impl McpEngine {
                 &reason,
             );
             return Err(reason);
+        }
+        if session.agent == "claude" && in_live_voice(session) && !claude_voice_tool(session, tool) {
+            return Err("This tool is unavailable in a voice call".into());
         }
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
@@ -7315,11 +7338,20 @@ mod tests {
         let _listener = engine.bind_loopback().unwrap();
         let cwd = tmp.path().display().to_string();
         let session = |slug: &str| engine.inner.lock().unwrap().sessions[slug].clone();
-        let (_mcp, live) = engine.register_live_voice("claude", &cwd, &home, true, Some("seschat:a"), "").unwrap().unwrap();
+        std::fs::write(engine.support_dir.join("skills-hub.json"),
+            r#"{"servers":[{"name":"other","config":{"command":"other"},"claude_enabled":true}]}"#).unwrap();
+        let (mcp, live) = engine.register_live_voice("claude", &cwd, &home, true, Some("seschat:a"), "").unwrap().unwrap();
+        let file = mcp.args.iter().find_map(|s| s.strip_prefix("--mcp-config=")).unwrap();
+        let config: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["desk"]);
         let (_own, chat) = engine.register_chat_session("seschat:a", "claude", &cwd, &home, &[], crate::chat::Permission::Yolo).unwrap().unwrap();
         let (live, chat) = (session(live.slug()), session(chat.slug()));
         let has = |s: &ActiveSession| session_tools(s).as_array().unwrap().iter().any(|t| t["name"] == SPOKEN_TOOL);
         assert!(has(&live) && !has(&chat));
+        let tools = session_tools(&live);
+        assert_eq!(tools.as_array().unwrap().len(), CLAUDE_VOICE_TOOLS.len() + 3);
+        assert!(tools.as_array().unwrap().iter().all(|t| claude_voice_tool(&live, t["name"].as_str().unwrap())));
+        assert!(engine.call_tool_blocking(&live, "list_projects", &json!({})).is_err());
 
         for said in ["Wpisz abcd i wyślij.", "Niech nowa sesja sprawdzi testy."] {
             host.heard.lock().unwrap().note(said);

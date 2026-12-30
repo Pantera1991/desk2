@@ -188,7 +188,7 @@ describe("the bar over the system", () => {
     setDefaultVoiceAgent("claude");
     await render();
     await order({ type: "opened", voice: true });
-    expect(api.voiceLiveStart).toHaveBeenCalledWith("claude", "/tmp/chat");
+    expect(api.voiceLiveStart).toHaveBeenCalledWith("claude");
     expect(api.voiceStart).not.toHaveBeenCalled();
     await emit("live", { kind: "status", mode: "speaking", text: "Claude: Cześć." });
     expect(view()).toMatchObject({ mode: "answer", text: "Cześć." });

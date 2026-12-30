@@ -271,6 +271,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
     engine: string;
     mode: LiveMode;
     caption: LiveCaption | null;
+    stage?: string;
     /** It has listened once: from then on "thinking" is about the answer, not about connecting. */
     ready: boolean;
     startedAt: number;
@@ -301,6 +302,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
             engine: raw.engine,
             mode: (raw.mode as LiveMode) || "thinking",
             caption: null,
+            stage: raw.engine === "claude" ? raw.text : undefined,
             ready: false,
             startedAt: Date.now(),
             muted: false,
@@ -314,6 +316,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
             engine: raw.engine || prev?.engine || "gemini",
             mode: (raw.mode as LiveMode) || prev?.mode || "listening",
             caption: nextCaption(prev?.caption ?? null, raw),
+            stage: raw.engine === "claude" && !prev?.ready && raw.mode === "thinking" && !nextCaption(null, raw) ? raw.text : undefined,
             ready: prev?.ready || raw.mode === "listening",
             startedAt: prev?.startedAt ?? Date.now(),
             muted:
@@ -366,7 +369,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
         : nativeLive.mode === "speaking"
           ? title
           : nativeLive.mode === "thinking"
-            ? tr(nativeLive.ready ? "Myślę…" : "Łączę…")
+            ? nativeLive.stage || tr(nativeLive.ready ? "Myślę…" : "Łączę…")
             : t("call.listeningStatus");
     const sendNative = async () => {
       const text = draft.trim();

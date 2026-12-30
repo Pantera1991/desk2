@@ -387,6 +387,27 @@ fn looks_like_claude_config_dir(path: &Path) -> bool {
         .any(|m| path.join(m).exists())
 }
 
+/// Live calls cannot wait for accounts::usage: on a cache miss it makes one
+/// synchronous HTTP request per account (up to ten seconds each). Desk's
+/// regular quota polling already records readings and immediate refusals.
+pub(super) fn live_claude_env() -> Vec<(String, String)> {
+    let support = crate::env::support_dir();
+    let home = crate::env::home();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let samples = crate::usage::history::read(&support, now).unwrap_or_default();
+    let spent = crate::spent::current(&support);
+    choose_claude_env(&support, &home, |id| {
+        if spent.iter().any(|s| s.agent == "claude" && s.account == id && s.model.is_none()) {
+            return Some(100.0);
+        }
+        ["5h", "7d"].into_iter().filter_map(|label| {
+            samples.iter().rev().find(|s| s.agent == "claude" && s.account_id == id && s.group.is_none() && s.label == label)
+                .filter(|s| s.resets_at > now && now.saturating_sub(s.recorded_at) <= 3600)
+                .map(|s| s.used_percent)
+        }).reduce(f64::max)
+    })
+}
+
 /// Pick the best Claude.ai subscription account environment, skipping API-key accounts
 /// (Claude Code voice requires a Claude.ai OAuth subscription) and preferring accounts
 /// that are not rate-limited (including auto-discovered `~/.claude-*` folders like `~/.claude-firma2`).
@@ -395,7 +416,14 @@ pub(super) fn best_claude_env() -> Vec<(String, String)> {
     let home = crate::env::home();
     let state_dir = support.join("state");
     let usage = crate::accounts::usage(&support, &home, &state_dir, &["claude".into()]);
-    let accounts = crate::accounts::list(&support, &home);
+    choose_claude_env(&support, &home, |id| {
+        usage.iter().find(|u| u.account_id == id)
+            .and_then(|u| u.windows.iter().map(|w| w.used_percent).reduce(f64::max))
+    })
+}
+
+fn choose_claude_env(support: &Path, home: &Path, usage: impl Fn(&str) -> Option<f64>) -> Vec<(String, String)> {
+    let accounts = crate::accounts::list(support, home);
 
     let mut best_id: Option<String> = None;
     let mut best_pct = f64::INFINITY;
@@ -403,15 +431,7 @@ pub(super) fn best_claude_env() -> Vec<(String, String)> {
         .iter()
         .filter(|a| a.agent == "claude" && a.api_provider.is_none())
     {
-        let max_pct = usage
-            .iter()
-            .find(|u| u.account_id == acc.id)
-            .and_then(|u| {
-                u.windows
-                    .iter()
-                    .map(|w| w.used_percent)
-                    .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |x| x.max(b))))
-            })
+        let max_pct = usage(&acc.id)
             // When usage is unknown, slightly prefer the user's chosen default account.
             .unwrap_or(if acc.is_default { 49.0 } else { 50.0 });
         if max_pct < best_pct {
@@ -442,7 +462,7 @@ pub(super) fn best_claude_env() -> Vec<(String, String)> {
     }
 
     if let Some(id) = best_id
-        && let Ok(env) = crate::accounts::env_for(&support, &home, "claude", Some(&id))
+        && let Ok(env) = crate::accounts::env_for(support, home, "claude", Some(&id))
     {
         return env;
     }
@@ -1632,7 +1652,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("folder isn't trusted")
             {
                 return Some(
-                    "Claude Code odrzucił folder roboczy jako niezaufany — zaakceptuj zaufanie w `claude` lub użyj lokalnego Whispera."
+                    tr!("Claude Code odrzucił folder roboczy jako niezaufany.", "Claude Code does not trust the working folder.")
                         .into(),
                 );
             }
@@ -1640,7 +1660,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("no audio detected from microphone")
             {
                 return Some(
-                    "Brak dostępu do mikrofonu dla Claude Code — włącz go w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."
+                    tr!("Włącz dostęp Claude Code do mikrofonu w ustawieniach systemowych.", "Allow Claude Code to use the microphone in system settings.")
                         .into(),
                 );
             }
@@ -1648,7 +1668,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("install sox")
             {
                 return Some(
-                    "Claude Code wymaga narzędzia SoX do nagrywania głosu (`brew install sox`)."
+                    tr!("Claude Code wymaga SoX do nagrywania głosu (brew install sox).", "Claude Code needs SoX to record audio (brew install sox).")
                         .into(),
                 );
             }
@@ -1656,7 +1676,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("voice mode is turned off")
             {
                 return Some(
-                    "Tryb głosowy Claude Code nie jest dostępny na tym koncie lub w tym środowisku."
+                    tr!("Tryb głosowy Claude Code jest niedostępny.", "Claude Code voice mode is unavailable.")
                         .into(),
                 );
             }
@@ -1666,7 +1686,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("enotfound")
             {
                 return Some(
-                    "Brak połączenia z usługą głosową Anthropic — sprawdź internet."
+                    tr!("Brak połączenia z usługą głosową Anthropic. Sprawdź internet.", "Cannot reach Anthropic voice. Check your internet connection.")
                         .into(),
                 );
             }
@@ -1674,7 +1694,7 @@ pub(crate) fn diagnose_cli_error(
                 || lower.contains("usage limit")
                 || lower.contains("rate limit")
             {
-                return Some("Limit konta Claude został wyczerpany.".into());
+                return Some(tr!("Limit konta Claude został wyczerpany.", "The Claude account has reached its usage limit.").into());
             }
         }
         NativeDictateProvider::Antigravity => {
