@@ -4,8 +4,16 @@ import type { Turn } from "./chatModel";
 import type { Thread } from "./chatStore";
 import { voiceRows, type KeptRecord } from "./keptChats";
 import {
-  extractLiveSay, isDeskOpening, isLiveConversation, isVoiceConversation, liveSteps, liveUserWords, MAX_SAY_CHARS, type LiveHistoryEntry, type LiveStep,
+  extractLiveSay, isDeskOpening, isLiveConversation, isLiveOpening, isLiveShot, isVoiceConversation, liveSteps, liveUserWords, MAX_SAY_CHARS, type LiveHistoryEntry, type LiveStep,
 } from "./screenLive";
+
+/** An agent's own record of a conversation held by voice. */
+export const heldByVoice = (s: Pick<HistorySession, "title" | "voice">): boolean => !!s.voice || isVoiceConversation({ title: s.title });
+/** Such a record of Ekran na żywo: it can only be read. */
+export const heldOnScreen = (title: string): boolean => isLiveConversation(title) || isLiveOpening(title);
+
+/** Names of the screen actions, for `tr`. */
+export const STEP_WORD: Record<string, string> = { click: "Kliknięcie", type: "Wpisanie", key: "Klawisz", open: "Otwarcie", label: "Podpis", move: "Ruch kursora" };
 
 export interface VoiceTalk {
   /** Chat id, or `session:<id>` for a conversation known only from its transcript. */
@@ -46,7 +54,15 @@ export function hideVoice(store: Store | null, sessionId: string, hide: boolean)
   try {
     store?.setItem(HIDDEN_KEY, JSON.stringify([...next].slice(-MAX_HIDDEN)));
   } catch { /* full storage: it is hidden until the next start */ }
+  for (const told of hiddenWatchers) told(next);
   return next;
+}
+
+const hiddenWatchers = new Set<(hidden: Set<string>) => void>();
+/** One can be taken off the list from a phone while the list is on the screen here. Returns the way to stop. */
+export function watchHiddenVoice(told: (hidden: Set<string>) => void): () => void {
+  hiddenWatchers.add(told);
+  return () => void hiddenWatchers.delete(told);
 }
 
 export interface VoiceSources {
@@ -63,7 +79,7 @@ export interface VoiceSources {
 
 /** Every conversation held by voice, newest first. */
 export function voiceTalks({ threads, records, sessions, botSessions, hidden, saved, log }: VoiceSources): VoiceTalk[] {
-  const spoken = sessions.filter((s) => s.voice || isVoiceConversation({ title: s.title }));
+  const spoken = sessions.filter(heldByVoice);
   const byId = new Map(spoken.map((s) => [s.id, s]));
   return voiceRows(threads, records, spoken).flatMap((r): VoiceTalk[] => {
     const session = r.sessionId ? byId.get(r.sessionId) : undefined;
@@ -79,7 +95,7 @@ export function voiceTalks({ threads, records, sessions, botSessions, hidden, sa
       title: (r.sessionId && saved.get(r.sessionId)) || r.liveCommand || noted?.title || own,
       at: r.at,
       agent: r.agent ?? "claude",
-      screen: !!r.screenLive,
+      screen: !!r.screenLive || heldOnScreen(r.title),
       preview: r.preview ?? last?.text ?? "",
       byMe: r.preview ? !!r.byMe : !!last?.mine,
       durationMs: r.liveDurationMs ?? noted?.durationMs,
@@ -98,6 +114,26 @@ export interface VoiceLine {
   /** How many tools it used, when that is all there is to say. */
   tools: number;
   error: string | null;
+}
+
+/**
+ * The turns of a held-Fn question or a call without what Desk itself put in: its opening with the "OK" to it, its notes and
+ * the picture of the screen.
+ */
+export function spokenTurns(turns: readonly Turn[]): Turn[] {
+  const out: Turn[] = [];
+  let opened = false;
+  for (const turn of turns) {
+    if (turn.role === "user") {
+      opened = isDeskOpening(turn.text);
+      if (!opened && !turn.text.startsWith("[Desk:")) out.push({ ...turn, attachments: turn.attachments.filter((path) => !isLiveShot(path)) });
+      continue;
+    }
+    const said = turn.role === "agent" ? turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("").trim() : "";
+    if (!(opened && /^ok\.?$/i.test(said))) out.push(turn);
+    opened = false;
+  }
+  return out;
 }
 
 /** A conversation as it was heard: the words of both sides, without what Desk wrote to the agent and without its JSON. */

@@ -598,11 +598,17 @@ export const isLiveConversation = (title: string | undefined, screen?: boolean):
   !!screen || (title ?? "").trim() === LIVE_DEFAULT_TITLE;
 
 /** What Desk itself writes first: into a call with Claude (`IN_POLISH` in claude_call.rs) and into a live session. */
-const DESK_BEGINS = ["Rozmawiamy wyłącznie po polsku, od pierwszego słowa", LIVE_PROTOCOL.slice(0, 50)];
+const CALL_BEGINS = "Rozmawiamy wyłącznie po polsku, od pierwszego słowa";
+const LIVE_BEGINS = LIVE_PROTOCOL.slice(0, 50);
 
-/** The words of Desk, not of the person. The key that mutes a call may have left its letter before them. */
-export const isDeskOpening = (text: string | undefined): boolean =>
-  DESK_BEGINS.some((words) => { const at = (text ?? "").indexOf(words); return at >= 0 && at <= 2; });
+/** The key that mutes a call may have left its letter before the words. */
+const begins = (text: string | undefined, words: string): boolean => { const at = (text ?? "").indexOf(words); return at >= 0 && at <= 2; };
+
+/** The words of Desk, not of the person. */
+export const isDeskOpening = (text: string | undefined): boolean => begins(text, CALL_BEGINS) || begins(text, LIVE_BEGINS);
+
+/** The opening of a live session: a transcript of one is named after it. */
+export const isLiveOpening = (text: string | undefined): boolean => begins(text, LIVE_BEGINS);
 
 /**
  * A conversation held by voice: Ekran na żywo, a held-Fn question, a call. It has its own list in Głos and never stands in
