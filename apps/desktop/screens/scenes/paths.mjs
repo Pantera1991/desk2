@@ -148,6 +148,14 @@ export const PATHS = [
     ["zatrzymany", click("Zatrzymaj acme-crm-api-1")],
     ["logi", click("Logi")],
   ]),
+  path("docker: serwer", "docker", `/docker${N}`, [
+    ["wybrany", click("Serwer Dockera: Ten komputer"), click("css:.dkr-host >> Produkcja")],
+    ["pytanie o zatrzymanie", click("Zatrzymaj acme-crm-api-1")],
+    ["pytanie o restart", key("Escape"), click("Restartuj kontener acme-crm-api-1")],
+    ["menu serwera", key("Escape"), click("Menu silnika Docker")],
+    ["usunięcie z listy", click("Usuń serwer z listy…")],
+    ["nie odpowiada", key("Escape"), click("Serwer Dockera: Produkcja"), click("css:.dkr-host >> Stary serwer")],
+  ]),
   path("automatyzacja: wyłączenie", "automaty", `/automations${N}`, [
     ["wyłączona", click("Poranne podsumowanie")],
     ["historia", click("Historia i opcje")],

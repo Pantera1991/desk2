@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- The Docker screen can show another server beside this computer. Pick it by the title, add one over SSH (`ssh://user@server`) or plain TCP (`tcp://server:2375`), and test the connection before you save it. Containers, images, volumes, logs and the terminal then come from that server. Stopping or restarting a container there first asks and names the server. Desk uses the `ssh` of your system and stores no keys or passwords; for TCP it says that the connection is not encrypted. Starting and stopping a whole compose project and the agents' access stay with this computer.
+
+### Fixed
+- Buttons of a container no longer stick out of the Docker table in windows a little over 1080 px wide.
+
 ## [2.0.23] - 2026-12-30
 
 ### Added

@@ -31,6 +31,7 @@ export function parseDockerError(err: unknown): DockerError {
     const rec = err as { kind?: unknown; message?: unknown };
     if (rec.kind === "notInstalled") return { kind: "notInstalled" };
     if (rec.kind === "daemonDown") return { kind: "daemonDown" };
+    if (rec.kind === "noAnswer") return { kind: "noAnswer" };
     if (rec.kind === "other") return { kind: "other", message: String(rec.message ?? "") };
   }
   return { kind: "other", message: String(err) };
@@ -149,6 +150,36 @@ export function isTroubleContainer(c: DockerContainer): boolean {
 /** Validates container ID/name before embedding it in a shell `docker exec` command. */
 export function isSafeContainerRef(ref: string): boolean {
   return ref.length > 0 && !ref.startsWith("-") && /^[A-Za-z0-9_.-]+$/.test(ref);
+}
+
+export type DockerLink = "ssh" | "tcp";
+
+/** Splits a server address into the way of connecting and the rest. An address without a scheme keeps `link`. */
+export function splitDockerUrl(text: string, link: DockerLink = "ssh"): { link: DockerLink; address: string } {
+  const match = /^\s*(ssh|tcp):\/\/(.*)$/i.exec(text);
+  return match ? { link: match[1].toLowerCase() as DockerLink, address: match[2].trim() } : { link, address: text.trim() };
+}
+
+/** What is wrong with a typed address, or null. Mirrors `validate_url` in docker_hosts.rs, which decides. */
+export function dockerAddressProblem(link: DockerLink, address: string): "empty" | "port" | "invalid" | null {
+  if (!address) return "empty";
+  const match = /^(?:([\w.-]+)@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(address);
+  if (!match) return "invalid";
+  const [, user, host, port] = match;
+  if (user?.startsWith("-") || host.startsWith("-") || (link === "tcp" && user)) return "invalid";
+  if (port === undefined) return link === "tcp" ? "port" : null;
+  return Number(port) > 0 && Number(port) < 65536 ? null : "port";
+}
+
+/** The command that opens a shell in a container, or null when a part is not safe to put into a terminal. */
+export function dockerExecCommand(id: string, url: string | null): string | null {
+  if (!isSafeContainerRef(id)) return null;
+  if (url === null) return `docker exec -it ${id} sh`;
+  const { link, address } = splitDockerUrl(url);
+  if (url !== `${link}://${address}` || dockerAddressProblem(link, address)) return null;
+  // Brackets of an IPv6 address are a pattern for the shell.
+  const target = address.includes("[") ? `'${url}'` : url;
+  return `docker -H ${target} exec -it ${id} sh`;
 }
 
 /** Parses a raw Docker log line into timestamp, severity level, and message. */
