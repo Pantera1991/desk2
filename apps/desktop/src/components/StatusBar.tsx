@@ -64,7 +64,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const usage = usageQuery.data ?? [];
   const { data: status } = useQuery({ queryKey: ["status-runtime"], queryFn: routingApi.status, enabled, refetchInterval: 30_000 });
   const { data: servers } = useQuery({ queryKey: ["status-servers"], queryFn: api.serversLoad, enabled, refetchInterval: 60_000 });
-  const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
+  const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: () => api.dockerSnapshot(), enabled, refetchInterval: 60_000, retry: false });
   const { data: thermal } = useThermal(awake);
   useThermalNews(awake ? thermal : null);
   const { data: work } = useWork(enabled);

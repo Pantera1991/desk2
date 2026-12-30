@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod agent_browser;
 pub mod agent_catalog;
 pub mod docker;
+pub mod docker_hosts;
 pub mod review;
 mod after_update;
 mod spoken_now;
@@ -3725,39 +3726,70 @@ fn coffee_restore(coffee: State<AppCoffee>, lock: State<lock::Lock>) -> Result<c
 
 // --- Docker (docker.rs) ---
 
+/// Runs `work` with the Docker of a saved server, or of this computer without `host`.
+async fn on_docker<T: Send + 'static>(
+    host: Option<String>,
+    work: impl FnOnce(&docker::Engine) -> Result<T, docker::DockerError> + Send + 'static,
+) -> Result<T, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        work(&docker_hosts::engine(&env::support_dir(), host.as_deref())?)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command(async)]
+fn docker_hosts_list() -> Result<Vec<docker_hosts::DockerHost>, docker::DockerError> {
+    docker_hosts::load(&env::support_dir())
+}
+
+#[tauri::command(async)]
+fn docker_host_save(
+    id: Option<String>,
+    name: String,
+    url: String,
+) -> Result<docker_hosts::DockerHost, docker::DockerError> {
+    docker_hosts::save(&env::support_dir(), id.as_deref(), &name, &url)
+}
+
+#[tauri::command(async)]
+fn docker_host_remove(id: String) -> Result<(), docker::DockerError> {
+    docker_hosts::remove(&env::support_dir(), &id)
+}
+
+/// Tests an address before it is saved, and the servers of the list. Without `url`: this computer.
 #[tauri::command]
-async fn docker_snapshot() -> Result<docker::DockerSnapshot, docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(|| docker::snapshot(&env::support_dir()))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_host_check(url: Option<String>) -> Result<docker::EngineCheck, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        docker::check(&url.map_or_else(|| Ok(docker::Engine::default()), |url| docker::Engine::remote(&url))?)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
 }
 
 #[tauri::command]
-async fn docker_start_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::start_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_snapshot(host: Option<String>) -> Result<docker::DockerSnapshot, docker::DockerError> {
+    on_docker(host, |engine| docker::snapshot(engine, &env::support_dir())).await
 }
 
 #[tauri::command]
-async fn docker_stop_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::stop_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_start_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::start_container(engine, &id)).await
 }
 
 #[tauri::command]
-async fn docker_restart_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::restart_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_stop_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::stop_container(engine, &id)).await
 }
 
 #[tauri::command]
-async fn docker_remove_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::remove_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_restart_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::restart_container(engine, &id)).await
+}
+
+#[tauri::command]
+async fn docker_remove_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::remove_container(engine, &id)).await
 }
 
 #[tauri::command]
@@ -3789,20 +3821,24 @@ async fn docker_compose_down(
 }
 
 #[tauri::command]
-async fn docker_container_logs(id: String, tail: u32) -> Result<Vec<String>, docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::container_logs(&id, tail))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_container_logs(
+    host: Option<String>,
+    id: String,
+    tail: u32,
+) -> Result<Vec<String>, docker::DockerError> {
+    on_docker(host, move |engine| docker::container_logs(engine, &id, tail)).await
 }
 
 #[tauri::command]
 async fn docker_logs_follow(
     logs: State<'_, DockerLogs>,
+    host: Option<String>,
     id: String,
     tail: u32,
     on_line: Channel<String>,
 ) -> Result<u32, docker::DockerError> {
-    let stream = docker::follow_logs(&id, tail, move |line| {
+    let engine = docker_hosts::engine(&env::support_dir(), host.as_deref())?;
+    let stream = docker::follow_logs(&engine, &id, tail, move |line| {
         let _ = on_line.send(line);
     })?;
     let mut guard = logs.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -6073,6 +6109,10 @@ pub fn run() {
             automations_save_memory,
             automations_webhook,
             automations_workspace,
+            docker_hosts_list,
+            docker_host_save,
+            docker_host_remove,
+            docker_host_check,
             docker_snapshot,
             docker_start_container,
             docker_stop_container,

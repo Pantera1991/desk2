@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { DockerSnapshot } from "@desk2/protocol";
 import {
   deriveNetworks,
+  dockerAddressProblem,
+  dockerExecCommand,
   formatBytes,
   isSafeContainerRef,
   isTroubleContainer,
@@ -107,6 +109,18 @@ describe("docker model", () => {
     expect(isSafeContainerRef("a4b8c1d2e3f4")).toBe(true);
     expect(isSafeContainerRef("--rm")).toBe(false);
     expect(isSafeContainerRef("bad;id")).toBe(false);
+  });
+
+  it("puts only a checked address and container into the terminal", () => {
+    expect(dockerExecCommand("a4b8c1d2e3f4", null)).toBe("docker exec -it a4b8c1d2e3f4 sh");
+    expect(dockerExecCommand("a4b8c1d2e3f4", "ssh://deploy@192.0.2.10")).toBe("docker -H ssh://deploy@192.0.2.10 exec -it a4b8c1d2e3f4 sh");
+    expect(dockerExecCommand("a4b8c1d2e3f4", "tcp://[2001:db8::1]:2375")).toBe("docker -H 'tcp://[2001:db8::1]:2375' exec -it a4b8c1d2e3f4 sh");
+    for (const url of ["ssh://a;id", "ssh://-oProxyCommand=x", "ssh://$(id)", "ssh://a b", "tcp://192.0.2.20", "unix:///x", " ssh://a", "ssh://a\nid"]) {
+      expect(dockerExecCommand("a4b8c1d2e3f4", url), url).toBeNull();
+    }
+    expect(dockerExecCommand("bad;id", null)).toBeNull();
+    expect(dockerAddressProblem("tcp", "192.0.2.20")).toBe("port");
+    expect(dockerAddressProblem("ssh", "deploy@192.0.2.10")).toBeNull();
   });
 
   it("parses structured and plain log lines", () => {

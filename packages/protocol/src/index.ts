@@ -2341,7 +2341,22 @@ export type RemoteResponse =
 export type DockerError =
   | { kind: "notInstalled" }
   | { kind: "daemonDown" }
+  /** A server from the list did not answer in time. */
+  | { kind: "noAnswer" }
   | { kind: "other"; message: string };
+
+/** A server of the Docker screen (docker_hosts.rs). The local Docker is not on this list. */
+export interface DockerHost {
+  id: string;
+  name: string;
+  /** `ssh://[user@]host[:port]` or `tcp://host:port`. */
+  url: string;
+}
+
+export interface DockerHostCheck {
+  version: string;
+  containers: number;
+}
 
 export type DockerAgentAccess = "none" | "readLogs" | "control";
 
