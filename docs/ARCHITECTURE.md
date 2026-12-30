@@ -419,6 +419,13 @@ Zasady dostępu agentów zapisuje jako JSON (`docker-agent-access.json`) pod blo
 `DockerLogs` w `lib.rs` trzyma aktywne strumienie `follow_logs` i zatrzymuje je przy wyjściu.
 Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
 
+Każde polecenie idzie do `Engine`: Dockera tego komputera albo serwera z listy (`docker -H <adres>`). Na serwerze zapytania idą równolegle i mają limit 10 s, a akcje 60 s. `compose up/down` i dostęp agentów działają tylko lokalnie.
+
+**`docker_hosts.rs`** — Lista serwerów ekranu Docker (`docker-hosts.json`).
+Przyjmuje tylko `ssh://[użytkownik@]serwer[:port]` i `tcp://serwer:port`. Haseł i kluczy nie zna: klucz podaje systemowy `ssh`.
+Nieznany identyfikator serwera jest błędem i nigdy nie oznacza lokalnego Dockera.
+Komendy Tauri: `docker_hosts_list`, `docker_host_save`, `docker_host_remove`, `docker_host_check`.
+
 **`servers.rs`** — Inwentarz serwerów.
 Czyta hosty z konfiguracji SSH.
 Usługi na hostach wypełnia późniejszy przebieg Claude albo użytkownik ręcznie w UI.

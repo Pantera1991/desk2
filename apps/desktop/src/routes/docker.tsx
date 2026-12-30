@@ -9,15 +9,25 @@ import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
-import type { DockerAgentAccess } from "@desk2/protocol";
+import type { DockerAgentAccess, DockerHost } from "@desk2/protocol";
 import { usePageStage } from "@/lib/pageStage";
-import { isSafeContainerRef, parseDockerError } from "./dockerModel";
+import { dockerExecCommand, parseDockerError } from "./dockerModel";
 import { Component } from "./dc/docker.logic";
 import template from "./dc/docker.tpl.html?raw";
 
+const NO_HOSTS: DockerHost[] = [];
 const DOCKER_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
   if (k.startsWith("dkr.") || k.startsWith("common.")) DOCKER_KEY_OF.set(v, k);
+}
+
+const HOST_KEY = "desk2.docker-host";
+function savedHost(): string | null {
+  try {
+    return localStorage.getItem(HOST_KEY);
+  } catch {
+    return null;
+  }
 }
 
 /** Docker i kontenery (Docker.dc.html) backed by docker.rs Tauri commands. */
@@ -30,10 +40,28 @@ export function DockerView() {
 
   const tr = useKeyTr(DOCKER_KEY_OF);
 
+  const [hostId, setHostId] = useState(savedHost);
+  const hostsQuery = useQuery({ queryKey: ["docker-hosts"], queryFn: () => api.dockerHostsList(), retry: false });
+  const hosts = hostsQuery.data ?? NO_HOSTS;
+  const host = hosts.find((h) => h.id === hostId) ?? null;
+  const pickHost = useCallback((id: string | null) => {
+    setHostId(id);
+    try {
+      if (id) localStorage.setItem(HOST_KEY, id);
+      else localStorage.removeItem(HOST_KEY);
+    } catch {
+      // The choice then lasts only until Desk is closed.
+    }
+  }, []);
+
+  const queryKey = useMemo(() => ["docker-snapshot", host?.id ?? null, host?.url ?? null], [host?.id, host?.url]);
   const query = useQuery({
-    queryKey: ["docker-snapshot"],
-    queryFn: () => api.dockerSnapshot(),
-    refetchInterval: 5_000,
+    queryKey,
+    queryFn: () => api.dockerSnapshot(host?.id ?? null),
+    // The kept server is known only after the list is read; until then nothing asks the local Docker instead.
+    enabled: !hostId || !hostsQuery.isPending,
+    // Every question to a server is a new connection, and one that is down answers only after the time limit.
+    refetchInterval: (q) => (!host ? 5_000 : q.state.status === "error" ? 30_000 : 10_000),
     retry: false,
   });
 
@@ -46,28 +74,43 @@ export function DockerView() {
     };
   }, []);
 
-  const refresh = useCallback(
-    () => qc.invalidateQueries({ queryKey: ["docker-snapshot"] }),
-    [qc],
-  );
+  const refresh = useCallback(async () => {
+    await qc.invalidateQueries({ queryKey: ["docker-snapshot"] });
+    return qc.getQueryState(queryKey)?.status !== "error";
+  }, [qc, queryKey]);
+
+  const hostRef = host?.id ?? null;
+  const hostUrl = host?.url ?? null;
 
   const actions = useMemo(
     () => ({
       refresh,
+      pickHost,
+      checkHost: (url: string | null) => api.dockerHostCheck(url),
+      saveHost: async (id: string | null, name: string, url: string) => {
+        const saved = await api.dockerHostSave(id, name, url);
+        await qc.invalidateQueries({ queryKey: ["docker-hosts"] });
+        pickHost(saved.id);
+      },
+      removeHost: async (id: string) => {
+        await api.dockerHostRemove(id);
+        pickHost(null);
+        await qc.invalidateQueries({ queryKey: ["docker-hosts"] });
+      },
       startContainer: async (id: string) => {
-        await api.dockerStartContainer(id);
+        await api.dockerStartContainer(id, hostRef);
         await refresh();
       },
       stopContainer: async (id: string) => {
-        await api.dockerStopContainer(id);
+        await api.dockerStopContainer(id, hostRef);
         await refresh();
       },
       restartContainer: async (id: string) => {
-        await api.dockerRestartContainer(id);
+        await api.dockerRestartContainer(id, hostRef);
         await refresh();
       },
       removeContainer: async (id: string) => {
-        await api.dockerRemoveContainer(id);
+        await api.dockerRemoveContainer(id, hostRef);
         await refresh();
       },
       composeUp: async (projectDir: string) => {
@@ -82,8 +125,8 @@ export function DockerView() {
         await api.dockerSetAgentAccess(project, access);
         await refresh();
       },
-      fetchLogs: (id: string, tail: number) => api.dockerContainerLogs(id, tail),
-      followLogs: (id: string, tail: number, onLine: (line: string) => void) => api.dockerLogsFollow(id, tail, onLine),
+      fetchLogs: (id: string, tail: number) => api.dockerContainerLogs(id, tail, hostRef),
+      followLogs: (id: string, tail: number, onLine: (line: string) => void) => api.dockerLogsFollow(id, tail, onLine, hostRef),
       stopLogStream: (streamId: number) => void api.dockerLogsStop(streamId).catch(() => {}),
       openPreview: async (url: string) => {
         toast(tr("Otwieram podgląd {url}").replace("{url}", url));
@@ -105,13 +148,14 @@ export function DockerView() {
         if (isTauriRuntime()) void api.previewVisible(visible).catch(() => {});
       },
       openTerminal: async (id: string) => {
-        if (!isSafeContainerRef(id)) return;
+        const input = dockerExecCommand(id, hostUrl);
+        if (!input) return;
         const home = (await api.bootstrap()).home;
-        await desk.openProjectSession(home, "shell", { input: `docker exec -it ${id} sh` });
+        await desk.openProjectSession(home, "shell", { input });
         void navigate({ to: SCREEN_ROUTE.sesje });
       },
     }),
-    [desk, navigate, refresh, toast, tr],
+    [desk, hostRef, hostUrl, navigate, pickHost, qc, refresh, toast, tr],
   );
 
   const go = useCallback((s: Screen) => void navigate({ to: SCREEN_ROUTE[s] }), [navigate]);
@@ -122,7 +166,9 @@ export function DockerView() {
       logic={Component}
       props={{
         snapshot: query.data ?? null,
-        isLoading: query.isLoading,
+        isLoading: query.isPending,
+        hosts,
+        host,
         dockerError,
         previewUrl,
         actions,
