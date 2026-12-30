@@ -97,6 +97,13 @@ impl Backend for Desktop {
         native::observe(t, s, c)
     }
     fn act(&self, p: &Plan, c: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+        #[cfg(target_os = "windows")]
+        {
+            // Close the highlight overlay after the preview pause and before Win32 hit-testing
+            // so `WindowFromPoint` and pointer input always reach the target window underneath.
+            let _ = self.guide(None);
+            std::thread::sleep(Duration::from_millis(30));
+        }
         native::act(p, c)
     }
     fn changed(&self, s: Status) {
