@@ -6,10 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PeerAsk, PeerComputer, PeerFault, PeerTalk } from "@desk2/protocol";
 
 const toast = vi.hoisted(() => vi.fn());
-const at = vi.hoisted(() => ({ peers: {} as object }));
+/** `peers` null: the real provider. */
+const at = vi.hoisted(() => ({ peers: null as object | null }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("@/state/deskContext", async (orig) => ({ ...(await orig<object>()), useDesk: () => ({ layout: { keys: {} }, paletteOpen: false, locked: false }) }));
-vi.mock("./peers", async (orig) => ({ ...(await orig<object>()), usePeers: () => at.peers }));
+vi.mock("./peers", async (orig) => {
+  const real = await orig<typeof import("./peers")>();
+  return { ...real, usePeers: () => { const peers = real.usePeers(); return at.peers ?? peers; } };
+});
 vi.mock("@tanstack/react-router", async (orig) => ({ ...(await orig<object>()), useNavigate: () => vi.fn(), useRouterState: () => "/rozmowa" }));
 
 import { emptyChat } from "@/lib/chatModel";
@@ -17,8 +21,10 @@ import { readDraft } from "@/lib/composerDrafts";
 import { setPrefs } from "@/state/prefs";
 import { forgetCards, takeDraft } from "./peerCards";
 import { PeerLink } from "./peerLink";
-import { PeerScreen } from "./PeerParts";
+import { HostHead, PeerScreen, PeerStrip } from "./PeerParts";
 import { PeerTalks } from "./PeerTalks";
+import { PeersProvider, usePeers } from "./peers";
+import { sessionsHere } from "./sessionsHere";
 import type { PeerTransport } from "./peerApi";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,12 +59,12 @@ async function open({ can = ["talks"], off = false, approvals = true, pending = 
   } as unknown as PeerTransport;
   link = new PeerLink("pc", transport);
   choose = vi.fn();
-  at.peers = { computers: [PC], on: PC, link, news: new Map(), wanted: { current: null }, choose, forget: vi.fn(), setPairing: vi.fn() };
+  at.peers = { computers: [PC], on: null, link: null, choose: vi.fn(), talks: { on: PC, link, choose }, news: new Map(), wanted: { current: null }, forget: vi.fn(), setPairing: vi.fn() };
   link.start();
-  const all = (children: ReactNode) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
   await act(async () => root.render(all(<PeerScreen version="2.0.24" sessions={() => null} talks={() => <PeerTalks computer={PC} link={link} />}>TEN MAC</PeerScreen>)));
   await settle();
 }
+const all = (children: ReactNode) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 30)); });
 const click = async (el: Element | null | undefined) => {
   expect(el).toBeTruthy();
@@ -77,7 +83,39 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
-afterEach(async () => { link.stop(); await act(async () => root.unmount()); host.remove(); });
+afterEach(async () => { if (at.peers) link.stop(); await act(async () => root.unmount()); host.remove(); at.peers = null; window.location.hash = ""; });
+
+it("with Sesje on another computer Rozmowy are of this one, and the choice of one leaves the other alone", async () => {
+  window.location.hash = "#/rozmowa?peer=on";
+  let sessions: string | undefined;
+  const Sessions = () => { sessions = usePeers().on?.name; return null; };
+  await act(async () => root.render(all(<PeersProvider>
+    <Sessions /><PeerStrip locked={false} />
+    <PeerScreen version="2.0.24" sessions={() => null} talks={(on, there) => <PeerTalks computer={on} link={there} />}>TEN MAC<HostHead talks count={1} /></PeerScreen>
+  </PeersProvider>)));
+  await settle();
+  const strip = () => host.querySelector(".pk-strip")?.textContent ?? "";
+  const pick = async (nth: number) => {
+    await click(host.querySelector(".pk-head .se-host"));
+    await click(host.querySelectorAll('.pk-head [role="menuitemradio"]')[nth]);
+  };
+  const here = () => {
+    expect(host.textContent).toContain("TEN MAC");
+    expect(strip()).toMatch(/^Rozmowy: Ten .*Sesje masz otwarte na PC w domu\.$/);
+    expect(sessions).toBe("PC w domu");
+  };
+  here();
+  await pick(1);
+  expect(host.textContent).not.toContain("TEN MAC");
+  expect(host.textContent).toContain("Faktury z grudnia");
+  expect(strip()).toContain("Pracujesz na: PC w domu");
+  await pick(0);
+  here();
+  // A session of this computer was opened from here: Sesje come back too.
+  await act(async () => sessionsHere());
+  expect(sessions).toBeUndefined();
+  expect(strip()).toBe("");
+});
 
 it("lists the conversations there, opens one, begins a new one, and one click goes back to this computer", async () => {
   await open();

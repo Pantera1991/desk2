@@ -180,7 +180,7 @@ function TalksScreen({ computer, link, board, talks }: Props & { board: PeerBoar
         logic={Component}
         props={{
           threads: shown, activeId: active && idOf(active), rows, saved: NO_SAVED, keys: layout.keys, tr, changesOpen,
-          hostHead: <HostHead count={rows.length} />,
+          hostHead: <HostHead talks count={rows.length} />,
           peer: { only, cut: talks.cut ? fill(tr("Starsze rozmowy zobaczysz na {name}. Nie zmieściło się: {n}."), { name, n: talks.cut }) : "" },
           actions: {
             ...now(), newChat: () => now().newChat(), open: (id) => now().open(id), pick: (id) => now().pick(id), closeTab: (id) => now().closeTab(id), remove: (id) => now().remove(id),

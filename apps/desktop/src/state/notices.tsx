@@ -14,6 +14,7 @@ import { useTr } from "@/dc/useTr";
 import { usePeers } from "@/peer/peers";
 import { faultOf } from "@/peer/peerApi";
 import { faultText } from "@/peer/peerWords";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
@@ -126,6 +127,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     openChat(chat, (slug) => {
       void restoreSessionTiles([slug]);
       setActiveSlug(slug);
+      sessionsHere();
       window.location.hash = "#/sessions";
     }, runId);
   }, [act, restoreSessionTiles, setActiveSlug]);
