@@ -182,12 +182,12 @@ export function BrowserComputerSection() {
   const canControl = pc.supported;
   const mac = pc.supported && pc.isMac;
   /** No agent looks at the screen here: Desk clicks and types only what the person tells it to. */
-  const words = canControl && !pc.isMac && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
+  const words = canControl && !pc.isMac && !pc.hasScreenshots && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
   const openLive = () => {
-    if (words) sessionStorage.setItem("desk.openLiveTab", "1");
+    if (!mac) sessionStorage.setItem("desk.openLiveTab", "1");
     void navigate({ to: SCREEN_ROUTE.glos });
     // The screen may be there already, only out of sight; a new one reads the note above.
-    if (words) window.dispatchEvent(new Event("desk-open-live"));
+    if (!mac) window.dispatchEvent(new Event("desk-open-live"));
   };
   const giveCommand = (
     <div className="between">

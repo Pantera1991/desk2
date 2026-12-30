@@ -551,9 +551,18 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       setMutedState(false);
       // The agent starts with the session, so that the first question does not wait for the program.
       // Where Desk takes no pictures, short commands work without any agent.
-      if (!fixture && isMac()) {
-        threadRef.current = chats.create(liveThreadOptions(chatDir.current));
-        void chats.warm(threadRef.current);
+      if (!fixture) {
+        const gen = sessionGenRef.current;
+        const warm = () => {
+          if (sessionGenRef.current !== gen || threadRef.current) return;
+          threadRef.current = chats.create(liveThreadOptions(chatDir.current));
+          void chats.warm(threadRef.current);
+        };
+        if (isMac()) {
+          warm();
+        } else {
+          void api.screenPermissions().then((p) => { if (p.screenRecording) warm(); }).catch(() => {});
+        }
       }
       void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, free, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.

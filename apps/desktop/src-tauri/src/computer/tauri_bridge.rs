@@ -3,8 +3,8 @@ use crate::screen::guard;
 use tauri::{AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
 
 fn with_guard_error(mut status: Status) -> Status {
-    // Outside macOS no agent controls the computer, so there is nothing to show, to stop or to ask about here.
-    status.enabled &= cfg!(target_os = "macos");
+    // Only platforms with a `computer_control` backend surface status, pause, and consent cards here.
+    status.enabled &= cfg!(any(target_os = "macos", target_os = "windows"));
     if status.enabled {
         status.guard_error = guard::require_computer_guard().err();
     }
@@ -33,14 +33,14 @@ pub(crate) fn clear_local_gesture(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) enum GesturePhase {
     Press,
     Release,
     Activate,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn record_local_gesture(app: &AppHandle, kind: GestureKind, phase: GesturePhase) {
     let c = app.state::<Controller>();
     // Lifting a pause gives no right by itself: every action checks its own
@@ -137,6 +137,12 @@ impl Backend for Desktop {
                         .visible(false)
                         .build()
                         .map_err(|e| e.to_string())?;
+                        #[cfg(target_os = "windows")]
+                        {
+                            let (px, py, pw, ph) = win_logic::physical_guide_rect(&e);
+                            let _ = window.set_position(tauri::PhysicalPosition::new(px, py));
+                            let _ = window.set_size(tauri::PhysicalSize::new(pw, ph));
+                        }
                         window
                             .set_ignore_cursor_events(true)
                             .map_err(|e| e.to_string())?;
@@ -202,9 +208,8 @@ pub fn computer_answer(
 }
 pub fn pause(app: &AppHandle) {
     guard::stop_live();
-    // The pause holds agents, which work on macOS only, and only a gesture seen by macOS lifts it. Elsewhere it would
-    // hold the short commands for good; there the stop above ends the work.
-    if cfg!(target_os = "macos")
+    // Pause holds agents on platforms with native local-gesture resume (macOS & Windows).
+    if cfg!(any(target_os = "macos", target_os = "windows"))
         && let Some(c) = app.try_state::<Controller>()
     {
         c.pause();

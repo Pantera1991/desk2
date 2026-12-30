@@ -337,14 +337,14 @@ describe("other systems and languages", () => {
     expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
   });
 
-  it("shows Windows capabilities and limits without macOS-only controls", async () => {
+  it("shows Windows full computer control with screenshots and admin limits without macOS-only controls", async () => {
     vi.spyOn(onboardingApi, "fullDisk").mockResolvedValue("unsupported");
     await show(
       { platform: "windows" },
       {
         supported: true,
         accessibility: true,
-        screenRecording: false,
+        screenRecording: true,
         inputMonitoring: true,
         reason: null,
         platform: "windows",
@@ -353,14 +353,38 @@ describe("other systems and languages", () => {
       },
     );
     expect(state(1)).toBe("Działa");
-    expect(fact(1, "Nie działa")).toContain("Agent, który sam patrzy na ekran");
-    expect(host.textContent).not.toContain("uruchomieniem aplikacji i zrzutem");
+    expect(fact(1, "Co działa na tym systemie")).toBe("UI Automation, SendInput i zrzuty okien działają");
+    expect(fact(1, "Dostęp")).toContain("uruchomieniem aplikacji i zrzutem");
+    expect(fact(1, "Nie działa")).toBeUndefined();
+    expect(host.textContent).toContain("Pytaj też przy odczycie i przewijaniu");
     expect(fold("Zgody macOS")).toBeUndefined();
     expect(host.textContent).not.toContain("Przytrzymaj Fn");
     const details = fold("Co działa na tym systemie")!;
     expect(details.textContent).toContain("UI Automation");
+    expect(details.textContent).toContain("Zrzuty ekranu i okien");
     expect(details.textContent).toContain("Okna uruchomione jako administrator");
-    expect(details.textContent).toContain("Zrzuty ekranu");
+
+    // When the Windows Esc Esc guard is unavailable, Windows surfaces it as needing configuration.
+    client.clear();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show(
+      { platform: "windows" },
+      {
+        supported: true,
+        accessibility: true,
+        screenRecording: true,
+        inputMonitoring: true,
+        reason: null,
+        platform: "windows",
+        session: "win32",
+        capabilities: { read: true, click: true, stop: true },
+      },
+      { computerUse: true },
+      "Nie działa straż Esc Esc w Windows.",
+    );
+    expect(state(1)).toBe("Wymaga konfiguracji");
+    expect(todo(1)).toEqual([["Nie działa straż Esc Esc w Windows.", "Sprawdź ponownie"]]);
   });
 
   it("shows Linux Wayland and X11 capabilities and missing items in Polish and English", async () => {

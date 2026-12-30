@@ -181,7 +181,17 @@ describe("a Live session on the Mac", () => {
     expect(chats.pictures).toEqual([]);
   });
 
+  it("on Windows with screenshots enabled, Live warms the agent and captures the screen", async () => {
+    Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null, platform: "windows" } as never);
+    await task("co tu widać?");
+    expect(api.screenCapture).toHaveBeenCalledOnce();
+    expect(chats.create).toHaveBeenCalledOnce();
+    expect(chats.pictures).toEqual([[SHOT.path]]);
+  });
+
   it("on Windows a question brings Desk in front, because no bar shows it over the other program", async () => {
+    act(() => setClickApprovalMode("ask"));
     Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
     api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: false, inputMonitoring: true, reason: null, platform: "windows" } as never);
     api.screenQuickPlan.mockResolvedValueOnce({ id: 3, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "notepad", window: "Lista" });

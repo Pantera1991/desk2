@@ -3,14 +3,15 @@
 //! clicks and Unicode keyboard input across multi-monitor DPI layouts.
 use super::{
     Activity, Button, Capabilities, Element, Front, Permissions, Snapshot,
+    capture::{self, Capture},
     frame::{self, Rect},
     input_target::still_there,
     keys,
     platform::{Check, ScreenPlatform, WindowRead},
     programs,
     win_logic::{
-        RawUiaNode, allowed_win_pid, build_view, check_password, map_uia_role, refuse_elevated,
-        to_virtual_abs, win_vk,
+        RawUiaNode, allowed_win_pid, bgra_to_rgba, build_view, check_password, crop_rect_within,
+        map_uia_role, refuse_elevated, resolve_win_app_alias, to_virtual_abs, win_vk,
     },
 };
 use std::{
@@ -22,12 +23,18 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WPARAM},
-    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-    Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+    Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+    Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC,
+        GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY,
+        SelectObject,
+    },
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     System::{
         Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
         StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop},
@@ -40,33 +47,37 @@ use windows::Win32::{
     UI::{
         Accessibility::{
             CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
-            IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
+            IUIAutomationInvokePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
             IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Indeterminate,
             ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
             UIA_ControlTypePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
             UIA_InvokePatternId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
-            UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ProcessIdPropertyId, UIA_ScrollHorizontallyScrollablePropertyId,
+            UIA_ScrollPatternId, UIA_ScrollVerticallyScrollablePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
             UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
             UIA_ValuePatternId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
         },
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetLastInputInfo, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
-            MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL,
+            MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+            MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL,
             VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_RBUTTON, VkKeyScanExW,
         },
+        Shell::ShellExecuteW,
         WindowsAndMessaging::{
             EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos,
-            GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+            GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
             GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-            SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetForegroundWindow, WM_NULL, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WindowFromPoint,
+            SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW, SetForegroundWindow, WM_NULL, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WindowFromPoint,
         },
     },
 };
-use windows::core::{BOOL, Interface, PWSTR};
+use windows::core::{BOOL, HSTRING, Interface, PWSTR, w};
 
 pub(crate) struct WindowsPlatform;
 pub(crate) static WINDOWS: WindowsPlatform = WindowsPlatform;
@@ -103,9 +114,9 @@ fn taken() -> String {
 }
 
 /// RAII guard for COM initialization on worker threads.
-struct ComGuard(bool);
+pub(crate) struct ComGuard(bool);
 impl ComGuard {
-    fn init() -> Result<Self, String> {
+    pub(crate) fn init() -> Result<Self, String> {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if hr == S_OK || hr == S_FALSE {
             Ok(Self(true))
@@ -125,7 +136,7 @@ impl Drop for ComGuard {
 }
 
 /// `limit`: how long a program may take to answer. By itself UI Automation waits 20 seconds for one that hangs.
-fn create_uia(limit: Duration) -> Result<IUIAutomation, String> {
+pub(crate) fn create_uia(limit: Duration) -> Result<IUIAutomation, String> {
     let gone = |e: windows::core::Error| format!("UI Automation unavailable: {e}");
     let uia: IUIAutomation2 = unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }.map_err(gone)?;
     let ms = limit.as_millis() as u32;
@@ -136,7 +147,7 @@ fn create_uia(limit: Duration) -> Result<IUIAutomation, String> {
     uia.cast().map_err(gone)
 }
 
-fn window_title(hwnd: HWND) -> String {
+pub(crate) fn window_title(hwnd: HWND) -> String {
     let len = unsafe { GetWindowTextLengthW(hwnd) };
     if len <= 0 {
         return String::new();
@@ -149,13 +160,13 @@ fn window_title(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..got as usize])
 }
 
-fn window_pid(hwnd: HWND) -> u32 {
+pub(crate) fn window_pid(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
 }
 
-fn process_name(pid: u32) -> String {
+pub(crate) fn process_name(pid: u32) -> String {
     let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         return String::new();
     };
@@ -198,7 +209,7 @@ fn is_handle_elevated(process: HANDLE) -> Option<bool> {
     ok.then_some(elev.TokenIsElevated != 0)
 }
 
-fn target_is_elevated(pid: u32) -> bool {
+pub(crate) fn target_is_elevated(pid: u32) -> bool {
     let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         // Access denied when opening a running process token indicates an elevated/protected target.
         return true;
@@ -224,7 +235,7 @@ unsafe extern "system" fn find_hosted(hwnd: HWND, data: LPARAM) -> BOOL {
 }
 
 /// The program behind a window. A Store application, such as Settings, stands in a frame of another process.
-fn program_pid(hwnd: HWND) -> u32 {
+pub(crate) fn program_pid(hwnd: HWND) -> u32 {
     let pid = window_pid(hwnd);
     if !process_name(pid).eq_ignore_ascii_case("ApplicationFrameHost") {
         return pid;
@@ -235,7 +246,7 @@ fn program_pid(hwnd: HWND) -> u32 {
 }
 
 /// The lock screen and the question of UAC stand on a desktop of their own, which no program of the person may open.
-fn require_own_desktop() -> Result<(), String> {
+pub(crate) fn require_own_desktop() -> Result<(), String> {
     let desktop = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }.map_err(|_| -> String {
         tr!(
             "Ekran jest zablokowany albo Windows pyta o zgodę administratora. Desk nic nie wykonał.",
@@ -248,7 +259,7 @@ fn require_own_desktop() -> Result<(), String> {
 }
 
 /// The process of a window that Desk may touch, and the name of its program.
-fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
+pub(crate) fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
     require_own_desktop()?;
     let pid = allowed_win_pid(std::process::id(), window_pid(hwnd))?;
     let program = program_pid(hwnd);
@@ -258,7 +269,7 @@ fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
     Ok((pid, name))
 }
 
-fn hwnd_id(hwnd: HWND) -> i64 {
+pub(crate) fn hwnd_id(hwnd: HWND) -> i64 {
     hwnd.0 as isize as i64
 }
 
@@ -275,7 +286,7 @@ fn foreground_window() -> Result<(HWND, u32), String> {
     Ok((hwnd, pid))
 }
 
-fn is_ours(hwnd: HWND) -> bool {
+pub(crate) fn is_ours(hwnd: HWND) -> bool {
     !hwnd.0.is_null() && window_pid(hwnd) == std::process::id()
 }
 
@@ -301,7 +312,7 @@ unsafe extern "system" fn find_under(hwnd: HWND, data: LPARAM) -> BOOL {
 }
 
 /// A window that a person works in: seen, and not a palette, a hidden Store application or the desktop with its bar.
-fn could_be_in_front(hwnd: HWND) -> bool {
+pub(crate) fn could_be_in_front(hwnd: HWND) -> bool {
     if !unsafe { IsWindowVisible(hwnd) }.as_bool() || unsafe { IsIconic(hwnd) }.as_bool() || window_title(hwnd).is_empty() {
         return false;
     }
@@ -332,7 +343,7 @@ pub(super) fn may_take_front() {
     let _ = send_inputs(&[mouse_input(0, 0, Default::default())]);
 }
 
-fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
+pub(crate) fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
     let pt = POINT {
         x: at.0.round() as i32,
         y: at.1.round() as i32,
@@ -389,7 +400,7 @@ unsafe extern "system" fn collect_monitor(
     BOOL(1)
 }
 
-fn displays() -> Vec<Rect> {
+pub(crate) fn displays() -> Vec<Rect> {
     let mut list = Vec::new();
     let ptr = (&mut list as *mut Vec<Rect>) as isize;
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor), LPARAM(ptr)) };
@@ -591,6 +602,8 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             UIA_ValueIsReadOnlyPropertyId,
             UIA_ToggleToggleStatePropertyId,
             UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ScrollVerticallyScrollablePropertyId,
+            UIA_ScrollHorizontallyScrollablePropertyId,
         ] {
             let _ = req.AddProperty(prop);
         }
@@ -599,6 +612,7 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             UIA_TogglePatternId,
             UIA_SelectionItemPatternId,
             UIA_InvokePatternId,
+            UIA_ScrollPatternId,
         ] {
             let _ = req.AddPattern(pat);
         }
@@ -648,6 +662,12 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
     };
     let read_only = value.as_ref().and_then(|v| unsafe { v.CachedIsReadOnly() }.ok()).is_some_and(|b| b.as_bool());
     let text_value = value.and_then(|v| unsafe { v.CachedValue() }.ok()).map(|b| b.to_string());
+    let scrollable = unsafe { el.GetCachedPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) }
+        .ok()
+        .is_some_and(|pat| {
+            unsafe { pat.CachedVerticallyScrollable() }.is_ok_and(|b| b.as_bool())
+                || unsafe { pat.CachedHorizontallyScrollable() }.is_ok_and(|b| b.as_bool())
+        });
 
     let state = unsafe { el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
         .ok()
@@ -686,6 +706,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
         parent,
         state,
         read_only,
+        scrollable,
         text_value,
     }
 }
@@ -720,11 +741,11 @@ impl FocusReader {
     }
 }
 
-fn focus() -> keys::Focus {
+pub(crate) fn focus() -> keys::Focus {
     FocusReader::new().map_or(keys::Focus::Unknown, |reader| reader.look())
 }
 
-fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bool), String> {
+pub(crate) fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bool), String> {
     let _com = ComGuard::init()?;
     let uia = create_uia(limit)?;
     let req = build_subtree_cache(&uia)?;
@@ -784,7 +805,7 @@ impl ScreenPlatform for WindowsPlatform {
         Permissions {
             supported: true,
             accessibility: true,
-            screen_recording: false,
+            screen_recording: true,
             input_monitoring: true,
             reason: None,
             platform: Some("windows"),
@@ -1050,90 +1071,13 @@ impl ScreenPlatform for WindowsPlatform {
     }
 
     fn type_text(&self, text: &str, check: Check) -> Result<(), String> {
-        if text.chars().count() > MAX_TYPED {
-            return Err("Text is too long".into());
-        }
         let (hwnd, _) = foreground_window()?;
-        let reader = FocusReader::new()?;
-        let layout = Layout::of(hwnd);
-        for character in text.chars() {
-            wait_for_free_keys()?;
-            // The caret may go to another field between any two characters, and a stop holds at once.
-            keys::refuse_unless_field(reader.look())?;
-            check()?;
-            if unsafe { GetForegroundWindow() } != hwnd {
-                return Err(tr!("Aktywne okno się zmieniło. Nic więcej nie wpisano.", "The active window changed. Nothing more was typed.").into());
-            }
-            let mut units = [0u16; 2];
-            let units = character.encode_utf16(&mut units);
-            let known = match *units {
-                [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D))),
-                [0x0009] => Some(tap(VIRTUAL_KEY(0x09))),
-                [unit] => layout.keys_for(unit),
-                _ => None,
-            };
-            if let Some(keys) = known {
-                stroke(&keys)?;
-            } else {
-                let both = |flags| units.iter().map(|&unit| key_input(VIRTUAL_KEY(0), unit, flags)).collect::<Vec<_>>();
-                stroke(&(both(KEYEVENTF_UNICODE), both(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))?;
-                sleep(BETWEEN_PACKETS);
-            }
-            // Answers once the program has come to its messages; a busy one gets the next key later.
-            let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
-            if matches!(character, '\t' | '\n' | '\r') {
-                sleep(MOVES_ON);
-            }
-        }
-        Ok(())
+        type_text_in_window(hwnd, text, check)
     }
 
     fn press_key(&self, combo: &str, check: Check) -> Result<(), String> {
-        let (code, mods) = keys::parse_combo(combo)?;
-        let mods = keys::for_pc(mods);
-        let name = keys::key_name(combo);
-        keys::refuse_stop_key(&name)?;
-        let vk = win_vk(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
         let (hwnd, pid) = foreground_window()?;
-        check()?;
-        let (now_hwnd, now_pid) = foreground_window()?;
-        if now_hwnd != hwnd || now_pid != pid {
-            return Err(tr!(
-                "Aktywne okno się zmieniło. Nic nie wykonano.",
-                "The active window changed. Nothing was done."
-            )
-            .into());
-        }
-        let writes_paste = mods.ctrl && name == "v";
-        if keys::writes(code, mods) || writes_paste {
-            keys::refuse_unless_field(focus())?;
-        }
-        let mut mod_keys = Vec::new();
-        if mods.ctrl {
-            mod_keys.push(VK_LCONTROL);
-        }
-        if mods.shift {
-            mod_keys.push(VK_LSHIFT);
-        }
-        if mods.alt {
-            mod_keys.push(VK_LMENU);
-        }
-        let mut seq = Vec::with_capacity(mod_keys.len() * 2 + 2);
-        for &m in &mod_keys {
-            seq.push(key_input(m, 0, Default::default()));
-        }
-        // Arrows, Home, End, Page Up, Page Down and Delete: without the mark they are the keys of the number pad.
-        let extended = if matches!(vk, 0x21..=0x28 | 0x2E) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
-        seq.push(key_input(VIRTUAL_KEY(vk), 0, extended));
-        seq.push(key_input(VIRTUAL_KEY(vk), 0, extended | KEYEVENTF_KEYUP));
-        let ups: Vec<INPUT> = mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)).collect();
-        seq.extend(&ups);
-        let sent = send_inputs(&seq);
-        if sent.is_err() {
-            // Only a part may have gone out: no modifier may stay pressed.
-            let _ = send_inputs(&ups);
-        }
-        sent
+        press_key_in_window(hwnd, pid, combo, check)
     }
 
     fn desk_is_frontmost(&self) -> bool {
@@ -1160,4 +1104,572 @@ impl ScreenPlatform for WindowsPlatform {
     fn idle_secs(&self) -> u64 {
         idle_ms().map_or(0, |ms| u64::from(ms) / 1000)
     }
+}
+
+/// Shared typing helper: layout keys without Ctrl/Alt (never AltGr), Unicode fallback with hold+pause,
+/// WM_NULL message sync, and password/focus/window/stop verification before EVERY character.
+pub(crate) fn type_text_in_window(hwnd: HWND, text: &str, check: Check) -> Result<(), String> {
+    if text.chars().count() > MAX_TYPED {
+        return Err("Text is too long".into());
+    }
+    verify_window(hwnd)?;
+    let reader = FocusReader::new()?;
+    let layout = Layout::of(hwnd);
+    for character in text.chars() {
+        wait_for_free_keys()?;
+        // The caret may go to another field between any two characters, and a stop holds at once.
+        keys::refuse_unless_field(reader.look())?;
+        check()?;
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return Err(tr!(
+                "Aktywne okno się zmieniło. Nic więcej nie wpisano.",
+                "The active window changed. Nothing more was typed."
+            )
+            .into());
+        }
+        let mut units = [0u16; 2];
+        let units = character.encode_utf16(&mut units);
+        let known = match *units {
+            [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D))),
+            [0x0009] => Some(tap(VIRTUAL_KEY(0x09))),
+            [unit] => layout.keys_for(unit),
+            _ => None,
+        };
+        if let Some(keys) = known {
+            stroke(&keys)?;
+        } else {
+            let both = |flags| units.iter().map(|&unit| key_input(VIRTUAL_KEY(0), unit, flags)).collect::<Vec<_>>();
+            stroke(&(both(KEYEVENTF_UNICODE), both(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))?;
+            sleep(BETWEEN_PACKETS);
+        }
+        // Answers once the program has come to its messages; a busy one gets the next key later.
+        let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
+        if matches!(character, '\t' | '\n' | '\r') {
+            sleep(MOVES_ON);
+        }
+    }
+    Ok(())
+}
+
+/// Shared key-combo helper used by both `screen` and `computer_control`.
+pub(crate) fn press_key_in_window(hwnd: HWND, pid: u32, combo: &str, check: Check) -> Result<(), String> {
+    let (code, mods) = keys::parse_combo(combo)?;
+    let mods = keys::for_pc(mods);
+    let name = keys::key_name(combo);
+    keys::refuse_stop_key(&name)?;
+    let vk = win_vk(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
+    verify_window(hwnd)?;
+    check()?;
+    let (now_hwnd, now_pid) = foreground_window()?;
+    if now_hwnd != hwnd || now_pid != pid {
+        return Err(tr!(
+            "Aktywne okno się zmieniło. Nic nie wykonano.",
+            "The active window changed. Nothing was done."
+        )
+        .into());
+    }
+    let writes_paste = mods.ctrl && name == "v";
+    if keys::writes(code, mods) || writes_paste {
+        keys::refuse_unless_field(focus())?;
+    }
+    let mut mod_keys = Vec::new();
+    if mods.ctrl {
+        mod_keys.push(VK_LCONTROL);
+    }
+    if mods.shift {
+        mod_keys.push(VK_LSHIFT);
+    }
+    if mods.alt {
+        mod_keys.push(VK_LMENU);
+    }
+    let mut seq = Vec::with_capacity(mod_keys.len() * 2 + 2);
+    for &m in &mod_keys {
+        seq.push(key_input(m, 0, Default::default()));
+    }
+    // Arrows, Home, End, Page Up, Page Down and Delete: without the mark they are the keys of the number pad.
+    let extended = if matches!(vk, 0x21..=0x28 | 0x2E) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+    seq.push(key_input(VIRTUAL_KEY(vk), 0, extended));
+    seq.push(key_input(VIRTUAL_KEY(vk), 0, extended | KEYEVENTF_KEYUP));
+    let ups: Vec<INPUT> = mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)).collect();
+    seq.extend(&ups);
+    let sent = send_inputs(&seq);
+    if sent.is_err() {
+        // Only a part may have gone out: no modifier may stay pressed.
+        let _ = send_inputs(&ups);
+    }
+    sent
+}
+
+/// Brings a verified non-Desk, non-elevated window to the foreground, checking `check` throughout.
+pub(crate) fn bring_window_front(hwnd: HWND, check: Check) -> Result<(), String> {
+    check()?;
+    verify_window(hwnd)?;
+    if !could_be_in_front(hwnd) {
+        return Err(tr!(
+            "Okno aplikacji nie jest widoczne. Nic nie wykonano.",
+            "The application window is not visible. Nothing was done."
+        )
+        .into());
+    }
+    if unsafe { GetForegroundWindow() } == hwnd {
+        return Ok(());
+    }
+    may_take_front();
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+    let until = Instant::now() + FORWARD_LIMIT;
+    while unsafe { GetForegroundWindow() } != hwnd {
+        check()?;
+        if Instant::now() > until {
+            return Err(tr!(
+                "Nie udało się przenieść okna aplikacji na wierzch. Nic nie wykonano.",
+                "Could not bring the application window to the front. Nothing was done."
+            )
+            .into());
+        }
+        sleep(STEP);
+    }
+    sleep(SETTLES);
+    check()?;
+    if unsafe { GetForegroundWindow() } != hwnd {
+        return Err(tr!(
+            "Aktywne okno się zmieniło. Nic nie wykonano.",
+            "The active window changed. Nothing was done."
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Clicks a verified point inside an expected window (`agreed_hwnd`), respecting `SM_SWAPBUTTON` and DPI.
+pub(crate) fn click_point(
+    at: (f64, f64),
+    button: Button,
+    double: bool,
+    agreed_hwnd: i64,
+    check: Check,
+) -> Result<(), String> {
+    let screens = displays();
+    let at = frame::on_desktop(at.0, at.1, &screens)?;
+    let meant = receiver_at(at)?;
+    if meant.1 != agreed_hwnd {
+        return Err(tr!(
+            "W tym miejscu pojawiło się inne okno. Desk go nie kliknął.",
+            "Another window has appeared there. Desk did not click it."
+        )
+        .into());
+    }
+    glide(at, check)?;
+    let (origin, size) = virtual_metrics();
+    let (dx, dy) = to_virtual_abs(at.0, at.1, origin, size)?;
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let (down_flag, up_flag) = match if swapped { other(button) } else { button } {
+        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    };
+    let base = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    for _ in 0..if double { 2 } else { 1 } {
+        check()?;
+        if frame::moved_away(at, cursor_pos()?) {
+            return Err(taken());
+        }
+        still_there(meant, Some(agreed_hwnd), receiver_at(at)?)?;
+        send_inputs(&[mouse_input(dx, dy, base | down_flag)])?;
+        sleep(HELD);
+        let up = mouse_input(dx, dy, base | up_flag);
+        send_inputs(&[up]).or_else(|_| send_inputs(&[up]))?;
+        sleep(BETWEEN_CLICKS);
+    }
+    Ok(())
+}
+
+/// Sends a guarded mouse wheel scroll at `at` inside `agreed_hwnd`.
+pub(crate) fn scroll_at(
+    at: (f64, f64),
+    horizontal: bool,
+    delta: i32,
+    agreed_hwnd: i64,
+    check: Check,
+) -> Result<(), String> {
+    let screens = displays();
+    let at = frame::on_desktop(at.0, at.1, &screens)?;
+    let meant = receiver_at(at)?;
+    if meant.1 != agreed_hwnd {
+        return Err(tr!(
+            "W tym miejscu pojawiło się inne okno. Nic nie przewinięto.",
+            "Another window has appeared there. Nothing was scrolled."
+        )
+        .into());
+    }
+    glide(at, check)?;
+    check()?;
+    if frame::moved_away(at, cursor_pos()?) {
+        return Err(taken());
+    }
+    still_there(meant, Some(agreed_hwnd), receiver_at(at)?)?;
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: delta as u32,
+                dwFlags: if horizontal { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL },
+                time: 0,
+                dwExtraInfo: crate::computer::LIVE_EVENT_TAG as usize,
+            },
+        },
+    };
+    send_inputs(&[input])
+}
+
+unsafe extern "system" fn check_secret_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    let found = unsafe { &mut *(data.0 as *mut bool) };
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() || unsafe { IsIconic(hwnd) }.as_bool() {
+        return BOOL(1);
+    }
+    let mut cloaked = 0u32;
+    let told = unsafe {
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32)
+    };
+    if told.is_ok() && cloaked != 0 {
+        return BOOL(1);
+    }
+    let program = program_pid(hwnd);
+    if program != 0 && programs::keeps_secrets(&process_name(program)) {
+        *found = true;
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+/// True when any visible, non-cloaked top-level window belongs to a password manager or system secret prompt.
+pub(crate) fn any_secret_window_visible() -> bool {
+    let mut found = false;
+    let _ = unsafe { EnumWindows(Some(check_secret_window), LPARAM((&raw mut found) as isize)) };
+    found
+}
+
+/// RAII cleanup for GDI screen DC, memory DC, and DIBSection bitmap.
+struct DibCanvas {
+    screen_dc: HDC,
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    bits: *const u8,
+    width: i32,
+    height: i32,
+}
+
+impl DibCanvas {
+    fn new(width: i32, height: i32) -> Result<Self, String> {
+        if width <= 0 || height <= 0 || width > 16384 || height > 16384 {
+            return Err("Nieprawidłowe wymiary obrazu.".into());
+        }
+        let screen_dc = unsafe { GetDC(None) };
+        if screen_dc.0.is_null() {
+            return Err("Nie można pobrać kontekstu ekranu (GetDC).".into());
+        }
+        let mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+        if mem_dc.0.is_null() {
+            let _ = unsafe { ReleaseDC(None, screen_dc) };
+            return Err("Nie można utworzyć bufora graficznego (CreateCompatibleDC).".into());
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height requests a top-down DIB matching image::RgbaImage row order.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bitmap = match unsafe { CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) } {
+            Ok(bmp) if !bmp.0.is_null() && !bits.is_null() => bmp,
+            _ => {
+                let _ = unsafe { DeleteDC(mem_dc) };
+                let _ = unsafe { ReleaseDC(None, screen_dc) };
+                return Err("Nie można utworzyć bitmapy zrzutu (CreateDIBSection).".into());
+            }
+        };
+        let old = unsafe { SelectObject(mem_dc, HGDIOBJ(bitmap.0)) };
+        Ok(Self {
+            screen_dc,
+            mem_dc,
+            bitmap,
+            old,
+            bits: bits.cast::<u8>(),
+            width,
+            height,
+        })
+    }
+
+    fn rgba(&self) -> Result<image::RgbaImage, String> {
+        let _ = unsafe { GdiFlush() };
+        let len = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or("Zbyt duży zrzut ekranu.")?;
+        // SAFETY: `CreateDIBSection` allocated `width * height * 4` bytes valid until `bitmap` is deleted in Drop.
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits, len) };
+        let rgba = bgra_to_rgba(bgra);
+        image::RgbaImage::from_raw(self.width as u32, self.height as u32, rgba)
+            .ok_or_else(|| "Nie udało się złożyć obrazu zrzutu.".into())
+    }
+}
+
+impl Drop for DibCanvas {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.mem_dc, self.old);
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            let _ = DeleteDC(self.mem_dc);
+            let _ = ReleaseDC(None, self.screen_dc);
+        }
+    }
+}
+
+fn rect_to_frame(r: RECT) -> Rect {
+    Rect {
+        x: f64::from(r.left),
+        y: f64::from(r.top),
+        w: f64::from(r.right - r.left),
+        h: f64::from(r.bottom - r.top),
+    }
+}
+
+fn window_visible_rect(hwnd: HWND) -> Option<Rect> {
+    let mut ext = RECT::default();
+    let ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut ext).cast(),
+            size_of::<RECT>() as u32,
+        )
+    }
+    .is_ok();
+    if ok && ext.right > ext.left && ext.bottom > ext.top {
+        return Some(rect_to_frame(ext));
+    }
+    let mut raw = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut raw) }.ok()?;
+    (raw.right > raw.left && raw.bottom > raw.top).then(|| rect_to_frame(raw))
+}
+
+fn encode_png_capped(img: image::DynamicImage, max_edge: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let resized = if img.width() > max_edge || img.height() > max_edge {
+        img.thumbnail(max_edge, max_edge)
+    } else {
+        img
+    };
+    let (w, h) = (resized.width(), resized.height());
+    let mut out = std::io::Cursor::new(Vec::new());
+    resized
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| format!("Kodowanie PNG nie powiodło się: {e}"))?;
+    let bytes = out.into_inner();
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("Obraz okna jest za duży.".into());
+    }
+    Ok((bytes, w, h))
+}
+
+/// Captures ONLY the target window as a DPI-aware PNG (base64-encoded, max edge 1568px).
+/// Uses `PrintWindow(PW_RENDERFULLCONTENT)` first so background/occluded windows capture cleanly without
+/// leaking desktop contents; falls back to guarded foreground `BitBlt` only if no secret window is visible.
+pub(crate) fn capture_window_png(hwnd: HWND, check: Check) -> Result<String, String> {
+    check()?;
+    verify_window(hwnd)?;
+    if unsafe { IsIconic(hwnd) }.as_bool() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return Err("Okno aplikacji jest zminimalizowane lub ukryte.".into());
+    }
+    let mut win_rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut win_rect) }
+        .map_err(|_| "Nie można odczytać wymiarów okna.".to_string())?;
+    let outer = rect_to_frame(win_rect);
+    let w = (win_rect.right - win_rect.left).max(0);
+    let h = (win_rect.bottom - win_rect.top).max(0);
+    if w <= 0 || h <= 0 {
+        return Err("Okno nie ma wymiarów.".into());
+    }
+
+    let canvas = DibCanvas::new(w, h)?;
+    // PW_RENDERFULLCONTENT (2) renders DWM/DirectComposition windows (Edge, WinUI 3 Notepad, Electron).
+    let printed = unsafe { PrintWindow(hwnd, canvas.mem_dc, PRINT_WINDOW_FLAGS(2)) }.as_bool();
+    let mut rgba = if printed { Some(canvas.rgba()?) } else { None };
+    // Some GPU windows return an all-black buffer from PrintWindow; detect that before accepting.
+    let all_black = rgba
+        .as_ref()
+        .is_some_and(|img| img.pixels().step_by(64).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+
+    let img = if !printed || all_black {
+        // Guarded fallback: only capture directly from screen DC when this exact window is foreground
+        // and no password manager / secret window is visible anywhere on screen.
+        if unsafe { GetForegroundWindow() } != hwnd || any_secret_window_visible() {
+            return Err("Nie udało się odczytać obrazu okna.".into());
+        }
+        let vis = window_visible_rect(hwnd).unwrap_or(outer);
+        let fw = vis.w.round() as i32;
+        let fh = vis.h.round() as i32;
+        let fb = DibCanvas::new(fw, fh)?;
+        unsafe {
+            BitBlt(
+                fb.mem_dc,
+                0,
+                0,
+                fw,
+                fh,
+                Some(fb.screen_dc),
+                vis.x.round() as i32,
+                vis.y.round() as i32,
+                SRCCOPY,
+            )
+        }
+        .map_err(|_| "Nie udało się odczytać obrazu okna.".to_string())?;
+        require_own_desktop()?;
+        if any_secret_window_visible() || unsafe { GetForegroundWindow() } != hwnd {
+            return Err("Okno zmieniło się podczas zrzutu ekranu.".into());
+        }
+        image::DynamicImage::ImageRgba8(fb.rgba()?)
+    } else {
+        let mut dyn_img = image::DynamicImage::ImageRgba8(rgba.take().unwrap());
+        if let Some(vis) = window_visible_rect(hwnd)
+            && let Some((cx, cy, cw, ch)) = crop_rect_within(outer, vis)
+            && (cw < dyn_img.width() || ch < dyn_img.height())
+        {
+            dyn_img = dyn_img.crop_imm(cx, cy, cw, ch);
+        }
+        dyn_img
+    };
+
+    check()?;
+    verify_window(hwnd)?;
+    let (png, _, _) = encode_png_capped(img, 1568)?;
+    use base64::Engine;
+    Ok(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// Captures the active monitor for `screen_capture` / `look_at_screen` on Windows.
+/// Refuses on lock screen / UAC or whenever any password manager window is visible.
+pub(crate) fn capture_screen(app: &AppHandle, whole: bool, epoch: u64) -> Result<Capture, String> {
+    let check_unlocked = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
+    require_own_desktop()?;
+    if any_secret_window_visible() {
+        return Err(tr!(
+            "Na ekranie jest menedżer haseł, więc Desk nie robi zdjęcia.",
+            "A password manager is on the screen, so Desk takes no picture."
+        )
+        .into());
+    }
+    let edge: f64 = if whole { 2000.0 } else { 1568.0 };
+    let pick: fn(Option<Rect>, &[Rect]) -> Option<(usize, Rect)> =
+        if whole { frame::whole } else { frame::view };
+
+    capture::run_capture_with_fence(&crate::env::support_dir(), &check_unlocked, |path| {
+        require_own_desktop()?;
+        if any_secret_window_visible() {
+            return Err(tr!(
+                "Na ekranie jest menedżer haseł, więc Desk nie robi zdjęcia.",
+                "A password manager is on the screen, so Desk takes no picture."
+            )
+            .into());
+        }
+        let mut fg = unsafe { GetForegroundWindow() };
+        if is_ours(fg) {
+            if let Some(below) = under(fg) {
+                fg = below;
+            }
+        }
+        let fg_rect = (!fg.0.is_null() && !is_ours(fg)).then(|| window_visible_rect(fg)).flatten();
+        let screens = displays();
+        let (_, area) = pick(fg_rect, &screens)
+            .ok_or_else(|| "Nie można odczytać ekranu Windows.".to_string())?;
+        let w = area.w.round() as i32;
+        let h = area.h.round() as i32;
+        let canvas = DibCanvas::new(w, h)?;
+        unsafe {
+            BitBlt(
+                canvas.mem_dc,
+                0,
+                0,
+                w,
+                h,
+                Some(canvas.screen_dc),
+                area.x.round() as i32,
+                area.y.round() as i32,
+                SRCCOPY,
+            )
+        }
+        .map_err(|e| format!("Nie udało się zrobić zrzutu ekranu: {e}"))?;
+        require_own_desktop()?;
+        if any_secret_window_visible() {
+            return Err(tr!(
+                "Na ekranie jest menedżer haseł, więc Desk nie robi zdjęcia.",
+                "A password manager is on the screen, so Desk takes no picture."
+            )
+            .into());
+        }
+        let (target_w, target_h) = frame::picture_size(area, 1.0, edge);
+        let dyn_img = image::DynamicImage::ImageRgba8(canvas.rgba()?);
+        let resized = if target_w < dyn_img.width() || target_h < dyn_img.height() {
+            dyn_img.thumbnail(target_w.max(1), target_h.max(1))
+        } else {
+            dyn_img
+        };
+        let (png, width, height) = encode_png_capped(resized, edge as u32)?;
+        std::fs::write(path, &png).map_err(|e| e.to_string())?;
+
+        let (target_app, target_window, target_id) = if !fg.0.is_null() && !is_ours(fg) {
+            let program = program_pid(fg);
+            let name = process_name(program);
+            if !name.is_empty() && !programs::keeps_secrets(&name) {
+                (Some(name), Some(window_title(fg)), Some(hwnd_id(fg)))
+            } else {
+                (None, None, None)
+            }
+        } else {
+            (None, None, None)
+        };
+
+        use base64::Engine;
+        Ok(Capture {
+            path: path.display().to_string(),
+            width,
+            height,
+            screen_x: area.x,
+            screen_y: area.y,
+            screen_width: area.w,
+            screen_height: area.h,
+            png_base64: base64::engine::general_purpose::STANDARD.encode(&png),
+            target_app,
+            target_window,
+            target_id,
+        })
+    })
+}
+
+/// Safely launches an allowed Windows executable (no shell interpolation, never protected apps or scripts).
+pub(crate) fn launch_exe(exe: &str) -> Result<(), String> {
+    require_own_desktop()?;
+    let file = HSTRING::from(exe);
+    let res = unsafe { ShellExecuteW(None, w!("open"), &file, None, None, SW_SHOWNORMAL) };
+    if (res.0 as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("Nie można otworzyć aplikacji „{exe}”."))
+    }
+}
+
+/// Opens a desktop app by alias for `screen_open_app` on Windows.
+pub(crate) fn open_app(raw: &str) -> Result<String, String> {
+    let resolved = resolve_win_app_alias(raw)
+        .ok_or_else(|| format!("Nieprawidłowa lub zablokowana nazwa aplikacji: {raw}"))?;
+    let safe = crate::computer::win_logic::safe_open_target(&resolved)?;
+    launch_exe(&safe)?;
+    Ok(safe)
 }

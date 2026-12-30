@@ -13,13 +13,13 @@ mod control;
 #[cfg(target_os = "macos")]
 mod desktop;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod frame;
+pub(crate) mod frame;
 pub mod guard;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod handover;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod keys;
+pub(crate) mod keys;
 #[cfg(target_os = "macos")]
 mod input;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -34,7 +34,7 @@ mod ocr;
 mod picture;
 pub(crate) mod platform;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-mod programs;
+pub(crate) mod programs;
 #[cfg(target_os = "macos")]
 mod remote_hand;
 pub(crate) mod quick;
@@ -42,9 +42,9 @@ pub(crate) mod quick;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod unlock;
 #[cfg(target_os = "windows")]
-mod win;
+pub(crate) mod win;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-mod win_logic;
+pub(crate) mod win_logic;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 
@@ -400,14 +400,18 @@ pub fn look(app: &AppHandle, whole: bool) -> Result<capture::Capture, String> {
         let hidden = crate::freefall::own_windows();
         capture::capture_with_fence(&crate::env::support_dir(), &hidden, whole, check)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        win::capture_screen(app, whole, epoch)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (epoch, whole);
         Err(no_pictures())
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn no_pictures() -> String {
     tr!(
         "Na tym systemie Desk nie robi jeszcze zrzutów ekranu, więc agent nic nie widzi. Działają krótkie polecenia, na przykład „kliknij Zapisz”.",
@@ -564,7 +568,9 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
         Ok(resolved)
     })
     .await;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return act(app, move |_, _| win::open_app(&resolved)).await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, resolved);
         Err(UNSUPPORTED.into())
@@ -712,7 +718,38 @@ pub async fn screen_ground_target(
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = use_local;
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+            if let Ok(snap) = platform::backend().ax_snapshot()
+                && let Some(el) = match_ax_element(&snap.elements, &target)
+            {
+                return Ok(Some(GroundedTarget {
+                    app: snap.app,
+                    window: snap.window,
+                    label: if el.title.trim().is_empty() {
+                        target
+                    } else {
+                        el.title.clone()
+                    },
+                    x: (el.x + el.w / 2.0).round(),
+                    y: (el.y + el.h / 2.0).round(),
+                    width: el.w.max(24.0),
+                    height: el.h.max(24.0),
+                    source: "ax",
+                    ms: started.elapsed().as_millis() as u64,
+                }));
+            }
+            Ok(None)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (epoch, target, use_local);
         Ok(None)

@@ -1,7 +1,7 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
 import { callVoiceOptions, callVoiceStatusLine, callVoiceTimingsLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
-import { isLinux, isMac } from "@/lib/platform";
+import { isLinux, isMac, isWindows } from "@/lib/platform";
 import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
 import { copyText } from "@/lib/clipboard";
 import { mapAvatarState } from "@desk2/protocol";
@@ -535,6 +535,7 @@ export class Component extends DCLogic {
 
     const sl = this.props.screenLive;
     const mac = this.props.isMac ?? isMac();
+    const sees = mac || (this.props.isMac === undefined && isWindows());
     const liveMuted = sl ? sl.muted : s.liveMuted;
     const live = sl ? sl.state : IDLE_LIVE;
     const liveOpts = live.options || { model: "", ask: s.liveAsk, takeover: s.liveTakeover, draw: s.liveDraw };
@@ -699,11 +700,11 @@ export class Component extends DCLogic {
         if (sl) sl.say(s.liveOrder);
         this.setState({ liveOrder: "" });
       },
-      clicksBySight: mac,
+      clicksBySight: sees,
       // Where Desk clicks on a command only, that comes before the talk with an agent, and a running session has the place alone.
-      liveClass: mac || live.phase !== "idle" ? "stack sl" : "stack sl sl--words",
-      showTalk: mac || live.phase === "idle",
-      showSeen: mac || live.phase === "paused",
+      liveClass: sees || live.phase !== "idle" ? "stack sl" : "stack sl sl--words",
+      showTalk: sees || live.phase === "idle",
+      showSeen: sees || live.phase === "paused",
       liveWaiting: live.phase === "idle" ? "" : waitingLine(live.waiting, (text, vars) => this.tr(text, vars)),
       forgetWaiting: () => {
         if (sl) sl.forget();

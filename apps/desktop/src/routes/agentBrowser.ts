@@ -35,6 +35,7 @@ export interface ComputerCard extends CardState<ComputerTodo> {
   on: boolean;
   supported: boolean;
   isMac: boolean;
+  hasScreenshots: boolean;
   lacking: number;
   permissions: string;
   capabilities: ComputerCapabilityRow[];
@@ -110,6 +111,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     on,
     supported,
     isMac,
+    hasScreenshots: !!perms?.screenRecording,
     lacking: 0,
     permissions: "–",
     access: "–",
@@ -160,6 +162,10 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
   const capabilities: ComputerCapabilityRow[] = [];
 
   if (platform === "windows") {
+    const hasScreenshots = !!perms.screenRecording;
+    if (on && guardError) {
+      todo.push({ tone: "amber", text: guardError, main: true, ...recheck });
+    }
     capabilities.push(
       {
         id: "read",
@@ -175,12 +181,27 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
         status: t(caps.click ? "opt.computer.capWorks" : "opt.computer.capMissing"),
         tone: caps.click ? "emerald" : "amber",
       },
+      hasScreenshots
+        ? {
+            id: "shots",
+            name: t("opt.computer.capShotWin"),
+            hint: t("opt.computer.capShotWinHint"),
+            status: t("opt.computer.capWorks"),
+            tone: "emerald",
+          }
+        : {
+            id: "shots",
+            name: t("opt.computer.capShotMissing"),
+            hint: t("opt.computer.capShotMissingHint"),
+            status: t("opt.computer.capMissing"),
+            tone: "",
+          },
       {
         id: "stop",
         name: t("opt.computer.capStopWin"),
         hint: t("opt.computer.capStopWinHint"),
-        status: t(caps.stop ? "opt.computer.capWorks" : "opt.computer.capMissing"),
-        tone: caps.stop ? "emerald" : "amber",
+        status: t(caps.stop && !guardError ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.stop && !guardError ? "emerald" : "amber",
       },
       {
         id: "admin",
@@ -189,24 +210,20 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
         status: t("opt.computer.capLimited"),
         tone: "",
       },
-      {
-        id: "shots",
-        name: t("opt.computer.capShotMissing"),
-        hint: t("opt.computer.capShotMissingHint"),
-        status: t("opt.computer.capMissing"),
-        tone: "",
-      },
     );
-    const broken = !caps.read || !caps.click;
+    const broken = !caps.read || !caps.click || (on && !!guardError);
     const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.missingSystem")] : ["emerald", t("opt.browser.works")];
     return {
       ...base,
+      hasScreenshots,
       tone,
       badge,
       todo,
-      lacking: broken ? 1 : 0,
-      permissions: t("opt.computer.winReady"),
-      access: t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
+      lacking: broken ? Math.max(1, todo.length) : 0,
+      permissions: t(hasScreenshots ? "opt.computer.winFullReady" : "opt.computer.winReady"),
+      access: hasScreenshots
+        ? t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff")
+        : t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
       capabilities,
     };
   }

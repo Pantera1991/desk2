@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -148,9 +148,9 @@ fn pressed(app: &AppHandle) {
     }
 }
 
-/// The person used the Mac while an agent was acting on it. A Live session
+/// The person used the computer while an agent was acting on it. A Live session
 /// notices this by itself (liveSession.ts) and can be resumed in one click.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn takeover(app: &AppHandle) {
     if COMPUTER.load(Ordering::SeqCst)
         && AUTO_PAUSE.load(Ordering::SeqCst)
@@ -254,8 +254,19 @@ pub fn require_computer_guard() -> Result<(), String> {
         }
         Err("Nie działa straż Esc Esc. Włącz Monitorowanie wprowadzania dla Desk w ustawieniach macOS.".into())
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Sterowanie jest dostępne tylko na macOS.".into())
+    #[cfg(target_os = "windows")]
+    {
+        if COMPUTER.load(Ordering::SeqCst) && NATIVE.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa straż Esc Esc w Windows. Uruchom Desk ponownie.",
+            "The Esc Esc guard is not active on Windows. Restart Desk."
+        )
+        .into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    Err("Sterowanie komputerem nie jest dostępne na tym systemie.".into())
 }
 
 /// The task still goes on, and Esc Esc works: without it a Live session may not
@@ -277,12 +288,25 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
         )
         .into())
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "windows")]
     {
         if live_task()? != task {
             return Err(stopped());
         }
-        #[cfg(target_os = "linux")]
+        if NATIVE.load(Ordering::SeqCst) || VIA_SHORTCUT.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa zatrzymywanie klawiszem Esc. Nic nie wykonano.",
+            "Stopping with the Esc key does not work. Nothing was done."
+        )
+        .into())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if live_task()? != task {
+            return Err(stopped());
+        }
         escape_is_heard()?;
         if VIA_SHORTCUT.load(Ordering::SeqCst) {
             return Ok(());
@@ -312,6 +336,14 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
             monitor::watch_everything(app, watch && monitor::available()),
             Ordering::SeqCst,
         );
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let active = win_monitor::ensure_running(app);
+        if !active {
+            crate::computer::clear_local_gesture(app);
+        }
+        NATIVE.store(active, Ordering::SeqCst);
     }
     if takes_escape(live(), NATIVE.load(Ordering::SeqCst)) {
         if !VIA_SHORTCUT.load(Ordering::SeqCst) {
@@ -489,6 +521,283 @@ mod monitor {
                 )
             }
         })
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_monitor {
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    };
+    use std::time::{Duration, Instant};
+    use tauri::AppHandle;
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SPACE,
+            },
+            WindowsAndMessaging::{
+                CallNextHookEx, DispatchMessageW, GA_ROOT, GetAncestor, GetForegroundWindow,
+                GetMessageW, GetWindowRect, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT,
+                SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+                WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+                WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WindowFromPoint,
+            },
+        },
+    };
+
+    const LLMHF_ANY_INJECTED: u32 = 0x1 | 0x2;
+    const LLKHF_ANY_INJECTED: u32 = LLKHF_INJECTED.0 | 0x2;
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    static STARTED: OnceLock<bool> = OnceLock::new();
+    static MAIN_HWND: AtomicUsize = AtomicUsize::new(0);
+    static ESC_DOWN: AtomicBool = AtomicBool::new(false);
+    static RETURN_DOWN: AtomicBool = AtomicBool::new(false);
+    static SPACE_DOWN: AtomicBool = AtomicBool::new(false);
+
+    fn refresh_main_hwnd(app: &AppHandle) {
+        if let Some(window) = crate::main_window(app)
+            && let Ok(hwnd) = window.hwnd()
+        {
+            MAIN_HWND.store(hwnd.0 as usize, Ordering::Relaxed);
+        }
+    }
+
+    pub fn ensure_running(app: &AppHandle) -> bool {
+        let _ = APP.set(app.clone());
+        refresh_main_hwnd(app);
+        *STARTED.get_or_init(|| {
+            let (tx, rx) = mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("desk-win-guard".into())
+                .spawn(move || {
+                    let kb = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) };
+                    let ms = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) };
+                    match (kb, ms) {
+                        (Ok(kb_hook), Ok(ms_hook)) => {
+                            let _ = tx.send(true);
+                            let mut msg = MSG::default();
+                            while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+                                let _ = unsafe { TranslateMessage(&msg) };
+                                unsafe { DispatchMessageW(&msg) };
+                            }
+                            let _ = unsafe { UnhookWindowsHookEx(kb_hook) };
+                            let _ = unsafe { UnhookWindowsHookEx(ms_hook) };
+                        }
+                        (kb_res, ms_res) => {
+                            if let Ok(h) = kb_res {
+                                let _ = unsafe { UnhookWindowsHookEx(h) };
+                            }
+                            if let Ok(h) = ms_res {
+                                let _ = unsafe { UnhookWindowsHookEx(h) };
+                            }
+                            let _ = tx.send(false);
+                        }
+                    }
+                });
+            if spawned.is_err() {
+                return false;
+            }
+            rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+        })
+    }
+
+    fn main_hwnd() -> Option<HWND> {
+        let raw = MAIN_HWND.load(Ordering::Relaxed);
+        (raw != 0).then_some(HWND(raw as *mut std::ffi::c_void))
+    }
+
+    fn main_is_foreground() -> bool {
+        main_hwnd().is_some_and(|h| unsafe { GetForegroundWindow() } == h)
+    }
+
+    fn point_in_main(pt: POINT, require_foreground: bool) -> bool {
+        let Some(main) = main_hwnd() else {
+            return false;
+        };
+        if require_foreground && unsafe { GetForegroundWindow() } != main {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(main, &mut rect) }.is_err() {
+            return false;
+        }
+        if pt.x < rect.left || pt.x >= rect.right || pt.y < rect.top || pt.y >= rect.bottom {
+            return false;
+        }
+        let hit = unsafe { WindowFromPoint(pt) };
+        if hit.0.is_null() {
+            return false;
+        }
+        let root = unsafe { GetAncestor(hit, GA_ROOT) };
+        let top = if root.0.is_null() { hit } else { root };
+        top == main
+    }
+
+    fn plain_modifiers() -> bool {
+        unsafe {
+            GetAsyncKeyState(i32::from(VK_CONTROL.0)) >= 0
+                && GetAsyncKeyState(i32::from(VK_MENU.0)) >= 0
+        }
+    }
+
+    unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0
+            && let Some(app) = APP.get()
+        {
+            let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            let msg = wparam.0 as u32;
+            let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let up = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
+            let vk = info.vkCode;
+            let physical = (info.flags.0 & LLKHF_ANY_INJECTED) == 0
+                && info.dwExtraInfo != crate::computer::LIVE_EVENT_TAG as usize;
+
+            if vk == u32::from(VK_ESCAPE.0) {
+                if down {
+                    if !ESC_DOWN.swap(true, Ordering::Relaxed)
+                        && (super::live() != super::Live::Off
+                            || super::COMPUTER.load(Ordering::Relaxed))
+                    {
+                        super::pressed(app);
+                    }
+                } else if up {
+                    ESC_DOWN.store(false, Ordering::Relaxed);
+                }
+            } else if main_is_foreground() {
+                use crate::brake::consent;
+                use crate::computer::{
+                    GestureKind as Gesture, GesturePhase as Phase,
+                    record_local_gesture as record,
+                };
+                if !physical {
+                    crate::computer::clear_local_gesture(app);
+                    consent::no_press();
+                } else {
+                    let plain = plain_modifiers();
+                    let now = Instant::now();
+                    if vk == u32::from(VK_RETURN.0) {
+                        if down {
+                            let repeat = RETURN_DOWN.swap(true, Ordering::Relaxed);
+                            if plain && !repeat {
+                                consent::pressed(now);
+                                record(app, Gesture::Keyboard, Phase::Activate);
+                            } else if !plain {
+                                consent::no_press();
+                                crate::computer::clear_local_gesture(app);
+                            }
+                        } else if up {
+                            RETURN_DOWN.store(false, Ordering::Relaxed);
+                            if plain {
+                                consent::released(now);
+                            }
+                        }
+                    } else if vk == u32::from(VK_SPACE.0) {
+                        if down {
+                            let repeat = SPACE_DOWN.swap(true, Ordering::Relaxed);
+                            if plain && !repeat {
+                                consent::pressed(now);
+                                record(app, Gesture::Keyboard, Phase::Press);
+                            } else if !plain {
+                                consent::no_press();
+                                crate::computer::clear_local_gesture(app);
+                            }
+                        } else if up {
+                            SPACE_DOWN.store(false, Ordering::Relaxed);
+                            if plain {
+                                consent::released(now);
+                                record(app, Gesture::Keyboard, Phase::Release);
+                            }
+                        }
+                    } else if down {
+                        consent::no_press();
+                        crate::computer::clear_local_gesture(app);
+                    }
+                }
+            } else if down && physical {
+                super::takeover(app);
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0
+            && let Some(app) = APP.get()
+        {
+            let msg = wparam.0 as u32;
+            // Hot path: mouse move does two atomic loads when no agent is acting.
+            if msg == WM_MOUSEMOVE {
+                if super::COMPUTER.load(Ordering::Relaxed)
+                    && super::AUTO_PAUSE.load(Ordering::Relaxed)
+                {
+                    let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+                    let physical = (info.flags & LLMHF_ANY_INJECTED) == 0
+                        && info.dwExtraInfo != crate::computer::LIVE_EVENT_TAG as usize;
+                    if physical {
+                        super::takeover(app);
+                    }
+                }
+                return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            }
+            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+            let physical = (info.flags & LLMHF_ANY_INJECTED) == 0
+                && info.dwExtraInfo != crate::computer::LIVE_EVENT_TAG as usize;
+            match msg {
+                WM_LBUTTONDOWN => {
+                    use crate::brake::consent;
+                    use crate::computer::{
+                        GestureKind as Gesture, GesturePhase as Phase,
+                        record_local_gesture as record,
+                    };
+                    if point_in_main(info.pt, false) {
+                        if physical && plain_modifiers() {
+                            consent::pressed(Instant::now());
+                            record(app, Gesture::Pointer, Phase::Press);
+                        } else {
+                            consent::no_press();
+                            crate::computer::clear_local_gesture(app);
+                        }
+                    } else if physical {
+                        consent::no_press();
+                        crate::computer::clear_local_gesture(app);
+                        super::takeover(app);
+                    }
+                }
+                WM_LBUTTONUP => {
+                    use crate::brake::consent;
+                    use crate::computer::{
+                        GestureKind as Gesture, GesturePhase as Phase,
+                        record_local_gesture as record,
+                    };
+                    if point_in_main(info.pt, false) {
+                        if physical && plain_modifiers() {
+                            consent::released(Instant::now());
+                            record(app, Gesture::Pointer, Phase::Release);
+                        } else {
+                            consent::no_press();
+                            crate::computer::clear_local_gesture(app);
+                        }
+                    } else {
+                        consent::no_press();
+                        crate::computer::clear_local_gesture(app);
+                    }
+                }
+                WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                    crate::brake::consent::no_press();
+                    crate::computer::clear_local_gesture(app);
+                    if physical && !point_in_main(info.pt, true) {
+                        super::takeover(app);
+                    }
+                }
+                _ => {}
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 }
 

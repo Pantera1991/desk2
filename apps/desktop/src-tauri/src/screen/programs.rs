@@ -22,22 +22,22 @@ fn known(name: &str, inside: &[&str], exact: &[&str]) -> bool {
     inside.iter().any(|one| name.contains(one)) || exact.contains(&name.as_str())
 }
 
-pub(super) fn keeps_secrets(name: &str) -> bool {
+pub(crate) fn keeps_secrets(name: &str) -> bool {
     crate::computer::native::keeps_secrets(name) || known(name, SECRETS, SECRETS_EXACT)
 }
 
 /// Any copy of Desk: its questions about consent are answered by the person only.
-fn is_desk(name: &str) -> bool {
+pub(crate) fn is_desk(name: &str) -> bool {
     known(name, &["desk 2", "desk2", "desk-2", "desk dev", "desk-dev"], &["desk"])
 }
 
 /// Quick commands do not read or press anything there.
-pub(super) fn closed(name: &str) -> bool {
+pub(crate) fn closed(name: &str) -> bool {
     name.trim().is_empty() || keeps_secrets(name) || is_desk(name) || known(name, CLOSED, CLOSED_EXACT)
 }
 
 /// Before every click, key and text, whoever has asked for it.
-pub(super) fn may_touch(name: &str) -> Result<(), String> {
+pub(crate) fn may_touch(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err(tr!("Nie można ustalić aplikacji docelowej. Nic nie wykonano.", "Cannot determine the target application. Nothing was done.").into());
     }
