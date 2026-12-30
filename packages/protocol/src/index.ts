@@ -466,6 +466,12 @@ export interface TileInfo {
   dirtyCount?: number | null;
 }
 
+export interface ScreenCapabilities {
+  read: boolean;
+  click: boolean;
+  stop: boolean;
+}
+
 export interface ScreenPermissions {
   supported: boolean;
   accessibility: boolean;
@@ -473,6 +479,9 @@ export interface ScreenPermissions {
   /** Without it Desk hears no keys while another application is in front, so right ⌘ is silent there. */
   inputMonitoring: boolean;
   reason: string | null;
+  platform?: "macos" | "windows" | "linux";
+  session?: string;
+  capabilities?: ScreenCapabilities;
 }
 
 export type CoffeeLevel = "off" | "awake" | "lid";

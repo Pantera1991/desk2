@@ -336,4 +336,56 @@ describe("other systems and languages", () => {
     // Only names of profiles stay as the person wrote them.
     expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
   });
+
+  it("shows Linux X11 full control with screenshots and Wayland read-only notice in Polish and English", async () => {
+    vi.spyOn(onboardingApi, "fullDisk").mockResolvedValue("unsupported");
+    await show(
+      { platform: "linux" },
+      {
+        supported: true,
+        accessibility: false,
+        screenRecording: false,
+        inputMonitoring: false,
+        reason: null,
+        platform: "linux",
+        session: "wayland-gnome",
+        capabilities: { read: true, click: false, stop: false },
+      },
+      { computerUse: false },
+    );
+    expect(state(1)).toBe("Tylko odczyt (Wayland)");
+    expect(main(1).disabled).toBe(true);
+    expect(todo(1).map(([text]) => text)).toEqual([
+      "Na Wayland Desk tylko czyta okna — globalny skrót Esc Esc i okno pod kursorem nie działają. Aby sterować komputerem i robić zrzuty, przy logowaniu wybierz sesję X11.",
+    ]);
+    expect(fold("Zgody macOS")).toBeUndefined();
+    expect(fold("Co działa na tym systemie")!.textContent).toContain("nie usłyszy Esc Esc");
+
+    client.clear();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    setPrefs({ lang: "en" });
+    await show(
+      { platform: "linux" },
+      {
+        supported: true,
+        accessibility: true,
+        screenRecording: true,
+        inputMonitoring: true,
+        reason: null,
+        platform: "linux",
+        session: "x11",
+        capabilities: { read: true, click: true, stop: true },
+      },
+      { computerUse: true },
+    );
+    expect(state(1)).toBe("Works");
+    expect(main(1).disabled).toBe(false);
+    expect(todo(1)).toEqual([]);
+    const details = fold("What works on this system")!;
+    expect(details.textContent).toContain("Clicking and typing (X11 XTest)");
+    expect(details.textContent).toContain("Window and screen screenshots (X11)");
+    expect(details.textContent).toContain("Root and other-user windows");
+    expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
+  });
 });

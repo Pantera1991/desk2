@@ -273,3 +273,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+## Linux screen access & input (`atspi`, `zbus`, `x11rb`)
+
+On Linux, Desk reads windows via AT-SPI2, captures window and screen images on
+X11, and sends pointer and keyboard input via X11 XTest using pure-Rust crates:
+
+- `atspi` (`0.30`, `https://github.com/odilia-app/atspi`) — **Apache-2.0 OR MIT**
+- `zbus` (`5`, `https://github.com/dbus2/zbus`) — **MIT**
+- `x11rb` (`0.13`, `https://github.com/psychon/x11rb`) — **MIT OR Apache-2.0**

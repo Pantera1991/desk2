@@ -9,6 +9,8 @@ use std::{
 };
 
 mod local_gesture;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 pub(crate) mod native;
 mod tauri_bridge;
 pub(crate) use local_gesture::{GestureKind, LIVE_EVENT_TAG, physical_input};
@@ -27,10 +29,23 @@ pub enum Action {
         observation: String,
         element: String,
     },
+    DoubleClick {
+        observation: String,
+        element: String,
+    },
+    RightClick {
+        observation: String,
+        element: String,
+    },
     Type {
         observation: String,
         element: String,
         text: String,
+    },
+    Key {
+        observation: String,
+        element: String,
+        key: String,
     },
     Scroll {
         observation: String,
@@ -54,13 +69,21 @@ impl Action {
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::Observe { app, .. } | Self::Open { app } => {
-                if app.len() > 200
-                    || !app.starts_with(|c: char| c.is_ascii_alphanumeric())
-                    || !app.contains('.')
-                    || !app
+                #[cfg(target_os = "linux")]
+                let valid = !app.is_empty()
+                    && app.len() <= 200
+                    && app.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && app
                         .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
-                {
+                        .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c));
+                #[cfg(not(target_os = "linux"))]
+                let valid = app.len() <= 200
+                    && app.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && app.contains('.')
+                    && app
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c));
+                if !valid {
                     return Err("Podaj identyfikator aplikacji, nie ścieżkę ani polecenie.".into());
                 }
             }
@@ -72,6 +95,14 @@ impl Action {
                     return Err("Tekst musi mieć 1-2000 znaków, bez znaków sterujących.".into());
                 }
             }
+            Self::Key { key, .. } => {
+                if key.is_empty() || key.len() > 64 {
+                    return Err("Podaj poprawny skrót klawiszowy.".into());
+                }
+                crate::screen::keys::parse_combo(key)?;
+                #[cfg(not(target_os = "macos"))]
+                crate::screen::keys::refuse_stop_key(&crate::screen::keys::key_name(key))?;
+            }
             _ => {}
         }
         Ok(())
@@ -82,7 +113,20 @@ impl Action {
                 observation,
                 element,
             }
+            | Self::DoubleClick {
+                observation,
+                element,
+            }
+            | Self::RightClick {
+                observation,
+                element,
+            }
             | Self::Type {
+                observation,
+                element,
+                ..
+            }
+            | Self::Key {
                 observation,
                 element,
                 ..
@@ -290,12 +334,27 @@ impl Controller {
         }
         let p = backend.permissions();
         if !p.supported {
+            #[cfg(target_os = "linux")]
+            {
+                return Err(if crate::screen::linux::on_wayland() {
+                    crate::screen::linux_logic::wayland_read_only_reason()
+                } else {
+                    "Nie wykryto sesji graficznej X11. Sterowanie komputerem na Linuksie wymaga X11.".into()
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
             return Err("Sterowanie jest dostępne tylko na macOS.".into());
         }
         if !p.accessibility {
+            #[cfg(target_os = "linux")]
+            return Err("Włącz ułatwienia dostępu (AT-SPI) i upewnij się, że serwer X11 udostępnia rozszerzenie XTest.".into());
+            #[cfg(not(target_os = "linux"))]
             return Err("Włącz Dostępność dla Desk w ustawieniach macOS.".into());
         }
         if screenshot && !p.screen_recording {
+            #[cfg(target_os = "linux")]
+            return Err("Zrzuty okien i ekranu na Linuksie wymagają sesji X11.".into());
+            #[cfg(not(target_os = "linux"))]
             return Err("Włącz Nagrywanie ekranu dla Desk w ustawieniach macOS.".into());
         }
         Ok(())
@@ -493,11 +552,14 @@ impl Controller {
 }
 
 pub fn tool_definition() -> Value {
-    json!({"name":"computer_control","description":"Control one explicitly approved macOS app. First observe its bundle id, then use returned observation and element ids. Every click, text change, screenshot or app launch requires human approval in Desk. Read mode does not grant control. Use background AX only; do not retry an uncertain action.","inputSchema":{"type":"object","oneOf":[
+    json!({"name":"computer_control","description":"Control one explicitly approved desktop app (macOS or Linux X11). First observe its app id, then use returned observation and element ids. Every click, double-click, right-click, key press, text change, screenshot or app launch requires human approval in Desk. Read mode does not grant control; do not retry an uncertain action.","inputSchema":{"type":"object","oneOf":[
         {"type":"object","properties":{"action":{"const":"observe"},"app":{"type":"string"},"screenshot":{"type":"boolean"}},"required":["action","app"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"open"},"app":{"type":"string"}},"required":["action","app"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"click"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"doubleClick"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"rightClick"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"type"},"observation":{"type":"string"},"element":{"type":"string"},"text":{"type":"string","maxLength":2000}},"required":["action","observation","element","text"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"key"},"observation":{"type":"string"},"element":{"type":"string"},"key":{"type":"string","maxLength":64}},"required":["action","observation","element","key"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"scroll"},"observation":{"type":"string"},"element":{"type":"string"},"direction":{"enum":["up","down","left","right"]}},"required":["action","observation","element","direction"],"additionalProperties":false}
     ]}})
 }

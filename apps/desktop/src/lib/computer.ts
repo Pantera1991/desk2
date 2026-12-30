@@ -6,7 +6,10 @@ export type ComputerAction =
   | { action: "observe"; app: string; screenshot?: boolean }
   | { action: "open"; app: string }
   | { action: "click"; observation: string; element: string }
+  | { action: "doubleClick"; observation: string; element: string }
+  | { action: "rightClick"; observation: string; element: string }
   | { action: "type"; observation: string; element: string; text: string }
+  | { action: "key"; observation: string; element: string; key: string }
   | { action: "scroll"; observation: string; element: string; direction: "up" | "down" | "left" | "right" };
 export interface ComputerPending { id: string; caller: string; app: string; details: string; canRemember: boolean }
 export interface ComputerStatus { enabled: boolean; paused: boolean; active: boolean; pending: ComputerPending[]; guardError?: string }

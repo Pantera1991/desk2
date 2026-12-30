@@ -430,7 +430,9 @@ mod mac {
 }
 #[cfg(target_os = "macos")]
 pub use mac::*;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub use super::linux::*;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn permissions() -> Permissions {
     Permissions {
         supported: false,
@@ -438,11 +440,11 @@ pub fn permissions() -> Permissions {
         screen_recording: false,
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn target(_: &str) -> Result<Target, String> {
     Err("Sterowanie jest dostępne tylko na macOS.".into())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn observe(
     _: &Target,
     _: bool,
@@ -450,7 +452,7 @@ pub fn observe(
 ) -> Result<(Vec<Element>, Option<String>), String> {
     Err("Sterowanie jest dostępne tylko na macOS.".into())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn act(_: &Plan, _: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
     Err("Sterowanie jest dostępne tylko na macOS.".into())
 }
