@@ -23,6 +23,7 @@ export * from "./UserMessageText";
 export * from "./ViewMenu";
 export * from "./shortcuts";
 export * from "./chatMotion";
+export { onReducedMotion, setReducedMotion } from "./reducedMotion";
 export * from "./work/fold";
 export * from "./work/CondensedBar";
 export * from "./work/ConsentCard";

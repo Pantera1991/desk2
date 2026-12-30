@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- "Reduce motion" in Settings → General. The light under the message field, the turning circles and the faces of agents stand still, so Desk uses less of the processor while a session works. Shapes and colours still show the state. It is off by default, and Desk still follows the setting of the system.
+
 ## [2.0.24] - 2026-12-30
 
 ### Added

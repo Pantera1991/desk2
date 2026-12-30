@@ -19,6 +19,7 @@ export const SETTING_ROWS: readonly SettingRow[] = [
   row("general", "status-bar", "Pasek stanu", "dolny pasek status bar"),
   row("general", "columns", "opt.columns", "siatka układ kafelki grid"),
   row("general", "place", "opt.autoPlace", "układ kafelki siatka grid"),
+  row("general", "reduce-motion", "opt.reduceMotion", "animacje ruch procesor cpu wydajność motion animation performance"),
   row("general", "autocorrect", "opt.autocorrect", "autokorekta literówki interpunkcja spelling"),
   row("general", "window-place", "opt.winPlace", "monitor okno rozmiar window"),
   row("general", "drop-path", "opt.dropPath", "przeciąganie plik obrazek drag"),

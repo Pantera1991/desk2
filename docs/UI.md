@@ -100,7 +100,7 @@ Czasy i krzywe są w `@desk2/ui/styles/motion.css` (`--m-fast`, `--m-base`, `--m
   - nowa wiadomość w otwartej rozmowie. Historia tylko się pokazuje.
 - Bez animacji: szukanie, paleta, pisanie, przewijanie.
 - W ukrytym oknie wszystko stoi (`data-page-hidden` w `main.tsx`).
-- `prefers-reduced-motion`: buźki i znaki stanu stoją, znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
+- `prefers-reduced-motion` albo „Ogranicz animacje” w Ustawieniach (`packages/ui/src/reducedMotion.ts` włącza te same reguły, więc styl piszesz raz, a w kodzie pytasz `prefersReducedMotion()`): buźki i znaki stanu stoją, znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
 
 ## Podpowiedzi
 

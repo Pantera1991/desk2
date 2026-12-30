@@ -567,6 +567,8 @@ export const pl = {
   "opt.fontUp": "Zwiększ czcionkę",
   "opt.fontInput": "Czcionka terminali w pikselach",
   "opt.layout": "Układ i zachowanie",
+  "opt.reduceMotion": "Ogranicz animacje",
+  "opt.reduceMotionHint": "Mniej obciąża procesor. Stan sesji nadal widać po kształcie i kolorze.",
   "opt.autocorrect": "Poprawiaj literówki podczas pisania",
   "opt.autocorrectHint": "Wstawia też pewne przecinki, a przy wysłaniu kropkę lub znak zapytania. ⌘Z cofa. Wszystko dzieje się na tym komputerze.",
   "opt.autoPlace": "Nowe projekty w wolne miejsce",

@@ -143,7 +143,7 @@ function useJump(panel: RefObject<HTMLElement | null>, wanted: { name: string } 
 export function SettingsView() {
   const t = useT();
   const tr = useTr();
-  const { lang, windowTheme, term, autocorrect } = usePrefs();
+  const { lang, windowTheme, term, autocorrect, reduceMotion } = usePrefs();
   const { version, isDev, layout } = useDesk();
   const location = useRouterState({ select: (s) => s.location });
   const say = (name: string) => settingName(name, t, tr);
@@ -179,6 +179,7 @@ export function SettingsView() {
     "terminal-theme": themeById(term).name,
     font: `${layout?.fontSize ?? 13} px`,
     autocorrect: onOff(autocorrect),
+    "reduce-motion": onOff(reduceMotion),
     "status-bar": onOff(layout?.statusBar !== false),
     place: onOff(layout?.autoLayout ?? true),
     "window-place": onOff(layout?.winPlace ?? true),
@@ -683,7 +684,7 @@ function VoiceAndDictationSettings() {
 }
 
 function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
-  const { autocorrect } = usePrefs();
+  const { autocorrect, reduceMotion } = usePrefs();
   const t = useT();
   const tr = useTr();
   const gestures = useGestures();
@@ -797,6 +798,10 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
               <Stepper value={columns} min={1} max={8} disabled={autoPlace} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={(n) => void updateLayout({ columns: n })} />
             </div>
             {row(tr("Pasek stanu"), <Switch label={tr("Pasek stanu")} checked={layout?.statusBar !== false} onChange={(v) => void updateLayout({ statusBar: v })} />)}
+            <div className="between">
+              <div>{t("opt.reduceMotion")}<span className="opt-hint">{t("opt.reduceMotionHint")}</span></div>
+              <Switch label={t("opt.reduceMotion")} checked={reduceMotion} onChange={(v) => setPrefs({ reduceMotion: v })} />
+            </div>
             <div className="between">
               <div>{t("opt.autocorrect")}<span className="opt-hint">{fmtHint(t("opt.autocorrectHint"))}</span></div>
               <Switch label={t("opt.autocorrect")} checked={autocorrect} onChange={(v) => { if (!v) forgetKeptWords(); setPrefs({ autocorrect: v }); }} />
