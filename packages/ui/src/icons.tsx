@@ -90,4 +90,5 @@ export const IconWorkflowSmall = (p: P) => (
   <Svg {...p}><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="12" r="3" /><path d="M9 6h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9m3-6h3" /></Svg>
 );
 export const IconUpload = (p: P) => <Svg {...p}><path d="M12 19V5m-6 6 6-6 6 6" /></Svg>;
-export const IconPower = (p: P) => <Svg {...p}><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.8 0" /></Svg>;
+export const IconDownload = (p: P) => <Svg {...p}><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" /></Svg>;
+export const IconPower= (p: P) => <Svg {...p}><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.8 0" /></Svg>;

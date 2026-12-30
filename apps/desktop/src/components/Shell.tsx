@@ -21,7 +21,7 @@ import { useCall } from "@/state/call";
 import { newSimulatedCall } from "@/lib/callModel";
 import { getPrefs, setPrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
-import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo } from "@desk2/protocol";
+import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo, Update } from "@desk2/protocol";
 import { NewProjectDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
@@ -74,7 +74,7 @@ import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "upd" } | { kind: "quit"; system?: boolean } | null;
+type Dlg = { kind: "upd"; update: Update } | { kind: "quit"; system?: boolean } | null;
 
 function ChatHistoryErrorNotice() {
   const tr = useTr();
@@ -105,7 +105,7 @@ export function AppShell() {
   );
 }
 
-/** `#/…?ov=lock|upd|quit|call` opens an overlay at start (parity screenshots, no backend needed). */
+/** `#/…?ov=lock|quit|call` opens an overlay at start, `ov=upd` looks for a new version (parity screenshots, no backend needed). */
 function initialOverlay(): string | null {
   if (isTauriRuntime()) return null;
   return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov");
@@ -152,12 +152,18 @@ function ShellInner() {
     accountSessionRef.current = desk.sessions.find((s) => s.slug === desk.accountSwitchSlug) ?? null;
   }
   const ov = useRef(initialOverlay()).current;
-  const [dlg, setDlg] = useState<Dlg>(ov === "upd" || ov === "quit" ? { kind: ov } : null);
+  const [dlg, setDlg] = useState<Dlg>(ov === "quit" ? { kind: ov } : null);
   const [kawa, setKawa] = useState<0 | 1 | 2>(0);
   const [listen, setListen] = useState<0 | 1 | 2>(0);
   const [heard, setHeard] = useState("");
   const { engine: callEngine, state: callState } = useCall();
-  const { update, notice: updateNotice, dismiss: dismissUpdate } = useUpdateNotice();
+  const { update, notice: updateNotice, dismiss: dismissUpdate, skip: skipUpdate, refresh: refreshUpdate } = useUpdateNotice(api.updateCheck, isTauriRuntime() || ov === "upd");
+  const openUpdate = () => {
+    if (!update) return;
+    dismissUpdate();
+    setDlg({ kind: "upd", update });
+    refreshUpdate();
+  };
   const timers = useRef<number[]>([]);
   const callOpen = callState.phase === "ringing" || callState.phase === "active";
   const historyOpen = !!useHistory();
@@ -720,6 +726,7 @@ function ShellInner() {
           onToggleListen={toggleListen}
           bar={bar}
           update={update}
+          onUpdate={openUpdate}
           mockupsWaiting={mockupsWaiting}
           unread={unread}
           onQuit={() => setDlg({ kind: "quit" })}
@@ -809,7 +816,8 @@ function ShellInner() {
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
-      {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} persistent={desk.persistent} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
+      {dlg?.kind === "upd" && !locked && <UpdateDialog update={update ?? dlg.update} persistent={desk.persistent} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll}
+        onSkip={(v) => { skipUpdate(v); closeAll(); toast(t("upd.skipped", { v })); }} toast={toast} />}
       {dlg?.kind === "quit" && !locked && (
         <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
       )}
@@ -851,7 +859,7 @@ function ShellInner() {
         <CallVoiceConsentNotice locked={locked} />
         <BotCallConsentNotice locked={locked} />
         <SkillsSameNotice locked={locked} here={active === "skille"} onOpen={() => go("skille")} />
-        <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
+        <UpdateNotice update={updateNotice} locked={locked} onOpen={openUpdate} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>
     </>

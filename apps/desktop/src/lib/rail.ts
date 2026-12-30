@@ -29,14 +29,15 @@ const THIN = { roomy: { rest: 260, each: 38 }, tight: { rest: 234, each: 36 } };
 
 /**
  * What fits in a window of this size: the open screen first, then the pins in their order. With many pins in a low
- * window the words go before any button does.
+ * window the words go before any button does. `update`: „Aktualizuj” stands at the bottom and takes the place of one.
  */
-export function railScreens(win: { width: number; height: number }, active: Screen, pins: Screen[]): { shown: Screen[]; thin: boolean; tight: boolean } {
+export function railScreens(win: { width: number; height: number }, active: Screen, pins: Screen[], update = false): { shown: Screen[]; thin: boolean; tight: boolean } {
   const wanted = [...new Set([...RAIL_FIXED, ...(active === "opcje" ? [] : [active]), ...pins])];
-  const fits = (size: { rest: number; each: number }) => size.rest + wanted.length * size.each <= win.height;
+  const extra = update ? 1 : 0;
+  const fits = (size: { rest: number; each: number }) => size.rest + (wanted.length + extra) * size.each <= win.height;
   const thin = win.width < RAIL_WORDS.width || win.height < RAIL_WORDS.height || !fits(WORDS.tight);
   const tight = !fits((thin ? THIN : WORDS).roomy);
-  const room = thin && tight ? Math.max(RAIL_FIXED.length + 1, Math.floor((win.height - THIN.tight.rest) / THIN.tight.each)) : wanted.length;
+  const room = thin && tight ? Math.max(RAIL_FIXED.length + 1, Math.floor((win.height - THIN.tight.rest) / THIN.tight.each) - extra) : wanted.length;
   const kept = wanted.slice(0, room);
   return { shown: RAIL_ORDER.filter((s) => kept.includes(s)), thin, tight };
 }

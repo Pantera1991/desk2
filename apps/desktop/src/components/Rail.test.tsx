@@ -83,12 +83,15 @@ describe("the rail", () => {
     host.remove();
   });
 
-  it("has one way into Ustawienia, with the dot of a newer Desk", async () => {
-    await render();
-    expect(button("Ustawienia")!.querySelector(".pip")).toBeNull();
-    await render({ update: { version: "2.0.24" } });
-    expect(button("Ustawienia")!.querySelector(".pip")).toBeTruthy();
-    expect(button("Ustawienia")!.title).toContain("2.0.24");
+  it("has one way into Ustawienia, and over it a newer Desk while there is one", async () => {
+    const onUpdate = vi.fn();
+    await render({ onUpdate });
+    expect(button("Nowa wersja")).toBeNull();
+    await render({ update: { version: "2.0.24" }, onUpdate });
+    expect(button("Nowa wersja")!.title).toBe("Nowa wersja: Desk 2.0.24");
+    expect(button("Nowa wersja")!.nextElementSibling).toBe(button("Ustawienia"));
+    button("Nowa wersja")!.click();
+    expect(onUpdate).toHaveBeenCalledOnce();
     button("Ustawienia")!.click();
     expect(go).toHaveBeenLastCalledWith("opcje");
     expect(button("Pierwsze kroki")).toBeNull();

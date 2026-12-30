@@ -113,10 +113,11 @@ function dedupeSessions(list: SessionInfo[]): SessionInfo[] {
 
 /** "Nowa wersja" dialog (dlg.isUpd). Never automatic; confirms running sessions before restarting. */
 export function UpdateDialog({
-  update,
+  update: newest,
   persistent,
   sessions = [],
   onClose,
+  onSkip,
   toast,
 }: {
   update: Update;
@@ -124,9 +125,14 @@ export function UpdateDialog({
   persistent: boolean;
   sessions?: SessionInfo[];
   onClose: () => void;
+  /** The person does not want this version: nothing shows it any more, until a newer one. */
+  onSkip: (version: string) => void;
   toast: (text: string) => void;
 }) {
   const t = useT();
+  // From the first click on: a newer version found meanwhile must not take the place of the one agreed to.
+  const [agreed, setAgreed] = useState<Update | null>(null);
+  const update = agreed ?? newest;
   const [busy, setBusy] = useState(false);
   const [checkingSessions, setCheckingSessions] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -141,6 +147,7 @@ export function UpdateDialog({
     setConfirmSessions(null);
     api.updateInstall(update.version, setProgress).catch((e) => {
       setBusy(false);
+      setAgreed(null);
       toast(t("toast.failed", { e: String(e) }));
     });
   };
@@ -150,6 +157,7 @@ export function UpdateDialog({
       void api.openExternal(update.url);
       return;
     }
+    setAgreed(update);
     if (!confirming) {
       let running = dedupeSessions(sessions);
       if (isTauriRuntime()) {
@@ -211,10 +219,11 @@ export function UpdateDialog({
         </div>
       )}
       <DialogFoot>
-        <button type="button" className="btn-quiet" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); } : onClose}>{t("upd.later")}</button>
+        {!agreed && <button type="button" className="btn-quiet" style={{ marginRight: "auto" }} title={t("upd.skipTip")} onClick={() => onSkip(update.version)}>{t("upd.skip")}</button>}
+        <button type="button" className="btn-quiet" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); setAgreed(null); } : onClose}>{t("upd.later")}</button>
         <button type="button" className="btn-primary" disabled={busy || checkingSessions} data-busy={(busy || checkingSessions) ? "true" : undefined} onClick={() => void go()}>
           {(busy || checkingSessions) && <ButtonSpinner />}
-          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : checkingSessions ? t("upd.checking") : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
+          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : checkingSessions ? t("upd.checking") : !update.installable ? t(update.url.endsWith(".deb") ? "upd.file" : "upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
         </button>
       </DialogFoot>
     </Dialog>

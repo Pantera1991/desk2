@@ -15,6 +15,13 @@ export const DIALOGS = [
   over("okno: nowy projekt", S, [click("Nowy projekt")]),
   over("okno: blokada", "/?ov=lock&notices=none", [pass(300)], "start"),
   over("okno: zakończ Deska", "/?ov=quit&notices=none", [pass(300)], "start"),
+  { id: "nowa wersja Deska", screen: "sesje", group: "okna i menu", at: "/sessions?ov=upd&notices=none", chain: true,
+    setup: { answers: { updateCheck: { status: "available", version: "2.9.0", url: "https://example.com", notes: "### Added\n- Desk says when a new version is out.", pubDate: null, installable: true, manualReason: null } } },
+    states: [
+      { name: "dymek i pasek", steps: [pass(16_000)] },
+      { name: "po „Później”", steps: [click("Później")] },
+      { name: "okno", steps: [click("Nowa wersja: Desk 2.9.0")] },
+    ] },
   over("okno: agent dzwoni", "/?notices=none", [ring({ id: "demo-call", agent: "claude", title: "Claude dzwoni", subtitle: "acme-crm · lider", reason: "Testy przechodzą, została migracja. Zatwierdzasz?", initialPrompt: null })], "start"),
   over("okno: historia sesji", S, [click("Historia sesji")]),
   over("okno: nowa karta", S, [click("acme-crm · main · Kolejka webhooków"), click("Nowa karta")]),

@@ -35,6 +35,13 @@ describe("the screens on the rail", () => {
     expect(railScreens(size(1200), "docker", all)).toMatchObject({ thin: false, tight: false });
   });
 
+  it("makes room for „Aktualizuj” in the smallest window, and never at the cost of the open or a fixed screen", () => {
+    const { shown } = railScreens(size(500, 800), "docker", [...RAIL_OPTIONAL], true);
+    expect(shown).toHaveLength(6);
+    expect(shown).toEqual(expect.arrayContaining([...RAIL_FIXED, "docker"]));
+    expect(railScreens(size(500, 800), "docker", RAIL_PINS, true).shown).toContain("start");
+  });
+
   it("a taller window never shows fewer screens", () => {
     let before = 0;
     for (let h = 400; h < 1200; h += 5) {

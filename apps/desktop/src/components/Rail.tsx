@@ -20,8 +20,9 @@ interface RailProps {
   onToggleListen: () => void;
   /** The bar over the system, where there is one: it takes the place of the voice screen. */
   bar?: { keys: string; open: () => void };
-  /** A newer Desk exists: a blue dot on Ustawienia, where it is installed. */
+  /** A newer Desk exists: „Aktualizuj” with a blue dot stands over Ustawienia until it is installed or skipped. */
   update?: { version: string } | null;
+  onUpdate?: () => void;
   /** Versions with „Co nowego” that nobody has read yet: a grey dot, because nothing waits for the owner. */
   unread?: number;
   /** Mockups that wait for the owner's review: a dot on Makiety. */
@@ -63,7 +64,7 @@ export function Rail(p: RailProps) {
   const { lang, railPins = RAIL_PINS } = usePrefs();
   const width = useSyncExternalStore(onResize, windowWidth, () => 1280);
   const height = useSyncExternalStore(onResize, windowHeight, () => 800);
-  const { shown, thin, tight } = railScreens({ width, height }, p.active, railPins);
+  const { shown, thin, tight } = railScreens({ width, height }, p.active, railPins, !!p.update);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const notices = useNotices();
@@ -117,7 +118,7 @@ export function Rail(p: RailProps) {
   // A dot of a screen that is not on the rail shows on „Ekrany”.
   const hidden = SCREENS.filter((id) => !shown.includes(id) && pipOf(id));
   const moreLabel = [t("nav.more"), ...hidden.map((id) => nameOf(id) + waitsOf(id))].join(" · ");
-  const update = p.update ? ` · ${t("upd.item", { v: p.update.version })}` : "";
+  const newer = p.update && t("upd.item", { v: p.update.version });
   const rest = SCREENS.filter((id) => !shown.includes(id));
 
   return (
@@ -240,11 +241,17 @@ export function Rail(p: RailProps) {
         )}
       </div>
 
+      {newer && (
+        <button type="button" className="dk dk-update" onClick={() => { close(); p.onUpdate?.(); }} aria-label={newer} title={newer}>
+          <I.IconDownload />
+          <span className="dk-word">{t("rail.update")}</span>
+          <span className="pip" style={{ background: "var(--accent)" }} />
+        </button>
+      )}
       <button type="button" className="dk dk-set" data-active={p.active === "opcje"} aria-current={p.active === "opcje" ? "page" : undefined} onClick={() => go("opcje")}
-        aria-label={t("nav.opcje") + update} title={`${t("nav.opcje")}${update} · ${fmtKey("⌘O")}`}>
+        aria-label={t("nav.opcje")} title={`${t("nav.opcje")} · ${fmtKey("⌘O")}`}>
         <I.IconSliders />
         <span className="dk-word">{t("nav.opcje")}</span>
-        {p.update && <span className="pip" style={{ background: "var(--accent)" }} />}
       </button>
     </nav>
   );

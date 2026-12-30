@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- "Skip this version" in the window of a new version. Desk stays quiet about that version and tells about the next one.
+
+### Fixed
+- A new version of Desk is now hard to miss: Desk looks for it every half an hour and when you come back to its window (before: every six hours), and an "Update" button stays at the bottom of the left bar after "Later". Before, only a small dot on Settings was left, and the card pointed to a menu that no longer exists. Desk still installs nothing without a click.
+
 ## [2.0.25] - 2026-12-30
 
 ### Added
