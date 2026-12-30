@@ -5,10 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.24] - 2026-12-30
+
 ### Added
 - The Docker screen can show another server beside this computer. Pick it by the title, add one over SSH (`ssh://user@server`) or plain TCP (`tcp://server:2375`), and test the connection before you save it. Containers, images, volumes, logs and the terminal then come from that server. Stopping or restarting a container there first asks and names the server. Desk uses the `ssh` of your system and stores no keys or passwords; for TCP it says that the connection is not encrypted. Starting and stopping a whole compose project and the agents' access stay with this computer.
+- Conversations work on this computer or on any connected Desk computer, independently of which computer you view in Sessions. They open on this computer by default, and you can switch to another computer from the sidebar header or composer to read, start, reply, stop, approve, move, or remove conversations there.
+- Desk's UI components, themes, and Stworki avatars are now shared in a reusable `@desk2/ui` package.
+
+### Changed
+- Live voice calls with Claude start much faster and lighter: Claude loads only the Desk connection needed for the call (without project skills, hooks, `CLAUDE.md`, or extra MCP servers), uses cached account limits, and shows each connection step in the chat, call overlay, and top bar.
 
 ### Fixed
+- Holding `Fn` (or `⌥⇧D`) now shows a non-focus listening bar over the system and an in-window indicator on every screen (with live audio level and partial text) instead of only lighting up the system microphone dot, and closes right away when released without speech.
+- Live voice calls with Claude no longer double-mute on startup or drop muted calls after two seconds, and fall back smoothly when `/voice call` is unavailable.
 - Buttons of a container no longer stick out of the Docker table in windows a little over 1080 px wide.
 - On Linux, Desk no longer keeps several CPU cores busy all the time. Reading the state of a session counted as a change of its file, so Desk read it again without end and redrew the window each time.
 
