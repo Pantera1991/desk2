@@ -39,6 +39,20 @@ function formatUsedCount(tr, n) {
   return tr("{n} kontenerów", { n });
 }
 
+function formatGitState(tr, info) {
+  if (!info || !info.branch) return "";
+  const branch = info.branch;
+  const n = info.dirtyCount || 0;
+  if (n === 0) return tr("Gałąź {branch}, bez niezacommitowanych zmian", { branch });
+  if (n === 1) return tr("Gałąź {branch}, 1 niezacommitowana zmiana", { branch });
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return tr("Gałąź {branch}, {n} niezacommitowane zmiany", { branch, n });
+  }
+  return tr("Gałąź {branch}, {n} niezacommitowanych zmian", { branch, n });
+}
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -248,6 +262,21 @@ export class Component extends DCLogic {
     else void this.runAction(act, id, name);
   }
 
+  /** Asks before a deploy, with the folder and the state of its code. A deploy that has its terminal open is only shown. */
+  askDeploy(name, path) {
+    const { actions, host } = this.props;
+    return this.runGroupAction(name, async () => {
+      if (await actions.showDeploy(name)) {
+        this.props.toast(this.tr("Terminal poprzedniego wdrożenia jest jeszcze otwarty. Zamknij go, żeby wdrożyć ponownie."));
+        return;
+      }
+      const git = await actions.deployInfo(path).catch(() => null);
+      const now = this.props;
+      if (!now.host || now.host.id !== host.id || now.deployPaths[name] !== path) return;
+      this.openDialog({ type: "confirm", act: "deploy", name, path, git, hostId: host.id });
+    });
+  }
+
   async runContainerAction(id, fn, doneMsg) {
     const toast = this.props.toast || (() => {});
     this.setState((s) => ({ busyIds: { ...s.busyIds, [id]: true } }));
@@ -294,6 +323,7 @@ export class Component extends DCLogic {
     const snapshot = this.props.snapshot || { groups: [], images: [], volumes: [] };
     const hosts = this.props.hosts || [];
     const host = this.props.host || null;
+    const deployPaths = this.props.deployPaths || {};
     const engineOn = !isLoading && !dockerError;
     const engineOff = !isLoading && !!dockerError;
 
@@ -555,6 +585,9 @@ export class Component extends DCLogic {
         countText: tr("{running} z {total} działa", { running: runningInGroup, total: g.containers.length }),
         countCls,
         canCompose: !host && g.isCompose && !!g.projectDir,
+        canDeploy: !!host && !!deployPaths[g.name],
+        deployTitle: tr("Wdróż z {path}", { path: deployPaths[g.name] || "" }),
+        deploy: () => void this.askDeploy(g.name, deployPaths[g.name]),
         busy: groupBusy,
         startAll: () => {
           if (!g.projectDir) {
@@ -702,11 +735,16 @@ export class Component extends DCLogic {
       isHostForm: !!(dlgState && dlgState.type === "host-form"),
       isStop: !!(dlgState && dlgState.act === "stop"),
       isRestart: !!(dlgState && dlgState.act === "restart"),
+      isDeploy: !!(dlgState && dlgState.act === "deploy"),
+      path: (dlgState && dlgState.path) || "",
+      gitText: formatGitState(tr, dlgState && dlgState.git),
       askTitle: !dlgState || dlgState.type !== "confirm"
         ? ""
         : dlgState.act === "stop"
           ? tr("Zatrzymać {name}?", { name: dlgState.name })
-          : tr("Zrestartować {name}?", { name: dlgState.name }),
+          : dlgState.act === "deploy"
+            ? tr("Wdrożyć {name}?", { name: dlgState.name })
+            : tr("Zrestartować {name}?", { name: dlgState.name }),
       hostTitle: host ? tr("Usunąć „{name}” z listy?", { name: host.name }) : "",
       title: isRemoveContainer ? tr("Usunąć kontener {name}?", { name: dlgState.name }) : "",
       body:
@@ -822,6 +860,11 @@ export class Component extends DCLogic {
       confirmAction: () => {
         if (!dlgState || dlgState.type !== "confirm") return;
         this.closeDialog();
+        if (dlgState.act === "deploy") {
+          if (!host || host.id !== dlgState.hostId) return;
+          void this.runGroupAction(dlgState.name, () => actions.deploy(dlgState.name, dlgState.path));
+          return;
+        }
         void this.runAction(dlgState.act, dlgState.id, dlgState.name);
       },
       showAccess: !host && groups.length > 0,

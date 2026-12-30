@@ -2444,6 +2444,9 @@ export const api = {
       g.containers = g.containers.filter((x) => x.id !== id);
     }
   },
+  /** Which of these folders have a compose file. */
+  dockerComposeDirs: async (paths: string[]): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("docker_compose_dirs", { paths }) : paths,
   dockerComposeUp: async (projectDir: string, projectName?: string, configFiles?: string[]): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("docker_compose_up", {

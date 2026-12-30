@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -9,9 +9,9 @@ import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
-import type { DockerAgentAccess, DockerHost } from "@desk2/protocol";
+import type { DockerAgentAccess, DockerHost, SessionInfo } from "@desk2/protocol";
 import { usePageStage } from "@/lib/pageStage";
-import { dockerExecCommand, parseDockerError } from "./dockerModel";
+import { deployFolder, dockerDeployCommand, dockerExecCommand, parseDockerError } from "./dockerModel";
 import { Component } from "./dc/docker.logic";
 import template from "./dc/docker.tpl.html?raw";
 
@@ -27,6 +27,17 @@ function savedHost(): string | null {
     return localStorage.getItem(HOST_KEY);
   } catch {
     return null;
+  }
+}
+
+/** The terminals of deploys, by server and project. `born` tells one from a later session with the same slug. */
+const DEPLOYS_KEY = "desk2.docker-deploys";
+type DeployTiles = Record<string, { slug: string; born?: number }>;
+function savedDeploys(): DeployTiles {
+  try {
+    return (JSON.parse(localStorage.getItem(DEPLOYS_KEY) ?? "null") as DeployTiles | null) ?? {};
+  } catch {
+    return {};
   }
 }
 
@@ -67,6 +78,26 @@ export function DockerView() {
 
   const dockerError = useMemo(() => (query.isError ? parseDockerError(query.error) : null), [query.isError, query.error]);
 
+  // A project of a server is deployed only from a project that is open in Desk and has a compose file.
+  const openPaths = useMemo(() => [...new Set(desk.sessions.map((s) => s.path))].sort(), [desk.sessions]);
+  const composeQuery = useQuery({
+    queryKey: ["docker-compose-dirs", openPaths],
+    queryFn: () => api.dockerComposeDirs(openPaths),
+    enabled: !!host && openPaths.length > 0,
+    retry: false,
+  });
+  const deployPaths = useMemo(() => {
+    const paths: Record<string, string> = {};
+    if (!host) return paths;
+    for (const g of query.data?.groups ?? []) {
+      // The choice is made among all open projects, and only then the file is looked for.
+      const path = g.isCompose ? deployFolder(g, openPaths) : null;
+      if (path !== null && composeQuery.data?.includes(path)) paths[g.name] = path;
+    }
+    return paths;
+  }, [composeQuery.data, host, openPaths, query.data]);
+  const deploying = useRef(false);
+
   usePageStage("preview", () => document.querySelector(".dkr .dkr-preview-slot"), !!previewUrl);
   useEffect(() => {
     return () => {
@@ -75,12 +106,24 @@ export function DockerView() {
   }, []);
 
   const refresh = useCallback(async () => {
+    void qc.invalidateQueries({ queryKey: ["docker-compose-dirs"] });
     await qc.invalidateQueries({ queryKey: ["docker-snapshot"] });
     return qc.getQueryState(queryKey)?.status !== "error";
   }, [qc, queryKey]);
 
   const hostRef = host?.id ?? null;
   const hostUrl = host?.url ?? null;
+
+  /** Shows the terminal of an earlier deploy of this project, if it is still there: never two at once. */
+  const showDeploy = useCallback(async (project: string): Promise<boolean> => {
+    const kept = savedDeploys()[`${hostRef}|${project}`];
+    const live = kept && qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === kept.slug && s.born === kept.born);
+    if (!live) return false;
+    if (desk.hiddenSessions.some((s) => s.slug === live.slug)) await desk.restoreSessionTiles([live.slug]);
+    else desk.setActiveSlug(live.slug);
+    void navigate({ to: SCREEN_ROUTE.sesje });
+    return true;
+  }, [desk, hostRef, navigate, qc]);
 
   const actions = useMemo(
     () => ({
@@ -147,6 +190,27 @@ export function DockerView() {
       setPreviewVisible: (visible: boolean) => {
         if (isTauriRuntime()) void api.previewVisible(visible).catch(() => {});
       },
+      showDeploy,
+      deployInfo: async (path: string) => (await api.tileInfo([path]))[0] ?? null,
+      deploy: async (project: string, path: string) => {
+        const input = hostUrl && dockerDeployCommand(project, hostUrl);
+        if (!input) throw new Error(tr("Nieprawidłowa nazwa projektu albo adres serwera."));
+        if (deploying.current) return;
+        deploying.current = true;
+        try {
+          if (await showDeploy(project)) return;
+          const slug = await desk.openProjectSession(path, "shell", { input });
+          const born = qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === slug)?.born;
+          try {
+            localStorage.setItem(DEPLOYS_KEY, JSON.stringify({ ...savedDeploys(), [`${hostRef}|${project}`]: { slug, born } }));
+          } catch {
+            // A second click then opens a new terminal, after the same question.
+          }
+          void navigate({ to: SCREEN_ROUTE.sesje });
+        } finally {
+          deploying.current = false;
+        }
+      },
       openTerminal: async (id: string) => {
         const input = dockerExecCommand(id, hostUrl);
         if (!input) return;
@@ -155,7 +219,7 @@ export function DockerView() {
         void navigate({ to: SCREEN_ROUTE.sesje });
       },
     }),
-    [desk, hostRef, hostUrl, navigate, pickHost, qc, refresh, toast, tr],
+    [desk, hostRef, hostUrl, navigate, pickHost, qc, refresh, showDeploy, toast, tr],
   );
 
   const go = useCallback((s: Screen) => void navigate({ to: SCREEN_ROUTE[s] }), [navigate]);
@@ -169,6 +233,7 @@ export function DockerView() {
         isLoading: query.isPending,
         hosts,
         host,
+        deployPaths,
         dockerError,
         previewUrl,
         actions,

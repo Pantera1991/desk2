@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - "Reduce motion" in Settings → General. The light under the message field, the turning circles and the faces of agents stand still, so Desk uses less of the processor while a session works. Shapes and colours still show the state. It is off by default, and Desk still follows the setting of the system.
+- "Deploy" on the Docker screen: a compose project of a server can be built and started again from its folder on this computer (`docker compose up -d --build`). The button appears when a session is open in the folder of that project and the folder has a compose file; when more than one folder fits, Desk does not guess. Desk first asks, and names the server, the folder, the branch and the number of uncommitted changes. The build runs in a terminal, and Desk never starts it again by itself.
 
 ## [2.0.24] - 2026-12-30
 

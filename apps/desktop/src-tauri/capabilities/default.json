@@ -441,6 +441,7 @@
     "allow-docker-host-save",
     "allow-docker-host-remove",
     "allow-docker-host-check",
+    "allow-docker-compose-dirs",
     "allow-docker-snapshot",
     "allow-docker-start-container",
     "allow-docker-stop-container",

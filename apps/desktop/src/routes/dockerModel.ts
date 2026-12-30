@@ -1,4 +1,4 @@
-import type { DockerContainer, DockerError, DockerSnapshot } from "@desk2/protocol";
+import type { DockerComposeGroup, DockerContainer, DockerError, DockerSnapshot } from "@desk2/protocol";
 
 export interface ParsedLogLine {
   ts: string;
@@ -171,15 +171,43 @@ export function dockerAddressProblem(link: DockerLink, address: string): "empty"
   return Number(port) > 0 && Number(port) < 65536 ? null : "port";
 }
 
+/** The address of a server as a part of a command, or null when it is not safe to put into a terminal. */
+function shellUrl(url: string): string | null {
+  const { link, address } = splitDockerUrl(url);
+  if (url !== `${link}://${address}` || dockerAddressProblem(link, address)) return null;
+  // Brackets of an IPv6 address are a pattern for the shell.
+  return address.includes("[") ? `'${url}'` : url;
+}
+
 /** The command that opens a shell in a container, or null when a part is not safe to put into a terminal. */
 export function dockerExecCommand(id: string, url: string | null): string | null {
   if (!isSafeContainerRef(id)) return null;
   if (url === null) return `docker exec -it ${id} sh`;
-  const { link, address } = splitDockerUrl(url);
-  if (url !== `${link}://${address}` || dockerAddressProblem(link, address)) return null;
-  // Brackets of an IPv6 address are a pattern for the shell.
-  const target = address.includes("[") ? `'${url}'` : url;
-  return `docker -H ${target} exec -it ${id} sh`;
+  const target = shellUrl(url);
+  return target && `docker -H ${target} exec -it ${id} sh`;
+}
+
+/** The command that builds a Compose project from the current folder and starts it on a server, or null as above. */
+export function dockerDeployCommand(project: string, url: string): string | null {
+  const target = shellUrl(url);
+  return target && isSafeContainerRef(project) ? `docker -H ${target} compose -p ${project} up -d --build` : null;
+}
+
+const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+/**
+ * The open project that a Compose project of a server is deployed from: the folder of its last deploy, or else the only
+ * one with its name. With none or more than one there is no guess, because it would put the wrong code on the server.
+ */
+export function deployFolder(
+  group: Pick<DockerComposeGroup, "name" | "projectDir" | "configFiles">,
+  openPaths: readonly string[],
+): string | null {
+  const lastDirs = [group.projectDir, ...group.configFiles.map((file) => file.replace(/[\\/][^\\/]*$/, ""))];
+  const last = new Set(openPaths.filter((path) => lastDirs.includes(path)));
+  if (last.size > 0) return last.size === 1 ? [...last][0] : null;
+  const named = new Set(openPaths.filter((path) => folderName(path).toLowerCase() === group.name.toLowerCase()));
+  return named.size === 1 ? [...named][0] : null;
 }
 
 /** Parses a raw Docker log line into timestamp, severity level, and message. */
