@@ -725,7 +725,7 @@ fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<
 /// Every conversation in Desk, for the agents that work in it (`mcp.rs`). The ids are those of a phone.
 pub(crate) fn conversations(app: &AppHandle) -> Result<Value, String> {
     let sessions = overview(app);
-    let talks = phone_window::ask(app, &json!(Action::Talks), WRITE)?;
+    let talks = phone_window::ask(app, &json!(Action::Talks { voice: false }), WRITE)?;
     let bots = phone_window::ask(app, &json!(Action::Bots), WRITE)?;
     Ok(listed(&sessions, &talks, &bots))
 }

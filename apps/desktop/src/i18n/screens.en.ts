@@ -2596,6 +2596,8 @@ export const screensEn: Record<string, string> = {
   "Czynność": "Action",
   "Bez polecenia": "No command",
   "zakończona od razu": "ended immediately",
+  "Ekran na żywo można tylko przeczytać.": "Live Screen can only be read.",
+  "Ta rozmowa działa w sesji. Pisz w niej.": "This conversation runs in a session. Write there.",
   "{n} czynność": "{n} action",
   "{n} czynności": "{n} actions",
   "Nowa rozmowa {{chatKey}}": "New conversation {{chatKey}}",

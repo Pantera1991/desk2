@@ -12,7 +12,7 @@ import { isLoose, SHOW_VOICE, takeVoice, TRANSCRIPT_ROW } from "@/lib/keptChats"
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { loadHistory, type LiveStep } from "@/lib/screenLive";
 import { pastChat } from "@/lib/sessionHistory";
-import { hiddenVoice, hideVoice, voiceLines, voiceTalks, type VoiceLine, type VoiceTalk } from "@/lib/voiceTalks";
+import { hiddenVoice, hideVoice, STEP_WORD, voiceLines, voiceTalks, watchHiddenVoice, type VoiceLine, type VoiceTalk } from "@/lib/voiceTalks";
 import { useChatsCore, useChatThread, useQuietChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useResumeSession } from "@/state/resume";
@@ -23,7 +23,6 @@ import { useToast } from "./ui/toast";
 type Tr = (text: string) => string;
 
 const DAYS: [DayGroup, string][] = [["today", "Dzisiaj"], ["yesterday", "Wczoraj"], ["week", "Ostatnie 7 dni"], ["older", "Starsze"]];
-const STEP_WORD: Record<string, string> = { click: "Kliknięcie", type: "Wpisanie", key: "Klawisz", open: "Otwarcie", label: "Podpis", move: "Ruch kursora" };
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
 
 const actionsText = (n: number, tr: Tr) => tr(plural(n, "{n} czynność", "{n} czynności", "{n} czynności")).replace("{n}", String(n));
@@ -50,6 +49,7 @@ export function VoiceTalks() {
   const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false) });
   const [hidden, setHidden] = useState(() => hiddenVoice(storage()));
+  useEffect(() => watchHiddenVoice(setHidden), []);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState("");
   const root = useRef<HTMLDivElement>(null);
@@ -98,11 +98,11 @@ export function VoiceTalks() {
   const remove = (talk: VoiceTalk) => {
     const undo = talk.id.startsWith(TRANSCRIPT_ROW) ? undefined : kept.remove(talk.id);
     // Its transcript stays with the agent's program, and would come back here as a row of its own.
-    if (talk.sessionId) setHidden(hideVoice(storage(), talk.sessionId, true));
+    if (talk.sessionId) hideVoice(storage(), talk.sessionId, true);
     setPicked("");
     toast(tr("Usunięto rozmowę"), tr("Cofnij"), () => {
       undo?.();
-      if (talk.sessionId) setHidden(hideVoice(storage(), talk.sessionId, false));
+      if (talk.sessionId) hideVoice(storage(), talk.sessionId, false);
     });
   };
 

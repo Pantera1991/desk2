@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import type { Account, AgentInfo, Bot, BotTemplate, HistorySession, Layout, PhoneBotChoices, PhoneBotForm, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { Account, AgentInfo, Bot, BotTemplate, ChatEvent, HistorySession, Layout, PhoneBotChoices, PhoneBotForm, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, PhoneVoiceTalk, Project, SessionInfo } from "@desk2/protocol";
 
 const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
   automationsMemory: vi.fn(async () => ""), automationsWorkspace: vi.fn(async () => "/bots/b1"), automationsRuns: vi.fn(async () => []),
   automationsTemplates: vi.fn(async (): Promise<BotTemplate[]> => []), chatDir: vi.fn(async () => "/talks"),
-  sessionHistoryListing: vi.fn(), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
+  sessionHistoryListing: vi.fn(), conversationTile: vi.fn(async (): Promise<string | null> => null), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
 }));
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
@@ -21,6 +21,7 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats, moveTileChat } from "@/lib/keptChats";
 import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { MessageQueue } from "@/lib/messageQueue";
+import { fnThreadOptions, liveThreadOptions } from "@/lib/screenLive";
 import { TeamChannel } from "@/lib/teamChannel";
 import { setAcpAgents, tileChatId } from "@/lib/tileChat";
 import { switchClaudeAccount } from "@/state/accountSwitch";
@@ -59,7 +60,7 @@ function setup() {
     agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
     model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
   };
-  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now, assignWaitMs: { steer: 25, interrupt: 40 } });
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now, assignWaitMs: { steer: 25, interrupt: 40 } }, storage);
   const chat = async (slug: string, after?: string) => await bridge.answer({ kind: "chat", slug, after }) as Full;
   return { backend, store, bridge, now, chat, kept, queue };
 }
@@ -818,6 +819,78 @@ describe("conversations without a project", () => {
     expect(talks).toEqual([]);
     await expect(chat("talk:old-run")).rejects.toThrow();
     await expect(chat("talk:session:bot-run-session")).rejects.toThrow();
+  });
+
+  describe("held by voice", () => {
+    const lists = async (bridge: PhoneBridge) => {
+      const { talks, voice } = await bridge.answer({ kind: "talks", voice: true }) as { talks: PhoneTalk[]; voice: PhoneVoiceTalk[] };
+      return [talks.map((t) => t.id), voice.map((t) => t.id)];
+    };
+    const past = (id: string, title: string, more = {}): HistorySession =>
+      ({ id, agent: "claude", account: "", path: "/b", title, last: { mine: false, text: "Otwieram." }, model: null, branch: null, messages: null, modifiedMs: 9, tile: null, voice: true, ...more });
+    const talk = async (store: ChatStore, id: string, options: Parameters<ChatStore["create"]>[0], asked: string, answer: string, files: string[] = []) => {
+      store.create({ ...options, id });
+      await store.send(id, asked, files);
+      for (const e of [{ type: "turn_start" }, { type: "text_delta", text: answer }, { type: "turn_end", sessionId: `s-${id}`, interrupted: false }]) store.handleEvent({ chatId: id, ...e } as ChatEvent);
+      store.flush();
+    };
+    const OPENING = "Rozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy";
+
+    it("stands on a list of its own, which an older phone does not ask for", async () => {
+      const { bridge, store, chat } = setup();
+      api.sessionHistoryListing.mockResolvedValue({ sessions: [past("s-call", "Otwórz pocztę"), past("s-plain", "Dawna", { path: "/talks", voice: false })], botSessions: [] });
+      await talk(store, "c1", { cwd: "/talks", projectPath: null, projectName: "", perm: "ask" }, "Plan urlopu", "ok");
+      await talk(store, "fn", fnThreadOptions("/talks", "Co to za błąd?"), "Co to za błąd?", "Brak uprawnień.", ["/support/desk/live/live-17.png"]);
+      expect((await lists(bridge)).map((ids) => ids.sort())).toEqual([["talk:c1", "talk:session:s-plain"], ["talk:fn", "talk:session:s-call"]]);
+      expect(await bridge.answer({ kind: "talks" })).not.toHaveProperty("voice");
+      expect(await chat("talk:fn")).toMatchObject({ voice: "talk", turns: [{ user: "Co to za błąd?", blocks: [{ kind: "text", text: "Brak uprawnień." }] }] });
+    });
+
+    it("is read from its transcript without opening a chat, and goes on once somebody writes", async () => {
+      const { bridge, store, chat } = setup();
+      api.sessionHistoryListing.mockResolvedValue({ sessions: [past("s-call", OPENING)], botSessions: [] });
+      const event = (at: number, type: string, text?: string) => ({ at, type, ...(text !== undefined && { text }) }) as never;
+      api.sessionTranscript.mockResolvedValueOnce([
+        event(1, "user_message", OPENING), event(1, "turn_start"), event(1, "text_delta", "OK"), event(1, "turn_end"),
+        event(2, "user_message", "Otwórz pocztę"), event(2, "turn_start"), event(2, "text_delta", "Otwieram."), event(2, "turn_end"),
+      ]);
+      const read = await chat("talk:session:s-call");
+      expect(read).toMatchObject({ voice: "talk", title: "", turns: [{ user: "Otwórz pocztę", blocks: [{ kind: "text", text: "Otwieram." }] }] });
+      expect(read.turns).toHaveLength(1);
+      expect(store.getSnapshot()).toHaveLength(0);
+      api.conversationTile.mockResolvedValueOnce("b");
+      await expect(bridge.answer({ kind: "say", slug: "talk:session:s-call", text: "x" })).rejects.toThrow("działa w sesji");
+      await bridge.answer({ kind: "say", slug: "talk:session:s-call", text: "Dalej" });
+      expect(store.getSnapshot().map((t) => t.meta)).toMatchObject([{ voice: true, cwd: "/b", projectPath: "/b" }]);
+      const [talks, voice] = await lists(bridge);
+      expect([talks, voice.length]).toEqual([[], 1]);
+    });
+
+    it("gives Ekran na żywo only to be read, as what was said and done", async () => {
+      const { bridge, store, chat } = setup();
+      await talk(store, "live", liveThreadOptions("/talks"), "Użytkownik: Otwórz pocztę", '{"say":"Otwieram pocztę.","actions":[{"type":"open","app":"Mail"}]}');
+      expect(await chat("talk:live")).toMatchObject({
+        voice: "screen", turns: [{ user: "Otwórz pocztę", blocks: [{ kind: "text", text: "Otwieram pocztę." }, { kind: "step", name: "Otwarcie", detail: "Mail" }] }],
+      });
+      await expect(bridge.answer({ kind: "say", slug: "talk:live", text: "x" })).rejects.toThrow("tylko przeczytać");
+      await expect(bridge.answer({ kind: "setPermission", slug: "talk:live", permission: "yolo" })).rejects.toThrow("tylko przeczytać");
+      expect(store.get("live")?.meta.perm).toBe("read");
+      api.sessionHistoryListing.mockResolvedValue({ sessions: [past("s-old", "Ekran na żywo")], botSessions: [] });
+      const other = setup();
+      await expect(other.bridge.answer({ kind: "say", slug: "talk:session:s-old", text: "x" })).rejects.toThrow("tylko przeczytać");
+      expect(other.store.getSnapshot()).toHaveLength(0);
+    });
+
+    it("only leaves the list when it is deleted, and its transcript does not bring it back", async () => {
+      const { bridge, store } = setup();
+      api.sessionHistoryListing.mockResolvedValue({ sessions: [past("s-call", "Otwórz pocztę"), past("s-fn", "Co to?", { path: "/talks", voice: false })], botSessions: [] });
+      await talk(store, "fn", fnThreadOptions("/talks", "Co to?"), "Co to?", "Błąd.");
+      expect((await lists(bridge))[1]).toHaveLength(2);
+      await bridge.answer({ kind: "deleteTalk", id: "talk:session:s-call" });
+      await bridge.answer({ kind: "deleteTalk", id: "talk:fn" });
+      expect((await lists(bridge))[1]).toEqual([]);
+      expect((await lists(bridge))[0]).toEqual([]);
+    });
   });
 
   it("does not reach a tile or a bot through the list of conversations", async () => {

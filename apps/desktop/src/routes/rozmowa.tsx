@@ -28,6 +28,7 @@ import { useNotices } from "@/state/notices";
 import { taskWaits } from "@/lib/childReports";
 import { useToday } from "@/lib/conversationList";
 import { isVoiceConversation, loadHistory } from "@/lib/screenLive";
+import { hiddenVoice, watchHiddenVoice } from "@/lib/voiceTalks";
 import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
@@ -105,7 +106,10 @@ export function ConversationsView() {
   }, [activeId, tabs.length]);
 
   // Those held in a terminal or by an earlier version of Desk.
-  const transcripts = useMemo(() => (history?.sessions ?? []).filter((s) => s.path === cleanDir), [history?.sessions, cleanDir]);
+  // The record of a held-Fn question does not say what it was: one taken off the list in Głos must not come here.
+  const [hidden, setHidden] = useState(() => hiddenVoice(typeof localStorage !== "undefined" ? localStorage : null));
+  useEffect(() => watchHiddenVoice(setHidden), []);
+  const transcripts = useMemo(() => (history?.sessions ?? []).filter((s) => s.path === cleanDir && !hidden.has(s.id)), [history?.sessions, cleanDir, hidden]);
   // Saved names are kept per folder. Rozmowy shows those of its own folder and of the conversations it holds.
   const savedNames = useMemo(() => {
     const own = new Set([...threads.map((t) => t.chat.sessionId), ...records.map((r) => r.sessionId)]);

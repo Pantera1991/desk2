@@ -1833,7 +1833,11 @@ export type PhoneAction =
    * `waits`: the agent finishes its answer first.
    */
   | { kind: "setChatAccount"; slug: string; account: string }
-  | { kind: "talks" }
+  /**
+   * Answers `{ talks: PhoneTalk[] }`; with `voice` also `voice: PhoneVoiceTalk[]`. An older Desk does not know the word and
+   * leaves that list out.
+   */
+  | { kind: "talks"; voice?: true }
   | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string; permission?: PhonePermission; account?: string }
   | { kind: "renameTalk"; id: string; title: string }
   | { kind: "moveTalk"; id: string; project: string }
@@ -2095,6 +2099,25 @@ export interface PhoneTalk {
   canDelete: boolean;
 }
 
+/** A conversation held by voice. It is never among `PhoneTalk`s. `id` is its slug. */
+export interface PhoneVoiceTalk {
+  id: string;
+  /** "": the person said nothing in it. */
+  title: string;
+  agent: string;
+  /** Unix ms. */
+  at: number;
+  state: RemoteSession["state"];
+  /** The last sentence; `byMe`: of the person. */
+  said: string;
+  byMe: boolean;
+  /** Ekran na żywo: the agent worked on the screen. It can only be read. */
+  screen?: true;
+  /** Of a live session, when they are known: how long it took and how many actions the agent did. */
+  ms?: number;
+  actions?: number;
+}
+
 export type PhoneBlock =
   | { kind: "text"; text: string }
   /** `ms`: how long a command took. `state` of a step that is no command: only "failed". `id`: the command wrote something, which `step` gives. */
@@ -2159,6 +2182,8 @@ export type PhoneChat =
       errorKind?: "limit";
       /** What this Desk can do here that an older one cannot. */
       can?: "picture"[];
+      /** Held by voice. "screen": Ekran na żywo, which can only be read; "talk": it can be written in. */
+      voice?: "talk" | "screen";
     };
 
 export interface PhoneChoices {
@@ -3154,6 +3179,7 @@ export interface TranscriptionAnswer {
 
 export * from "./avatar";
 export * from "./consent";
+export * from "./days";
 export * from "./evening";
 export * from "./front";
 export * from "./frontState";

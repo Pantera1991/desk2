@@ -267,6 +267,7 @@ Zakładka na ekranie Głos: `components/VoiceTalks.tsx`, `lib/voiceTalks.ts`, st
 - **Przebieg pokazuje to, co padło**: dymek człowieka, odpowiedź agenta i zwinięte czynności na ekranie. Instrukcji Deska i JSON-u agenta nie widać. Pytanie z `Fn` i połączenie to zwykły czat (`ChatPane`), więc można w nim pisać dalej.
 - **„Usuń” zdejmuje rozmowę z listy** i ma „Cofnij”. Zapisu, który należy do programu agenta, Desk nie kasuje.
 - Panel sam wjeżdża w widok, bo w niskim oknie stoi pod stanem sterowania.
+- **Na telefonie** są pod zakładką Rozmowy, za przełącznikiem „Rozmowy / Rozmowy głosowe” (`desk/Talks.tsx`), z tymi samymi dniami, nazwami i drugą linią. „Ekran na żywo” można tam tylko przeczytać: zamiast pola pisania stoi jedno zdanie.
 
 ## Lewy pasek, widok i Ustawienia
 
