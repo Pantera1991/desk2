@@ -16,7 +16,7 @@ export function nextCaption(prev: LiveCaption | null, ev: { mode?: string; text?
   const said = SPOKEN.exec(text);
   if (said) return { role: said[1] === "Ty" ? "u" : "a", text: said[2] };
   // "muted" with anything but the usual note is a reason why the voice does not work.
-  if (ev.mode === "muted" && text && !/wycisz/i.test(text)) return { role: "a", text };
+  if (ev.mode === "muted" && text && !/wycisz|^microphone muted[.!…]?$/i.test(text)) return { role: "a", text };
   return prev;
 }
 

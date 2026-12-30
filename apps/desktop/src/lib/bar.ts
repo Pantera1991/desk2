@@ -347,9 +347,9 @@ export function barView(s: BarState, tr: Tr): BarView {
     return show("working", { ...(live.source && { corner: live.source }), text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });
   }
   if (s.talk) {
-    const { mode, you, claude } = s.talk;
+    const { mode, you, claude, stage } = s.talk;
     const app = s.app;
-    if (mode === "thinking") return show("working", { app, text: you || claude ? tr("Claude pracuje") : tr("Łączę z Claude") });
+    if (mode === "thinking") return show("working", { app, text: stage || (you || claude ? tr("Claude pracuje") : tr("Łączę z Claude")) });
     if (claude) return show("answer", { app, text: claude });
     return show("listening", { app, text: you });
   }
