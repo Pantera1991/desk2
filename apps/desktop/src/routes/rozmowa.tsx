@@ -14,7 +14,7 @@ import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
-import { isLoose, looseRows, SHOW_LOOSE, takeLoose, TRANSCRIPT_ROW } from "@/lib/keptChats";
+import { isLoose, looseRows, SHOW_LOOSE, showVoice, takeLoose, TRANSCRIPT_ROW, voiceRows } from "@/lib/keptChats";
 import { threadModel } from "@/lib/tileChat";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
@@ -22,7 +22,7 @@ import { useResumeSession } from "@/state/resume";
 import { useNotices } from "@/state/notices";
 import { taskWaits } from "@/lib/childReports";
 import { conversationState, conversationTime, dayGroup, dayKey, liveClockTime, useToday } from "@/lib/conversationList";
-import { loadHistory } from "@/lib/screenLive";
+import { isVoiceConversation, loadHistory } from "@/lib/screenLive";
 import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
@@ -70,28 +70,34 @@ export function ConversationsView() {
       const id = takeLoose();
       // A session from the history may be one of a bot: that one has no card here.
       const thread = id && kept.open(id) ? store.get(id) : undefined;
-      if (thread && isLoose(thread) && !botSessions.has(thread.chat.sessionId ?? "")) kept.tabs.show(thread.meta.id);
+      // One held by voice is shown in Głos.
+      if (thread && isVoiceConversation(thread.meta)) {
+        showVoice(thread.meta.id);
+        void navigate({ to: SCREEN_ROUTE.glos });
+      } else if (thread && isLoose(thread) && !botSessions.has(thread.chat.sessionId ?? "")) kept.tabs.show(thread.meta.id);
     };
     show();
     window.addEventListener(SHOW_LOOSE, show);
     return () => window.removeEventListener(SHOW_LOOSE, show);
-  }, [kept, store, botSessions]);
+  }, [kept, store, botSessions, navigate]);
   // The card shown is brought into a strip that has more than it can hold.
   useEffect(() => {
     document.querySelector('.dc-talk .ptab[data-on="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [activeId, tabs.length]);
 
+  // Those held in a terminal or by an earlier version of Desk.
+  const transcripts = useMemo(() => (history?.sessions ?? []).filter((s) => s.path === cleanDir), [history?.sessions, cleanDir]);
   // Saved names are kept per folder. Rozmowy shows those of its own folder and of the conversations it holds.
   const savedNames = useMemo(() => {
     const own = new Set([...threads.map((t) => t.chat.sessionId), ...records.map((r) => r.sessionId)]);
+    // Those held by voice are on the list in Głos, also under their saved name.
+    const voice = new Set(voiceRows(threads, records, transcripts).map((r) => r.sessionId));
     const out = new Map<string, { path: string; name: string }>();
     for (const [path, names] of Object.entries(layout?.saved ?? {})) {
-      for (const [id, name] of Object.entries(names)) if (!botSessions.has(id) && (path === cleanDir || own.has(id))) out.set(id, { path, name });
+      for (const [id, name] of Object.entries(names)) if (!botSessions.has(id) && !voice.has(id) && (path === cleanDir || own.has(id))) out.set(id, { path, name });
     }
     return out;
-  }, [layout?.saved, cleanDir, threads, records, botSessions]);
-  // Those held in a terminal or by an earlier version of Desk.
-  const transcripts = useMemo(() => (history?.sessions ?? []).filter((s) => s.path === cleanDir), [history?.sessions, cleanDir]);
+  }, [layout?.saved, cleanDir, threads, records, transcripts, botSessions]);
 
   const active = threads.find((t) => t.meta.id === activeId);
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });

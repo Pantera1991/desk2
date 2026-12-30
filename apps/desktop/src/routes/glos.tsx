@@ -18,6 +18,7 @@ import { useScreenLive } from "@/state/live";
 import { useGestures } from "@/state/gestures";
 import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOptions } from "@desk2/protocol";
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
+import { VoiceTalks } from "@/components/VoiceTalks";
 import { choiceName, showsChat } from "@/lib/sessionPrompt";
 import { Component } from "./dc/glos.logic";
 import { formatModelSize, normalizeSpeechLanguage, type SpeechLanguage } from "./glosModel";
@@ -73,6 +74,7 @@ export function GlosView() {
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const { live, camera, hands: liveHands, mode: gestureMode } = useGestures();
   const [transcriptionHost, setTranscriptionHost] = useState<Element | null>(null);
+  const [talksHost, setTalksHost] = useState<Element | null>(null);
   const [wakeHost, setWakeHost] = useState<Element | null>(null);
   const [engineHost, setEngineHost] = useState<Element | null>(null);
   const { engine: callEngine, state: callState } = useCall();
@@ -576,6 +578,7 @@ export function GlosView() {
         gestureMode,
         screenLive,
         onTranscriptionHost: setTranscriptionHost,
+        onTalksHost: setTalksHost,
         onWakeHost: setWakeHost,
         onEngineHost: setEngineHost,
       }}
@@ -610,6 +613,7 @@ export function GlosView() {
       engineHost,
     ) : null}
     {!locked && transcriptionHost ? createPortal(<TranscriptionPanel />, transcriptionHost) : null}
+    {!locked && talksHost ? createPortal(<VoiceTalks />, talksHost) : null}
     </>
   );
 }

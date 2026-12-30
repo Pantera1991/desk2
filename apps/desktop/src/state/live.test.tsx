@@ -92,7 +92,7 @@ const agents = vi.hoisted(() => [{ id: "claude", installed: false }, { id: "code
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));
 
 import { FN_GRACE_MS } from "@/lib/fnQuestion";
-import { takeLoose } from "@/lib/keptChats";
+import { takeVoice } from "@/lib/keptChats";
 import { getDefaultVoiceAgent, setClickApprovalMode, setDictationProvider, setGlobalDictationEnabled } from "@/lib/voiceDefaults";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 
@@ -376,9 +376,9 @@ describe("a Live session on the Mac", () => {
     expect(toast).toHaveBeenCalledOnce();
   });
 
-  it("asks Rozmowy for the card of a question asked with the held key", async () => {
+  it("shows a question asked with the held key on the list of voice conversations", async () => {
     setGlobalDictationEnabled(false);
-    takeLoose();
+    takeVoice();
     api.voiceSetShortcut.mockResolvedValue({ active: "Fn" });
     await act(async () => live.setFnOn(true));
     await wait();
@@ -389,6 +389,6 @@ describe("a Live session on the Mac", () => {
     // More of the sentence may still come.
     await wait(FN_GRACE_MS + 50);
     expect(chats.create).toHaveBeenCalledOnce();
-    expect(takeLoose()).toBe(chats.create.mock.results[0].value);
+    expect(takeVoice()).toBe(chats.create.mock.results[0].value);
   });
 });

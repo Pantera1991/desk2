@@ -2,14 +2,15 @@ import { useNavigate } from "@tanstack/react-router";
 import type { HistorySession } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
-import { showLoose } from "@/lib/keptChats";
+import { showLoose, showVoice } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { isVoiceConversation } from "@/lib/screenLive";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { tileChatOptions, type TileView } from "@/lib/tileChat";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
-/** Goes back to a conversation from the history: where it is open already, or in a new tile. A loose one goes to Rozmowy. */
+/** Goes back to a conversation from the history: where it is open already, or in a new tile. A loose one goes to Rozmowy, one held by voice to Głos. */
 export function useResumeSession(): (session: HistorySession, view: TileView) => Promise<void> {
   const navigate = useNavigate();
   const { store, kept } = useChatsCore();
@@ -22,8 +23,10 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     await navigate({ to: SCREEN_ROUTE.sesje });
   };
   const showChat = async (id: string) => {
-    showLoose(id);
-    await navigate({ to: SCREEN_ROUTE.rozmowa });
+    const meta = store.get(id)?.meta;
+    const voice = !!meta && isVoiceConversation(meta);
+    (voice ? showVoice : showLoose)(id);
+    await navigate({ to: voice ? SCREEN_ROUTE.glos : SCREEN_ROUTE.rozmowa });
   };
 
   return async (session, view) => {
@@ -50,7 +53,7 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     // No tile can open in a folder that was removed. `GoneFolderBar` says so and offers the project instead.
     if (loose || session.gone) {
       const perm = layout?.permDefault === "yolo" ? "yolo" : "ask";
-      const made = store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past });
+      const made = store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past, ...(session.voice && { voice: true }) });
       kept.continuePast(made);
       return showChat(made);
     }

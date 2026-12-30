@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { backgroundApi } from "@/lib/background";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { keepDraft, readDraft } from "@/lib/composerDrafts";
-import { KeptChats, showLoose, takeLoose } from "@/lib/keptChats";
+import { KeptChats, showLoose, takeLoose, takeVoice } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { setPrefs } from "@/state/prefs";
 
@@ -140,6 +140,15 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     expect(shown()).toBe("");
     expect(listed()).toEqual(["Praca w tle", "Z telefonu"]);
     expect(host.querySelector('.conv[data-status="working"] .conv-main')?.getAttribute("title")).toBe("Praca w tle");
+  });
+
+  it("sends one held by voice to Głos: here it has neither a card nor a row", async () => {
+    await act(async () => { fake.chats.store.create({ id: "fn", cwd: "/chat", projectPath: null, projectName: "", title: "Co to?", voice: true }); });
+    await act(async () => showLoose("fn"));
+    await settle();
+    expect(cards()).toEqual([]);
+    expect(listed()).toEqual([]);
+    expect(takeVoice()).toBe("fn");
   });
 
   it("opens the card from the list, and goes to it the next time", async () => {

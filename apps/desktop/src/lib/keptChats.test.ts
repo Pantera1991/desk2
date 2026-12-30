@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { conversationPreview, forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose } from "./keptChats";
+import { conversationPreview, forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose, voiceRows } from "./keptChats";
+import { fnThreadOptions, liveThreadOptions } from "./screenLive";
 import type { ChatHistoryBackend, ChatHistoryIndexEntry } from "./chatHistory";
 import { tileChatId } from "./tileChat";
 
@@ -460,9 +461,13 @@ describe("looseRows", () => {
     store.flush();
     await store.close("live-1");
 
-    const rows = looseRows(store.getSnapshot(), kept.loose(), []);
-    expect(rows.find((r) => r.id === "c1")).toMatchObject({ preview: "Paragon bez NIP nie wystarczy.", byMe: false });
-    expect(rows.find((r) => r.id === "live-1")).toMatchObject({
+    const transcripts = [{ id: "s-live", title: "Ekran", modifiedMs: 190_000 }];
+    const rows = looseRows(store.getSnapshot(), kept.loose(), transcripts);
+    expect(rows.map((r) => r.id)).toEqual(["c1"]);
+    expect(rows[0]).toMatchObject({ preview: "Paragon bez NIP nie wystarczy.", byMe: false });
+    expect(voiceRows(store.getSnapshot(), kept.loose(), transcripts)).toHaveLength(1);
+    expect(voiceRows(store.getSnapshot(), kept.loose(), transcripts)[0]).toMatchObject({
+      id: "live-1",
       screenLive: true,
       liveCommand: "Otwórz Brave i znajdź lot do Rzymu",
       liveDurationMs: 180_000,
@@ -470,6 +475,73 @@ describe("looseRows", () => {
       preview: "Gotowe.",
       byMe: false,
     });
+  });
+
+  it("shows a conversation held by voice only on the voice list, however it is known", async () => {
+    const first = mk();
+    first.create("c1");
+    await first.talk("c1", "Plan urlopu", "ok", "s1", 1_000);
+    first.create("fn", fnThreadOptions("/chat", "Co to za błąd?"));
+    await first.talk("fn", "Co to za błąd?", "Brak uprawnień.", "s-fn", 2_000);
+    first.create("live", liveThreadOptions("/chat"));
+    await first.talk("live", "Użytkownik: Otwórz pocztę", "{}", "s-live", 3_000);
+    const transcripts = [
+      { id: "s-fn", title: "Co to za błąd?", modifiedMs: 2_000 },
+      { id: "s-live", title: "Jesteś agentem", modifiedMs: 3_000 },
+      { id: "s-call", title: "Otwórz przeglądarkę", modifiedMs: 4_000, voice: true },
+      { id: "s-old", title: "mRozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy…", modifiedMs: 5_000 },
+      { id: "s9", title: "Z terminala", modifiedMs: 6_000 },
+    ];
+    const lists = ({ store, kept }: ReturnType<typeof mk>) =>
+      [looseRows, voiceRows].map((of) => of(store.getSnapshot(), kept.loose(), transcripts).map((r) => r.id));
+    const apart = [["session:s9", "c1"], ["session:s-old", "session:s-call", "live", "fn"]];
+    expect(lists(first)).toEqual(apart);
+    // Closed, and after a restart.
+    await first.store.close("live");
+    expect(lists(first)).toEqual(apart);
+    const again = mk(first.storage);
+    expect(lists(again)).toEqual(apart);
+    // More rights given to it later do not bring it to Rozmowy.
+    again.kept.open("fn");
+    await again.store.configure("fn", { perm: "ask", cwd: "/chat" });
+    expect(looseRows(again.store.getSnapshot(), again.kept.loose(), []).map((r) => r.id)).toEqual(["c1"]);
+  });
+
+  it("finds the held-Fn questions kept from before they had a mark, but not a read-only talk begun on the phone", async () => {
+    const entry = (id: string): ChatHistoryIndexEntry => ({
+      id, kind: "loose", meta: { title: id, projectName: "", projectPath: null, cwd: "", perm: "read", createdAt: 1 },
+      sessionId: `s-${id}`, usage: null, at: 2, turnCount: 1, byteSize: 1, updatedAt: 2,
+    });
+    const shot = { fn: ["/support/desk/live/live-17.png"], phone: ["/support/desk/files/zdjecie.png"] };
+    const all = { fn: entry("fn"), phone: entry("phone") };
+    const history = {
+      list: async () => Object.values(all),
+      read: async (id: "fn" | "phone") => ({
+        ...all[id], startOffset: 0, totalTurns: 1, hasMore: false, hasMoreInTranscript: false, recoveredComplete: true,
+        turns: [{ id: "u1", role: "user", text: "Co to?", attachments: shot[id], at: 1 }] as Turn[],
+      }),
+      patchMeta: vi.fn(async () => null),
+    } as unknown as ChatHistoryBackend;
+    const store = new ChatStore({ start: async () => {}, send: async () => {}, interrupt: async () => {}, answer: async () => {}, close: async () => {} }, () => 10);
+    const kept = new KeptChats(store, memory(), history);
+    const stop = kept.connect();
+    try {
+      await kept.syncFromDisk();
+      await kept.backfillLiveMetadata();
+      expect(looseRows([], kept.loose(), []).map((r) => r.id)).toEqual(["phone"]);
+      expect(voiceRows([], kept.loose(), []).map((r) => r.id)).toEqual(["fn"]);
+      expect(history.patchMeta).toHaveBeenCalledWith("fn", { meta: expect.objectContaining({ title: "fn", voice: true }) });
+    } finally {
+      stop();
+    }
+  });
+
+  it("gives no card in Rozmowy to one held by voice that was looked at last before the update", async () => {
+    const first = mk();
+    first.create("live", { title: "Ekran na żywo", screen: true });
+    await first.talk("live", "Użytkownik: Otwórz pocztę", "{}", "s-live", 3_000);
+    first.kept.tabs.show("live");
+    expect(mk(first.storage).kept.tabs.get()).toEqual({ ids: [], active: "" });
   });
 
   it("preserves filenames and math in preview while stripping paired Markdown", () => {

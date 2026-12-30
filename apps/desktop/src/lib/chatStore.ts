@@ -10,6 +10,7 @@ import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOption
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
 import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
 import { parseCommand } from "./slashCommands";
+import { isLiveShot } from "./screenLive";
 import { asksOnly, freePeers, isAcp, threadModel } from "./tileChat";
 import { buildCarryOverNote, type CarryOverReason } from "./chatHandoff";
 import { formatOwnerShellNote, hasRunningShell, undeliveredShells } from "./ownerShell";
@@ -58,6 +59,8 @@ export interface ThreadMeta {
   disabledMcp?: string[];
   /** The chat of Ekran na żywo: the core gives it the screen's own instructions and no thinking. */
   screen?: boolean;
+  /** Held by voice (a held-Fn question, a call): it is on the list in Głos, not in Rozmowy. */
+  voice?: boolean;
   mcpChanging?: boolean;
   /** The chat is a view of the tile's terminal conversation (mirror.rs), not its own agent. */
   mirror: boolean;
@@ -291,6 +294,7 @@ export interface CreateOptions {
   account?: string;
   disabledMcp?: string[];
   screen?: boolean;
+  voice?: boolean;
   /** Show the tile terminal's own conversation instead of starting an agent (call `attach`). */
   mirror?: boolean;
   temporary?: boolean;
@@ -1079,7 +1083,7 @@ export class ChatStore {
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
       selectedModel:o.selectedModel,autoModel:o.autoModel,autoFailover:o.autoFailover,botContext:o.botContext,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
-      fastMode: o.fastMode, ultracode: o.ultracode, screen: o.screen,
+      fastMode: o.fastMode, ultracode: o.ultracode, screen: o.screen, voice: o.voice,
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
@@ -1092,6 +1096,11 @@ export class ChatStore {
     this.order = [id, ...this.order.filter((x) => x !== id)];
     this.publish();
     return id;
+  }
+
+  /** A conversation from before the mark turned out to be one held by voice. */
+  markVoice(id: string) {
+    if (this.threads.has(id)) this.patch(id, { voice: true });
   }
 
   /** A fork has its own process and permissions; it never reuses pending tool approvals. */
@@ -1699,7 +1708,7 @@ export class ChatStore {
     this.settle(id);
     // Live and held-Fn screenshots both come from Desk's capture directory.
     // A changed model or permission must not expose a screenshot to tools or carry project talk into it.
-    if (!this.threads.get(id)?.chat.busy && attachments.some((path) => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path))) {
+    if (!this.threads.get(id)?.chat.busy && attachments.some(isLiveShot)) {
       this.applyConfigure(id, { perm: "read", cwd: "", projectPath: null, projectName: "" }, false);
       this.carryOver.delete(id);
       this.unknown.delete(id);

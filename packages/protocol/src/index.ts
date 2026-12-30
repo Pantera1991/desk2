@@ -439,6 +439,8 @@ export interface HistorySession {
   gone?: boolean;
   /** The project of a worktree that is gone. */
   worktreeOf?: string | null;
+  /** Held by voice, with the assistant of Desk. */
+  voice?: boolean;
 }
 
 export interface Bootstrap {
