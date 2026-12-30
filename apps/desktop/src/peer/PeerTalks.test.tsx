@@ -65,7 +65,9 @@ async function open({ can = ["talks"], off = false, approvals = true, pending = 
   await settle();
 }
 const all = (children: ReactNode) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
-const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 30)); });
+const settle = () => act(async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+});
 const click = async (el: Element | null | undefined) => {
   expect(el).toBeTruthy();
   await act(async () => (el as HTMLElement).click());
