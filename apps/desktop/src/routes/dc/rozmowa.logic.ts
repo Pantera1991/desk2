@@ -1,5 +1,5 @@
 import { NewConversation, WaitingConversation } from "./ConversationControls";
-import { createElement, Fragment, type ReactElement } from "react";
+import { createElement, Fragment, type ReactElement, type ReactNode } from "react";
 import { mapAvatarState } from "@desk2/protocol";
 import { avatarToneStyle } from "@/components/AgentAvatar";
 import { DCLogic } from "@/dc/logic";
@@ -32,6 +32,8 @@ export interface RzCard {
   meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "tileAgent" | "acpModel" | "selectedModel" | "projectPath" | "createdAt" | "screen">;
   chat: Pick<Thread["chat"], "sessionId" | "busy"> & { error: boolean; pending: boolean };
   liveCommand?: string;
+  /** Whose face it has, when the settings of the conversation are not known here. */
+  agent?: string;
 }
 export const cardOf = ({ meta, chat }: Thread): RzCard => {
   const liveCommand = isLiveConversation(meta.title, meta.screen) ? extractLiveCommand(chat.turns) : "";
@@ -81,6 +83,10 @@ export interface RozmowaProps {
   toggleChanges?: () => void;
   /** The list of conversations: shown, hidden, or open over a narrow screen. */
   list?: { show: boolean; drawer: boolean; hide: () => void; open: () => void };
+  /** The row that chooses the computer; only with more than one. */
+  hostHead?: ReactNode;
+  /** The conversations are on another computer. `only`: why some things cannot be done from here; `cut`: that the list is not whole. */
+  peer?: { only: string; cut: string };
   tr: (text: string) => string;
   toast: (text: string) => void;
   handoff?: { projectName: string; slug: string } | null;
@@ -465,7 +471,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     };
 
     const tabs = threads.map((t) => {
-      const av = threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled);
+      const av = t.agent ?? threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled);
       const status = t.chat.pending ? "waiting" : t.chat.error ? "error" : t.chat.busy ? "working" : "";
       const baseTitle = t.liveCommand
         ? `${this.tr("Na żywo")}: ${t.liveCommand}`
@@ -528,7 +534,14 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         onOpenChange: (open) => this.setState({ menu: open ? "new" : "" }),
         newChat,
         newTempChat,
+        noTemp: this.props.peer?.only,
       }),
+      host: this.props.hostHead ?? null,
+      hasHost: !!this.props.hostHead,
+      onlyThere: !!this.props.peer,
+      onlyThereTip: this.props.peer?.only,
+      cutText: this.props.peer?.cut ?? "",
+      hasCut: !!this.props.peer?.cut && !hasQuery,
       keepTemp: () => actions.keepTemp(),
       openHandoff: () => actions.openHandoff(),
       isTemp: !!active?.meta.temporary,

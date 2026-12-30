@@ -42,6 +42,7 @@ import { NoticesProvider, useNotices } from "@/state/notices";
 import { PeersProvider, usePeers } from "@/peer/peers";
 import { PeerDialogs, PeerScreen, PeerStrip } from "@/peer/PeerParts";
 import { newPeerSession, PeerSessions } from "@/peer/PeerSessions";
+import { PeerTalks } from "@/peer/PeerTalks";
 import { fill } from "@/peer/peerWords";
 import { NoticeBox } from "./notices/NoticeBox";
 import { NoticeCards, TopRightStack } from "./notices/NoticeStack";
@@ -723,7 +724,8 @@ function ShellInner() {
                 <LiveProvider>
                   <SystemBar />
                   <WakeProvider>
-                    <PeerScreen version={desk.version} sessions={() => afar && afarLink && <PeerSessions key={afar.id} computer={afar} link={afarLink} />}><Outlet /></PeerScreen>
+                    <PeerScreen version={desk.version} sessions={() => afar && afarLink && <PeerSessions key={afar.id} computer={afar} link={afarLink} />}
+                      talks={() => afar && afarLink && <PeerTalks key={afar.id} computer={afar} link={afarLink} />}><Outlet /></PeerScreen>
                   </WakeProvider>
                 </LiveProvider>
               </GestureProvider>

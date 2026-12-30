@@ -1,4 +1,4 @@
-import { hasAntigravity, threadBrand } from "@/lib/sessionOverrides";
+import { hasAntigravity } from "@/lib/sessionOverrides";
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useSideList } from "@/components/SideListToggle";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -6,22 +6,26 @@ import { createPortal } from "react-dom";
 import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, isTauriRuntime } from "@/lib/api";
-import { BACKGROUND_KEY, backgroundApi, wakesIn, workingIn } from "@/lib/background";
+import { BACKGROUND_KEY, backgroundApi } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
 import type { Thread } from "@/lib/chatStore";
-import { readDraft } from "@/lib/composerDrafts";
+import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { takeDraft } from "@/peer/peerCards";
+import { HostHead } from "@/peer/PeerParts";
+import { usePeers } from "@/peer/peers";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
-import { isLoose, looseRows, SHOW_LOOSE, takeLoose, TRANSCRIPT_ROW } from "@/lib/keptChats";
+import { isLoose, SHOW_LOOSE, takeLoose, TRANSCRIPT_ROW } from "@/lib/keptChats";
+import { talkRows, withTimes } from "@/lib/talkRows";
 import { threadModel } from "@/lib/tileChat";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useResumeSession } from "@/state/resume";
 import { useNotices } from "@/state/notices";
 import { taskWaits } from "@/lib/childReports";
-import { conversationState, conversationTime, dayGroup, dayKey, liveClockTime, useToday } from "@/lib/conversationList";
+import { useToday } from "@/lib/conversationList";
 import { loadHistory } from "@/lib/screenLive";
 import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
@@ -48,6 +52,8 @@ export function ConversationsView() {
   const { accounts, agents, layout, updateLayout, home, openProjectSession, locked } = useDesk();
   const agyInstalled = hasAntigravity(agents);
   const list = useSideList();
+  // With another computer of the owner the list also says whose it is.
+  const several = usePeers().computers.length > 0;
   const cards = useSyncExternalStore(kept.tabs.subscribe, kept.tabs.get);
   const activeId = cards.active;
   const changesOpen = useChangesPane(activeId).open;
@@ -63,6 +69,18 @@ export function ConversationsView() {
   const records = useMemo(() => keptRecords.filter((r) => !botSessions.has(r.sessionId ?? "")), [keptRecords, botSessions]);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: background } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime() && !locked, refetchInterval: 3_000, retry: false });
+
+  // Chosen under the message field in the Rozmowy of another computer: that message goes on here.
+  useEffect(() => {
+    // A new conversation needs its folder.
+    const draft = cleanDir ? takeDraft() : null;
+    if (!draft) return;
+    const now = store.get(kept.tabs.get().active);
+    const empty = !!now && !now.meta.temporary && untouched(now);
+    if (empty && !draft.text && !draft.attachments.length) return;
+    keepDraft(newChat(), draft);
+    if (empty) actions.closeTab(now.meta.id);
+  }, [cleanDir]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One the owner asked for elsewhere: in the history of sessions, by a notification, with the held Fn key.
   useEffect(() => {
@@ -100,6 +118,7 @@ export function ConversationsView() {
   const newChat = () => {
     const id = store.create({ cwd: cleanDir || home || "/", projectPath: null, projectName: "", perm: defaultPerm });
     kept.tabs.show(id, true);
+    return id;
   };
   const newTempChat = () => {
     const id = `chat-${Date.now().toString(36)}-t`;
@@ -147,43 +166,18 @@ export function ConversationsView() {
     void updateLayout({ saved });
   };
 
-  const rows = useMemo(() => looseRows(threads, records, transcripts), [threads, records, transcripts]);
   const rz = useUnchanged(useMemo(() => {
     const now = Date.now();
-    const byId = new Map(threads.map((t) => [t.meta.id, t]));
     const goingOn = new Set(queued.split("\n"));
-    const works = workingIn(background ?? []);
-    const wakes = wakesIn(background ?? []);
-    const liveLog = loadHistory(typeof localStorage !== "undefined" ? localStorage : null);
-    const list: RzConversation[] = rows.map((r) => {
-      const thread = byId.get(r.id);
-      const agent = thread ? threadBrand(thread.meta, threadModel(thread.meta).agent, agyInstalled) : r.agent;
-      let livePatch: Partial<RzConversation> | undefined;
-      if (r.screenLive && !r.liveCommand && r.liveActions === undefined && liveLog.length) {
-        const hit = liveLog.find((e) => Math.abs(e.startedAt + e.durationMs - r.at) < 10_000 || Math.abs(e.startedAt - r.at) < 10_000);
-        if (hit) {
-          livePatch = {
-            ...(hit.title ? { liveCommand: hit.title } : {}),
-            liveDurationMs: hit.durationMs,
-            liveActions: hit.actions,
-          };
-        }
-      }
-      return {
-        ...r,
-        ...livePatch,
-        ...(agent ? { agent } : {}),
-        ...conversationState(r.id, thread, goingOn.has(r.id), notices, works.has(r.id), wakes[r.id], tr),
-        time: conversationTime(r.at, now),
-        clockTime: liveClockTime(r.at),
-        dayKey: dayKey(r.at),
-        group: dayGroup(r.at, now),
-      };
-    });
-    const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
+    const list: RzConversation[] = talkRows({
+      threads, records, transcripts, queued: (id) => goingOn.has(id), notices, background: background ?? [], agyInstalled,
+      live: loadHistory(typeof localStorage !== "undefined" ? localStorage : null), tr,
+    }).map((r) => withTimes(r, now));
+    const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: list.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
     // `today`: after midnight the same conversations fall into other days.
-  }, [rows, savedNames, threads, queued, notices, today, background, agyInstalled, tr]));
+  }, [threads, records, transcripts, savedNames, queued, notices, today, background, agyInstalled, tr]));
+  const { rows } = rz;
   const shownCards = useUnchanged(useMemo(() => tabs.map(cardOf), [tabs]));
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
@@ -274,13 +268,14 @@ export function ConversationsView() {
         logic={Component}
         props={{
           threads: shownCards, activeId, agyInstalled, ...rz, keys: layout?.keys, actions: stable, tr, handoff, changesOpen,
+          hostHead: several ? <HostHead count={rz.rows.length} /> : undefined,
           list: { show, drawer, hide: () => latest.current.hide(), open: () => latest.current.open() },
           toast: (text: string) => latest.current.toast(text), toggleChanges: () => toggleChanges(activeId),
         }}
         tr={tr}
       />
     );
-  }, [shownCards, activeId, agyInstalled, rz, show, drawer, layout?.keys, pinned, canResume, tr, handoff, changesOpen]);
+  }, [shownCards, activeId, agyInstalled, rz, show, drawer, layout?.keys, pinned, canResume, tr, handoff, changesOpen, several]);
 
   // The shared chat pane renders into the `.chat-host` the template leaves for it.
   useEffect(() => {

@@ -23,6 +23,10 @@
 .dc-talk .c-top { position:relative; flex:none; display:flex; align-items:center; gap:var(--space-1); height:var(--bar-h); padding:0 var(--space-2) 0 var(--space-5) }
 .dc-talk .c-top h3 { flex:1; min-width:0; margin:0; font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; color:var(--fg) }
 
+/* With more than one computer of the owner: whose conversations these are (HostHead, as in Sesje) */
+.dc-talk .c-host { flex:none; padding:0 var(--pad) var(--space-2) }
+.dc-talk .c-cut { padding-top:var(--space-3) }
+
 /* Quiet search field with Zorza light on focus or non-empty query */
 .dc-talk .c-find { flex:none; display:flex; align-items:center; gap:var(--space-2); height:32px; margin:2px var(--pad) 8px; padding:0 4px 0 8px; border-radius:8px; color:var(--fg-muted); background:color-mix(in oklab, var(--fg) 5%, transparent); transition:background-color var(--m-fast, 140ms) ease, box-shadow var(--m-fast, 140ms) ease }
 .dc-talk .c-find:hover { background:color-mix(in oklab, var(--fg) 8%, transparent) }

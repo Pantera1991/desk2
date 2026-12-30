@@ -40,9 +40,9 @@
 .se .se-heading{flex:none;height:58px;padding:0 var(--space-3) 0 var(--space-5)}
 .se .se-side>.kw-waiting{flex:none;max-height:50%;margin:0 var(--space-3) var(--space-3);overflow:auto}
 .se .se-tree{overflow:auto;flex:1;padding:0 var(--space-3) var(--space-3)}
-.se .se-host,.se .se-project,.se .se-work{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:var(--space-1\.5)}
-.se .se-host{height:34px;padding:0 8px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--elevated-2) 64%,transparent);border:1px solid var(--hairline)}
-.se .se-host .mono{font-size:11px;font-weight:400}
+:is(.se,.dc-talk) .se-host,.se .se-project,.se .se-work{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:var(--space-1\.5)}
+:is(.se,.dc-talk) .se-host{height:34px;padding:0 8px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--elevated-2) 64%,transparent);border:1px solid var(--hairline)}
+:is(.se,.dc-talk) .se-host .mono{font-size:11px;font-weight:400}
 .se .se-hosts+.se-hosts{margin-top:12px}
 .se .se-project{height:30px;font-weight:600;font-size:13px;gap:6px;padding:0 var(--space-1\.5)}
 .se .se-empty-project{display:flex;align-items:center;gap:var(--space-1);margin-left:var(--space-5)}
@@ -75,7 +75,7 @@
 .se .se-helper[data-status=working] .se-meta{color:var(--emerald)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
 /* Lights of the row: static gradients counted from the agent colour or amber; only faces and state circles move. */
-:where(html:not([data-arranging])) .se :is(.se-host,.se-project,.se-work):hover{background:color-mix(in oklab,var(--fg) 6%,transparent)}
+:where(html:not([data-arranging])) :is(.se,.dc-talk) :is(.se-host,.se-project,.se-work):hover{background:color-mix(in oklab,var(--fg) 6%,transparent)}
 :where(html:not([data-arranging])) .se .se-item:not([aria-current=true]):hover{background-color:color-mix(in oklab,var(--fg) 7%,transparent)}
 .se .se-item[aria-current=true] .se-task{font-weight:600}
 .se .se-item[aria-current=true] :is(.se-meta,.se-key){color:color-mix(in oklab,var(--fg) 55%,var(--fg-muted))}

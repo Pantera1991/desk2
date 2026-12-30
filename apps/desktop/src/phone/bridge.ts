@@ -155,7 +155,10 @@ export class PhoneBridge {
   private peer: PeerHost;
 
   constructor(private p: PhoneParts, storage: Pick<Storage, "getItem" | "setItem"> | null = null) {
-    this.peer = new PeerHost(p, { tile: (slug) => this.tile(slug), deliver: (id, text, files) => this.deliver(id, text, files), shown: (slug) => this.shown(slug), catalog: () => this.catalog() }, storage);
+    this.peer = new PeerHost(p, {
+      chat: async (slug) => (slug.startsWith("talk:") ? this.talk(slug) : this.tile(slug)), history: () => this.talkHistory(60_000), newTalk: () => this.emptyTalk(), moveTalk: (slug, path) => this.moveTalk(slug, path),
+      tile: (slug) => this.tile(slug), deliver: (id, text, files) => this.deliver(id, text, files), shown: (slug) => this.shown(slug), catalog: () => this.catalog(),
+    }, storage);
   }
 
   async answer(ask: PhoneAskAction): Promise<unknown> {
@@ -239,7 +242,7 @@ export class PhoneBridge {
         return {};
       }
       case "swarms": case "swarm": case "swarmPlan": case "startSwarm": case "swarmAct": return swarmAnswer(ask, this.p.desk().tr);
-      case "peerBoard": case "peerChats": case "peerOlder": case "peerSay": case "peerAnswer": case "peerConfigure": case "peerQueueSend": case "peerCatalog": case "peerOpened": return this.peer.answer(ask);
+      case "peerBoard": case "peerTalks": case "peerNewTalk": case "peerTalk": case "peerChats": case "peerOlder": case "peerSay": case "peerAnswer": case "peerConfigure": case "peerQueueSend": case "peerCatalog": case "peerOpened": return this.peer.answer(ask);
       default: throw new Error("not a valid request");
     }
   }
@@ -1054,10 +1057,10 @@ ${said}` : said;
 
   private cleanDir = () => this.p.qc.fetchQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
 
-  private async talkHistory() {
+  private async talkHistory(fresh = 10_000) {
     const [dir, all] = await Promise.all([
       this.cleanDir(),
-      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: 10_000 }).catch(() => undefined),
+      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: fresh }).catch(() => undefined),
     ]);
     return { transcripts: (all?.sessions ?? []).filter((s) => s.path === dir), botSessions: new Set(all?.botSessions) };
   }
@@ -1141,6 +1144,13 @@ ${said}` : said;
     const id = store.create({ cwd, projectPath: null, projectName: "", perm: permission ?? (layout?.permDefault === "yolo" ? "yolo" : "ask"), ...settings, ...(account && claude && { account }) });
     await this.deliver(id, text, files);
     return { id: `talk:${id}` };
+  }
+
+  /** As „+ Nowa” in Rozmowy, only that this window does not turn to it. */
+  private async emptyTalk(): Promise<string> {
+    const { store, desk } = this.p;
+    const { layout, home } = desk();
+    return store.create({ cwd: (await this.cleanDir()) || home || "/", projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask" });
   }
 
   private async moveTalk(slug: string, path: string) {
