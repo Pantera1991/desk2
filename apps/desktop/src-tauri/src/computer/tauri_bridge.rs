@@ -31,14 +31,14 @@ pub(crate) fn clear_local_gesture(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) enum GesturePhase {
     Press,
     Release,
     Activate,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn record_local_gesture(app: &AppHandle, kind: GestureKind, phase: GesturePhase) {
     let c = app.state::<Controller>();
     // Lifting a pause gives no right by itself: every action checks its own
@@ -179,7 +179,8 @@ pub fn computer_status(app: AppHandle) -> Status {
     let l = crate::layout::load(&app.state::<crate::App>().layout_path);
     with_guard_error(apply_options(&app, &l))
 }
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn computer_permissions() -> Permissions {
     native::permissions()
 }
@@ -300,7 +301,20 @@ pub fn computer_permission_settings(app: AppHandle, pane: PermissionPane) -> Res
             Err("Nie można otworzyć ustawień prywatności.".into())
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = pane;
+        Err(if crate::screen::linux::on_wayland() {
+            crate::screen::linux_logic::wayland_read_only_reason()
+        } else {
+            tr!(
+                "Otwórz ustawienia ułatwień dostępu (AT-SPI) w swoim środowisku graficznym.",
+                "Open accessibility (AT-SPI) settings in your desktop environment."
+            )
+            .into()
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = pane;
         Err("Te ustawienia są dostępne tylko na macOS.".into())

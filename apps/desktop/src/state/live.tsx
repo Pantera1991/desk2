@@ -400,7 +400,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(cleaned).catch(() => {});
         }
-        toast("Skopiowano do schowka — włącz Dostępność w macOS, aby wpisywać w inne aplikacje.");
+        toast(isMac()
+          ? "Skopiowano do schowka — włącz Dostępność w macOS, aby wpisywać w inne aplikacje."
+          : `Skopiowano do schowka. ${String(e instanceof Error ? e.message : e)}`);
       }
     };
 

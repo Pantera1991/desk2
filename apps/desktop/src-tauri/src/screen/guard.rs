@@ -13,7 +13,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 const WINDOW: Duration = Duration::from_millis(600);
@@ -95,6 +97,15 @@ pub(crate) fn stop_live() {
     LIVE.lock().unwrap().stopped = true;
 }
 
+/// Tells a long reading that the person has stopped it. A stop holds until their next task, and a command is read before
+/// that task begins: one from earlier must not cut short every reading that follows.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn stops_from_now() -> impl Fn() -> bool {
+    let stopped = || LIVE.lock().unwrap_or_else(|e| e.into_inner()).stopped;
+    let before = stopped();
+    move || !before && stopped()
+}
+
 fn live() -> Live {
     LIVE.lock().unwrap().mode
 }
@@ -137,9 +148,9 @@ fn pressed(app: &AppHandle) {
     }
 }
 
-/// The person used the Mac while an agent was acting on it. A Live session
+/// The person used the computer while an agent was acting on it. A Live session
 /// notices this by itself (liveSession.ts) and can be resumed in one click.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn takeover(app: &AppHandle) {
     if COMPUTER.load(Ordering::SeqCst)
         && AUTO_PAUSE.load(Ordering::SeqCst)
@@ -150,7 +161,19 @@ fn takeover(app: &AppHandle) {
     }
 }
 
+/// On Wayland the global shortcut reaches Desk only from windows of the old kind (XWayland), so Esc Esc would often do
+/// nothing. There Desk moves and types nothing.
+#[cfg(target_os = "linux")]
+pub(crate) fn escape_is_heard() -> Result<(), String> {
+    if !super::linux::on_wayland() {
+        return Ok(());
+    }
+    Err(super::linux_logic::wayland_read_only_reason())
+}
+
 fn install_fallback(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    escape_is_heard()?;
     let manager = app.global_shortcut();
     if manager.is_registered(escape()) {
         return Err(tr!(
@@ -227,7 +250,19 @@ pub fn require_computer_guard() -> Result<(), String> {
         }
         Err("Nie działa straż Esc Esc. Włącz Monitorowanie wprowadzania dla Desk w ustawieniach macOS.".into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        escape_is_heard()?;
+        if COMPUTER.load(Ordering::SeqCst) && NATIVE.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa straż Esc Esc na X11. Upewnij się, że Desk działa w sesji X11 i sterowanie jest włączone.",
+            "The X11 Esc Esc stop guard is not active. Make sure Desk runs in an X11 session and control is enabled."
+        )
+        .into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Err("Sterowanie jest dostępne tylko na macOS.".into())
 }
 
@@ -250,7 +285,22 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
         )
         .into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        if live_task()? != task {
+            return Err(stopped());
+        }
+        escape_is_heard()?;
+        if VIA_SHORTCUT.load(Ordering::SeqCst) || NATIVE.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa zatrzymywanie klawiszem Esc. Nic nie wykonano.",
+            "Stopping with the Esc key does not work. Nothing was done."
+        )
+        .into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = task;
         Err("Sterowanie jest dostępne tylko na macOS.".into())
@@ -270,6 +320,18 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
             Ordering::SeqCst,
         );
     }
+    #[cfg(target_os = "linux")]
+    {
+        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst);
+        if !linux_monitor::watch_own_windows(app) {
+            crate::computer::clear_local_gesture(app);
+        }
+        let x11_ok = !super::linux::on_wayland() && super::linux::x11::x11_available();
+        NATIVE.store(
+            linux_monitor::watch_everything(app, watch && x11_ok),
+            Ordering::SeqCst,
+        );
+    }
     if takes_escape(live(), NATIVE.load(Ordering::SeqCst)) {
         if !VIA_SHORTCUT.load(Ordering::SeqCst) {
             install_fallback(app)?;
@@ -278,6 +340,210 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
         remove_fallback(app);
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod linux_monitor {
+    use std::{
+        sync::{
+            Arc, Mutex, OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+    use tauri::AppHandle;
+    use x11rb::{connection::Connection as _, protocol::xproto::ConnectionExt as _};
+
+    const XK_ESCAPE: u32 = 0xFF1B;
+
+    static OWN_HOOKED: AtomicBool = AtomicBool::new(false);
+    static X11_STOP: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
+
+    fn stop_slot() -> &'static Mutex<Option<Arc<AtomicBool>>> {
+        X11_STOP.get_or_init(|| Mutex::new(None))
+    }
+
+    fn key_down(keymap: &[u8; 32], keycode: u8) -> bool {
+        let byte = usize::from(keycode / 8);
+        let bit = keycode % 8;
+        keymap.get(byte).is_some_and(|b| (b & (1 << bit)) != 0)
+    }
+
+    fn escape_keycode(conn: &x11rb::rust_connection::RustConnection) -> Option<u8> {
+        let min_kc = conn.setup().min_keycode;
+        let max_kc = conn.setup().max_keycode;
+        let count = max_kc.saturating_sub(min_kc).saturating_add(1);
+        let map = conn.get_keyboard_mapping(min_kc, count).ok()?.reply().ok()?;
+        let per = map.keysyms_per_keycode as usize;
+        if per == 0 {
+            return None;
+        }
+        for (i, chunk) in map.keysyms.chunks(per).enumerate() {
+            if chunk.first().copied() == Some(XK_ESCAPE) {
+                return Some(min_kc.saturating_add(i as u8));
+            }
+        }
+        None
+    }
+
+    /// Passive X11 global Esc Esc & takeover monitor using `XQueryKeymap`.
+    /// Does not grab/steal Escape from other X11 applications.
+    pub fn watch_everything(app: &AppHandle, on: bool) -> bool {
+        let mut slot = stop_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if !on {
+            if let Some(stop) = slot.take() {
+                stop.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        if slot.is_some() {
+            return true;
+        }
+        let Ok((conn, _)) = x11rb::connect(None) else {
+            return false;
+        };
+        let Some(esc_kc) = escape_keycode(&conn) else {
+            return false;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        *slot = Some(stop.clone());
+        let handle = app.clone();
+        std::thread::Builder::new()
+            .name("desk-x11-guard".into())
+            .spawn(move || {
+                let mut esc_was_down = false;
+                let mut prev_keys = [0u8; 32];
+                while !stop.load(Ordering::SeqCst) {
+                    let Ok(cookie) = conn.query_keymap() else {
+                        break;
+                    };
+                    let Ok(reply) = cookie.reply() else {
+                        break;
+                    };
+                    let keys = reply.keys;
+                    let esc_now = key_down(&keys, esc_kc);
+                    if esc_now && !esc_was_down {
+                        super::pressed(&handle);
+                    }
+                    esc_was_down = esc_now;
+                    // Any new physical key press while an agent is acting triggers takeover pause.
+                    let desk_sending = super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                    if !desk_sending && !esc_now {
+                        let newly_pressed = keys
+                            .iter()
+                            .zip(prev_keys.iter())
+                            .any(|(&now, &was)| (now & !was) != 0);
+                        if newly_pressed {
+                            super::takeover(&handle);
+                        }
+                    }
+                    prev_keys = keys;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+            .is_ok()
+    }
+
+    /// Hooks GTK3 main window button/key signals once so physical clicks and Enter/Space
+    /// inside Desk's own window witness `computer_answer` / `computer_resume` consent.
+    pub fn watch_own_windows(app: &AppHandle) -> bool {
+        use gtk::prelude::*;
+        if OWN_HOOKED.load(Ordering::SeqCst) {
+            return true;
+        }
+        let Some(main_win) = crate::main_window(app) else {
+            return false;
+        };
+        let Ok(gtk_win) = main_win.gtk_window() else {
+            return false;
+        };
+        if OWN_HOOKED.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        let is_plain = |state: gtk::gdk::ModifierType| {
+            !state.intersects(
+                gtk::gdk::ModifierType::CONTROL_MASK
+                    | gtk::gdk::ModifierType::MOD1_MASK
+                    | gtk::gdk::ModifierType::SUPER_MASK
+                    | gtk::gdk::ModifierType::META_MASK,
+            )
+        };
+        let app_down = app.clone();
+        gtk_win.connect_button_press_event(move |w, ev| {
+            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
+            let physical = ev.as_ref().send_event == 0
+                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+            if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
+                crate::brake::consent::pressed(Instant::now());
+                record_local_gesture(&app_down, GestureKind::Pointer, GesturePhase::Press);
+            } else {
+                crate::computer::clear_local_gesture(&app_down);
+                crate::brake::consent::no_press();
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let app_up = app.clone();
+        gtk_win.connect_button_release_event(move |w, ev| {
+            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
+            let physical = ev.as_ref().send_event == 0
+                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+            if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
+                crate::brake::consent::released(Instant::now());
+                record_local_gesture(&app_up, GestureKind::Pointer, GesturePhase::Release);
+            } else {
+                crate::computer::clear_local_gesture(&app_up);
+                crate::brake::consent::no_press();
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let app_kd = app.clone();
+        gtk_win.connect_key_press_event(move |w, ev| {
+            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
+            use gtk::gdk::keys::constants as k;
+            let kv = ev.keyval();
+            if kv == k::Escape && (super::live() != super::Live::Off || super::NATIVE.load(Ordering::SeqCst)) {
+                super::pressed(&app_kd);
+            }
+            let physical = ev.as_ref().send_event == 0
+                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+            if !physical || !w.is_active() || !is_plain(ev.state()) {
+                crate::computer::clear_local_gesture(&app_kd);
+                crate::brake::consent::no_press();
+                return gtk::glib::Propagation::Proceed;
+            }
+            let now = Instant::now();
+            if kv == k::Return || kv == k::KP_Enter {
+                crate::brake::consent::pressed(now);
+                record_local_gesture(&app_kd, GestureKind::Keyboard, GesturePhase::Activate);
+            } else if kv == k::space {
+                crate::brake::consent::pressed(now);
+                record_local_gesture(&app_kd, GestureKind::Keyboard, GesturePhase::Press);
+            } else {
+                crate::computer::clear_local_gesture(&app_kd);
+                crate::brake::consent::no_press();
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let app_ku = app.clone();
+        gtk_win.connect_key_release_event(move |w, ev| {
+            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
+            use gtk::gdk::keys::constants as k;
+            let physical = ev.as_ref().send_event == 0
+                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+            if !physical || !w.is_active() || !is_plain(ev.state()) {
+                return gtk::glib::Propagation::Proceed;
+            }
+            let kv = ev.keyval();
+            if kv == k::space {
+                crate::brake::consent::released(Instant::now());
+                record_local_gesture(&app_ku, GestureKind::Keyboard, GesturePhase::Release);
+            } else if kv == k::Return || kv == k::KP_Enter {
+                crate::brake::consent::released(Instant::now());
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        true
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -529,7 +795,7 @@ mod tests {
         assert!(!session.enter(Live::Returning));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn after_a_stop_nothing_moves_until_the_person_gives_a_new_task() {
         let enter = |mode| assert!(LIVE.lock().unwrap().enter(mode));
