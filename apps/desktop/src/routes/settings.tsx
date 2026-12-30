@@ -193,7 +193,7 @@ export function SettingsView() {
   return (
     <div className="scr stage-bg desk-options" style={{ flexDirection: "row", overflow: "hidden" }}>
       <aside className="opt-rail glass stack">
-        <div className="between" style={{ padding: "0 8px" }}>
+        <div className="between opt-rail-head" style={{ padding: "0 8px" }}>
           <span className="title">{t("opt.title")}</span>
           <Kbd chord="⌘O" />
         </div>

@@ -470,6 +470,10 @@ select.field {
   background: radial-gradient(130px 60px at 0 50%, color-mix(in oklab, var(--kit-c1) 30%, transparent), transparent), color-mix(in oklab, var(--fg) 9%, transparent);
 }
 .palette .item:is(:hover, [aria-selected="true"]) :is(.subtle, .kbd) { color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); }
+/* One line each: the name keeps its width as long as it fits, the path takes what is left. */
+.palette :is(.pal-name, .pal-path) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-name { flex: 0 1 auto; font-weight: 500; }
+.pal-path { flex: 1 1 0; font-size: 11px; }
 .palette .badge--claude { color: color-mix(in oklab, var(--agent-claude) 82%, var(--fg)); }
 
 /* ---- Badge and shortcut ---- */

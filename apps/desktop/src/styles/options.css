@@ -11,7 +11,9 @@
 .desk-options .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums }
 .desk-options :is(button,input):disabled { opacity: .42; cursor: default; transform: none }
 .desk-options .icon-btn { font-size: 16px }
-.desk-options .opt-rail { flex: 0 0 236px; overflow: auto; padding: var(--space-4) var(--space-3); gap: 0; border-width: 0 1px 0 0; background: color-mix(in oklab,var(--rail) 78%,transparent) }
+/* 236 px, and wider only when the title and a long shortcut (Ctrl+Shift+O) need it; a narrow window hides the shortcut. */
+.desk-options .opt-rail { flex: 0 0 auto; width: min-content; min-width: 236px; overflow: hidden auto; padding: var(--space-4) var(--space-3); gap: 0; border-width: 0 1px 0 0; background: color-mix(in oklab,var(--rail) 78%,transparent) }
+.desk-options .opt-rail-head > * { flex: none }
 .desk-options .opt-rail .overline { margin: var(--space-5) var(--space-2) var(--space-1\.5) }
 .desk-options .nav-btn { color: var(--fg-muted); padding: var(--space-2); border: 1px solid transparent; font-weight: 500; text-align: left }
 .desk-options .nav-btn:hover { color: var(--fg); background: var(--hairline) }
@@ -71,7 +73,7 @@
 .desk-options .opt-float { position: absolute; top: 0; left: 0; right: 0; border-radius: 0 0 12px 12px; padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-2xl); transition-property: transform; transition-timing-function: cubic-bezier(.2,.8,.2,1) }
 @container options (max-width: 1110px) { .opt-terms { grid-template-columns: repeat(6,minmax(0,1fr)) } }
 @container options (max-width: 930px) { .opt-terms { grid-template-columns: repeat(4,minmax(0,1fr)) } .desk-options .opt-wide { grid-template-columns: 1fr } .opt-themes .opt-scene { padding-inline: 4% } }
-@container options (max-width: 860px) { .desk-options .opt-rail { flex-basis: 196px; padding-inline: var(--space-2) } }
+@container options (max-width: 860px) { .desk-options .opt-rail { width: 196px; min-width: 0; padding-inline: var(--space-2) } .desk-options .opt-rail-head .kbd { display: none } }
 @container options (max-width: 720px) { .opt-panel .page { padding-inline: var(--space-4) } .opt-panel .between { flex-wrap: wrap } .opt-terms { grid-template-columns: repeat(3,minmax(0,1fr)) } .opt-fields,.opt-themes,.opt-view-cards { grid-template-columns: 1fr } .opt-themes .opt-scene { display: none } .opt-panel .card { padding: var(--space-3) } }
 
 /* Orca-inspired Settings search & Agents view mode / defaults */

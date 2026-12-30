@@ -177,12 +177,10 @@ export function Palette(props: PaletteProps) {
                   style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, textAlign: "left", minWidth: 0 }}
                 >
                   <span className="proj-dot" style={{ background: projectColor(p, colors, props.projectColors) }} />
-                  <span style={{ fontWeight: 500 }}>{p.name}</span>
-                  <span className="mono subtle" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {p.path}
-                  </span>
+                  <span className="pal-name">{p.name}</span>
+                  <span className="pal-path mono subtle">{p.path}</span>
                 </button>
-                <span className="mono" style={{ fontSize: 11, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
+                <span className="mono" style={{ flex: "none", whiteSpace: "nowrap", fontSize: 11, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
                 {!isRemoved(p) && <button
                   type="button"
                   className="icon-btn"

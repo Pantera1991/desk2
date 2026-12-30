@@ -9,7 +9,8 @@
 :is(.nz, .nz-face, .nz-kind, .ns)[data-tone="bad"] { --g: var(--rose); --gt: var(--rose); }
 :is(.nz, .nz-face, .nz-kind, .ns)[data-tone="ok"] { --g: var(--emerald); --gt: var(--emerald); }
 
-.nz-stack { position: fixed; top: 16px; right: 16px; z-index: 80; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: visible auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
+/* It scrolls, so it cuts at its edge: the padding is room for the shadow of a card, the margin puts the cards back in place. */
+.nz-stack { position: fixed; top: 16px; right: 16px; z-index: 80; width: calc(min(400px, 100vw - 32px) + 56px); margin: -16px -16px 0 -40px; padding: 16px 16px 64px 40px; max-height: calc(100vh - 32px); overflow: visible auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
 .nz-stack[data-behind] { z-index: 45; }
 .nz-stack > * { pointer-events: auto; flex: none; }
 /* Transition duration signals real browser styles to `hasCssTransition` so exit slots animate on screen. */
