@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Buttons of a container no longer stick out of the Docker table in windows a little over 1080 px wide.
+- On Linux, Desk no longer keeps several CPU cores busy all the time. Reading the state of a session counted as a change of its file, so Desk read it again without end and redrew the window each time.
 
 ## [2.0.23] - 2026-12-30
 
