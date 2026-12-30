@@ -277,7 +277,15 @@ export class Component extends DCLogic {
             await actions.addApi(source.provider, name, secret, source.provider === 'grok' ? s.model.trim() : null);
             closeDialog();
             toast(this.tr('Dodano konto {name}', { name }));
-          } catch { this.setState({ busy: false, error: this.tr('Nie udało się zapisać konta w pęku kluczy. Sprawdź dostęp do pęku kluczy i spróbuj ponownie.') }); }
+          } catch (e) {
+            // Never reflect arbitrary errors from a command that receives the secret.
+            const hint = [
+              'Brakuje programu secret-tool. Zainstaluj pakiet libsecret-tools.',
+              'Uruchom usługę Secret Service i odblokuj systemowy pęk kluczy.',
+              'Klucz jest za długi dla Menedżera poświadczeń Windows (maks. 2560 bajtów).',
+            ].find(text => e === text || e === this.tr(text));
+            this.setState({ busy: false, error: this.tr(hint || 'Nie udało się zapisać konta w pęku kluczy. Sprawdź dostęp do pęku kluczy i spróbuj ponownie.') });
+          }
           return;
         }
         if (!s.connected) return this.setState({ error: this.tr('Najpierw zaloguj się w przeglądarce.') });
