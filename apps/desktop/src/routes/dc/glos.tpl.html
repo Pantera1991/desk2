@@ -309,7 +309,7 @@ Zadzwoń teraz (test)
 <span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.</span>
 <div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
 </sc-if>
-<h2 class="subheading" style="margin-top: 6px">Historia sesji</h2>
+<div class="between wrap" style="margin-top: 6px"><h2 class="subheading">Historia sesji</h2><button class="btn-ghost btn-sm" onClick="{{openTalks}}">Wszystkie rozmowy głosowe</button></div>
 <sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
 <div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>
 </sc-for>
@@ -360,6 +360,10 @@ Zadzwoń teraz (test)
 
 <sc-if value="{{showTranscription}}" hint-placeholder-val="{{false}}">
 <div data-transcription-host></div>
+</sc-if>
+
+<sc-if value="{{showTalks}}" hint-placeholder-val="{{false}}">
+<div data-voice-talks-host></div>
 </sc-if>
 </div>
 </div>

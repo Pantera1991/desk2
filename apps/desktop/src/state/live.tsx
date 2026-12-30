@@ -16,7 +16,7 @@ import { spokenAnswer } from "@/lib/spokenAnswer";
 import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
-import { showLoose } from "@/lib/keptChats";
+import { showVoice } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
@@ -206,7 +206,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       const id = threadRef.current;
       const myGen = sessionGenRef.current;
       const alive = () => sessionGenRef.current === myGen && threadRef.current === id && !lockedRef.current;
-      // Rozmowy lets the person change a thread's mode: the live chat never runs stronger than read.
+      // A thread's mode can be changed elsewhere: the live chat never runs stronger than read.
       if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) chats.configure(id, { perm: LIVE_PERMISSION });
       if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) throw new Error("Rozmowa na żywo musi działać w trybie tylko do odczytu");
       if (!alive()) throw new Error("Sesja została zatrzymana");
@@ -390,8 +390,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (!alive || !fnOnRef.current || session.active || lockedRef.current) return;
         const id = chats.create(fnThreadOptions(chatDir.current, text));
         void chats.send(id, text, shot ? [shot.path] : []);
-        showLoose(id);
-        void navigate({ to: SCREEN_ROUTE.rozmowa });
+        showVoice(id);
+        void navigate({ to: SCREEN_ROUTE.glos });
       },
       onDone: () => {
         if (alive && fnStateRef.current?.kind === "question") clearFnHoldState(false);

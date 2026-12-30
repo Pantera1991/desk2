@@ -12,6 +12,7 @@ import { DCLogic } from "@/dc/logic";
 import { pl } from "@/i18n/pl";
 import { cameraPill, isStopPhrase, FACE_UNLOCK_GESTURE, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
+import { SHOW_VOICE, wantsVoice } from "@/lib/keptChats";
 import { historyMeta } from "@/lib/screenLive";
 import { waitingLine } from "@/lib/bar";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -48,6 +49,8 @@ import {
 
 const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], waiting: [], source: null, steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
 
+const TALKS_TAB = 5;
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -67,6 +70,8 @@ export class Component extends DCLogic {
         initialTab = 4;
       }
     } catch {}
+    // Somebody asked for one of the conversations held by voice before this screen was open.
+    if (wantsVoice()) initialTab = TALKS_TAB;
     const startMode = props.gestureMode?.mode ?? loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
     this.savedMode = startMode;
     this.state = {
@@ -110,6 +115,7 @@ export class Component extends DCLogic {
       try { window.sessionStorage?.removeItem("desk.openTranscriptionTab"); } catch {}
       this.setState({ tab: 4 });
     };
+    this.onShowVoice = () => this.setState({ tab: TALKS_TAB });
     this.onVoiceDefaults = () => {
       const idx = ["local", "codex", "claude", "gemini"].indexOf(getDefaultVoiceAgent());
       this.setState({
@@ -121,6 +127,7 @@ export class Component extends DCLogic {
     };
     if (typeof window !== "undefined") {
       window.addEventListener("desk-open-transcription", this.onOpenTr);
+      window.addEventListener(SHOW_VOICE, this.onShowVoice);
       window.addEventListener(VOICE_DEFAULTS_EVENT, this.onVoiceDefaults);
     }
   }
@@ -131,6 +138,13 @@ export class Component extends DCLogic {
       if (host !== this.lastTrHost) {
         this.lastTrHost = host;
         this.props.onTranscriptionHost(host);
+      }
+    }
+    if (this.props.onTalksHost) {
+      const host = this.state.tab === TALKS_TAB ? document.querySelector("[data-voice-talks-host]") : null;
+      if (host !== this.lastTalksHost) {
+        this.lastTalksHost = host;
+        this.props.onTalksHost(host);
       }
     }
     if (this.props.onWakeHost) {
@@ -202,6 +216,13 @@ export class Component extends DCLogic {
     this.stopSample();
     if (this.onOpenTr && typeof window !== "undefined") {
       window.removeEventListener("desk-open-transcription", this.onOpenTr);
+    }
+    if (this.onShowVoice && typeof window !== "undefined") {
+      window.removeEventListener(SHOW_VOICE, this.onShowVoice);
+    }
+    if (this.props.onTalksHost && this.lastTalksHost) {
+      this.lastTalksHost = null;
+      this.props.onTalksHost(null);
     }
     if (this.onVoiceDefaults && typeof window !== "undefined") {
       window.removeEventListener(VOICE_DEFAULTS_EVENT, this.onVoiceDefaults);
@@ -396,6 +417,7 @@ export class Component extends DCLogic {
       "Agent dzwoni do Ciebie",
       "Na żywo",
       "Transkrypcja",
+      "Rozmowy głosowe",
     ].map((name, i) => ({
       name: this.tr(name),
       active: s.tab === i,
@@ -792,6 +814,8 @@ export class Component extends DCLogic {
       showLive: s.tab === 3,
       showScreen: false,
       showTranscription: s.tab === 4,
+      showTalks: s.tab === TALKS_TAB,
+      openTalks: tabs[TALKS_TAB].pick,
       liveWithScreen: s.liveWithScreen,
       toggleLiveWithScreen: () => {
         const next = !s.liveWithScreen;

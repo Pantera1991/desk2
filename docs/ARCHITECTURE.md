@@ -1066,7 +1066,7 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 - **`apps/desktop/src/state/live.tsx`** — Globalny `LiveProvider` (`useScreenLive`), dzięki któremu sesja działa też po wyjściu z `/glos`.
   Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
   Przytrzymany `Fn` (`voice://state` z `held: true`) domyślnie dyktuje do aktywnej aplikacji (`screen_dictate_insert`).
-  Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+  Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/glos`, na listę rozmów głosowych (`showVoice`).
 
 **Kolejność kroku (od najtańszej drogi).** Ta sama dla Ekranu na żywo i paska, bo obie używają `LiveSession`.
 

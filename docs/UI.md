@@ -251,12 +251,22 @@ Siódmy element „Własny UI”: makieta „Własny UI 7: przyciski, menu i okn
 Dziewiąty element „Własny UI”: makieta „Własny UI 9: pasek Rozmów, od Claude”, wariant „Gałązka rozmów” (`docs/mockups/wlasny-ui/pasek-rozmow/BUDOWA.md`). Kod: `routes/rozmowa.tsx`, `routes/dc/rozmowa.tpl.html`, `routes/dc/rozmowa.logic.ts`, `styles/rozmowa.css`, `lib/conversationList.ts`, `lib/keptChats.ts`, `lib/screenLive.ts`.
 
 - **Jedna linia u góry (`46 px`)**: tytuł „Rozmowy”, przycisk dzielony „+ Nowa” ze strzałką (menu Tafli z „Nowa rozmowa” i „Tymczasowa”, z pełną obsługą strzałek i Escape) oraz przycisk ukrycia listy. Poniżej 250 px (`@container rozmowy`) tytuł maleje do 14 px, a z „+ Nowa” zostaje samo „+”.
-- **Ciche pole szukania (`32 px`)** świeci światłem Zorzy dopiero po skupieniu lub wpisaniu tekstu; szuka także w ostatnim zdaniu (`preview`) i poleceniach „Ekran na żywo”, podświetla trafienia `<mark>` i pokazuje licznik wyników.
+- **Ciche pole szukania (`32 px`)** świeci światłem Zorzy dopiero po skupieniu lub wpisaniu tekstu; szuka także w ostatnim zdaniu (`preview`), podświetla trafienia `<mark>` i pokazuje licznik wyników.
 - **Kolejność grup**: na samej górze „Czeka na Ciebie” w świetle Latarni z pytaniem agenta w drugiej linii, niżej „Zapisane” (znika całkowicie, gdy puste), potem dni. Przy zwiniętym pasku przycisk otwierania przy kartach pokazuje bursztynową liczbę czekających.
 - **Wiersze (`44 px`)** mają twarz agenta (`24 px`, `AgentAvatar`, z obwódką znaku stanu dopasowaną do tła wiersza `--rail` / `--elevated`), dwie linie (tytuł + godzina `tabular-nums`, niżej projekt i ostatnie zdanie albo bieżąca czynność) i to samo światło otwartej rozmowy co karta u góry. Nieprzeczytane ma kropkę `--accent` (`8 px`) bez ptaszka „gotowe”; tymczasowa ma przerywaną obwódkę wokół twarzy i kursywę.
-- **Rozmowy „Ekran na żywo”** z jednego dnia zwijają się w jeden wiersz z licznikiem, a po rozwinięciu wiszą na nici `2 px` z łukiem `8 px`, nazwane pierwszym poleceniem użytkownika, z godziną, czasem trwania i liczbą czynności.
+- **Rozmów głosowych tu nie ma** (właściciel 30.12.2026: „rozmowy voice dzielimy jako osobne nie wrzucamy do rozmowy”): ani jako wierszy, ani jako grupy, kart, zapisanych, ani jako zapisów z dysku. Mają własną listę (niżej, „Rozmowy głosowe”). Rozdziela je `isVoiceConversation` w `lib/screenLive.ts`, a listy układają `looseRows` i `voiceRows` w `lib/keptChats.ts`. Nowy rodzaj rozmowy głosowej dostaje przy tworzeniu `voice: true`.
 - **Dymek karty u góry** pokazuje się tylko wtedy, gdy nazwa jest ucięta (`scrollWidth > clientWidth`), stoi pod kartą w najwyżej dwóch liniach i nie wystaje za pasek ani za okno.
 - **Pusta lista i brak wyników** pokazują Stworka Deska (`48 px`, `idle` / `asleep`), nigdy logo firmy.
+
+## Rozmowy głosowe
+
+Zakładka na ekranie Głos: `components/VoiceTalks.tsx`, `lib/voiceTalks.ts`, style w `styles/glos.css`. Należą tu „Ekran na żywo”, pytania z przytrzymanym `Fn`, połączenia i rozmowy na żywo z Claude i Codexem.
+
+- **Lista po lewej, przebieg po prawej.** Wiersze, grupy dni i światło wybranego są te same co w pasku Rozmów (`BranchThread`, `ThreadRow`). Poniżej 640 px widać jedno naraz, a z rozmowy wraca „Wróć do listy”.
+- **Nazwa to pierwsze słowa człowieka**, nigdy zdanie, którym Desk otwiera rozmowę. Gdy nic nie padło, stoi „Bez polecenia”. „Ekran na żywo” ma w drugiej linii czas i liczbę czynności, pozostałe ostatnie zdanie.
+- **Przebieg pokazuje to, co padło**: dymek człowieka, odpowiedź agenta i zwinięte czynności na ekranie. Instrukcji Deska i JSON-u agenta nie widać. Pytanie z `Fn` i połączenie to zwykły czat (`ChatPane`), więc można w nim pisać dalej.
+- **„Usuń” zdejmuje rozmowę z listy** i ma „Cofnij”. Zapisu, który należy do programu agenta, Desk nie kasuje.
+- Panel sam wjeżdża w widok, bo w niskim oknie stoi pod stanem sterowania.
 
 ## Lewy pasek, widok i Ustawienia
 

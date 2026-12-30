@@ -92,12 +92,11 @@ describe("the list of conversations", () => {
     id: "c1", title: "Plan urlopu", projectName: "", sessionId: "s1", at: 1, open: false, temporary: false, time: "12:00", group: "today", status: "", unread: false, ...over,
   });
   interface Shown { id: string; title: string; temporary: boolean; canSave: boolean; canRemove: boolean; status: string; stateText: string; icon: string; unread: boolean; showDot: boolean; pick: () => void; save: () => void; remove: () => void }
-  interface LiveItem { isLive: true; id: string; open: boolean; count: number; holds: boolean; hasUnreadClosed: boolean; unreadText: string; toggle: () => void; kids: { id: string; title: string; meta: string; more: boolean; unread: boolean; active: boolean }[] }
   interface Vals {
     waiting: Shown[];
     hasWaiting: boolean;
     waitingCount: number;
-    groups: { label: string; rows: Shown[]; items: (Shown | LiveItem)[] }[];
+    groups: { label: string; rows: Shown[] }[];
     saved: { status: string; stateText: string; unread: boolean; showDot: boolean }[];
     hasSaved: boolean;
     noList: boolean;
@@ -163,32 +162,6 @@ describe("the list of conversations", () => {
     const { saved, hasSaved } = vals(new Component(makeProps({ rows, saved: [{ id: "s4", name: "Urlop", description: "" }, { id: "gone", name: "Stara", description: "" }] })));
     expect(hasSaved).toBe(true);
     expect(saved.map((p) => [p.status, p.unread, p.showDot])).toEqual([["", true, true], ["", false, false]]);
-  });
-
-  it("groups same-day Ekran na żywo conversations into a foldable branch and searches their commands", () => {
-    const rows = [
-      row({ id: "l1", title: "Ekran na żywo", screenLive: true, liveCommand: "Otwórz Brave i znajdź lot", liveDurationMs: 360_000, liveActions: 14, at: 300, dayKey: "2026-12-29", clockTime: "17:52", unread: true }),
-      row({ id: "l2", title: "Ekran na żywo", screenLive: true, liveCommand: "", liveDurationMs: 4_000, liveActions: 0, at: 200, dayKey: "2026-12-29", clockTime: "15:42" }),
-      row({ id: "l3", title: "Ekran na żywo", screenLive: true, at: 100, dayKey: "2026-12-29", clockTime: "15:40" }),
-    ];
-    const c = new Component(makeProps({ rows, activeId: "l1" }));
-    const first = vals(c);
-    const live = first.groups[0].items[0] as LiveItem;
-    expect(live.isLive).toBe(true);
-    expect([live.open, live.count, live.holds, live.hasUnreadClosed, live.unreadText]).toEqual([false, 3, true, true, "1 nowa"]);
-    live.toggle();
-    const opened = vals(c).groups[0].items[0] as LiveItem;
-    expect(opened.open).toBe(true);
-    expect(opened.kids.map((k) => [k.title, k.meta, k.more])).toEqual([
-      ["Otwórz Brave i znajdź lot", "17:52 · 6 min · 14 czynności", true],
-      ["Bez polecenia", "15:42 · zakończona od razu", true],
-      ["Bez polecenia", "15:40", false],
-    ]);
-    vals(c).search({ target: { value: "brave" } });
-    const filtered = vals(c).groups[0].items[0] as LiveItem;
-    expect(filtered.open).toBe(true);
-    expect(filtered.kids.map((k) => k.id)).toEqual(["l1"]);
-    expect(vals(c).foundText).toBe("Znaleziono 1 rozmowę");
   });
 
   it("shows open and closed conversations and opens, saves or removes the one that was clicked", () => {

@@ -12,7 +12,7 @@ import type { Thread } from "@/lib/chatStore";
 import { threadModel } from "@/lib/tileChat";
 import { threadBrand } from "@/lib/sessionOverrides";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
-import { dayKey as dayKeyOf, liveClockTime, type ConversationState, type DayGroup } from "@/lib/conversationList";
+import type { ConversationState, DayGroup } from "@/lib/conversationList";
 import { extractLiveCommand, isLiveConversation } from "@/lib/screenLive";
 import { wakesText } from "@/lib/background";
 import { treeStatusMeta } from "./sessions.logic";
@@ -107,7 +107,6 @@ interface RzState {
   newName: string;
   fs: number;
   width: number;
-  openLive: string[];
   tabTip: TabTip | null;
 }
 
@@ -150,11 +149,11 @@ function statusWordOf(status: string, wakesAt: number | undefined, tr: (t: strin
 
 /** Rozmowy sidebar and header ("Gałązka rozmów", Własny UI 9); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
 export class Component extends DCLogic<RozmowaProps, RzState> {
-  private listRef = listMotion(".c-row, .c-kid");
+  private listRef = listMotion(".c-row");
 
   constructor(props: RozmowaProps) {
     super(props);
-    this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0, openLive: [], tabTip: null };
+    this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0, tabTip: null };
   }
 
   private clampTabTip = (el: HTMLDivElement | null) => {
@@ -176,7 +175,6 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const active = threads.find((t) => t.meta.id === activeId);
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
     const savedIds = new Set(saved.map((p) => p.id));
-    const openLiveSet = new Set(s.openLive);
 
     const state = (r?: ConversationState) => {
       const status = r?.status ?? "";
@@ -222,7 +220,6 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
 
       return {
         ...st,
-        isLive: false as const,
         av,
         tone: avatarToneStyle(av),
         id: over?.id ?? r.id,
@@ -256,30 +253,6 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         save: () => actions.save(r.id),
         remove: () => (over?.savedId ? actions.removeSaved(over.savedId) : actions.remove(r.id)),
       };
-    };
-
-    const liveActionsText = (count: number) =>
-      this.tr(pluralKey(count, "{n} czynność", "{n} czynności", "{n} czynności")).replace("{n}", String(count));
-
-    const liveUnreadText = (count: number) =>
-      this.tr(pluralKey(count, "{n} nowa", "{n} nowe", "{n} nowych")).replace("{n}", String(count));
-
-    const liveKidMeta = (r: RzConversation) => {
-      const clock = r.clockTime ?? liveClockTime(r.at);
-      if (r.liveDurationMs === undefined && r.liveActions === undefined) return clock;
-      const durMs = r.liveDurationMs ?? 0;
-      const count = r.liveActions ?? 0;
-      if (count === 0 && durMs < 30_000) return `${clock} · ${this.tr("zakończona od razu")}`;
-      const mins = Math.max(1, Math.round(durMs / 60_000));
-      return `${clock} · ${mins} ${this.tr("min")} · ${liveActionsText(count)}`;
-    };
-
-    const toggleLive = (groupId: string) => () => {
-      this.setState({
-        openLive: openLiveSet.has(groupId)
-          ? s.openLive.filter((id) => id !== groupId)
-          : [...s.openLive, groupId],
-      });
     };
 
     // Saved conversations (hidden completely when empty).
@@ -325,7 +298,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         return { ...row, card: createElement(WaitingConversation, { row }) };
       });
 
-    // Remaining conversations grouped by day, with same-day "Ekran na żywo" conversations folded into branches.
+    // Remaining conversations grouped by day. Those held by voice are on the list in Głos.
     const restRows = rows.filter((r) =>
       !(r.sessionId && savedIds.has(r.sessionId))
       && r.status !== "waiting"
@@ -333,107 +306,14 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     );
 
     const groups = DAYS.map(([day, label]) => {
-      const inDay = restRows.filter((r) => r.group === day);
-      const items: (ReturnType<typeof buildRow> | {
-        isLive: true;
-        id: string;
-        at: number;
-        tone: ReturnType<typeof avatarToneStyle>;
-        open: boolean;
-        holds: boolean;
-        count: number;
-        toggleTip: string;
-        subText: string;
-        unreadText: string;
-        hasUnreadClosed: boolean;
-        toggle: () => void;
-        kids: {
-          id: string;
-          title: string;
-          titleNode: ReactElement;
-          meta: string;
-          active: boolean;
-          more: boolean;
-          unread: boolean;
-          tone: ReturnType<typeof avatarToneStyle>;
-          pick: () => void;
-        }[];
-      })[] = [];
+      const items = restRows
+        .filter((r) => r.group === day && match(r.title, r.projectName, r.preview, r.now))
+        .map((r) => buildRow(r))
+        .sort((a, b) => b.at - a.at);
+      return { label: this.tr(label), rows: items };
+    }).filter((g) => g.rows.length);
 
-      const liveByDay = new Map<string, RzConversation[]>();
-      for (const r of inDay) {
-        if (r.screenLive) {
-          const dk = r.dayKey ?? dayKeyOf(r.at);
-          const bucket = liveByDay.get(dk);
-          if (bucket) bucket.push(r);
-          else liveByDay.set(dk, [r]);
-        } else if (match(r.title, r.projectName, r.preview, r.now)) {
-          items.push(buildRow(r));
-        }
-      }
-
-      const liveGroupTitle = this.tr("Ekran na żywo");
-      for (const [dk, liveList] of liveByDay) {
-        const sortedKids = [...liveList].sort((a, b) => b.at - a.at);
-        const titleMatched = !!q && liveGroupTitle.toLowerCase().includes(q);
-        const matchedKids = q
-          ? sortedKids.filter((k) => match(k.liveCommand || this.tr("Bez polecenia"), k.preview, k.title))
-          : sortedKids;
-        const shownKids = q ? (matchedKids.length ? matchedKids : titleMatched ? sortedKids : []) : sortedKids;
-        if (!shownKids.length) continue;
-
-        const groupId = `live:${dk}`;
-        const open = !!q || openLiveSet.has(groupId);
-        const unreadCount = shownKids.filter((k) => k.unread).length;
-        const holds = !open && shownKids.some((k) => k.id === activeId);
-        const newest = shownKids[0];
-        const namesPreview = shownKids.slice(0, 2).map((k) => k.liveCommand || this.tr("Bez polecenia")).join(", ");
-        const kids = shownKids.map((k, idx) => {
-          const cmd = k.liveCommand || this.tr("Bez polecenia");
-          const av = k.agent || "claude";
-          return {
-            id: k.id,
-            title: cmd,
-            titleNode: highlight(cmd, q),
-            meta: liveKidMeta(k),
-            active: k.id === activeId,
-            more: idx < shownKids.length - 1,
-            unread: !!k.unread,
-            tone: avatarToneStyle(av),
-            pick: () => actions.open(k.id),
-          };
-        });
-
-        items.push({
-          isLive: true,
-          id: groupId,
-          at: newest.at,
-          tone: avatarToneStyle(newest.agent || "claude"),
-          open,
-          holds,
-          count: shownKids.length,
-          toggleTip: open ? this.tr("Zwiń rozmowy na żywo") : this.tr("Pokaż rozmowy na żywo"),
-          subText: open ? this.tr("sterowanie ekranem głosem") : namesPreview,
-          unreadText: unreadCount ? liveUnreadText(unreadCount) : "",
-          hasUnreadClosed: !open && unreadCount > 0,
-          toggle: toggleLive(groupId),
-          kids,
-        });
-      }
-
-      items.sort((a, b) => b.at - a.at);
-      return {
-        label: this.tr(label),
-        items,
-        // Kept for compatibility with tests reading `g.rows` directly.
-        rows: items.filter((it): it is ReturnType<typeof buildRow> => !it.isLive),
-      };
-    }).filter((g) => g.items.length);
-
-    const foundCount =
-      waiting.length
-      + pins.length
-      + groups.reduce((sum, g) => sum + g.items.reduce((acc, it) => acc + (it.isLive ? it.kids.length : 1), 0), 0);
+    const foundCount = waiting.length + pins.length + groups.reduce((sum, g) => sum + g.rows.length, 0);
 
     const hasAnyRows = rows.length > 0 || saved.length > 0;
     const hasQuery = !!q;

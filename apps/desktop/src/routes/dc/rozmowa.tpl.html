@@ -80,8 +80,7 @@
     <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
       <desk-thread as="section" class="c-sec">
         <h4>{{g.label}}</h4>
-        <sc-for list="{{g.items}}" as="r" hint-placeholder-count="3">
-          <sc-if value="{{!r.isLive}}" hint-placeholder-val="{{true}}">
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
             <desk-row variant="conversation" class="conv c-row" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}" data-tmp="{{r.temporary}}" style="{{r.tone}}">
               <button type="button" class="conv-main c-it" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
                 <span class="conv-face"><desk-avatar id="{{r.av}}" size="sm" status="{{r.status}}"></desk-avatar></span>
@@ -115,27 +114,6 @@
                 </span>
               </sc-if>
             </desk-row>
-          </sc-if>
-          <sc-if value="{{r.isLive}}" hint-placeholder-val="{{false}}">
-            <desk-row variant="conversation" class="c-row c-lv" data-row="{{r.id}}" data-holds="{{r.holds}}" style="{{r.tone}}">
-              <button type="button" class="c-it" onClick="{{r.toggle}}" aria-expanded="{{r.open}}" title="{{r.toggleTip}}">
-                <span class="c-scr" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10v4M9 6v12M13 9v6M17 5v14M21 10v4"/></svg></span>
-                <span class="c-tx">
-                  <span class="c-l1"><b class="cut">Ekran na żywo</b><small class="c-n">{{r.count}}</small><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-                  <span class="c-l2"><span class="cut">{{r.subText}}</span><sc-if value="{{r.hasUnreadClosed}}" hint-placeholder-val="{{false}}"><small class="c-nn">{{r.unreadText}}</small></sc-if></span>
-                </span>
-              </button>
-            </desk-row>
-            <sc-if value="{{r.open}}" hint-placeholder-val="{{false}}">
-              <sc-for list="{{r.kids}}" as="k" hint-placeholder-count="2">
-                <desk-row variant="compact" type="button" class="c-kid" data-row="{{k.id}}" data-active="{{k.active}}" data-more="{{k.more}}" data-unread="{{k.unread}}" aria-current="{{k.active}}" title="{{k.title}}" style="{{k.tone}}" onClick="{{k.pick}}">
-                  <i class="c-knot"></i>
-                  <span class="c-kt"><span class="cut"><sc-slot value="{{k.titleNode}}"></sc-slot></span><small>{{k.meta}}</small></span>
-                  <sc-if value="{{k.unread}}" hint-placeholder-val="{{false}}"><span class="c-new-wrap" role="img" aria-label="Nowe" title="Nowa odpowiedź"><i class="c-new"></i></span></sc-if>
-                </desk-row>
-              </sc-for>
-            </sc-if>
-          </sc-if>
         </sc-for>
       </desk-thread>
     </sc-for>

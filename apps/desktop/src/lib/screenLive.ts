@@ -1,7 +1,7 @@
 // Pure rules of the Ekran na żywo session: the JSON protocol between the agent and Desk, validation of what
 // the agent asks for, consent texts, takeover detection and the session history. No DOM, no Tauri.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import type { CreateOptions } from "./chatStore";
+import type { CreateOptions, ThreadMeta } from "./chatStore";
 import type { AgentTurn, Turn } from "./chatModel";
 import { ReplyReader } from "./replyReader";
 
@@ -584,7 +584,7 @@ export const SCREEN_MODEL = 1;
 
 /** The thread of a held-Fn question. */
 export const fnThreadOptions = (cwd: string, text: string): CreateOptions => ({
-  cwd, projectPath: null, projectName: "", modelIdx: CLAUDE, perm: LIVE_PERMISSION, title: text.slice(0, 52),
+  cwd, projectPath: null, projectName: "", modelIdx: CLAUDE, perm: LIVE_PERMISSION, title: text.slice(0, 52), voice: true,
 });
 
 /** The chat of a live session: lowest effort, no thinking and the screen's own instructions (chat.rs). */
@@ -596,6 +596,29 @@ export const liveThreadOptions = (cwd: string): CreateOptions => ({
 
 export const isLiveConversation = (title: string | undefined, screen?: boolean): boolean =>
   !!screen || (title ?? "").trim() === LIVE_DEFAULT_TITLE;
+
+/** What Desk itself writes first: into a call with Claude (`IN_POLISH` in claude_call.rs) and into a live session. */
+const DESK_BEGINS = ["Rozmawiamy wyłącznie po polsku, od pierwszego słowa", LIVE_PROTOCOL.slice(0, 50)];
+
+/** The words of Desk, not of the person. The key that mutes a call may have left its letter before them. */
+export const isDeskOpening = (text: string | undefined): boolean =>
+  DESK_BEGINS.some((words) => { const at = (text ?? "").indexOf(words); return at >= 0 && at <= 2; });
+
+/**
+ * A conversation held by voice: Ekran na żywo, a held-Fn question, a call. It has its own list in Głos and never stands in
+ * Rozmowy.
+ */
+export const isVoiceConversation = (meta: Partial<Pick<ThreadMeta, "title" | "screen" | "voice" | "tile">>): boolean =>
+  !meta.tile && (!!meta.voice || isLiveConversation(meta.title, meta.screen) || isDeskOpening(meta.title));
+
+/** Desk's own picture of the screen, as it goes with a held-Fn question. */
+export const isLiveShot = (path: unknown): boolean => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path);
+
+/** Held-Fn questions once had no mark `voice`: what tells them is the picture of the screen with the first message. */
+export const beganWithScreen = (turns: readonly Turn[]): boolean => {
+  const first = turns.find((t) => t.role === "user");
+  return first?.role === "user" && first.attachments.some(isLiveShot);
+};
 
 const LIVE_USER_CMD = /^Użytkownik:\s*(.+)$/m;
 const LIVE_NO_ADD = /^Użytkownik nic nie dodał\b/;
@@ -623,13 +646,42 @@ export function extractLiveCommand(turns: readonly Turn[]): string {
 }
 
 /** Extracts the agent's spoken "say" text from a completed live agent turn, if any. */
-export function extractLiveSay(turn: AgentTurn): string {
+export function extractLiveSay(turn: AgentTurn, max = 120): string {
   const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
   if (!text.trim()) return "";
   const reader = new ReplyReader("actions");
   reader.end(text);
   if (reader.broken || typeof reader.fields.say !== "string") return "";
-  return oneLine(reader.fields.say, 120);
+  return oneLine(reader.fields.say, max);
+}
+
+/** What the person said in one message of a live session, without what Desk added to it; "" when Desk wrote all of it. */
+export function liveUserWords(text: string): string {
+  const said = LIVE_USER_CMD.exec(text)?.[1];
+  if (said) return said.trim();
+  // Older live threads kept the bare words.
+  const bare = text.trim();
+  return isDeskOpening(bare) || bare.startsWith("[Desk:") || bare.startsWith("Zegar komputera:") || LIVE_NO_ADD.test(bare) ? "" : bare;
+}
+
+export interface LiveStep {
+  type: string;
+  /** The button, the text or the application. */
+  what: string;
+}
+
+/** The screen actions of one live answer, for the person to read. */
+export function liveSteps(turn: AgentTurn): LiveStep[] {
+  const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+  if (!text.trim()) return [];
+  const reader = new ReplyReader("actions");
+  reader.end(text);
+  if (reader.broken) return [];
+  return reader.items.flatMap((raw) => {
+    const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    if (typeof r.type !== "string") return [];
+    return [{ type: r.type, what: clean([r.text, r.app, r.on, r.why, r.key].find((v) => typeof v === "string" && v.trim()), MAX_LABEL_CHARS) }];
+  });
 }
 
 /** Counts how many screen actions the agent emitted across a live conversation. */
