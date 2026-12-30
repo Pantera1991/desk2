@@ -274,6 +274,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+## Windows UI Automation & Win32 bindings (`windows`)
+
+On Windows, Desk reads active windows via UI Automation, captures window and
+screen images, and sends pointer and keyboard input via Win32 `SendInput` using
+Microsoft's `windows` crate (`0.62`, `https://github.com/microsoft/windows-rs`),
+dual-licensed under **MIT OR Apache-2.0**.
+
 ## Linux screen access & input (`atspi`, `zbus`, `x11rb`)
 
 On Linux, Desk reads windows via AT-SPI2, captures window and screen images on

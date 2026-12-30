@@ -36,6 +36,7 @@ export interface ComputerCard extends CardState<ComputerTodo> {
   supported: boolean;
   isMac: boolean;
   canToggle: boolean;
+  hasScreenshots: boolean;
   lacking: number;
   permissions: string;
   capabilities: ComputerCapabilityRow[];
@@ -112,6 +113,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     supported,
     isMac,
     canToggle: supported,
+    hasScreenshots: !!perms?.screenRecording,
     lacking: 0,
     permissions: "–",
     access: "–",
@@ -132,6 +134,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
       access: perms.platform ? (perms.reason ?? t("opt.computer.unavailable")) : t("opt.computer.macOnly"),
     };
   }
+
   if (isMac) {
     const todo: Todo<ComputerTodo>[] = [];
     const settings = t("opt.computer.settings");
@@ -152,7 +155,6 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     };
   }
 
-  // Linux (X11: full computer control + screenshots; Wayland: read-only with clear explanation).
   const caps = perms.capabilities ?? {
     read: perms.accessibility,
     click: perms.accessibility,
@@ -161,6 +163,75 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
   const recheck = { label: t("opt.browser.check"), action: "recheck" as const };
   const todo: Todo<ComputerTodo>[] = [];
   const capabilities: ComputerCapabilityRow[] = [];
+
+  if (platform === "windows") {
+    const hasScreenshots = !!perms.screenRecording;
+    if (on && guardError) {
+      todo.push({ tone: "amber", text: guardError, main: true, ...recheck });
+    }
+    capabilities.push(
+      {
+        id: "read",
+        name: t("opt.computer.capReadWin"),
+        hint: t("opt.computer.capReadWinHint"),
+        status: t(caps.read ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.read ? "emerald" : "amber",
+      },
+      {
+        id: "click",
+        name: t("opt.computer.capClickWin"),
+        hint: t("opt.computer.capClickWinHint"),
+        status: t(caps.click ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.click ? "emerald" : "amber",
+      },
+      hasScreenshots
+        ? {
+            id: "shots",
+            name: t("opt.computer.capShotWin"),
+            hint: t("opt.computer.capShotWinHint"),
+            status: t("opt.computer.capWorks"),
+            tone: "emerald",
+          }
+        : {
+            id: "shots",
+            name: t("opt.computer.capShotMissing"),
+            hint: t("opt.computer.capShotMissingHint"),
+            status: t("opt.computer.capMissing"),
+            tone: "",
+          },
+      {
+        id: "stop",
+        name: t("opt.computer.capStopWin"),
+        hint: t("opt.computer.capStopWinHint"),
+        status: t(caps.stop && !guardError ? "opt.computer.capWorks" : "opt.computer.capMissing"),
+        tone: caps.stop && !guardError ? "emerald" : "amber",
+      },
+      {
+        id: "admin",
+        name: t("opt.computer.capAdminWin"),
+        hint: t("opt.computer.capAdminWinHint"),
+        status: t("opt.computer.capLimited"),
+        tone: "",
+      },
+    );
+    const broken = !caps.read || !caps.click || (on && !!guardError);
+    const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.missingSystem")] : ["emerald", t("opt.browser.works")];
+    return {
+      ...base,
+      hasScreenshots,
+      tone,
+      badge,
+      todo,
+      lacking: broken ? Math.max(1, todo.length) : 0,
+      permissions: t(hasScreenshots ? "opt.computer.winFullReady" : "opt.computer.winReady"),
+      access: hasScreenshots
+        ? t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff")
+        : t(on ? "opt.computer.accessWords" : "opt.computer.accessWordsOff"),
+      capabilities,
+    };
+  }
+
+  // Linux (X11: full computer control + screenshots; Wayland: read-only with clear explanation).
   const session = perms.session ?? "x11";
   const isWayland = session.startsWith("wayland");
   const sessionLabel =

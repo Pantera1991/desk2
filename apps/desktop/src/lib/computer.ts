@@ -10,7 +10,8 @@ export type ComputerAction =
   | { action: "rightClick"; observation: string; element: string }
   | { action: "type"; observation: string; element: string; text: string }
   | { action: "key"; observation: string; element: string; key: string }
-  | { action: "scroll"; observation: string; element: string; direction: "up" | "down" | "left" | "right" };
+  | { action: "scroll"; observation: string; element: string; direction: "up" | "down" | "left" | "right" }
+  | { action: "focus"; observation: string; element: string };
 export interface ComputerPending { id: string; caller: string; app: string; details: string; canRemember: boolean }
 export interface ComputerStatus { enabled: boolean; paused: boolean; active: boolean; pending: ComputerPending[]; guardError?: string }
 export interface ComputerPermissions { supported: boolean; accessibility: boolean; screenRecording: boolean }

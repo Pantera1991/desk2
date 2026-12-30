@@ -1,7 +1,7 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
 import { callVoiceOptions, callVoiceStatusLine, callVoiceTimingsLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
-import { isLinux, isMac } from "@/lib/platform";
+import { isLinux, isMac, isWindows } from "@/lib/platform";
 import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
 import { copyText } from "@/lib/clipboard";
 import { mapAvatarState } from "@desk2/protocol";
@@ -68,8 +68,13 @@ export class Component extends DCLogic {
       if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openTranscriptionTab") === "1") {
         window.sessionStorage.removeItem("desk.openTranscriptionTab");
         initialTab = 4;
+      } else if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openLiveTab") === "1") {
+        window.sessionStorage.removeItem("desk.openLiveTab");
+        initialTab = 3;
       }
     } catch {}
+    // Desk comes to the front with a question, which stands on this tab.
+    if (props.screenLive?.state.consent) initialTab = 3;
     // Somebody asked for one of the conversations held by voice before this screen was open.
     if (wantsVoice()) initialTab = TALKS_TAB;
     const startMode = props.gestureMode?.mode ?? loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
@@ -102,6 +107,7 @@ export class Component extends DCLogic {
       clickSpeech: getClickSpeechMode(),
       liveWithScreen: getLiveScreen(),
       liveAsk: getClickApprovalMode() !== "free",
+      liveOrder: "",
       liveTakeover: true,
       liveDraw: true,
       autoDl: true,
@@ -116,6 +122,10 @@ export class Component extends DCLogic {
       this.setState({ tab: 4 });
     };
     this.onShowVoice = () => this.setState({ tab: TALKS_TAB });
+    this.onOpenLive = () => {
+      try { window.sessionStorage?.removeItem("desk.openLiveTab"); } catch {}
+      this.setState({ tab: 3 });
+    };
     this.onVoiceDefaults = () => {
       const idx = ["local", "codex", "claude", "gemini"].indexOf(getDefaultVoiceAgent());
       this.setState({
@@ -128,6 +138,7 @@ export class Component extends DCLogic {
     if (typeof window !== "undefined") {
       window.addEventListener("desk-open-transcription", this.onOpenTr);
       window.addEventListener(SHOW_VOICE, this.onShowVoice);
+      window.addEventListener("desk-open-live", this.onOpenLive);
       window.addEventListener(VOICE_DEFAULTS_EVENT, this.onVoiceDefaults);
     }
   }
@@ -176,6 +187,13 @@ export class Component extends DCLogic {
   }
 
   componentDidUpdate(prevProps) {
+    if (this.props.screenLive?.state.consent && !prevProps.screenLive?.state.consent && this.state.tab !== 3 && !(this.props.isMac ?? isMac())) {
+      this.setState({ tab: 3 });
+    }
+    if (this.props.screenLive?.state.consent && this.shownConsent !== this.props.screenLive.state.consent && this.state.tab === 3) {
+      this.shownConsent = this.props.screenLive.state.consent;
+      if (typeof document !== "undefined") document.querySelector(".sl-consent")?.scrollIntoView?.({ block: "nearest" });
+    }
     const gm = this.props.gestureMode;
     if (gm && (gm.seq !== prevProps?.gestureMode?.seq || gm.mode !== prevProps?.gestureMode?.mode) && gm.mode !== this.state.mode) {
       this.setState({ mode: gm.mode });
@@ -214,6 +232,7 @@ export class Component extends DCLogic {
     this.props.live?.mountPreview(null);
     Object.keys(this.timers).forEach((k) => this.clear(k));
     this.stopSample();
+    if (typeof window !== "undefined") window.removeEventListener("desk-open-live", this.onOpenLive);
     if (this.onOpenTr && typeof window !== "undefined") {
       window.removeEventListener("desk-open-transcription", this.onOpenTr);
     }
@@ -537,6 +556,8 @@ export class Component extends DCLogic {
           : this.tr("Wzrok wybiera cel, a palec prowadzi kursor.");
 
     const sl = this.props.screenLive;
+    const mac = this.props.isMac ?? isMac();
+    const sees = mac || (this.props.isMac === undefined && isWindows());
     const liveMuted = sl ? sl.muted : s.liveMuted;
     const live = sl ? sl.state : IDLE_LIVE;
     const liveOpts = live.options || { model: "", ask: s.liveAsk, takeover: s.liveTakeover, draw: s.liveDraw };
@@ -693,6 +714,21 @@ export class Component extends DCLogic {
         text: l.text,
       })),
       // Heard while it worked and not taken up yet: one line, which the person may take back.
+      // The bar, in which commands are written on macOS, is not there on other systems.
+      liveWrites: live.phase !== "idle" && !mac,
+      liveOrder: s.liveOrder,
+      typeLiveOrder: (e) => this.setState({ liveOrder: e.target.value }),
+      liveOrderKey: (e) => {
+        if (e.key !== "Enter" || e.nativeEvent?.isComposing || !s.liveOrder.trim()) return;
+        e.preventDefault();
+        if (sl) sl.say(s.liveOrder);
+        this.setState({ liveOrder: "" });
+      },
+      clicksBySight: sees,
+      // Where Desk clicks on a command only, that comes before the talk with an agent, and a running session has the place alone.
+      liveClass: sees || live.phase !== "idle" ? "stack sl" : "stack sl sl--words",
+      showTalk: sees || live.phase === "idle",
+      showSeen: sees || live.phase === "paused",
       liveWaiting: live.phase === "idle" ? "" : waitingLine(live.waiting, (text, vars) => this.tr(text, vars)),
       forgetWaiting: () => {
         if (sl) sl.forget();

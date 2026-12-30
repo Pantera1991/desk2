@@ -166,6 +166,8 @@ pub(crate) fn show_desk(app: AppHandle) {
     if let Some(window) = crate::main_window(&app) {
         let _ = window.show();
         let _ = window.unminimize();
+        #[cfg(target_os = "windows")]
+        crate::screen::may_take_front();
         let _ = window.set_focus();
     }
 }

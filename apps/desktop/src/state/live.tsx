@@ -256,6 +256,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     };
     const deps: LiveDeps = {
       capture,
+      blind: async () => {
+        if (isMac()) return false;
+        const { platform = "macos", screenRecording } = await api.screenPermissions();
+        return platform !== "macos" && !screenRecording;
+      },
       exec,
       activity: api.screenActivity,
       target: () => api.screenFront().catch(() => null),
@@ -283,6 +288,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }, [chats, fixture]);
 
   const state = useSyncExternalStore(session.subscribe, session.getState);
+
+  // Without the bar of macOS a question stands only in Desk's window, which may lie under the program it is about.
+  const asking = !fixture && !isMac() && !!state.consent;
+  useEffect(() => {
+    if (!asking) return;
+    void navigate({ to: SCREEN_ROUTE.glos });
+    void api.showDesk().catch(() => {});
+  }, [asking, navigate]);
 
   const mic = useMemo(
     () =>
@@ -672,9 +685,19 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       mutedRef.current = false;
       setMutedState(false);
       // The agent starts with the session, so that the first question does not wait for the program.
+      // Where Desk takes no pictures, short commands work without any agent.
       if (!fixture) {
-        threadRef.current = chats.create(liveThreadOptions(chatDir.current));
-        void chats.warm(threadRef.current);
+        const gen = sessionGenRef.current;
+        const warm = () => {
+          if (sessionGenRef.current !== gen || threadRef.current) return;
+          threadRef.current = chats.create(liveThreadOptions(chatDir.current));
+          void chats.warm(threadRef.current);
+        };
+        if (isMac()) {
+          warm();
+        } else {
+          void api.screenPermissions().then((p) => { if (p.screenRecording) warm(); }).catch(() => {});
+        }
       }
       void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, free, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.

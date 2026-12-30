@@ -27,7 +27,7 @@ pub(crate) fn keeps_secrets(name: &str) -> bool {
 }
 
 /// Any copy of Desk: its questions about consent are answered by the person only.
-fn is_desk(name: &str) -> bool {
+pub(crate) fn is_desk(name: &str) -> bool {
     known(name, &["desk 2", "desk2", "desk-2", "desk dev", "desk-dev"], &["desk"])
 }
 

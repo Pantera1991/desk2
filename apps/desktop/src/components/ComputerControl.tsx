@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { isMac } from "@/lib/platform";
 import { computer, computerGesture, idleComputer } from "@/lib/computer";
+import { isMac } from "@/lib/platform";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
 

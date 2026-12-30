@@ -74,8 +74,8 @@ pub(crate) trait ScreenPlatform: Sync {
     ) -> Result<(), String>;
 
     /// Tries to activate a control through its native accessibility pattern
-    /// (e.g. Linux AT-SPI Action). Returns `Ok(true)` if invoked, `Ok(false)` to
-    /// fall back to a pointer click.
+    /// (e.g. Windows UIA Invoke/Toggle/SelectionItem or Linux AT-SPI Action).
+    /// Returns `Ok(true)` if invoked, `Ok(false)` to fall back to a pointer click.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn invoke_control(
         &self,
@@ -111,11 +111,15 @@ pub(crate) fn backend() -> &'static dyn ScreenPlatform {
     {
         &macos::MACOS
     }
+    #[cfg(target_os = "windows")]
+    {
+        &super::win::WINDOWS
+    }
     #[cfg(target_os = "linux")]
     {
         &super::linux::LINUX
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         &unsupported::UNSUPPORTED_BACKEND
     }
@@ -260,7 +264,7 @@ mod macos {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported {
     use super::*;
     use crate::screen::UNSUPPORTED;

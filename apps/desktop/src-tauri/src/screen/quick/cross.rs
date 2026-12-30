@@ -403,9 +403,7 @@ fn again(plan: &Plan, view: &View) -> Again {
 
 /// The value of a field with this text, as both systems tell it.
 fn holding(text: &str) -> Value {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    Value::Field { hash: hasher.finish(), len: text.encode_utf16().count() }
+    Value::Field { hash: crate::screen::win_logic::hash_text(text), len: text.encode_utf16().count() }
 }
 
 fn report(state: &str, text: impl Into<String>) -> Json {
