@@ -5,9 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.25] - 2026-12-30
+
 ### Added
+- Full computer control, window and screen screenshots, and `computer_control` on Windows (UI Automation, SendInput with Polish layout and 125–200% DPI scaling, DPI-aware `PrintWindow` capture, native `Esc Esc` stop guard and physical consent verification, strict refusal of administrator/UAC, lock screen, and password fields) and on Linux X11 (AT-SPI2, X11 XTest, X11 window/screen capture, `Esc Esc` stop guard, strict refusal of root/other-user and password windows; Wayland stays safely read-only with a clear explanation).
+- Feature parity on Windows and Linux: live voice calls (Claude, Codex, Antigravity) with real screen vision, floating always-on-top system bar (`Alt+Shift+Space`), global hold-to-talk (`Right Ctrl`) and quick voice commands (`Right Alt`), system audio capture for meeting transcription (Windows WASAPI loopback and Linux PipeWire/PulseAudio monitor), PipeWire/PulseAudio microphone meter, Linux TTS fallback (`espeak`/`spd-say`), and OS keychain storage for voice, API bots, accounts, and automation channels (Windows Credential Manager and Linux `secret-tool`).
+- Dedicated "Voice conversations" list in Voice on desktop and under the "Conversations / Voice conversations" switch on mobile (grouped by day, searchable, read-only Live Screen transcript and replyable `Fn`/call threads), keeping regular Conversations free of voice calls without losing existing history.
 - "Reduce motion" in Settings → General. The light under the message field, the turning circles and the faces of agents stand still, so Desk uses less of the processor while a session works. Shapes and colours still show the state. It is off by default, and Desk still follows the setting of the system.
 - "Deploy" on the Docker screen: a compose project of a server can be built and started again from its folder on this computer (`docker compose up -d --build`). The button appears when a session is open in the folder of that project and the folder has a compose file; when more than one folder fits, Desk does not guess. Desk first asks, and names the server, the folder, the branch and the number of uncommitted changes. The build runs in a terminal, and Desk never starts it again by itself.
+
+### Fixed
+- Desk's own file copies of already-reviewed mockups (including after worktree disk reconnects) no longer reappear as unreviewed mockups or notifications waiting for review.
+- Removing a `Fn` voice question in Voice no longer causes it to reappear in regular Conversations.
+- On Linux, a locked system keyring no longer reports a stored API key as missing or deleted.
 
 ## [2.0.24] - 2026-12-30
 
