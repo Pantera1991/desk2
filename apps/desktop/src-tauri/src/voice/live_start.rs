@@ -406,6 +406,9 @@ mod tests {
             screen_recording: true,
             input_monitoring: true,
             reason: None,
+            platform: None,
+            session: None,
+            capabilities: None,
         };
         assert_eq!(resolve_screen(true, &ready, false), (Screen::Seen, None));
         assert_eq!(resolve_screen(false, &ready, false), (Screen::Off, None));
@@ -416,6 +419,9 @@ mod tests {
             screen_recording: false,
             input_monitoring: false,
             reason: Some("Brak dostępu do ekranu".into()),
+            platform: None,
+            session: None,
+            capabilities: None,
         };
         let (screen, why) = resolve_screen(true, &no_grant, false);
         assert_eq!(screen, Screen::Seen);
@@ -427,6 +433,9 @@ mod tests {
             screen_recording: false,
             input_monitoring: false,
             reason: Some("Wayland".into()),
+            platform: None,
+            session: None,
+            capabilities: None,
         };
         let (screen, why) = resolve_screen(true, &unsupported, false);
         assert_eq!(screen, Screen::Missing("Wayland".into()));
