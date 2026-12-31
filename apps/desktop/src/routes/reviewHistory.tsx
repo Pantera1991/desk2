@@ -190,7 +190,7 @@ export function ReviewHistory({ projectPath, branch, onFileMenu }: { projectPath
         ) : (
           <>
             <div className="rv-hist-tools">
-              <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("Szukaj w opisie albo skrócie")} aria-label={tr("Szukaj w historii")} />
+              <input className="field" type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("Szukaj w opisie albo skrócie")} aria-label={tr("Szukaj w historii")} />
               <select className="field" value={author} onChange={(e) => setAuthor(e.target.value)} aria-label={tr("Autor")}>
                 <option value="">{tr("Każdy autor")}</option>
                 {authors.map((name) => <option key={name} value={name}>{name}</option>)}
